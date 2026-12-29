@@ -1,16 +1,31 @@
-#include "OverlaySpriteCache.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 
-namespace MapEditor {
-namespace Rendering {
+#include "Rendering/Core/GpuDevice.h"
+#include <vector>
+
+namespace MapEditor::Rendering {
+
+void OverlaySpriteCache::setGpuDevice(GpuDevice *device) {
+  if (device_ != device) {
+    clearCache();
+    placeholder_.reset();
+    device_ = device;
+  }
+}
 
 void OverlaySpriteCache::createPlaceholder() {
+  if (device_ == nullptr || !device_->isValid()) {
+    placeholder_ = std::make_unique<Texture>();
+    return;
+  }
+
   // Create a 32x32 magenta/black checkerboard placeholder texture
-  std::vector<uint8_t> data(32 * 32 * 4);
+  std::vector<uint8_t> data(32u * 32u * 4u);
 
   for (int y = 0; y < 32; ++y) {
     for (int x = 0; x < 32; ++x) {
-      int idx = (y * 32 + x) * 4;
-      bool checker = ((x / 8) + (y / 8)) % 2 == 0;
+      const int idx = (y * 32 + x) * 4;
+      const bool checker = ((x / 8) + (y / 8)) % 2 == 0;
 
       if (checker) {
         data[idx + 0] = 255;
@@ -26,11 +41,17 @@ void OverlaySpriteCache::createPlaceholder() {
     }
   }
 
-  placeholder_ = std::make_unique<Texture>(32, 32, data.data());
+  auto tex = std::make_unique<Texture>();
+  if (tex->create(*device_, 32u, 32u, data.data())) {
+    placeholder_ = std::move(tex);
+  } else {
+    placeholder_ = std::make_unique<Texture>();
+  }
 }
 
 Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
-  if (!sprite_source_ || sprite_id == 0) {
+  if (device_ == nullptr || !device_->isValid() || !sprite_source_ ||
+      sprite_id == 0u) {
     return nullptr;
   }
 
@@ -39,8 +60,12 @@ Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
     return nullptr;
   }
 
-  auto texture = std::make_unique<Texture>(sprite->width, sprite->height,
-                                           sprite->rgba_data.data());
+  auto texture = std::make_unique<Texture>();
+  if (!texture->create(*device_, sprite->width, sprite->height,
+                       sprite->rgba_data.data())) {
+    return nullptr;
+  }
+
   Texture *ptr = texture.get();
   lru_order_.push_front(sprite_id);
   lru_map_[sprite_id] = lru_order_.begin();
@@ -56,7 +81,7 @@ Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
 }
 
 Texture *OverlaySpriteCache::tryGetTexture(uint32_t sprite_id) {
-  if (sprite_id == 0) {
+  if (device_ == nullptr || !device_->isValid() || sprite_id == 0u) {
     return nullptr;
   }
   auto it = cache_.find(sprite_id);
@@ -79,5 +104,4 @@ Texture &OverlaySpriteCache::getTextureOrPlaceholder(uint32_t sprite_id) {
   return *placeholder_;
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

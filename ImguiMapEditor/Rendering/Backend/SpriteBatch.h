@@ -124,6 +124,18 @@ public:
   void begin(const glm::mat4 &projection,
              AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest);
 
+  void resetFrameSegments() noexcept;
+  void beginSegment(const glm::mat4 &projection,
+                    AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest);
+  [[nodiscard]] uint32_t endSegment();
+  void prepareAllSegments(SDL_GPUCopyPass *copy_pass);
+  void recordSegment(uint32_t seg_id, SDL_GPUCommandBuffer *cmd,
+                     SDL_GPURenderPass *render_pass, const AtlasManager &atlas,
+                     SDL_GPUTextureFormat target_format);
+  [[nodiscard]] size_t getSegmentCount() const noexcept {
+    return segments_.size();
+  }
+
   void beginTiles(const glm::mat4 &projection,
                   const glm::vec2 &floor_offset = {0.0f, 0.0f},
                   AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest);
@@ -214,7 +226,25 @@ public:
   }
 
 private:
+  struct SpriteSegment {
+    glm::mat4 projection{1.0f};
+    glm::vec4 global_tint{1.0f, 1.0f, 1.0f, 1.0f};
+    RenderOverlayUniforms overlay_uniforms{};
+    AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest;
+    uint32_t first_instance = 0;
+    uint32_t instance_count = 0;
+  };
+
   [[nodiscard]] bool ensureInstanceBufferCapacity(uint32_t needed_bytes);
+  [[nodiscard]] uint32_t
+  uploadInstances(SDL_GPUCopyPass *copy_pass,
+                  const std::vector<SpriteInstance> &instances);
+  void recordSlice(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+                   const AtlasManager &atlas, SDL_GPUTextureFormat target_format,
+                   const glm::mat4 &projection, const glm::vec4 &tint,
+                   const RenderOverlayUniforms &overlays,
+                   AlphaBlendMode alpha_mode, uint32_t first_instance,
+                   uint32_t instance_count);
   void pushTileFragmentUniforms(SDL_GPUCommandBuffer *cmd) const noexcept;
 
   RenderOverlayUniforms overlay_uniforms_{};
@@ -230,8 +260,11 @@ private:
   GpuBuffer instance_buffer_;
   uint32_t instance_buffer_bytes_ = 0;
   uint32_t prepared_instance_count_ = 0;
+  uint32_t prepared_segment_total_instances_ = 0;
 
   std::vector<SpriteInstance> pending_sprites_;
+  std::vector<SpriteInstance> segment_sprites_;
+  std::vector<SpriteSegment> segments_;
 
   glm::mat4 projection_{1.0f};
   glm::vec2 floor_offset_{0.0f, 0.0f};
@@ -241,6 +274,7 @@ private:
   AlphaBlendMode alpha_mode_ = AlphaBlendMode::PreserveDest;
   BatchMode mode_ = BatchMode::Sprites;
   bool in_batch_ = false;
+  bool in_segment_ = false;
   bool tile_setup_recorded_ = false;
 
   int draw_call_count_ = 0;

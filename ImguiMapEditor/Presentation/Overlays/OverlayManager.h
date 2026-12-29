@@ -15,6 +15,10 @@ class TechnicalItemRegistry;
 } // namespace Services
 namespace Rendering {
 class DoorIndicatorOverlay;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class GridOverlay;
 class HouseOverlay;
 class ISelectionDataProvider;
@@ -52,6 +56,11 @@ public:
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) override;
   void setShaderDirectory(std::filesystem::path shader_directory) override;
+  void setGpuContext(Rendering::GpuDevice *device,
+                     Rendering::GpuPipelineCache *pipelines,
+                     Rendering::GpuStagingRing *staging,
+                     Rendering::GpuFrameContext *frame_ctx) override;
+  void releaseGpuResources() override;
   void setActiveZoneId(uint16_t zone_id) noexcept override;
   void setLODMode(bool enabled) override;
   void bindSession(const UI::OverlaySessionBinding &binding) override;
@@ -80,6 +89,10 @@ private:
 
   // Shared GPU silhouette shader/VAO pipeline and deferred submission queue.
   // Declared before overlays so overlays destroy before the shared pipeline.
+  Rendering::GpuDevice *gpu_device_ = nullptr;
+  Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
+  Rendering::GpuStagingRing *staging_ring_ = nullptr;
+  Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Rendering::SilhouetteOverlayRenderer silhouette_pipeline_;
   SilhouetteSubmissionQueue silhouette_queue_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;

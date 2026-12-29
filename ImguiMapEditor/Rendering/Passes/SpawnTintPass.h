@@ -4,6 +4,7 @@
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
 #include "Services/ViewSettings.h"
+#include <SDL3/SDL_gpu.h>
 #include <glm/glm.hpp>
 
 namespace MapEditor {
@@ -42,7 +43,8 @@ public:
    */
   void renderFromCollector(const OverlayCollector &collector, int floor_z,
                            float floor_offset, float alpha,
-                           bool draw_radius_tint = true);
+                           bool draw_radius_tint = true,
+                           SDL_GPUCopyPass *copy_pass = nullptr);
 
   /**
    * Collect all spawns within the visible area (plus radius) into the overlay

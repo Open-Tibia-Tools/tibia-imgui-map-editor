@@ -1,8 +1,13 @@
 #include "UI/Windows/IngameBoxWindow.h"
 
 #include "Core/Config.h"
+#include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Services/AppSettings.h"
@@ -81,18 +86,70 @@ void IngameBoxWindow::syncLightingFromSettings(Services::ViewSettings& settings)
     state_.client_ambient_percent = std::clamp(settings.preview_client_ambient_percent, 0, 100);
 }
 
+void IngameBoxWindow::setGpuContext(Rendering::GpuDevice* device,
+                                    Rendering::GpuPipelineCache* pipelines,
+                                    Rendering::GpuStagingRing* staging,
+                                    Rendering::GpuFrameContext* frame_ctx) {
+    if (gpu_device_ != device || pipeline_cache_ != pipelines ||
+        staging_ring_ != staging) {
+        renderer_.reset();
+        current_map_renderer_ = nullptr;
+        current_gpu_device_ = nullptr;
+        current_pipeline_cache_ = nullptr;
+        current_staging_ring_ = nullptr;
+    }
+    gpu_device_ = device;
+    pipeline_cache_ = pipelines;
+    staging_ring_ = staging;
+    frame_ctx_ = frame_ctx;
+}
+
+void IngameBoxWindow::releaseGpuResources() {
+    if (renderer_) {
+        renderer_->releaseGpuResources();
+        renderer_.reset();
+    }
+    current_map_renderer_ = nullptr;
+    current_gpu_device_ = nullptr;
+    current_pipeline_cache_ = nullptr;
+    current_staging_ring_ = nullptr;
+    gpu_device_ = nullptr;
+    pipeline_cache_ = nullptr;
+    staging_ring_ = nullptr;
+    frame_ctx_ = nullptr;
+}
+
 bool IngameBoxWindow::ensureRenderer(Rendering::MapRenderer* renderer) {
-    if (!renderer_ || current_map_renderer_ != renderer) {
+    Rendering::GpuDevice* eff_device =
+        gpu_device_ ? gpu_device_ : (renderer ? renderer->getGpuDevice() : nullptr);
+    Rendering::GpuPipelineCache* eff_pipelines =
+        pipeline_cache_ ? pipeline_cache_ : (renderer ? renderer->getPipelineCache() : nullptr);
+    Rendering::GpuStagingRing* eff_staging =
+        staging_ring_ ? staging_ring_ : (renderer ? renderer->getStagingRing() : nullptr);
+
+    if (!renderer_ || current_map_renderer_ != renderer ||
+        current_gpu_device_ != eff_device ||
+        current_pipeline_cache_ != eff_pipelines ||
+        current_staging_ring_ != eff_staging) {
         if (!renderer || !renderer->getSpriteBatch() || !renderer->getSpriteManager() ||
-            !renderer->getClientData()) {
+            !renderer->getClientData() || !eff_device || !eff_device->isValid() ||
+            !eff_pipelines || !eff_pipelines->isInitialized() ||
+            !eff_staging || !eff_staging->isInitialized()) {
             if (renderer) spdlog::error("IngameBoxWindow: Failed to initialize renderer - missing resources");
             renderer_.reset();
             current_map_renderer_ = nullptr;
+            current_gpu_device_ = nullptr;
+            current_pipeline_cache_ = nullptr;
+            current_staging_ring_ = nullptr;
             return false;
         }
         renderer_ = std::make_unique<Rendering::IngamePreviewRenderer>(
+            *eff_device, *eff_pipelines, *eff_staging,
             *renderer->getSpriteBatch(), *renderer->getSpriteManager(), renderer->getClientData());
         current_map_renderer_ = renderer;
+        current_gpu_device_ = eff_device;
+        current_pipeline_cache_ = eff_pipelines;
+        current_staging_ring_ = eff_staging;
     }
     if (renderer_ && renderer) {
         renderer_->setClientVersion(renderer->getClientVersion());
@@ -210,7 +267,8 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     const float pad_x = (canvas_w - disp_w) * 0.5f;
     const float pad_y = (canvas_h - disp_h) * 0.5f;
 
-    if (!ensureRenderer(renderer)) {
+    if (!ensureRenderer(renderer) || frame_ctx_ == nullptr ||
+        frame_ctx_->commandBuffer() == nullptr) {
         ImGui::TextColored(SC::WARNING, "Initializing preview...");
         ImGui::End();
         return;
@@ -220,18 +278,18 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     const int disp_wi = std::max(1, static_cast<int>(std::lround(disp_w)));
     const int disp_hi = std::max(1, static_cast<int>(std::lround(disp_h)));
     const Rendering::FramebufferCrop crop = renderer_->renderGamePreviewToOwnedTarget(
-        *map, state_, settings, disp_wi, disp_hi, effective_ticks, true,
+        *frame_ctx_, *map, state_, settings, disp_wi, disp_hi, effective_ticks, true,
         std::nullopt, fb_scale.x, fb_scale.y);
-    const uint32_t tex_id = renderer_->getOwnedTextureId();
-    if (tex_id != 0) {
+    const Core::TextureHandle tex_handle = renderer_->getOwnedTextureHandle();
+    if (tex_handle.isValid()) {
         const ImVec2 canvas_origin = ImGui::GetCursorScreenPos();
         const ImVec2 canvas_max(canvas_origin.x + canvas_w, canvas_origin.y + canvas_h);
         ImGui::GetWindowDrawList()->AddRectFilled(canvas_origin, canvas_max, IM_COL32(16, 16, 18, 255));
 
         const ImVec2 img_min(canvas_origin.x + pad_x, canvas_origin.y + pad_y);
         ImGui::SetCursorScreenPos(img_min);
-        UI::imageNearest(Core::TextureHandle::fromUint(tex_id),
-                         ImVec2(disp_w, disp_h), ImVec2(crop.uv0_x, crop.uv0_y),
+        UI::imageNearest(tex_handle, ImVec2(disp_w, disp_h),
+                         ImVec2(crop.uv0_x, crop.uv0_y),
                          ImVec2(crop.uv1_x, crop.uv1_y));
         ImGui::SetCursorScreenPos(img_min);
         ImGui::InvisibleButton("##preview_canvas", ImVec2(disp_w, disp_h),

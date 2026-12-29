@@ -30,6 +30,10 @@ struct SearchCanvasPulseTarget;
 } // namespace Domain
 namespace Rendering {
 struct AnimationTicks;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class ISelectionDataProvider;
 struct OverlayCollector;
 class OverlaySpriteCache;
@@ -189,6 +193,11 @@ public:
   virtual void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) = 0;
   virtual void setShaderDirectory(std::filesystem::path shader_directory) = 0;
+  virtual void setGpuContext(Rendering::GpuDevice *device,
+                             Rendering::GpuPipelineCache *pipelines,
+                             Rendering::GpuStagingRing *staging,
+                             Rendering::GpuFrameContext *frame_ctx) = 0;
+  virtual void releaseGpuResources() = 0;
   virtual void setActiveZoneId(uint16_t zone_id) noexcept = 0;
   virtual void setLODMode(bool enabled) = 0;
   virtual void bindSession(const OverlaySessionBinding &binding) = 0;

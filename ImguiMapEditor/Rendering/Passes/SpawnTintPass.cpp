@@ -73,7 +73,8 @@ void SpawnTintPass::queueCenterIndicator(float screen_x, float screen_y,
 
 void SpawnTintPass::renderFromCollector(const OverlayCollector &collector,
                                         int floor_z, float floor_offset,
-                                        float alpha, bool draw_radius_tint) {
+                                        float alpha, bool draw_radius_tint,
+                                        SDL_GPUCopyPass *copy_pass) {
   if (collector.spawn_radii.empty()) {
     return;
   }
@@ -84,7 +85,7 @@ void SpawnTintPass::renderFromCollector(const OverlayCollector &collector,
   // 1. Render Radius Tints
   if (draw_radius_tint) {
     const AtlasRegion *white_pixel =
-        sprite_manager_.getAtlasManager().getWhitePixel();
+        sprite_manager_.getAtlasManager().getWhitePixel(copy_pass);
     if (white_pixel) {
       const float overlay_alpha =
           Config::Colors::SPAWN_RADIUS_TINT_FACTOR * alpha;

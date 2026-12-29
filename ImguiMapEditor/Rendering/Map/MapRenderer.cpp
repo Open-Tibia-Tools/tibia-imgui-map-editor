@@ -1,49 +1,99 @@
+#include "Rendering/Map/MapRenderer.h"
+
+#include "Core/Config.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Passes/GhostFloorRenderer.h"
 #include "Rendering/Passes/LightingPass.h"
 #include "Rendering/Passes/TerrainPass.h"
 #include "Rendering/Passes/WallOutlineRenderer.h"
-
-#include "Core/Config.h"
-#include "Rendering/Map/MapRenderer.h"
-#include "Services/ClientDataService.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <glad/glad.h>
-#include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
 #include <utility>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
+
+namespace {
+
+class WallOutlinePassAdapter final : public IRenderPass {
+public:
+  WallOutlinePassAdapter(Services::ClientDataService *client_data,
+                         std::filesystem::path shader_directory)
+      : wall_outline_(client_data, std::move(shader_directory)) {}
+
+  [[nodiscard]] bool initialize(GpuDevice &device,
+                                GpuPipelineCache &pipelines) {
+    return wall_outline_.initialize(device, pipelines);
+  }
+
+  void prepare(SDL_GPUCopyPass *copy_pass,
+               const RenderContext &context) override {
+    if (copy_pass != nullptr && context.staging_ring != nullptr) {
+      wall_outline_.prepare(copy_pass, *context.staging_ring, context);
+    }
+  }
+
+  void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+              SDL_GPUTextureFormat target_format,
+              const RenderContext &context) override {
+    wall_outline_.record(cmd, render_pass, target_format, context.mvp_matrix);
+  }
+
+  void render(const RenderContext & /*context*/) override {}
+
+private:
+  WallOutlineRenderer wall_outline_;
+};
+
+} // namespace
 
 MapRenderer::MapRenderer(Services::ClientDataService *client_data,
                          Services::SpriteManager *sprite_manager)
     : client_data_(client_data), sprite_manager_(sprite_manager) {}
 
-MapRenderer::~MapRenderer() = default;
+MapRenderer::~MapRenderer() { releaseGpuResources(); }
 
-bool MapRenderer::initialize() {
+bool MapRenderer::initialize(GpuDevice &device, GpuPipelineCache &pipelines,
+                             GpuStagingRing &staging) {
+  releaseGpuResources();
+
   if (!sprite_manager_) {
     spdlog::error("Failed to initialize MapRenderer: SpriteManager is null");
     return false;
   }
-
-  // Create sprite batch
-  sprite_batch_ = std::make_unique<SpriteBatch>(shader_directory_);
-  if (!sprite_batch_->initialize()) {
-    spdlog::error("Failed to initialize sprite batch");
+  if (!device.isValid() || !pipelines.isInitialized() ||
+      !staging.isInitialized()) {
+    spdlog::error("Failed to initialize MapRenderer: invalid GPU context");
     return false;
   }
 
-  // Create shared services
+  gpu_device_ = &device;
+  pipeline_cache_ = &pipelines;
+  staging_ring_ = &staging;
+
+  render_target_.setDevice(device.handle());
+  render_target_.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                                   Config::Rendering::VIEWPORT_CLEAR.g,
+                                   Config::Rendering::VIEWPORT_CLEAR.b,
+                                   Config::Rendering::VIEWPORT_CLEAR.a);
+
+  sprite_batch_ = std::make_unique<SpriteBatch>(shader_directory_);
+  if (!sprite_batch_->initialize(device, pipelines, staging)) {
+    spdlog::error("Failed to initialize sprite batch");
+    releaseGpuResources();
+    return false;
+  }
+
   tile_renderer_ = std::make_unique<TileRenderer>(
       *sprite_batch_, *sprite_manager_, client_data_, view_settings_);
   tile_renderer_->setTechnicalItemRegistry(technical_items_);
   tile_renderer_->setRenderParityFlags(last_parity_flags_);
 
-  // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
   terrain_pass_ = nullptr;
 
@@ -64,9 +114,9 @@ bool MapRenderer::initialize() {
       *tile_renderer_, *sprite_batch_, chunk_visibility_, *sprite_manager_));
 
   // 4. Wall Outline Pass (un-darkened overlay)
-  auto wall_pass =
-      std::make_unique<WallOutlineRenderer>(client_data_, shader_directory_);
-  if (!wall_pass->initialize()) {
+  auto wall_pass = std::make_unique<WallOutlinePassAdapter>(
+      client_data_, shader_directory_);
+  if (!wall_pass->initialize(device, pipelines)) {
     spdlog::warn(
         "Failed to initialize wall outline renderer - overlays disabled");
   }
@@ -75,6 +125,29 @@ bool MapRenderer::initialize() {
   spdlog::debug("MapRenderer initialized with {} passes",
                 render_pipeline_.getPassCount());
   return true;
+}
+
+bool MapRenderer::initialize() {
+  if (gpu_device_ != nullptr && pipeline_cache_ != nullptr &&
+      staging_ring_ != nullptr) {
+    return initialize(*gpu_device_, *pipeline_cache_, *staging_ring_);
+  }
+  spdlog::warn("MapRenderer::initialize() called without GPU context");
+  return false;
+}
+
+void MapRenderer::releaseGpuResources() noexcept {
+  render_target_.reset();
+  render_pipeline_.clear();
+  terrain_pass_ = nullptr;
+  tile_renderer_.reset();
+  if (sprite_batch_) {
+    sprite_batch_->shutdown();
+    sprite_batch_.reset();
+  }
+  gpu_device_ = nullptr;
+  pipeline_cache_ = nullptr;
+  staging_ring_ = nullptr;
 }
 
 void MapRenderer::setViewSettings(Services::ViewSettings *settings) {
@@ -96,18 +169,52 @@ void MapRenderer::syncViewSettings() {
   }
 }
 
-void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
+void MapRenderer::render(GpuFrameContext &frame_ctx,
+                         const Domain::ChunkedMap &map, RenderState &state,
                          int viewport_width, int viewport_height,
                          const AnimationTicks &anim_ticks) {
-  if (viewport_width < 1 || viewport_height < 1)
-    return;
-
-  // Setup frame
-  if (!setupFrame(viewport_width, viewport_height)) {
+  if (!isInitialized() || viewport_width < 1 || viewport_height < 1 ||
+      frame_ctx.commandBuffer() == nullptr) {
     return;
   }
 
-  // Resolve per-frame visual parity flags once from map format rules.
+  const int phys_w = std::max(
+      1, static_cast<int>(
+             std::lround(static_cast<double>(viewport_width) * fb_scale_x_)));
+  const int phys_h = std::max(
+      1, static_cast<int>(
+             std::lround(static_cast<double>(viewport_height) * fb_scale_y_)));
+
+  render_target_.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                                   Config::Rendering::VIEWPORT_CLEAR.g,
+                                   Config::Rendering::VIEWPORT_CLEAR.b,
+                                   Config::Rendering::VIEWPORT_CLEAR.a);
+  if (!render_target_.resize(gpu_device_->handle(), phys_w, phys_h,
+                             static_cast<float>(viewport_width),
+                             static_cast<float>(viewport_height))) {
+    return;
+  }
+
+  renderToTarget(frame_ctx, render_target_, map, state, viewport_width,
+                 viewport_height, anim_ticks);
+}
+
+void MapRenderer::renderToTarget(GpuFrameContext &frame_ctx,
+                                 GpuRenderTarget &target,
+                                 const Domain::ChunkedMap &map,
+                                 RenderState &state, int viewport_width,
+                                 int viewport_height,
+                                 const AnimationTicks &anim_ticks) {
+  if (!isInitialized() || viewport_width < 1 || viewport_height < 1 ||
+      frame_ctx.commandBuffer() == nullptr || !target.isValid()) {
+    return;
+  }
+
+  camera_.setViewport(viewport_width, viewport_height);
+  syncViewSettings();
+
+  (void)state.ensureGpuInitialized(*gpu_device_, *pipeline_cache_);
+
   last_parity_flags_ =
       Domain::resolveFormatRules(map.getFormatProfile(), client_version_,
                                  map.getVersion().items_major_version,
@@ -117,13 +224,12 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
     tile_renderer_->setRenderParityFlags(last_parity_flags_);
   }
 
-  // Calculate visible bounds and MVP
   VisibleBounds base_bounds = camera_.getVisibleBounds();
 
-  // Begin frame - clear buffers
   frame_data_collector_.beginFrame();
   state.overlay_collector.clear();
   sprite_batch_->resetFrameStats();
+  sprite_batch_->resetFrameSegments();
 
   RenderOverlayUniforms overlays{};
   if (view_settings_) {
@@ -140,16 +246,10 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
   }
   sprite_batch_->setOverlayUniforms(overlays);
 
-  // Calculate MVP matrix
-  const glm::mat4 &view_matrix = camera_.getViewMatrix();
-  glm::mat4 mvp = render_target_.getProjection() * view_matrix;
+  const glm::mat4 mvp = target.getProjection() * camera_.getViewMatrix();
+  GpuStagingRing *effective_staging =
+      frame_ctx.stagingRing() ? frame_ctx.stagingRing() : staging_ring_;
 
-  render_target_.enableBlending();
-
-  // Note: SpriteBatch prepare/begin moved to TerrainPass or individual passes
-  // as needed. TerrainPass handles its own batch begin/end.
-
-  // Create Render Context
   RenderContext context{
       map,
       state,
@@ -157,51 +257,49 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
       camera_,
       viewport_width,
       viewport_height,
-      sprite_batch_.get(),                            // Shared sprite batch
-      mvp,                                            // MVP Matrix
-      base_bounds,                                    // Visible bounds
-      camera_.getFloor(),                             // Current floor
-      frame_data_collector_.getMissingSpriteBuffer(), // Missing sprites buffer
-      view_settings_};                                // View settings
+      sprite_batch_.get(),
+      mvp,
+      base_bounds,
+      camera_.getFloor(),
+      frame_data_collector_.getMissingSpriteBuffer(),
+      view_settings_,
+      gpu_device_,
+      pipeline_cache_,
+      effective_staging,
+      &frame_ctx,
+  };
 
-  // Execute Pipeline
-  render_pipeline_.render(context);
+  SDL_GPUCommandBuffer *cmd = frame_ctx.commandBuffer();
 
-  // End frame and cleanup
+  // Phase 1: Single CopyPass for all pass buffers, sprite patches, and sprite segments
+  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(cmd);
+  if (copy_pass == nullptr) {
+    return;
+  }
+  render_pipeline_.prepare(copy_pass, context);
+  state.chunk_cache.flushSpriteIdPatches(copy_pass, *effective_staging);
+  sprite_batch_->prepareAllSegments(copy_pass);
+  effective_staging->unmapAll();
+  SDL_EndGPUCopyPass(copy_pass);
+
+  // Phase 2: Single RenderPass targeting offscreen R8G8B8A8_UNORM color target
+  const SDL_GPUColorTargetInfo color_target = target.makeClearColorTargetInfo(
+      Config::Rendering::VIEWPORT_CLEAR.r, Config::Rendering::VIEWPORT_CLEAR.g,
+      Config::Rendering::VIEWPORT_CLEAR.b, Config::Rendering::VIEWPORT_CLEAR.a,
+      true);
+  SDL_GPURenderPass *render_pass =
+      SDL_BeginGPURenderPass(cmd, &color_target, 1u, nullptr);
+  if (render_pass == nullptr) {
+    return;
+  }
+  render_pipeline_.record(cmd, render_pass, target.format(), context);
+  SDL_EndGPURenderPass(render_pass);
+
   frame_data_collector_.endFrame(sprite_manager_);
 
-  // Note: sprite_batch_->end() called by individual passes if they used it.
-
   last_draw_calls_ = sprite_batch_->getFrameDrawCallCount();
-  render_target_.unbind();
+  last_sprite_count_ = sprite_batch_->getFrameSpriteCount();
 }
-
-// --- Helper method implementations ---
-
-bool MapRenderer::setupFrame(int viewport_width, int viewport_height) {
-  camera_.setViewport(viewport_width, viewport_height);
-  syncViewSettings();
-
-  const int phys_w = std::max(
-      1, static_cast<int>(
-             std::lround(static_cast<double>(viewport_width) * fb_scale_x_)));
-  const int phys_h = std::max(
-      1, static_cast<int>(
-             std::lround(static_cast<double>(viewport_height) * fb_scale_y_)));
-  if (!render_target_.resize(phys_w, phys_h,
-                             static_cast<float>(viewport_width),
-                             static_cast<float>(viewport_height))) {
-    return false;
-  }
-
-  render_target_.beginPass(glm::vec4(Config::Rendering::VIEWPORT_CLEAR.r,
-                                     Config::Rendering::VIEWPORT_CLEAR.g,
-                                     Config::Rendering::VIEWPORT_CLEAR.b,
-                                     Config::Rendering::VIEWPORT_CLEAR.a));
-  return true;
-}
-
-// renderToExternalFBO, setters/getters follow...
 
 void MapRenderer::setCameraPosition(float x, float y) {
   camera_.setPosition(x, y);
@@ -210,10 +308,6 @@ void MapRenderer::setCameraPosition(float x, float y) {
 void MapRenderer::setZoom(float zoom) { camera_.setZoom(zoom); }
 
 void MapRenderer::setFloor(int floor) { camera_.setFloor(floor); }
-
-uint32_t MapRenderer::getTextureId() const {
-  return render_target_.isValid() ? render_target_.getTextureId() : 0;
-}
 
 void MapRenderer::setSelectionProvider(const ISelectionDataProvider *provider) {
   if (tile_renderer_) {
@@ -251,5 +345,5 @@ void MapRenderer::setFramebufferScale(float sx, float sy) noexcept {
   fb_scale_x_ = (sx > 0.0f && std::isfinite(sx)) ? sx : 1.0f;
   fb_scale_y_ = (sy > 0.0f && std::isfinite(sy)) ? sy : 1.0f;
 }
-} // namespace Rendering
-} // namespace MapEditor
+
+} // namespace MapEditor::Rendering

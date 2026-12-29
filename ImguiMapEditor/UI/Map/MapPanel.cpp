@@ -7,6 +7,7 @@
 #include "Core/IEditorSessionView.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
@@ -71,6 +72,29 @@ void MapPanel::setTechnicalItemRegistry(
 void MapPanel::setShaderDirectory(std::filesystem::path shader_directory) {
   if (overlay_host_) {
     overlay_host_->setShaderDirectory(std::move(shader_directory));
+  }
+}
+
+void MapPanel::setGpuContext(Rendering::GpuDevice *device,
+                             Rendering::GpuPipelineCache *pipelines,
+                             Rendering::GpuStagingRing *staging,
+                             Rendering::GpuFrameContext *frame_ctx) {
+  gpu_device_ = device;
+  pipeline_cache_ = pipelines;
+  staging_ring_ = staging;
+  frame_ctx_ = frame_ctx;
+  if (overlay_host_) {
+    overlay_host_->setGpuContext(device, pipelines, staging, frame_ctx);
+  }
+}
+
+void MapPanel::releaseGpuResources() {
+  gpu_device_ = nullptr;
+  pipeline_cache_ = nullptr;
+  staging_ring_ = nullptr;
+  frame_ctx_ = nullptr;
+  if (overlay_host_) {
+    overlay_host_->releaseGpuResources();
   }
 }
 
@@ -462,17 +486,21 @@ void MapPanel::renderCanvas(
     const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
     renderer->setFramebufferScale(fb_scale.x, fb_scale.y);
     ScopedRendererTileOverrides override_guard(renderer, tile_overrides);
-    renderer->render(*map, state, static_cast<int>(camera_.getViewportSize().x),
-                     static_cast<int>(camera_.getViewportSize().y),
-                     anim_ticks ? *anim_ticks : Rendering::AnimationTicks{});
+    if (frame_ctx_ != nullptr && frame_ctx_->commandBuffer() != nullptr) {
+      renderer->render(*frame_ctx_, *map, state,
+                       static_cast<int>(camera_.getViewportSize().x),
+                       static_cast<int>(camera_.getViewportSize().y),
+                       anim_ticks ? *anim_ticks : Rendering::AnimationTicks{});
+    }
   }
-  if (uint32_t tex_id = renderer->getTextureId(); tex_id != 0) {
+  if (const Core::TextureHandle tex_handle = renderer->getTextureHandle();
+      tex_handle.isValid()) {
     ImGui::SetCursorScreenPos(
         ImVec2(camera_.getViewportPos().x, camera_.getViewportPos().y));
     UI::imageNearest(
-        Core::TextureHandle::fromUint(tex_id),
+        tex_handle,
         ImVec2(camera_.getViewportSize().x, camera_.getViewportSize().y),
-        ImVec2(0, 1), ImVec2(1, 0));
+        ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
   }
 }
 
@@ -542,6 +570,8 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
   ImDrawList *draw_list = ImGui::GetWindowDrawList();
   draw_list->PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), true);
   if (overlay_host_) {
+    overlay_host_->setGpuContext(gpu_device_, pipeline_cache_, staging_ring_,
+                                 frame_ctx_);
     overlay_host_->renderSelectionOverlays(
         MapPanelOverlayBuilder::buildSelectionOverlayRequest(
             overlay_ctx, draw_list, map, anim_ticks, frame.mouse_pos,

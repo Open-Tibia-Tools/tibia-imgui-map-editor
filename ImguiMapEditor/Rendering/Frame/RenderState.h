@@ -18,6 +18,9 @@ class ClientDataService;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuPipelineCache;
+
 /**
  * Per-session rendering state.
  *
@@ -39,6 +42,9 @@ public:
   RenderState &operator=(const RenderState &) = delete;
   RenderState(RenderState &&) = default;
   RenderState &operator=(RenderState &&) = default;
+
+  bool ensureGpuInitialized(GpuDevice &device, GpuPipelineCache &pipelines);
+  void releaseGpuResources() noexcept;
 
   // === Per-session chunk cache ===
   ChunkSpriteCache chunk_cache;

@@ -3,6 +3,7 @@
 #include "Core/OutfitColors.h"
 #include "IO/ISpriteSource.h"
 #include "IO/SprReader.h"
+#include "Rendering/Core/GpuDevice.h"
 #include "Utils/ImageBlending.h"
 #include "Utils/SpriteUtils.h"
 #include <algorithm>
@@ -22,6 +23,13 @@ CreatureSpriteService::CreatureSpriteService(
     : CreatureSpriteService(
           std::static_pointer_cast<IO::ISpriteSource>(std::move(spr_reader)),
           atlas_manager) {}
+
+void CreatureSpriteService::setGpuDevice(Rendering::GpuDevice *device) {
+  if (device_ != device) {
+    clearCache();
+    device_ = device;
+  }
+}
 
 CreatureSpriteService::OutfitColorKey
 CreatureSpriteService::makeOutfitCacheKey(uint32_t base_id,
@@ -83,6 +91,10 @@ std::optional<IO::DecodedSprite> CreatureSpriteService::colorizeSprite(
 Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
     uint32_t base_sprite_id, uint32_t template_sprite_id, uint8_t head,
     uint8_t body, uint8_t legs, uint8_t feet) {
+  if (device_ == nullptr || !device_->isValid()) {
+    return nullptr;
+  }
+
   const OutfitColorKey cache_key = makeOutfitCacheKey(
       base_sprite_id, template_sprite_id, head, body, legs, feet);
 
@@ -102,8 +114,11 @@ Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
     return nullptr;
   }
 
-  auto texture = std::make_unique<Rendering::Texture>(
-      colorized->width, colorized->height, colorized->rgba_data.data());
+  auto texture = std::make_unique<Rendering::Texture>();
+  if (!texture->create(*device_, colorized->width, colorized->height,
+                       colorized->rgba_data.data())) {
+    return nullptr;
+  }
   Rendering::Texture *ptr = texture.get();
   colorized_tex_lru_.push_front(cache_key);
   colorized_tex_lru_map_[cache_key] = colorized_tex_lru_.begin();
@@ -130,6 +145,9 @@ std::pair<const Rendering::AtlasRegion *, uint32_t>
 CreatureSpriteService::getColorizedOutfitRegionWithId(
     uint32_t base_sprite_id, uint32_t template_sprite_id, uint8_t head,
     uint8_t body, uint8_t legs, uint8_t feet) {
+  if (!atlas_manager_.isInitialized()) {
+    return {nullptr, 0u};
+  }
   const OutfitColorKey cache_key = makeOutfitCacheKey(
       base_sprite_id, template_sprite_id, head, body, legs, feet);
 
@@ -203,7 +221,8 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
 Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
     const IO::ClientItem *outfit_data, uint8_t head, uint8_t body, uint8_t legs,
     uint8_t feet) {
-  if (!outfit_data || outfit_data->sprite_ids.empty() || !sprite_source_) {
+  if (device_ == nullptr || !device_->isValid() || !outfit_data ||
+      outfit_data->sprite_ids.empty() || !sprite_source_) {
     return nullptr;
   }
 
@@ -323,8 +342,12 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
         composite_rgba.data(), total_w, dest_x, dest_y, total_h);
   }
 
-  auto texture = std::make_unique<Rendering::Texture>(total_w, total_h,
-                                                      composite_rgba.data());
+  auto texture = std::make_unique<Rendering::Texture>();
+  if (!texture->create(*device_, static_cast<uint32_t>(total_w),
+                       static_cast<uint32_t>(total_h),
+                       composite_rgba.data())) {
+    return nullptr;
+  }
   Rendering::Texture *result = texture.get();
   composited_creature_cache_[cache_key] = std::move(texture);
 
@@ -344,11 +367,13 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
 }
 
 void CreatureSpriteService::clearCache() {
-  for (const auto &[key, cached] : colorized_outfit_region_cache_) {
-    atlas_manager_.evictSprite(cached.lut_sprite_id);
-  }
-  for (const uint32_t recycled_id : recycled_lut_ids_) {
-    atlas_manager_.evictSprite(recycled_id);
+  if (atlas_manager_.isInitialized()) {
+    for (const auto &[key, cached] : colorized_outfit_region_cache_) {
+      atlas_manager_.evictSprite(cached.lut_sprite_id);
+    }
+    for (const uint32_t recycled_id : recycled_lut_ids_) {
+      atlas_manager_.evictSprite(recycled_id);
+    }
   }
   colorized_outfit_cache_.clear();
   colorized_tex_lru_.clear();

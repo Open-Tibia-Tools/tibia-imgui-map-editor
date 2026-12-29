@@ -10,6 +10,10 @@ class ISpriteSource;
 class SprReader;
 } // namespace IO
 
+namespace Rendering {
+class GpuDevice;
+} // namespace Rendering
+
 namespace Services {
 
 class UiSpriteFactory;
@@ -28,6 +32,7 @@ public:
   ItemCompositor &operator=(const ItemCompositor &) = delete;
 
   void setUiSpriteFactory(UiSpriteFactory *factory) { factory_ = factory; }
+  void setGpuDevice(Rendering::GpuDevice *device);
 
   Rendering::Texture *getCompositedItemTexture(const Domain::ItemType *type);
   void clearCache();

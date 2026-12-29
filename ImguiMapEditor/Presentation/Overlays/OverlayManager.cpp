@@ -18,6 +18,8 @@
 #include "Presentation/Overlays/TeleportPickOverlay.h"
 #include "Presentation/Overlays/TileFlagOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include "Services/Selection/SelectionService.h"
@@ -63,7 +65,59 @@ OverlayManager::OverlayManager()
   }
 }
 
-OverlayManager::~OverlayManager() { selection_observer_.reset(); }
+OverlayManager::~OverlayManager() {
+  selection_observer_.reset();
+  releaseGpuResources();
+}
+
+void OverlayManager::setGpuContext(Rendering::GpuDevice *device,
+                                   Rendering::GpuPipelineCache *pipelines,
+                                   Rendering::GpuStagingRing *staging,
+                                   Rendering::GpuFrameContext *frame_ctx) {
+  const bool context_changed =
+      (gpu_device_ != device || pipeline_cache_ != pipelines ||
+       staging_ring_ != staging);
+  gpu_device_ = device;
+  pipeline_cache_ = pipelines;
+  staging_ring_ = staging;
+  frame_ctx_ = frame_ctx;
+
+  if (device != nullptr && device->isValid() && pipelines != nullptr &&
+      pipelines->isInitialized()) {
+    if (context_changed || !silhouette_pipeline_.isInitialized()) {
+      (void)silhouette_pipeline_.initialize(*device, *pipelines);
+      if (preview_overlay_) {
+        (void)preview_overlay_->initializeGpu(*device, *pipelines, staging);
+      }
+    }
+  } else if (context_changed) {
+    if (preview_overlay_) {
+      preview_overlay_->shutdownGpu();
+    }
+    silhouette_pipeline_.shutdown();
+  }
+}
+
+void OverlayManager::releaseGpuResources() {
+  if (preview_overlay_) {
+    preview_overlay_->shutdownGpu();
+  }
+  if (committed_selection_overlay_) {
+    committed_selection_overlay_->clearCache();
+  }
+  if (selection_overlay_) {
+    selection_overlay_->clearSilhouetteCache();
+  }
+  if (search_target_pulse_overlay_) {
+    search_target_pulse_overlay_->clearCache();
+  }
+  silhouette_queue_.clear();
+  silhouette_pipeline_.shutdown();
+  gpu_device_ = nullptr;
+  pipeline_cache_ = nullptr;
+  staging_ring_ = nullptr;
+  frame_ctx_ = nullptr;
+}
 
 void OverlayManager::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *tech_items) {
@@ -137,7 +191,7 @@ bool OverlayManager::isGpuSilhouetteAvailable() {
 
 void OverlayManager::renderSelectionOverlays(
     const UI::SelectionOverlayRequest &req) {
-  silhouette_queue_.beginFrame();
+  silhouette_queue_.beginFrame(frame_ctx_);
   if (!req.drawList || !req.camera) {
     return;
   }
@@ -324,6 +378,7 @@ void OverlayManager::renderPreviewOverlay(
       .activeStrokeTracker = req.activeStrokeTracker,
       .viewSettings = req.viewSettings,
       .mapMutationEpoch = req.mapMutationEpoch,
+      .gpuFrameContext = frame_ctx_,
   });
 }
 
