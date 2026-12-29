@@ -5,124 +5,22 @@
 #include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Services/Selection/SelectionPreviewTypes.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <glad/glad.h>
 
 namespace MapEditor::Presentation {
 
-namespace {
-
-/**
- * Headless-safe RAII guard saving and restoring every OpenGL state touched by
- * SilhouetteOverlayRenderer::draw() during deferred ImDrawList execution.
- */
-struct ScopedSilhouetteGlState {
-  bool active = false;
-  std::array<GLint, 4> viewport{0, 0, 0, 0};
-  std::array<GLint, 4> scissor_box{0, 0, 0, 0};
-  GLboolean scissor_enabled = GL_FALSE;
-  GLboolean depth_enabled = GL_FALSE;
-  GLboolean cull_enabled = GL_FALSE;
-  GLboolean blend_enabled = GL_FALSE;
-  GLint blend_eq_rgb = GL_FUNC_ADD;
-  GLint blend_eq_alpha = GL_FUNC_ADD;
-  GLint blend_src_rgb = GL_SRC_ALPHA;
-  GLint blend_dst_rgb = GL_ONE_MINUS_SRC_ALPHA;
-  GLint blend_src_alpha = GL_ONE;
-  GLint blend_dst_alpha = GL_ONE_MINUS_SRC_ALPHA;
-  GLint program = 0;
-  GLint vao = 0;
-  GLint active_texture = GL_TEXTURE0;
-  GLint tex0_2d = 0;
-  GLint sampler0 = 0;
-
-  ScopedSilhouetteGlState() noexcept {
-    if (glGetIntegerv == nullptr || glIsEnabled == nullptr ||
-        glEnable == nullptr || glDisable == nullptr ||
-        glActiveTexture == nullptr || glBindTexture == nullptr ||
-        glBindSampler == nullptr || glUseProgram == nullptr ||
-        glBindVertexArray == nullptr || glViewport == nullptr ||
-        glScissor == nullptr || glBlendFuncSeparate == nullptr ||
-        glBlendEquationSeparate == nullptr) {
-      return;
-    }
-    active = true;
-    glGetIntegerv(GL_VIEWPORT, viewport.data());
-    glGetIntegerv(GL_SCISSOR_BOX, scissor_box.data());
-    scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
-    depth_enabled = glIsEnabled(GL_DEPTH_TEST);
-    cull_enabled = glIsEnabled(GL_CULL_FACE);
-    blend_enabled = glIsEnabled(GL_BLEND);
-    glGetIntegerv(GL_BLEND_EQUATION_RGB, &blend_eq_rgb);
-    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &blend_eq_alpha);
-    glGetIntegerv(GL_BLEND_SRC_RGB, &blend_src_rgb);
-    glGetIntegerv(GL_BLEND_DST_RGB, &blend_dst_rgb);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA, &blend_src_alpha);
-    glGetIntegerv(GL_BLEND_DST_ALPHA, &blend_dst_alpha);
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture);
-    glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex0_2d);
-    glGetIntegerv(GL_SAMPLER_BINDING, &sampler0);
-  }
-
-  ~ScopedSilhouetteGlState() noexcept {
-    if (!active) {
-      return;
-    }
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(tex0_2d));
-    glBindSampler(0, static_cast<GLuint>(sampler0));
-    glActiveTexture(static_cast<GLenum>(active_texture));
-    glBindVertexArray(static_cast<GLuint>(vao));
-    glUseProgram(static_cast<GLuint>(program));
-    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-    glScissor(scissor_box[0], scissor_box[1], scissor_box[2], scissor_box[3]);
-    if (scissor_enabled != GL_FALSE) {
-      glEnable(GL_SCISSOR_TEST);
-    } else {
-      glDisable(GL_SCISSOR_TEST);
-    }
-    if (depth_enabled != GL_FALSE) {
-      glEnable(GL_DEPTH_TEST);
-    } else {
-      glDisable(GL_DEPTH_TEST);
-    }
-    if (cull_enabled != GL_FALSE) {
-      glEnable(GL_CULL_FACE);
-    } else {
-      glDisable(GL_CULL_FACE);
-    }
-    glBlendEquationSeparate(static_cast<GLenum>(blend_eq_rgb),
-                            static_cast<GLenum>(blend_eq_alpha));
-    glBlendFuncSeparate(static_cast<GLenum>(blend_src_rgb),
-                        static_cast<GLenum>(blend_dst_rgb),
-                        static_cast<GLenum>(blend_src_alpha),
-                        static_cast<GLenum>(blend_dst_alpha));
-    if (blend_enabled != GL_FALSE) {
-      glEnable(GL_BLEND);
-    } else {
-      glDisable(GL_BLEND);
-    }
-  }
-
-  ScopedSilhouetteGlState(const ScopedSilhouetteGlState &) = delete;
-  ScopedSilhouetteGlState &operator=(const ScopedSilhouetteGlState &) = delete;
-};
-
-} // namespace
-
-void SilhouetteSubmissionQueue::beginFrame() noexcept {
+void SilhouetteSubmissionQueue::beginFrame(
+    Rendering::GpuFrameContext *frame_ctx) noexcept {
   payloads_.clear();
+  frame_ctx_ = frame_ctx;
   last_frame_ = ImGui::GetCurrentContext() ? ImGui::GetFrameCount() : -1;
 }
 
 SilhouetteCbPayload &SilhouetteSubmissionQueue::enqueue(
     const Rendering::SilhouetteOverlayRenderer &pipeline,
     const Rendering::SilhouetteMaskTexture &mask_texture,
-    const Rendering::SilhouetteDrawParams &params) {
+    const Rendering::SilhouetteDrawParams &params,
+    const Rendering::GpuFrameContext *frame_ctx) {
   if (!ImGui::GetCurrentContext()) {
     // Without an active ImGui frame counter, clear before enqueue so headless
     // callers never leak payloads unboundedly.
@@ -135,8 +33,8 @@ SilhouetteCbPayload &SilhouetteSubmissionQueue::enqueue(
       last_frame_ = frame;
     }
   }
-  return payloads_.emplace_back(
-      SilhouetteCbPayload{&pipeline, &mask_texture, params});
+  return payloads_.emplace_back(SilhouetteCbPayload{
+      &pipeline, &mask_texture, frame_ctx ? frame_ctx : frame_ctx_, params});
 }
 
 void SilhouetteMaskUploadTracker::reset() noexcept {
@@ -155,7 +53,7 @@ bool SilhouetteMaskUploadTracker::needsUpload(
   if (!mask.isValid()) {
     return false;
   }
-  // Note: mask.origin affects screen/world-min uniforms only, never GL_R8
+  // Note: mask.origin affects screen/world-min uniforms only, never R8_UNORM
   // texel content — omitting it enables true 0-upload rigid Paste/Drag moves.
   return !texture_has_mask || mask.revision == 0u ||
          mask.revision != last_rev || mask.min_x != last_min_x ||
@@ -166,8 +64,9 @@ bool SilhouetteMaskUploadTracker::needsUpload(
 
 bool SilhouetteMaskUploadTracker::syncAndUpload(
     Rendering::SilhouetteMaskTexture &mask_texture,
-    const Services::Selection::UnifiedMaskData &mask) {
-  if (!mask.isValid()) {
+    const Services::Selection::UnifiedMaskData &mask,
+    Rendering::GpuFrameContext *frame_ctx) {
+  if (!mask.isValid() || frame_ctx == nullptr) {
     return false;
   }
   if (needsUpload(mask, mask_texture.hasMask())) {
@@ -180,8 +79,8 @@ bool SilhouetteMaskUploadTracker::syncAndUpload(
     last_h = mask.height;
     last_ptr = mask.packed_r8.data();
   }
-  return mask_texture.uploadMask(mask.width, mask.height, mask.packed_r8.data(),
-                                 upload_seq);
+  return mask_texture.uploadMask(*frame_ctx, mask.width, mask.height,
+                                 mask.packed_r8.data(), upload_seq);
 }
 
 SilhouetteOverlayStyle
@@ -245,7 +144,8 @@ void silhouetteOverlayCallback(const ImDrawList * /*parent*/,
   const auto *payload =
       static_cast<const SilhouetteCbPayload *>(cmd->UserCallbackData);
   if (!payload || !payload->pipeline || !payload->pipeline->isInitialized() ||
-      !payload->mask_texture || !payload->mask_texture->hasMask()) {
+      !payload->mask_texture || !payload->mask_texture->hasMask() ||
+      !payload->frame_ctx) {
     return;
   }
   ImDrawData *dd = ImGui::GetDrawData();
@@ -274,8 +174,8 @@ void silhouetteOverlayCallback(const ImDrawList * /*parent*/,
           std::min(static_cast<float>(payload->params.scissor_screen_px.w),
                    cmd->ClipRect.w)))};
 
-  ScopedSilhouetteGlState gl_guard;
-  payload->pipeline->draw(*payload->mask_texture, dp);
+  payload->pipeline->recordImGuiCallback(*payload->frame_ctx,
+                                         *payload->mask_texture, dp);
 }
 
 void submitSilhouetteOverlayCallback(ImDrawList *draw_list,
@@ -284,7 +184,11 @@ void submitSilhouetteOverlayCallback(ImDrawList *draw_list,
     return;
   }
   draw_list->AddCallback(&silhouetteOverlayCallback, &payload);
-  draw_list->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+  const ImDrawCallback reset_cb =
+      ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+  draw_list->AddCallback(
+      reset_cb != nullptr ? reset_cb : ImDrawCallback_ResetRenderState,
+      nullptr);
 }
 
 bool submitUnifiedSilhouetteMask(
@@ -293,12 +197,17 @@ bool submitUnifiedSilhouetteMask(
     Rendering::SilhouetteOverlayRenderer &pipeline,
     Rendering::SilhouetteMaskTexture &mask_texture,
     SilhouetteMaskUploadTracker &tracker, SilhouetteSubmissionQueue &queue,
-    const SilhouetteOverlayStyle &style) {
-  if (!draw_list || !mask.isValid() || !pipeline.ensureInitialized()) {
+    const SilhouetteOverlayStyle &style,
+    Rendering::GpuFrameContext *frame_ctx) {
+  Rendering::GpuFrameContext *effective_ctx =
+      frame_ctx ? frame_ctx : queue.frameContext();
+  if (!draw_list || !mask.isValid() || !pipeline.isInitialized() ||
+      effective_ctx == nullptr) {
     return false;
   }
   const float zoom = camera.getZoom();
-  if (!(zoom > 0.0f) || !tracker.syncAndUpload(mask_texture, mask)) {
+  if (!(zoom > 0.0f) ||
+      !tracker.syncAndUpload(mask_texture, mask, effective_ctx)) {
     return false;
   }
 
@@ -357,7 +266,8 @@ bool submitUnifiedSilhouetteMask(
   dp.core_width_px = style.core_width_px;
   dp.max_search_radius = style.max_search_radius;
 
-  SilhouetteCbPayload &payload = queue.enqueue(pipeline, mask_texture, dp);
+  SilhouetteCbPayload &payload =
+      queue.enqueue(pipeline, mask_texture, dp, effective_ctx);
   submitSilhouetteOverlayCallback(draw_list, payload);
   return true;
 }
@@ -368,10 +278,12 @@ bool submitOrDrawSilhouetteLayer(const SilhouetteLayerRenderInput &input) {
   }
   const bool has_valid_mask = input.mask != nullptr && input.mask->isValid();
   if (input.gpu_ok && has_valid_mask && input.pipeline && input.mask_texture &&
-      input.tracker && input.queue) {
-    return submitUnifiedSilhouetteMask(
-        input.draw_list, *input.camera, *input.mask, *input.pipeline,
-        *input.mask_texture, *input.tracker, *input.queue, input.style);
+      input.tracker && input.queue &&
+      submitUnifiedSilhouetteMask(
+          input.draw_list, *input.camera, *input.mask, *input.pipeline,
+          *input.mask_texture, *input.tracker, *input.queue, input.style,
+          input.frame_ctx)) {
+    return true;
   }
   if (input.contour_segments.empty()) {
     return false;

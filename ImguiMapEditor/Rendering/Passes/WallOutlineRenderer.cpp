@@ -1,18 +1,20 @@
 #include "Rendering/Passes/WallOutlineRenderer.h"
+
 #include "Core/Config.h"
-#include "Rendering/Core/GLOffset.h"
-#include "Rendering/Resources/ShaderLoader.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
+#include <SDL3/SDL_error.h>
 #include <algorithm>
 #include <cmath>
-#include <glad/glad.h>
+#include <cstring>
 #include <spdlog/spdlog.h>
 #include <utility>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 WallOutlineRenderer::WallOutlineRenderer(
     Services::ClientDataService *client_data,
@@ -20,36 +22,52 @@ WallOutlineRenderer::WallOutlineRenderer(
     : client_data_(client_data),
       shader_directory_(std::move(shader_directory)) {}
 
-WallOutlineRenderer::~WallOutlineRenderer() = default;
-
-bool WallOutlineRenderer::initialize() {
-  if (initialized_)
-    return true;
-
-  shader_ = ShaderLoader::load("color_overlay", shader_directory_);
-  if (!shader_) {
-    spdlog::error("WallOutlineRenderer: Failed to load color_overlay shader");
+bool WallOutlineRenderer::initialize(GpuDevice &device,
+                                     GpuPipelineCache &pipelines) {
+  shutdown();
+  if (!device.isValid() || !pipelines.isInitialized()) {
     return false;
   }
-
-  // Create quad VAO/VBO
-  quad_vao_.create();
-  quad_vbo_.create();
-
-  glBindVertexArray(quad_vao_.get());
-  glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
-
-  // Vertex format: x, y, r, g, b, a (6 floats per vertex)
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
-                        glByteOffset(2 * sizeof(float)));
-  glEnableVertexAttribArray(1);
-
-  glBindVertexArray(0);
-
+  device_ = &device;
+  pipelines_ = &pipelines;
   initialized_ = true;
   spdlog::debug("WallOutlineRenderer initialized");
+  return true;
+}
+
+void WallOutlineRenderer::shutdown() noexcept {
+  quad_vbo_.reset();
+  gpu_capacity_bytes_ = 0;
+  vertex_count_ = 0;
+  visible_this_frame_ = false;
+  pipelines_ = nullptr;
+  device_ = nullptr;
+  initialized_ = false;
+  last_floor_ = -128;
+}
+
+bool WallOutlineRenderer::ensureBufferCapacity(uint32_t byte_size) {
+  if (device_ == nullptr || !device_->isValid() || byte_size == 0u) {
+    return false;
+  }
+  if (quad_vbo_.isValid() && byte_size <= gpu_capacity_bytes_) {
+    return true;
+  }
+  const uint32_t alloc_bytes =
+      std::max(byte_size, std::max<uint32_t>(4096u, gpu_capacity_bytes_ * 2u));
+  SDL_GPUBufferCreateInfo buf_info{};
+  buf_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+  buf_info.size = alloc_bytes;
+
+  GpuBuffer created(device_->handle(),
+                    SDL_CreateGPUBuffer(device_->handle(), &buf_info));
+  if (!created) {
+    spdlog::error("WallOutlineRenderer: SDL_CreateGPUBuffer failed: {}",
+                  SDL_GetError());
+    return false;
+  }
+  quad_vbo_ = std::move(created);
+  gpu_capacity_bytes_ = alloc_bytes;
   return true;
 }
 
@@ -64,8 +82,9 @@ bool WallOutlineRenderer::isWallItem(const Domain::ItemType &type) const {
 bool WallOutlineRenderer::tileHasWall(const Domain::ChunkedMap &map, int x,
                                       int y, int z) const {
   const Domain::Tile *tile = map.getTile(x, y, static_cast<int16_t>(z));
-  if (!tile)
+  if (!tile) {
     return false;
+  }
 
   for (const auto &item : tile->getItems()) {
     const Domain::ItemType *type = item->getType();
@@ -81,48 +100,13 @@ bool WallOutlineRenderer::tileHasWall(const Domain::ChunkedMap &map, int x,
 
 void WallOutlineRenderer::addQuad(float x, float y, float w, float h, float r,
                                   float g, float b, float a) {
-  // Two triangles forming a quad
-  // Triangle 1: top-left, top-right, bottom-right
   quad_vertices_.insert(quad_vertices_.end(), {
-                                                  x,
-                                                  y,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
-                                                  x + w,
-                                                  y,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
-                                                  x + w,
-                                                  y + h,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
-                                              });
-  // Triangle 2: top-left, bottom-right, bottom-left
-  quad_vertices_.insert(quad_vertices_.end(), {
-                                                  x,
-                                                  y,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
-                                                  x + w,
-                                                  y + h,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
-                                                  x,
-                                                  y + h,
-                                                  r,
-                                                  g,
-                                                  b,
-                                                  a,
+                                                  x, y, r, g, b, a,
+                                                  x + w, y, r, g, b, a,
+                                                  x + w, y + h, r, g, b, a,
+                                                  x, y, r, g, b, a,
+                                                  x + w, y + h, r, g, b, a,
+                                                  x, y + h, r, g, b, a,
                                               });
 }
 
@@ -165,20 +149,20 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
                                       float floor_offset) {
   quad_vertices_.clear();
 
-  if (!client_data_)
+  if (!client_data_) {
     return;
+  }
 
-  // Reserve some space
   quad_vertices_.reserve(Config::Performance::WALL_VERTICES_RESERVE);
 
-  // Chunk-based iteration skips empty regions and avoids O(W*H) tile lookups
   std::vector<Domain::Chunk *> visible_chunks;
   map.getVisibleChunks(start_x, start_y, end_x - 1, end_y - 1,
                        static_cast<int16_t>(floor_z), visible_chunks);
 
   auto checkWall = [&](const Domain::Tile *tile) -> bool {
-    if (!tile)
+    if (!tile) {
       return false;
+    }
     for (const auto &item : tile->getItems()) {
       const Domain::ItemType *type = item->getType();
       if (!type && client_data_) {
@@ -200,15 +184,15 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
     for (int ly = min_ly; ly < max_ly; ++ly) {
       for (int lx = min_lx; lx < max_lx; ++lx) {
         const Domain::Tile *tile = chunk->getTileUnsafe(lx, ly);
-        if (!checkWall(tile))
+        if (!checkWall(tile)) {
           continue;
+        }
 
         const int x = chunk->world_x + lx;
         const int y = chunk->world_y + ly;
         const float center_x = x * TILE_SIZE - floor_offset + TILE_SIZE * 0.5f;
         const float center_y = y * TILE_SIZE - floor_offset + TILE_SIZE * 0.5f;
 
-        // East neighbor (fast intra-chunk lookup when lx + 1 < 32)
         const bool east_wall =
             (lx + 1 < Domain::Chunk::SIZE)
                 ? checkWall(chunk->getTileUnsafe(lx + 1, ly))
@@ -219,7 +203,6 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
                       YELLOW_B, YELLOW_A);
         }
 
-        // South neighbor (fast intra-chunk lookup when ly + 1 < 32)
         const bool south_wall =
             (ly + 1 < Domain::Chunk::SIZE)
                 ? checkWall(chunk->getTileUnsafe(lx, ly + 1))
@@ -234,39 +217,69 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
   }
 }
 
-void WallOutlineRenderer::render(const RenderContext &context) {
-  // Check generic wall outline toggle
-  if (!context.view_settings || !context.view_settings->show_wall_outline) {
+void WallOutlineRenderer::prepare(SDL_GPUCopyPass *copy_pass,
+                                  GpuStagingRing &staging,
+                                  const RenderContext &context) {
+  visible_this_frame_ = false;
+  if (!initialized_ || !context.view_settings ||
+      !context.view_settings->show_wall_outline) {
     return;
   }
 
-  // Only render on the current floor
-  float floor_offset = FloorIterator::getFloorOffset(context.current_floor,
-                                                     context.current_floor);
-
+  const float floor_offset = FloorIterator::getFloorOffset(
+      context.current_floor, context.current_floor);
   const auto &map = context.map;
-  const auto start_x = context.visible_bounds.start_x;
-  const auto start_y = context.visible_bounds.start_y;
-  const auto end_x = context.visible_bounds.end_x;
-  const auto end_y = context.visible_bounds.end_y;
-  const auto floor_z = context.current_floor;
-  const auto &mvp = context.mvp_matrix;
+  const int start_x = context.visible_bounds.start_x;
+  const int start_y = context.visible_bounds.start_y;
+  const int end_x = context.visible_bounds.end_x;
+  const int end_y = context.visible_bounds.end_y;
+  const int floor_z = context.current_floor;
 
-  if (!initialized_)
-    return;
-
-  // Check cache
-  bool cache_valid = (map.getRevision() == last_revision_) &&
-                     (floor_z == last_floor_) && (start_x == last_start_x_) &&
-                     (start_y == last_start_y_) && (end_x == last_end_x_) &&
-                     (end_y == last_end_y_) &&
-                     (floor_offset == last_floor_offset_);
+  const bool cache_valid =
+      (map.getRevision() == last_revision_) && (floor_z == last_floor_) &&
+      (start_x == last_start_x_) && (start_y == last_start_y_) &&
+      (end_x == last_end_x_) && (end_y == last_end_y_) &&
+      (floor_offset == last_floor_offset_) &&
+      (vertex_count_ == 0u || quad_vbo_.isValid());
 
   if (!cache_valid) {
-    // Collect overlay data
     collectData(map, start_x, start_y, end_x, end_y, floor_z, floor_offset);
+    vertex_count_ = static_cast<uint32_t>(quad_vertices_.size() / 6u);
 
-    // Update cache state
+    if (vertex_count_ > 0u) {
+      if (copy_pass == nullptr) {
+        return;
+      }
+      const uint64_t bytes64 =
+          static_cast<uint64_t>(quad_vertices_.size()) * sizeof(float);
+      if (bytes64 > UINT32_MAX) {
+        vertex_count_ = 0;
+        return;
+      }
+      const uint32_t byte_size = static_cast<uint32_t>(bytes64);
+      if (!ensureBufferCapacity(byte_size)) {
+        vertex_count_ = 0;
+        return;
+      }
+      const GpuStagingRing::Allocation alloc = staging.allocate(byte_size, 16u);
+      if (!alloc.isValid()) {
+        vertex_count_ = 0;
+        return;
+      }
+      std::memcpy(alloc.cpu_ptr, quad_vertices_.data(), byte_size);
+
+      const SDL_GPUTransferBufferLocation src{
+          .transfer_buffer = alloc.transfer_buffer,
+          .offset = alloc.offset,
+      };
+      const SDL_GPUBufferRegion dst{
+          .buffer = quad_vbo_.get(),
+          .offset = 0u,
+          .size = byte_size,
+      };
+      SDL_UploadToGPUBuffer(copy_pass, &src, &dst, false);
+    }
+
     last_revision_ = map.getRevision();
     last_floor_ = floor_z;
     last_start_x_ = start_x;
@@ -274,34 +287,43 @@ void WallOutlineRenderer::render(const RenderContext &context) {
     last_end_x_ = end_x;
     last_end_y_ = end_y;
     last_floor_offset_ = floor_offset;
-
-    // Upload to VBO (GL_STATIC_DRAW since we cache it until change)
-    if (!quad_vertices_.empty()) {
-      glBindVertexArray(quad_vao_.get());
-      glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
-      glBufferData(GL_ARRAY_BUFFER, quad_vertices_.size() * sizeof(float),
-                   quad_vertices_.data(), GL_STATIC_DRAW);
-    }
   }
 
-  // Early exit if nothing to draw
-  if (quad_vertices_.empty())
-    return;
-
-  // Setup blending
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-  shader_->use();
-  shader_->setMat4("uMVP", mvp);
-
-  // Draw quads (orange overlays and extruded yellow wall connections)
-  glBindVertexArray(quad_vao_.get());
-  glDrawArrays(GL_TRIANGLES, 0,
-               static_cast<GLsizei>(quad_vertices_.size() / 6));
-
-  glBindVertexArray(0);
+  visible_this_frame_ = (vertex_count_ > 0u && quad_vbo_.isValid());
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+void WallOutlineRenderer::record(SDL_GPUCommandBuffer *cmd,
+                                 SDL_GPURenderPass *render_pass,
+                                 SDL_GPUTextureFormat target_format,
+                                 const glm::mat4 &mvp) const {
+  if (!initialized_ || cmd == nullptr || render_pass == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID || !visible_this_frame_ ||
+      vertex_count_ == 0u || !quad_vbo_.isValid()) {
+    return;
+  }
+
+  SDL_GPUGraphicsPipeline *pso =
+      pipelines_->getOrCreate(PipelineId::ColorOverlay, target_format);
+  if (pso == nullptr) {
+    return;
+  }
+
+  SDL_BindGPUGraphicsPipeline(render_pass, pso);
+  SDL_PushGPUVertexUniformData(cmd, 0u, &mvp, sizeof(mvp));
+
+  const SDL_GPUBufferBinding vb_binding{
+      .buffer = quad_vbo_.get(),
+      .offset = 0u,
+  };
+  SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
+  SDL_DrawGPUPrimitives(render_pass, vertex_count_, 1u, 0u, 0u);
+}
+
+void WallOutlineRenderer::record(SDL_GPURenderPass *render_pass,
+                                 SDL_GPUTextureFormat target_format,
+                                 const glm::mat4 &mvp,
+                                 SDL_GPUCommandBuffer *cmd) const {
+  record(cmd, render_pass, target_format, mvp);
+}
+
+} // namespace MapEditor::Rendering

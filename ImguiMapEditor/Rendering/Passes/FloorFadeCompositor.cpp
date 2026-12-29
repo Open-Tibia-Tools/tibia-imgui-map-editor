@@ -1,105 +1,152 @@
 #include "Rendering/Passes/FloorFadeCompositor.h"
 
-#include "Rendering/Core/GLOffset.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include <SDL3/SDL_error.h>
 #include <array>
-#include <cstdint>
-#include <glad/glad.h>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Rendering {
+
 namespace {
 
-constexpr const char *kFadeVert = R"(
-#version 330 core
-layout(location = 0) in vec2 aPos;
-layout(location = 1) in vec2 aUV;
-out vec2 vUV;
-void main() {
-  gl_Position = vec4(aPos, 0.0, 1.0);
-  vUV = aUV;
-}
-)";
-
-constexpr const char *kFadeFrag = R"(
-#version 330 core
-in vec2 vUV;
-out vec4 FragColor;
-uniform sampler2D uFloorTex;
-uniform float uAlpha;
-void main() {
-  vec4 c = texture(uFloorTex, vUV);
-  FragColor = vec4(c.rgb * uAlpha, c.a * uAlpha);
-}
-)";
+struct alignas(16) FloorFadeUniforms {
+  float alpha = 1.0f;
+  float pad0[3] = {0.0f, 0.0f, 0.0f};
+};
+static_assert(sizeof(FloorFadeUniforms) == 16,
+              "FloorFadeUniforms must match 16B FS cbuffer");
 
 } // namespace
 
-bool FloorFadeCompositor::ensureInitialized() {
-  if (init_failed_) return false;
-  if (shader_ && shader_->isValid() && vao_.isValid()) return true;
-
-  shader_ = std::make_unique<Shader>(kFadeVert, kFadeFrag);
-  if (!shader_->isValid()) {
-    spdlog::warn("FloorFadeCompositor: fade shader failed: {}", shader_->getError());
-    init_failed_ = true;
+bool FloorFadeCompositor::initialize(GpuDevice &device,
+                                     GpuPipelineCache &pipelines) {
+  shutdown();
+  if (!device.isValid() || !pipelines.isInitialized()) {
     return false;
   }
 
-  constexpr std::array<float, 24> kQuad = {
-      -1.0f, -1.0f, 0.0f, 0.0f,
-       1.0f, -1.0f, 1.0f, 0.0f,
-       1.0f,  1.0f, 1.0f, 1.0f,
-      -1.0f, -1.0f, 0.0f, 0.0f,
-       1.0f,  1.0f, 1.0f, 1.0f,
-      -1.0f,  1.0f, 0.0f, 1.0f,
+  // Top-down SDL_GPU NDC quad: (-1, +1) maps to UV (0, 0), (+1, -1) to (1, 1).
+  static constexpr std::array<float, 24> kQuad = {
+      -1.0f,  1.0f, 0.0f, 0.0f,
+       1.0f,  1.0f, 1.0f, 0.0f,
+       1.0f, -1.0f, 1.0f, 1.0f,
+      -1.0f,  1.0f, 0.0f, 0.0f,
+       1.0f, -1.0f, 1.0f, 1.0f,
+      -1.0f, -1.0f, 0.0f, 1.0f,
   };
-  vao_.create();
-  vbo_.create();
-  glBindVertexArray(vao_.get());
-  glBindBuffer(GL_ARRAY_BUFFER, vbo_.get());
-  glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(sizeof(kQuad)),
-               kQuad.data(), GL_STATIC_DRAW);
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        glByteOffset(2 * sizeof(float)));
-  glEnableVertexAttribArray(1);
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
-  glBindVertexArray(0);
-  return true;
-}
 
-bool FloorFadeCompositor::beginLayer(int width, int height) {
-  if (!ensureInitialized() || !fbo_.resize(width, height)) {
+  SDL_GPUBufferCreateInfo vb_info{};
+  vb_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+  vb_info.size = static_cast<Uint32>(sizeof(kQuad));
+  GpuBuffer vb(device.handle(),
+               SDL_CreateGPUBuffer(device.handle(), &vb_info));
+  if (!vb) {
+    spdlog::error("FloorFadeCompositor: SDL_CreateGPUBuffer failed: {}",
+                  SDL_GetError());
     return false;
   }
-  fbo_.bind();
-  glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
+  if (!device.uploadBufferImmediate(vb.get(), kQuad.data(),
+                                    static_cast<uint32_t>(sizeof(kQuad)))) {
+    return false;
+  }
+
+  device_ = &device;
+  pipelines_ = &pipelines;
+  layer_target_.setDevice(device.handle());
+  layer_target_.setClearColorHint(0.0f, 0.0f, 0.0f, 0.0f);
+  quad_vbo_ = std::move(vb);
+  initialized_ = true;
   return true;
 }
 
-void FloorFadeCompositor::bindLayer() {
-  fbo_.bind();
+void FloorFadeCompositor::shutdown() noexcept {
+  layer_target_.reset();
+  layer_target_.setDevice(nullptr);
+  quad_vbo_.reset();
+  pipelines_ = nullptr;
+  device_ = nullptr;
+  initialized_ = false;
 }
 
-void FloorFadeCompositor::composite(float alpha) {
-  const uint32_t texture_id = fbo_.getTextureId();
-  if (!shader_ || !shader_->isValid() || !vao_.isValid() || texture_id == 0) {
+bool FloorFadeCompositor::ensureLayerTarget(int width, int height) {
+  if (!initialized_ || width <= 0 || height <= 0) {
+    return false;
+  }
+  return layer_target_.resize(width, height);
+}
+
+SDL_GPURenderPass *
+FloorFadeCompositor::beginLayerRenderPass(SDL_GPUCommandBuffer *cmd, int width,
+                                          int height) {
+  if (cmd == nullptr || !ensureLayerTarget(width, height)) {
+    return nullptr;
+  }
+  const SDL_GPUColorTargetInfo clear_ct =
+      layer_target_.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 0.0f, true);
+  return SDL_BeginGPURenderPass(cmd, &clear_ct, 1u, nullptr);
+}
+
+SDL_GPURenderPass *
+FloorFadeCompositor::resumeLayerRenderPass(SDL_GPUCommandBuffer *cmd) {
+  if (!initialized_ || cmd == nullptr || !layer_target_.isValid()) {
+    return nullptr;
+  }
+  const SDL_GPUColorTargetInfo load_ct = layer_target_.makeLoadColorTargetInfo();
+  return SDL_BeginGPURenderPass(cmd, &load_ct, 1u, nullptr);
+}
+
+void FloorFadeCompositor::compositeOntoCurrentTarget(
+    SDL_GPUCommandBuffer *cmd, GpuRenderTarget &dest_target, float alpha) {
+  if (!initialized_ || cmd == nullptr || !layer_target_.isValid() ||
+      !dest_target.isValid()) {
     return;
   }
-  glEnable(GL_BLEND);
-  glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-  shader_->use();
-  shader_->setFloat("uAlpha", alpha);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, texture_id);
-  shader_->setInt("uFloorTex", 0);
-  glBindVertexArray(vao_.get());
-  glDrawArrays(GL_TRIANGLES, 0, 6);
-  glBindVertexArray(0);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  shader_->unbind();
+  const SDL_GPUColorTargetInfo load_ct = dest_target.makeLoadColorTargetInfo();
+  SDL_GPURenderPass *render_pass =
+      SDL_BeginGPURenderPass(cmd, &load_ct, 1u, nullptr);
+  if (render_pass == nullptr) {
+    spdlog::error("FloorFadeCompositor: SDL_BeginGPURenderPass failed: {}",
+                  SDL_GetError());
+    return;
+  }
+  recordComposite(cmd, render_pass, dest_target.format(), alpha);
+  SDL_EndGPURenderPass(render_pass);
+}
+
+void FloorFadeCompositor::recordComposite(SDL_GPUCommandBuffer *cmd,
+                                          SDL_GPURenderPass *render_pass,
+                                          SDL_GPUTextureFormat target_format,
+                                          float alpha) const {
+  if (!initialized_ || cmd == nullptr || render_pass == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID ||
+      !layer_target_.isValid()) {
+    return;
+  }
+
+  SDL_GPUGraphicsPipeline *pso =
+      pipelines_->getOrCreate(PipelineId::FloorFade, target_format);
+  if (pso == nullptr) {
+    return;
+  }
+
+  SDL_BindGPUGraphicsPipeline(render_pass, pso);
+
+  const FloorFadeUniforms fs_ubo{.alpha = alpha};
+  SDL_PushGPUFragmentUniformData(cmd, 0u, &fs_ubo, sizeof(fs_ubo));
+
+  const SDL_GPUTextureSamplerBinding sampler_binding{
+      .texture = layer_target_.texture(),
+      .sampler = device_->nearestClamp(),
+  };
+  SDL_BindGPUFragmentSamplers(render_pass, 0u, &sampler_binding, 1u);
+
+  const SDL_GPUBufferBinding vb_binding{
+      .buffer = quad_vbo_.get(),
+      .offset = 0u,
+  };
+  SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
+  SDL_DrawGPUPrimitives(render_pass, 6u, 1u, 0u, 0u);
 }
 
 } // namespace MapEditor::Rendering

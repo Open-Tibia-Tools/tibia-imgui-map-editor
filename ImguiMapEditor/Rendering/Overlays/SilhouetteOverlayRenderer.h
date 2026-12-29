@@ -1,14 +1,17 @@
 #pragma once
 
-#include "Rendering/Core/GLHandle.h"
-#include "Rendering/Core/Shader.h"
+#include "Rendering/Core/GpuHandles.h"
 #include "Rendering/Overlays/SilhouetteMaskTexture.h"
+#include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
-#include <memory>
 
 namespace MapEditor::Rendering {
+
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
 
 struct SilhouetteDrawParams {
   glm::vec4 quad_screen_px{0.0f};      // x0, y0, x1, y1 in ImGui top-left px
@@ -33,59 +36,52 @@ struct SilhouetteDrawParams {
 };
 
 /**
- * Pure OpenGL (ImGui-free) shared pipeline for packed GL_R8 sprite silhouettes.
- * Owns a single compiled silhouette_overlay Shader, unit-quad VAO/VBO, and
- * uniform locations; renders any caller-owned SilhouetteMaskTexture in 1 quad
- * draw call (wash + analytic world-locked 45-deg hatch + halo + core).
- *
- * Safely returns false from ensureInitialized() in headless environments
- * without an OpenGL context.
+ * Pure SDL_GPU (ImGui-free) shared pipeline for packed R8_UNORM sprite
+ * silhouettes. Owns a static unit-quad GpuBuffer (2 floats/vertex) and borrows
+ * GpuDevice + GpuPipelineCache; renders any caller-owned SilhouetteMaskTexture
+ * in 1 quad draw call (wash + analytic world-locked 45-deg hatch + halo + core).
  */
 class SilhouetteOverlayRenderer {
 public:
   SilhouetteOverlayRenderer() = default;
-  ~SilhouetteOverlayRenderer() = default;
+  ~SilhouetteOverlayRenderer() { shutdown(); }
 
   SilhouetteOverlayRenderer(const SilhouetteOverlayRenderer &) = delete;
   SilhouetteOverlayRenderer &
   operator=(const SilhouetteOverlayRenderer &) = delete;
 
-  void setShaderDirectory(std::filesystem::path shader_directory);
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines);
+  void shutdown() noexcept;
 
-  [[nodiscard]] bool ensureInitialized();
+  void setShaderDirectory(std::filesystem::path /*shader_directory*/) {}
+  [[nodiscard]] bool ensureInitialized() const noexcept { return initialized_; }
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
-  void draw(const SilhouetteMaskTexture &mask,
+  void draw(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+            SDL_GPUTextureFormat target_format,
+            const SilhouetteMaskTexture &mask_tex,
             const SilhouetteDrawParams &params) const;
 
+  void draw(SDL_GPURenderPass *render_pass, SDL_GPUTextureFormat target_format,
+            const SilhouetteMaskTexture &mask_tex,
+            const SilhouetteDrawParams &params,
+            SDL_GPUCommandBuffer *cmd = nullptr) const;
+
+  void drawFromImGuiCallback(const SilhouetteMaskTexture &mask_tex,
+                             const SilhouetteDrawParams &params,
+                             SDL_GPUTextureFormat target_format,
+                             SDL_GPURenderPass *render_pass,
+                             SDL_GPUCommandBuffer *cmd) const;
+
+  void recordImGuiCallback(const GpuFrameContext &frame_ctx,
+                           const SilhouetteMaskTexture &mask_tex,
+                           const SilhouetteDrawParams &params) const;
+
 private:
+  GpuDevice *device_ = nullptr;
+  GpuPipelineCache *pipelines_ = nullptr;
+  GpuBuffer quad_vbo_;
   bool initialized_ = false;
-  bool init_attempted_ = false;
-  std::filesystem::path shader_directory_;
-  std::unique_ptr<Shader> shader_;
-  DeferredVAOHandle vao_;
-  DeferredVBOHandle vbo_;
-  // Cached uniform locations
-  int u_quad_ = -1;
-  int u_vp_size_ = -1;
-  int u_disp_pos_ = -1;
-  int u_mask_origin_ = -1;
-  int u_cell_px_ = -1;
-  int u_step_px_ = -1;
-  int u_mask_tex_ = -1;
-  int u_mask_size_ = -1;
-  int u_zoom_ = -1;
-  int u_mask_world_min_ = -1;
-  int u_wash_ = -1;
-  int u_hatch_ = -1;
-  int u_hatch_period_ = -1;
-  int u_hatch_width_ = -1;
-  int u_halo_ = -1;
-  int u_core_ = -1;
-  int u_halo_width_ = -1;
-  int u_core_width_ = -1;
-  int u_search_radius_ = -1;
-  int u_max_search_radius_ = -1;
 };
 
 } // namespace MapEditor::Rendering

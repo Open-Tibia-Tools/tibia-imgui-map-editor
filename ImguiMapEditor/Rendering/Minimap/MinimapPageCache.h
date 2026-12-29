@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Rendering/Core/GLHandle.h"
+#include "Rendering/Core/GpuTexture.h"
+#include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
 #include <list>
@@ -19,11 +20,14 @@ class ClientDataService;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuStagingRing;
+
 /**
- * Sparse GPU page cache for minimap rendering (OpenGL 3.3 Core).
- * Each page is a 512x512 GL_R8UI texture covering 16x16 chunks (32x32 tiles each).
+ * Sparse GPU page cache for minimap rendering (SDL_GPU).
+ * Each page is a 512x512 R8_UNORM texture covering 16x16 chunks (32x32 tiles each).
  * Empty pages are never allocated. Only chunks whose content_version changed
- * are uploaded via 32x32 glTexSubImage2D.
+ * are uploaded via 32x32 SDL_UploadToGPUTexture sub-rects.
  */
 class MinimapPageCache {
 public:
@@ -45,13 +49,26 @@ public:
   MinimapPageCache &operator=(const MinimapPageCache &) = delete;
 
   /**
-   * Look up or build/sync a 512x512 GL_R8UI page texture for (map_key, floor, page_x, page_y).
-   * Returns 0 if the page contains no non-empty chunks (empty void is never allocated).
+   * Look up or build/sync a 512x512 R8_UNORM page texture for
+   * (map_key, floor, page_x, page_y). Returns nullptr if the page contains no
+   * non-empty chunks (empty void is never allocated).
    */
-  GLuint syncAndGetPage(const Domain::ChunkedMap &map,
-                        const Services::ClientDataService *client_data,
-                        uint64_t map_key, int16_t floor, int32_t page_x,
-                        int32_t page_y, bool allow_dirty_refresh);
+  [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
+      SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass,
+      GpuStagingRing &staging, const Domain::ChunkedMap &map,
+      const Services::ClientDataService *client_data, uint64_t map_key,
+      int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
+
+  [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
+      GpuDevice &device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+      const Domain::ChunkedMap &map,
+      const Services::ClientDataService *client_data, uint64_t map_key,
+      int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
+
+  [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
+      GpuDevice &device, const Domain::ChunkedMap &map,
+      const Services::ClientDataService *client_data, uint64_t map_key,
+      int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
 
   void evictMap(uint64_t map_key);
   void clear();
@@ -67,10 +84,7 @@ private:
     int32_t page_x = 0;
     int32_t page_y = 0;
 
-    bool operator==(const PageKey &o) const noexcept {
-      return map_key == o.map_key && floor == o.floor && page_x == o.page_x &&
-             page_y == o.page_y;
-    }
+    bool operator==(const PageKey &o) const noexcept = default;
   };
 
   struct PageKeyHash {
@@ -86,7 +100,7 @@ private:
   };
 
   struct PageEntry {
-    DeferredTextureHandle texture;
+    GpuTexture texture;
     std::array<uint32_t, CHUNKS_PER_PAGE> chunk_versions{};
     std::array<uint8_t, CHUNKS_PER_PAGE> chunk_nonempty{};
     std::list<PageKey>::iterator lru_it;
@@ -94,12 +108,21 @@ private:
 
   void touchLru(PageEntry &entry, const PageKey &key);
   void evictIfNeeded();
-  void allocatePageTexture(PageEntry &entry);
-  void syncChunkUploads(PageEntry &entry,
+  [[nodiscard]] bool allocatePageTexture(SDL_GPUDevice *device,
+                                         SDL_GPUCopyPass *copy_pass,
+                                         GpuStagingRing &staging,
+                                         PageEntry &entry);
+  [[nodiscard]] bool uploadChunkRect(SDL_GPUCopyPass *copy_pass,
+                                     GpuStagingRing &staging,
+                                     SDL_GPUTexture *texture, int32_t dst_x,
+                                     int32_t dst_y, const uint8_t *data) const;
+  void syncChunkUploads(SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+                        PageEntry &entry,
                         const std::vector<Domain::Chunk *> &chunks,
                         int32_t page_wx0, int32_t page_wy0,
                         const Services::ClientDataService *client_data);
 
+  SDL_GPUDevice *device_ = nullptr;
   std::unordered_map<PageKey, PageEntry, PageKeyHash> entries_;
   std::list<PageKey> lru_order_;
 

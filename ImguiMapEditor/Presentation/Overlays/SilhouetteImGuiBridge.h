@@ -16,6 +16,10 @@ namespace Domain {
 class ICoordinateTransformer;
 } // namespace Domain
 
+namespace Rendering {
+class GpuFrameContext;
+} // namespace Rendering
+
 namespace Services::Selection {
 struct ContourSegment;
 struct UnifiedMaskData;
@@ -27,11 +31,13 @@ struct HighlightOverlayVisuals;
 
 /**
  * Deferred ImDrawList::AddCallback payload referencing the shared
- * SilhouetteOverlayRenderer pipeline and a per-layer SilhouetteMaskTexture.
+ * SilhouetteOverlayRenderer pipeline, a per-layer SilhouetteMaskTexture,
+ * and the active Rendering::GpuFrameContext.
  */
 struct SilhouetteCbPayload {
   const Rendering::SilhouetteOverlayRenderer *pipeline = nullptr;
   const Rendering::SilhouetteMaskTexture *mask_texture = nullptr;
+  const Rendering::GpuFrameContext *frame_ctx = nullptr;
   Rendering::SilhouetteDrawParams params{};
 };
 
@@ -49,24 +55,30 @@ public:
 
   /**
    * Explicitly resets per-frame deferred payloads at the start of a render
-   * pass so multiple concurrent overlays accumulate cleanly within the frame.
+   * pass and binds the frame's GpuFrameContext for deferred uploads/draws.
    */
-  void beginFrame() noexcept;
+  void beginFrame(Rendering::GpuFrameContext *frame_ctx = nullptr) noexcept;
 
   [[nodiscard]] SilhouetteCbPayload &
   enqueue(const Rendering::SilhouetteOverlayRenderer &pipeline,
           const Rendering::SilhouetteMaskTexture &mask_texture,
-          const Rendering::SilhouetteDrawParams &params);
+          const Rendering::SilhouetteDrawParams &params,
+          const Rendering::GpuFrameContext *frame_ctx = nullptr);
 
   void clear() noexcept {
     payloads_.clear();
+    frame_ctx_ = nullptr;
     last_frame_ = -1;
   }
 
   [[nodiscard]] size_t size() const noexcept { return payloads_.size(); }
+  [[nodiscard]] Rendering::GpuFrameContext *frameContext() const noexcept {
+    return frame_ctx_;
+  }
 
 private:
   std::deque<SilhouetteCbPayload> payloads_;
+  Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   int last_frame_ = -1;
 };
 
@@ -93,7 +105,8 @@ struct SilhouetteMaskUploadTracker {
 
   [[nodiscard]] bool
   syncAndUpload(Rendering::SilhouetteMaskTexture &mask_texture,
-                const Services::Selection::UnifiedMaskData &mask);
+                const Services::Selection::UnifiedMaskData &mask,
+                Rendering::GpuFrameContext *frame_ctx = nullptr);
 };
 
 /**
@@ -130,6 +143,7 @@ struct SilhouetteLayerRenderInput {
   SilhouetteMaskUploadTracker *tracker = nullptr;
   SilhouetteSubmissionQueue *queue = nullptr;
   SilhouetteOverlayStyle style{};
+  Rendering::GpuFrameContext *frame_ctx = nullptr;
 };
 
 [[nodiscard]] SilhouetteOverlayStyle
@@ -150,20 +164,20 @@ void drawCpuSilhouetteSegments(
     const glm::vec2 &vp_size);
 
 /**
- * ImDrawCallback entrypoint: saves/restores OpenGL viewport, scissor, blend,
- * program, texture/sampler, and VAO state around SilhouetteOverlayRenderer::draw.
+ * ImDrawCallback entrypoint: delegates to
+ * SilhouetteOverlayRenderer::recordImGuiCallback with active swapchain pass.
  */
 void silhouetteOverlayCallback(const ImDrawList *parent, const ImDrawCmd *cmd);
 
 /**
  * Enqueues a deferred silhouette draw callback followed by
- * ImDrawCallback_ResetRenderState.
+ * ImGui::GetPlatformIO().DrawCallback_ResetRenderState.
  */
 void submitSilhouetteOverlayCallback(ImDrawList *draw_list,
                                      SilhouetteCbPayload &payload);
 
 /**
- * Uploads `mask` into `mask_texture` if changed, builds viewport-clamped
+ * Queues `mask` upload into `mask_texture` if changed, builds viewport-clamped
  * quad/scissor parameters inside `queue`, and submits the deferred ImDrawList
  * callback using the shared `pipeline`. Returns true when a visible quad was
  * submitted.
@@ -174,7 +188,8 @@ void submitSilhouetteOverlayCallback(ImDrawList *draw_list,
     Rendering::SilhouetteOverlayRenderer &pipeline,
     Rendering::SilhouetteMaskTexture &mask_texture,
     SilhouetteMaskUploadTracker &tracker, SilhouetteSubmissionQueue &queue,
-    const SilhouetteOverlayStyle &style);
+    const SilhouetteOverlayStyle &style,
+    Rendering::GpuFrameContext *frame_ctx = nullptr);
 
 /**
  * Submits `input.mask` to the GPU silhouette pipeline when `input.gpu_ok` and

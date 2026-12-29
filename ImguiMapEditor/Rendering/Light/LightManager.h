@@ -6,8 +6,8 @@
 #include "Rendering/Light/LightGatherer.h"
 #include "Rendering/Light/LightOverlay.h"
 #include "Rendering/Light/LightTexture.h"
+#include <SDL3/SDL_gpu.h>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -19,28 +19,57 @@ class ClientDataService;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
+
 class LightManager {
 public:
-  explicit LightManager(Services::ClientDataService *client_data,
-                        std::filesystem::path shader_directory = {});
+  explicit LightManager(Services::ClientDataService *client_data = nullptr);
   ~LightManager();
 
   LightManager(const LightManager &) = delete;
   LightManager &operator=(const LightManager &) = delete;
 
-  bool initialize();
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines);
+  void shutdown() noexcept;
+  [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
   void setConfig(bool show_all_floors);
 
-  void render(const Domain::ChunkedMap &map, int viewport_width,
-              int viewport_height, float camera_x, float camera_y, float zoom,
-              int current_floor, int start_floor, int end_floor,
-              const Domain::LightConfig &config);
+  void prepare(const Domain::ChunkedMap &map, int viewport_width,
+               int viewport_height, float camera_x, float camera_y, float zoom,
+               int current_floor, int start_floor, int end_floor,
+               const Domain::LightConfig &config, SDL_GPUCopyPass *copy_pass,
+               GpuStagingRing &staging);
 
-  void render(const Domain::ChunkedMap &map, int viewport_width,
-              int viewport_height, float camera_x, float camera_y, float zoom,
-              int start_floor, int end_floor, int current_floor,
-              uint8_t ambient_level, uint8_t ambient_color);
+  void prepare(const Domain::ChunkedMap &map, int viewport_width,
+               int viewport_height, float camera_x, float camera_y, float zoom,
+               int start_floor, int end_floor, int current_floor,
+               uint8_t ambient_level, uint8_t ambient_color,
+               SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging);
+
+  void prepare(const Domain::ChunkedMap &map, int viewport_width,
+               int viewport_height, float camera_x, float camera_y, float zoom,
+               int current_floor, int start_floor, int end_floor,
+               const Domain::LightConfig &config, GpuDevice &device);
+
+  void prepare(const Domain::ChunkedMap &map, int viewport_width,
+               int viewport_height, float camera_x, float camera_y, float zoom,
+               int start_floor, int end_floor, int current_floor,
+               uint8_t ambient_level, uint8_t ambient_color,
+               GpuDevice &device);
+
+  void record(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+              SDL_GPUTextureFormat target_format, int viewport_width,
+              int viewport_height, float camera_x, float camera_y,
+              float zoom) const;
+
+  void record(const GpuFrameContext &frame_ctx, SDL_GPURenderPass *render_pass,
+              SDL_GPUTextureFormat target_format, int viewport_width,
+              int viewport_height, float camera_x, float camera_y,
+              float zoom) const;
 
   void invalidateTile(int32_t x, int32_t y);
   void invalidateChunk(int32_t chunk_x, int32_t chunk_y, int16_t floor);
@@ -57,12 +86,33 @@ private:
     std::vector<FloorLightLayer> layers;
   };
 
+  enum class UploadKind : uint8_t {
+    None = 0,
+    SubRect,
+    Full,
+  };
+
+  struct PlannedUpload {
+    UploadKind kind = UploadKind::None;
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+  };
+
   static void computeChunkLight(CachedLightGrid &grid,
                                 const std::vector<Domain::LightSource> &lights,
                                 const Domain::LightConfig &config,
                                 int32_t chunk_x, int32_t chunk_y);
 
   void ensureWorkerPool();
+  void resetWorkerPool() noexcept;
+
+  [[nodiscard]] PlannedUpload
+  planLightUpdate(const Domain::ChunkedMap &map, int viewport_width,
+                  int viewport_height, float camera_x, float camera_y,
+                  float zoom, int current_floor, int start_floor, int end_floor,
+                  const Domain::LightConfig &config);
 
   void prepareSourcesAndComputeChunks(
       const Domain::ChunkedMap &map,
@@ -74,14 +124,12 @@ private:
                          int32_t base_cx, int32_t base_cy, int dst_width_tiles,
                          std::vector<uint8_t> &dst) const;
 
-  void applyOverlay(int viewport_width, int viewport_height, float camera_x,
-                    float camera_y, float zoom);
-
   void markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad);
   void resetDirtyBox();
 
   Services::ClientDataService *client_data_ = nullptr;
-  std::filesystem::path shader_directory_;
+  GpuDevice *device_ = nullptr;
+  bool initialized_ = false;
 
   std::unique_ptr<LightCache> cache_;
   std::unique_ptr<LightTexture> texture_;

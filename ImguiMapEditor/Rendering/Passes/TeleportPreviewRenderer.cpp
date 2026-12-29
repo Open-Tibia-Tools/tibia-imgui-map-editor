@@ -3,14 +3,16 @@
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/GamePreviewState.h"
-#include "Rendering/Core/FboBindingRestoreGuard.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
-#include <glad/glad.h>
 
 namespace MapEditor::Rendering {
 
@@ -18,27 +20,26 @@ namespace {
 
 constexpr int64_t kAnimQuantizeMs = 50;
 
-[[nodiscard]] bool isFramebufferApiLoaded() noexcept {
-  return glad_glGenFramebuffers != nullptr &&
-         glad_glBindFramebuffer != nullptr &&
-         glad_glGetIntegerv != nullptr;
-}
-
 } // namespace
 
 TeleportPreviewRenderer::TeleportPreviewRenderer(
+    GpuDevice &device, GpuPipelineCache &pipelines, GpuStagingRing &staging,
     SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
     Services::ClientDataService *client_data)
-    : sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
-      client_data_(client_data) {}
+    : device_(device), pipelines_(pipelines), staging_(staging),
+      sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
+      client_data_(client_data), game_target_(device.handle()),
+      minimap_target_(device.handle()) {}
 
 TeleportPreviewRenderer::~TeleportPreviewRenderer() = default;
 
 Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
-    uint64_t session_id, const Domain::ChunkedMap &map,
-    const Domain::Position &dest, const Services::ViewSettings &view_settings,
+    GpuFrameContext &frame_ctx, uint64_t session_id,
+    const Domain::ChunkedMap &map, const Domain::Position &dest,
+    const Services::ViewSettings &view_settings,
     const AnimationTicks &anim_ticks, int width_px, int height_px) {
-  if (width_px <= 0 || height_px <= 0 || !isFramebufferApiLoaded()) {
+  if (width_px <= 0 || height_px <= 0 || !device_.isValid() ||
+      frame_ctx.commandBuffer() == nullptr) {
     return {};
   }
 
@@ -75,16 +76,18 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
       .creature_anim_bucket = creature_bucket,
   };
 
-  if (game_cache_valid_ && !last_had_missing_sprites_ && game_fbo_.isValid() &&
-      key == last_game_key_) {
+  if (game_cache_valid_ && !last_had_missing_sprites_ &&
+      game_target_.isValid() && key == last_game_key_) {
     return cached_game_tex_;
   }
 
   if (!game_renderer_) {
     game_renderer_ = std::make_unique<IngamePreviewRenderer>(
-        sprite_batch_, sprite_manager_, client_data_);
+        device_, pipelines_, staging_, sprite_batch_, sprite_manager_,
+        client_data_);
   }
-  if (!game_fbo_.resize(width_px, height_px) || !game_fbo_.isValid()) {
+  if (!game_target_.resize(device_.handle(), width_px, height_px) ||
+      !game_target_.isValid()) {
     game_cache_valid_ = false;
     return {};
   }
@@ -101,20 +104,15 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
   state.server_light = {server_intensity, server_color};
   state.client_ambient_percent = client_ambient;
 
-  FramebufferCrop crop{};
-  {
-    FboBindingRestoreGuard fbo_guard;
-    game_fbo_.bind();
-    crop = game_renderer_->renderGamePreviewToViewport(
-        map, state, view_settings, width_px, height_px, anim_ticks,
-        /*show_player=*/false);
-  }
+  const FramebufferCrop crop = game_renderer_->renderGamePreviewToViewport(
+      frame_ctx, game_target_, map, state, view_settings, width_px, height_px,
+      anim_ticks, /*show_player=*/false);
 
   ++game_render_count_;
   last_had_missing_sprites_ = game_renderer_->hadMissingSprites();
   last_game_key_ = key;
   cached_game_tex_ = Core::TeleportPreviewTexture{
-      .texture = Core::TextureHandle::fromUint(game_fbo_.getTextureId()),
+      .texture = Core::TextureHandle::fromPtr(game_target_.texture()),
       .width_px = width_px,
       .height_px = height_px,
       .uv0_x = crop.uv0_x,
@@ -127,13 +125,15 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderGamePreview(
 }
 
 Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
-    uint64_t session_id, const Domain::ChunkedMap &map,
+    GpuFrameContext &frame_ctx, uint64_t session_id,
+    const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data,
     MinimapRenderer &minimap_renderer, const Domain::Position &dest,
     int zoom_step, bool show_all_floors,
     Core::FloorVisibilityMode floor_visibility_mode, int width_px,
     int height_px) {
-  if (width_px <= 0 || height_px <= 0 || !isFramebufferApiLoaded()) {
+  if (width_px <= 0 || height_px <= 0 || !device_.isValid() ||
+      frame_ctx.commandBuffer() == nullptr) {
     return {};
   }
 
@@ -158,6 +158,8 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
     return cached_minimap_tex_;
   }
 
+  minimap_target_.setDevice(device_.handle());
+
   ChunkedMapMinimapSource source(&map, client_data);
   const MinimapRenderer::RenderViewParams params{
       .data_source = &source,
@@ -171,8 +173,8 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
       .allow_dirty_refresh = true,
   };
 
-  if (!minimap_renderer.renderViewTo(minimap_target_, width_px, height_px,
-                                     params) ||
+  if (!minimap_renderer.renderViewTo(frame_ctx, minimap_target_, width_px,
+                                     height_px, params) ||
       !minimap_target_.isValid()) {
     minimap_cache_valid_ = false;
     return {};
@@ -181,7 +183,7 @@ Core::TeleportPreviewTexture TeleportPreviewRenderer::renderMinimapPreview(
   ++minimap_render_count_;
   last_minimap_key_ = key;
   cached_minimap_tex_ = Core::TeleportPreviewTexture{
-      .texture = Core::TextureHandle::fromUint(minimap_target_.getTextureId()),
+      .texture = Core::TextureHandle::fromPtr(minimap_target_.texture()),
       .width_px = width_px,
       .height_px = height_px,
       .uv0_x = 0.0f,
@@ -212,8 +214,8 @@ void TeleportPreviewRenderer::invalidateForSession(
 
 void TeleportPreviewRenderer::releaseGpuResources() {
   game_renderer_.reset();
-  game_fbo_ = Framebuffer{};
-  minimap_target_ = RenderTarget{};
+  game_target_.reset();
+  minimap_target_.reset();
   cached_game_tex_ = {};
   cached_minimap_tex_ = {};
   invalidate();
