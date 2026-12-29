@@ -162,7 +162,7 @@ set(RENDERING_SOURCES
     Rendering/Backend/SpriteBatch.cpp
     Rendering/Backend/MultiDrawIndirectRenderer.cpp
     Rendering/Map/TileRenderer.cpp
-    Rendering/Map/TileRendererDiagonal.cpp
+    Rendering/Map/TileDiagonalRenderer.cpp
     Rendering/Tile/ChunkSpriteCache.cpp
     Rendering/Frame/RenderState.cpp
     Rendering/Passes/FloorFadeCompositor.cpp
