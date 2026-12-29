@@ -1,5 +1,7 @@
 #include "Tests/GpuTestContext.h"
 
+#include "Domain/ChunkedMap.h"
+#include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuHandles.h"
@@ -10,6 +12,10 @@
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Core/GpuTexture.h"
 #include "Rendering/Core/SpriteUploadStager.h"
+#include "Rendering/Minimap/ChunkedMapMinimapSource.h"
+#include "Rendering/Minimap/MinimapRenderer.h"
+#include "Rendering/Resources/AtlasManager.h"
+#include "Rendering/Resources/TextureAtlas.h"
 #include "Services/StoragePaths.h"
 
 #include <SDL3/SDL.h>
@@ -399,6 +405,256 @@ void testSpriteUploadStagerAndTextureArray(TestSupport::GpuTestContext &ctx) {
   std::cout << "[PASS] SpriteUploadStager 2D_ARRAY upload & GpuReadback\n";
 }
 
+void testRenderTargetZeroResizeAndRecovery(TestSupport::GpuTestContext &ctx) {
+  SDL_GPUDevice *raw_dev = ctx.device().handle();
+  GpuRenderTarget target(raw_dev);
+
+  require(target.resize(64, 64), "Initial 64x64 resize failed");
+  require(target.isValid() && target.getWidth() == 64 &&
+              target.getHeight() == 64,
+          "Target must be 64x64 before 0x0 shrink");
+
+  // Minimized window / 0x0 resize must safely fail without crashing or
+  // generating SDL_GPU validation errors.
+  require(!target.resize(0, 0), "resize(0, 0) on valid target must return false");
+  require(!target.resize(0, 128), "resize(0, 128) must return false");
+  require(!target.resize(128, 0), "resize(128, 0) must return false");
+  require(target.isValid() && target.getWidth() == 64 &&
+              target.getHeight() == 64,
+          "Failed 0x0 resize must preserve existing valid target");
+
+  target.reset();
+  require(!target.resize(0, 0) && !target.isValid(),
+          "resize(0, 0) after reset must remain invalid");
+
+  // Recover to 128x128, run a clear pass, and verify readback.
+  target.setClearColorHint(180.0f / 255.0f, 90.0f / 255.0f, 45.0f / 255.0f,
+                           1.0f);
+  require(target.resize(128, 128), "Recovery resize(128, 128) failed");
+  require(target.isValid() && target.getWidth() == 128 &&
+              target.getHeight() == 128,
+          "Recovered target dimensions must be 128x128");
+
+  SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+  const SDL_GPUColorTargetInfo ct = target.makeClearColorTargetInfo(
+      180.0f / 255.0f, 90.0f / 255.0f, 45.0f / 255.0f, 1.0f, true);
+  SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+  require(rp != nullptr, "SDL_BeginGPURenderPass failed after recovery");
+  SDL_EndGPURenderPass(rp);
+  ctx.submitAndWait(cmd);
+
+  std::vector<uint8_t> rgba;
+  require(GpuReadback::downloadTextureRgba(ctx.device(), target.texture(),
+                                           128u, 128u, rgba),
+          "GpuReadback failed after 0x0 -> 128x128 recovery");
+  require(rgba.size() == 128u * 128u * 4u,
+          "Recovered readback buffer size mismatch");
+
+  const auto corner = sampleRgba(rgba, 128u, 128u, 0u, 0u);
+  const auto center = sampleRgba(rgba, 128u, 128u, 64u, 64u);
+  require(nearRgba(corner, 180, 90, 45, 255, 1) &&
+              nearRgba(center, 180, 90, 45, 255, 1),
+          "Recovered clear pass pixel mismatch");
+  require(ctx.validationErrorCount() == 0u,
+          "0x0 resize & recovery generated SDL_GPU validation errors");
+
+  std::cout << "[PASS] GpuRenderTarget 0x0 resize, 128x128 recovery, and "
+               "GpuReadback\n";
+}
+
+void testTextureAtlasLazyGrowthAndBlit(TestSupport::GpuTestContext &ctx,
+                                       GpuPipelineCache &cache) {
+  static_assert(TextureAtlas::INITIAL_LAYERS == 2,
+                "Expected TextureAtlas::INITIAL_LAYERS == 2");
+  SDL_GPUDevice *raw_dev = ctx.device().handle();
+
+  AtlasManager atlas_mgr;
+  require(atlas_mgr.initialize(ctx.device()),
+          "AtlasManager::initialize failed");
+  require(atlas_mgr.getAllocatedLayerCount() == 2u,
+          "Initial allocated atlas layers must be 2");
+
+  SpriteUploadStager stager;
+  require(stager.initialize(raw_dev, 4u * 1024u * 1024u),
+          "SpriteUploadStager::initialize failed");
+  require(stager.beginBatch(true), "SpriteUploadStager::beginBatch failed");
+
+  constexpr int kSpriteDim = 256;
+  constexpr size_t kSpritePixels =
+      static_cast<size_t>(kSpriteDim) * kSpriteDim;
+  std::vector<uint8_t> early_rgba(kSpritePixels * 4u);
+  std::vector<uint8_t> filler_rgba(kSpritePixels * 4u);
+  std::vector<uint8_t> late_rgba(kSpritePixels * 4u);
+  for (size_t i = 0; i < kSpritePixels; ++i) {
+    early_rgba[i * 4u + 0u] = 250u;
+    early_rgba[i * 4u + 1u] = 30u;
+    early_rgba[i * 4u + 2u] = 60u;
+    early_rgba[i * 4u + 3u] = 255u;
+
+    filler_rgba[i * 4u + 0u] = 40u;
+    filler_rgba[i * 4u + 1u] = 50u;
+    filler_rgba[i * 4u + 2u] = 60u;
+    filler_rgba[i * 4u + 3u] = 255u;
+
+    late_rgba[i * 4u + 0u] = 20u;
+    late_rgba[i * 4u + 1u] = 210u;
+    late_rgba[i * 4u + 2u] = 230u;
+    late_rgba[i * 4u + 3u] = 255u;
+  }
+
+  auto flushStager = [&]() {
+    if (stager.pendingCount() == 0u) {
+      return;
+    }
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed during atlas fill");
+    stager.flush(cp);
+    SDL_EndGPUCopyPass(cp);
+    ctx.submitAndWait(cmd);
+    require(stager.beginBatch(true),
+            "SpriteUploadStager::beginBatch failed after flush");
+  };
+
+  // 256x256 sprites are 8x8 shelf cells: 16x16 = 256 sprites per 4096x4096
+  // layer. Filling 2049 sprites forces layer 8 allocation and expansions
+  // 2 -> 4 -> 8 -> 16.
+  constexpr uint32_t kTotalSprites = 2049u;
+  for (uint32_t i = 0u; i < kTotalSprites; ++i) {
+    const uint8_t *src = (i == 0u)
+                             ? early_rgba.data()
+                             : ((i == kTotalSprites - 1u) ? late_rgba.data()
+                                                          : filler_rgba.data());
+    const AtlasRegion *reg = atlas_mgr.addSpriteFromStager(
+        i + 1u, stager, src, kSpriteDim, kSpriteDim);
+    require(reg != nullptr,
+            "addSpriteFromStager failed at sprite " + std::to_string(i));
+
+    if (i == 511u) {
+      require(atlas_mgr.getAllocatedLayerCount() == 2u,
+              "Expected 2 allocated layers before layer 2 spill");
+    } else if (i == 512u) {
+      require(atlas_mgr.getAllocatedLayerCount() == 4u,
+              "Expected 2 -> 4 atlas expansion on layer 2");
+    } else if (i == 1024u) {
+      require(atlas_mgr.getAllocatedLayerCount() == 8u,
+              "Expected 4 -> 8 atlas expansion on layer 4");
+    } else if (i == 2048u) {
+      require(atlas_mgr.getAllocatedLayerCount() == 16u,
+              "Expected 8 -> 16 atlas expansion on layer 8");
+    }
+
+    if (stager.pendingCount() >= 64u) {
+      flushStager();
+    }
+  }
+  flushStager();
+  stager.reset();
+
+  require(atlas_mgr.getAllocatedLayerCount() == 16u,
+          "Final allocated layer count must be 16");
+  const AtlasRegion *early_region = atlas_mgr.getRegion(1u);
+  const AtlasRegion *late_region = atlas_mgr.getRegion(kTotalSprites);
+  require(early_region != nullptr && early_region->atlas_index == 0u,
+          "Early sprite must reside in layer 0");
+  require(late_region != nullptr && late_region->atlas_index >= 8u,
+          "Late sprite must reside in layer >= 8");
+
+  GpuStagingRing staging;
+  require(staging.initialize(raw_dev), "GpuStagingRing::initialize failed");
+  SpriteBatch batch;
+  require(batch.initialize(ctx.device(), cache, staging),
+          "SpriteBatch::initialize failed");
+
+  GpuRenderTarget target(raw_dev);
+  require(target.resize(128, 64), "GpuRenderTarget::resize(128, 64) failed");
+
+  require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+  batch.begin(target.getProjection());
+  batch.draw(0.0f, 0.0f, 64.0f, 64.0f, *early_region);
+  batch.draw(64.0f, 0.0f, 64.0f, 64.0f, *late_region);
+  staging.unmapAll();
+
+  SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+  SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+  require(cp != nullptr, "SDL_BeginGPUCopyPass failed for SpriteBatch");
+  batch.prepare(cp);
+  SDL_EndGPUCopyPass(cp);
+
+  const SDL_GPUColorTargetInfo ct =
+      target.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+  SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+  require(rp != nullptr, "SDL_BeginGPURenderPass failed for SpriteBatch");
+  batch.record(cmd, rp, atlas_mgr, target.format());
+  SDL_EndGPURenderPass(rp);
+  ctx.submitAndWait(cmd);
+
+  std::vector<uint8_t> rgba;
+  require(GpuReadback::downloadTextureRgba(ctx.device(), target.texture(),
+                                           128u, 64u, rgba),
+          "GpuReadback failed for TextureAtlas expansion blit");
+  const auto p_early = sampleRgba(rgba, 128u, 64u, 32u, 32u);
+  const auto p_late = sampleRgba(rgba, 128u, 64u, 96u, 32u);
+  require(nearRgba(p_early, 250, 30, 60, 255, 1),
+          "Early layer 0 sprite blit mismatch after 2->4->8->16 expansion");
+  require(nearRgba(p_late, 20, 210, 230, 255, 1),
+          "Late layer >= 8 sprite blit mismatch");
+  require(ctx.validationErrorCount() == 0u,
+          "TextureAtlas lazy growth test generated SDL_GPU validation errors");
+
+  batch.shutdown();
+  staging.shutdown();
+  stager.shutdown();
+  atlas_mgr.shutdown();
+  std::cout << "[PASS] TextureAtlas lazy growth 2->4->8->16 & SpriteBatch "
+               "early/late layer blit\n";
+}
+
+void testMinimapRendererEmptyMapReadback(TestSupport::GpuTestContext &ctx,
+                                         GpuPipelineCache &cache) {
+  GpuStagingRing staging;
+  require(staging.initialize(ctx.device().handle()),
+          "GpuStagingRing::initialize failed");
+
+  MinimapRenderer minimap;
+  require(minimap.initialize(ctx.device(), cache, staging),
+          "MinimapRenderer::initialize failed");
+
+  Domain::ChunkedMap empty_map;
+  ChunkedMapMinimapSource src(&empty_map, nullptr);
+  minimap.setDataSource(&src);
+  minimap.setFloor(7);
+  minimap.setShowAllFloors(true);
+  minimap.update(96, 64);
+
+  std::vector<uint8_t> rgba;
+  int w = 0;
+  int h = 0;
+  require(minimap.captureCleanRgba(rgba, w, h),
+          "MinimapRenderer::captureCleanRgba failed on empty map (all floors)");
+  require(w == 96 && h == 64 &&
+              rgba.size() == static_cast<size_t>(w) * h * 4u,
+          "Empty minimap readback dimensions mismatch (96x64)");
+  require(nearRgba(sampleRgba(rgba, 96u, 64u, 48u, 32u), 0, 0, 0, 255, 0),
+          "Empty minimap pixel must be clear black");
+
+  minimap.setShowAllFloors(false);
+  minimap.update(128, 80);
+  require(minimap.captureCleanRgba(rgba, w, h),
+          "MinimapRenderer::captureCleanRgba failed on empty map (single floor)");
+  require(w == 128 && h == 80 &&
+              rgba.size() == static_cast<size_t>(w) * h * 4u,
+          "Empty minimap readback dimensions mismatch (128x80)");
+  require(nearRgba(sampleRgba(rgba, 128u, 80u, 64u, 40u), 0, 0, 0, 255, 0),
+          "Empty minimap single-floor pixel must be clear black");
+  require(ctx.validationErrorCount() == 0u,
+          "MinimapRenderer empty map test generated SDL_GPU validation errors");
+
+  minimap.shutdown();
+  staging.shutdown();
+  std::cout << "[PASS] MinimapRenderer empty ChunkedMap captureCleanRgba\n";
+}
+
 } // namespace
 
 int main() {
@@ -409,9 +665,12 @@ int main() {
     testDevicePropertiesAndSamplers(ctx);
     testPipelineCacheCreation(ctx, pipeline_cache);
     testRenderTargetDrawAndReadback(ctx, pipeline_cache);
+    testRenderTargetZeroResizeAndRecovery(ctx);
     testStagingRingOverflowAndReset(ctx);
     testFrameContextDeferredUpload(ctx);
     testSpriteUploadStagerAndTextureArray(ctx);
+    testTextureAtlasLazyGrowthAndBlit(ctx, pipeline_cache);
+    testMinimapRendererEmptyMapReadback(ctx, pipeline_cache);
 
     pipeline_cache.shutdown();
     ctx.assertNoValidationErrors();

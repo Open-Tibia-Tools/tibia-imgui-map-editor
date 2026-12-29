@@ -14,6 +14,7 @@
 #include "Utils/PathUtf8.h"
 #include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -372,6 +373,120 @@ void testSequentialSaveAllModifiedAsync() {
             "Closed session must not write file on late dialog completion");
 }
 
+void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
+    // Exact UTF-8 bytes for "zażółć gęślą jaźń" and "Mapa_Żółć_Ćma.otbm"
+    const std::string polish_dir_utf8 =
+        "za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84";
+    const std::string polish_file_utf8 =
+        "Mapa_\xC5\xBB\xC3\xB3\xC5\x82\xC4\x87_\xC4\x86ma.otbm";
+
+    const fs::path polish_dir = MapEditor::Utils::toUtf8Path(polish_dir_utf8);
+    const fs::path polish_file = MapEditor::Utils::toUtf8Path(polish_file_utf8);
+    const fs::path polish_rel = polish_dir / polish_file;
+
+    require(MapEditor::Utils::fromUtf8Path(polish_dir) == polish_dir_utf8,
+            "Polish directory UTF-8 round-trip failed");
+    require(MapEditor::Utils::fromUtf8Path(polish_file) == polish_file_utf8,
+            "Polish filename UTF-8 round-trip failed");
+    require(MapEditor::Utils::toGenericUtf8Path(polish_rel) ==
+                polish_dir_utf8 + "/" + polish_file_utf8,
+            "Generic UTF-8 path round-trip failed");
+
+    const std::u8string u8_file = polish_file.u8string();
+    require(u8_file.size() == polish_file_utf8.size(),
+            "u8string byte length mismatch for Polish filename");
+    for (size_t i = 0; i < u8_file.size(); ++i) {
+        require(static_cast<char>(u8_file[i]) == polish_file_utf8[i],
+                "Lossy u8string conversion on Polish filename");
+    }
+
+    const fs::path suffixed = MapEditor::Utils::appendUtf8Suffix(
+        polish_dir / MapEditor::Utils::toUtf8Path("Mapa_\xC5\xBB\xC3\xB3\xC5\x82\xC4\x87"),
+        "_\xC4\x86ma.otbm");
+    require(MapEditor::Utils::fromUtf8Path(suffixed.filename()) == polish_file_utf8,
+            "appendUtf8Suffix must preserve Polish UTF-8 bytes");
+
+    // Verify default location formatting & filter normalization with Polish paths
+    require(SdlFileDialogService::normalizeFilterPattern(" *.otbm , .otgz ; *.xml ") ==
+                "otbm;otgz;xml",
+            "Mixed delimiter filter normalization mismatch");
+
+    TempDirGuard tmp("tme_polish_utf8_dialog");
+    const fs::path disk_dir = tmp.path / polish_dir;
+    fs::create_directories(disk_dir);
+    const fs::path disk_file = disk_dir / polish_file;
+    {
+        std::ofstream out(disk_file, std::ios::binary);
+        require(out.is_open(), "Failed to create Polish UTF-8 test file on disk");
+        out << "otbm";
+    }
+    require(fs::exists(disk_file), "Polish UTF-8 file must exist on disk");
+
+    const std::string formatted_dir =
+        SdlFileDialogService::formatDefaultDirectoryLocation(disk_dir);
+    require(!formatted_dir.empty() &&
+                (formatted_dir.back() == '/' || formatted_dir.back() == '\\'),
+            "Formatted Polish default_directory must end with separator");
+    require(MapEditor::Utils::toUtf8Path(formatted_dir).lexically_normal() ==
+                (disk_dir / "").lexically_normal(),
+            "Formatted Polish default_directory must round-trip losslessly");
+
+    const std::string formatted_save =
+        SdlFileDialogService::formatDefaultSaveLocation(disk_dir, polish_file_utf8, {});
+    require(!formatted_save.empty() &&
+                formatted_save.back() != '/' && formatted_save.back() != '\\',
+            "Formatted Polish save location must not end with separator");
+    require(MapEditor::Utils::toUtf8Path(formatted_save) == disk_file.lexically_normal(),
+            "Formatted Polish save location must match disk path");
+
+    // SDL callback parsing with Polish UTF-8 path
+    const std::string disk_file_utf8 = MapEditor::Utils::fromUtf8Path(disk_file);
+    const char* const sdl_files[] = {disk_file_utf8.c_str(), nullptr};
+    const auto parsed = SdlFileDialogService::parseSdlCallbackResult(sdl_files, nullptr);
+    require(parsed.outcome == FileDialogOutcome::Selected && parsed.paths.size() == 1u,
+            "parseSdlCallbackResult must select Polish UTF-8 path");
+    require(parsed.firstPath() == disk_file &&
+                MapEditor::Utils::fromUtf8Path(parsed.firstPath()) == disk_file_utf8,
+            "parseSdlCallbackResult must preserve Polish UTF-8 path losslessly");
+
+    // Queue & null/empty parent safety without a bound IWindow
+    SdlFileDialogService svc; // window_ == nullptr
+    svc.drainMainThreadCallbacks(); // empty queue noop
+
+    // Empty/expired owner & null callbacks must safely noop
+    svc.showOpenFileDialog({}, FileDialogOwnerToken{}, {});
+    svc.showSaveFileDialog({}, FileDialogOwnerToken{}, {});
+    svc.showOpenFolderDialog({}, FileDialogOwnerToken{}, {});
+
+    bool expired_owner_called = false;
+    svc.enqueueResultForTest(
+        FileDialogOwnerToken{},
+        [&](const FileDialogResult&) { expired_owner_called = true; },
+        parsed);
+
+    ScopedFileDialogOwner live_owner;
+    svc.enqueueResultForTest(live_owner.token(), {}, parsed); // null callback
+
+    bool valid_called = false;
+    fs::path drained_path;
+    svc.enqueueResultForTest(
+        live_owner.token(),
+        [&](const FileDialogResult& r) {
+            valid_called = r.isSelected();
+            if (r.isSelected()) {
+                drained_path = r.firstPath();
+            }
+        },
+        parsed);
+
+    svc.drainMainThreadCallbacks();
+    require(!expired_owner_called,
+            "Expired/empty FileDialogOwnerToken callback must be dropped");
+    require(valid_called && drained_path == disk_file &&
+                MapEditor::Utils::fromUtf8Path(drained_path) == disk_file_utf8,
+            "Live owner must receive lossless Polish UTF-8 path on drain");
+}
+
 } // namespace
 
 int main() {
@@ -381,6 +496,7 @@ int main() {
     testWorkerEnqueueDrainAndCancellation();
     testSystemLauncherUri();
     testSequentialSaveAllModifiedAsync();
+    testPolishUtf8DiacriticsRoundTripAndQueueSafety();
     std::cout << "FileDialogServiceTests: all checks passed.\n";
     return 0;
 }
