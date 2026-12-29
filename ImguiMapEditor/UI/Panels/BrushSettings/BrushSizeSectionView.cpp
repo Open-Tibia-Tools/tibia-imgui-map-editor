@@ -1,4 +1,4 @@
-#include "BrushSettingsPanel.h"
+#include "UI/Panels/BrushSettings/BrushSizeSectionView.h"
 
 #include "Brushes/BrushController.h"
 #include "IconsFontAwesome6.h"
@@ -6,6 +6,7 @@
 #include "UI/Helpers/BrushToolOptionsModel.h"
 #include "UI/Utils/IconTextureCache.h"
 #include "UI/Utils/ImGuiTexture.h"
+#include <cstddef>
 #include <format>
 #include <imgui.h>
 #include <string>
@@ -17,8 +18,10 @@ namespace {
 void pushActiveGreenIf(bool active) {
   if (active) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                          ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                          ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
   }
 }
 
@@ -35,7 +38,8 @@ bool renderPresetIconButton(const char *id, const UI::IconTextureCache *cache,
   ImGui::PushID(id);
   pushActiveGreenIf(active);
   bool clicked = false;
-  const auto info = cache ? cache->getIcon(iconName) : UI::IconTextureCache::IconInfo{};
+  const auto info =
+      cache ? cache->getIcon(iconName) : UI::IconTextureCache::IconInfo{};
   if (info.texture.isValid()) {
     const float pad = 2.0f;
     const ImVec2 imgSize(size.x - pad * 2.0f, size.y - pad * 2.0f);
@@ -56,11 +60,10 @@ bool renderPresetIconButton(const char *id, const UI::IconTextureCache *cache,
 
 } // namespace
 
-void BrushSettingsPanel::renderSize() {
-  if (!controller_ || !service_) {
-    return;
-  }
-  const auto *activeBrush = controller_->getCurrentBrush();
+void BrushSizeSectionView::render(Services::BrushSettingsService &service,
+                                  const Brushes::BrushController &controller,
+                                  const UI::IconTextureCache *iconCache) const {
+  const auto *activeBrush = controller.getCurrentBrush();
   if (!BrushToolOptionsModel::hasBrushSizeControls(activeBrush)) {
     return;
   }
@@ -70,30 +73,35 @@ void BrushSettingsPanel::renderSize() {
   }
 
   const float frameH = ImGui::GetFrameHeight();
-  const ImVec2 iconBtnSize(frameH, frameH);
-  const auto shape = service_->getBrushShape();
-  const bool exact = service_->isExactBrushSize();
-  const int activePreset = service_->getStandardSize();
-  int sizeX = service_->getBrushSizeX();
-  int sizeY = service_->getBrushSizeY();
+  renderShapeAndPresetButtons(service, iconCache, frameH);
+  renderAxisSliders(service, frameH);
+}
 
-  // Shape toggle row (Square / Circle)
-  if (renderPresetIconButton("shape_square", iconCache_, "rectangular_4",
+void BrushSizeSectionView::renderShapeAndPresetButtons(
+    Services::BrushSettingsService &service,
+    const UI::IconTextureCache *iconCache, float btnSize) const {
+  const ImVec2 iconBtnSize(btnSize, btnSize);
+  const auto shape = service.getBrushShape();
+  const bool exact = service.isExactBrushSize();
+  const int activePreset = service.getStandardSize();
+
+  if (renderPresetIconButton("shape_square", iconCache, "rectangular_4",
                              ICON_FA_SQUARE, iconBtnSize,
                              shape == Services::BrushShape::Square,
                              "Square brush shape")) {
-    service_->setBrushShape(Services::BrushShape::Square);
+    service.setBrushShape(Services::BrushShape::Square);
   }
   ImGui::SameLine();
-  if (renderPresetIconButton("shape_circle", iconCache_, "circular_4",
+  if (renderPresetIconButton("shape_circle", iconCache, "circular_4",
                              ICON_FA_CIRCLE, iconBtnSize,
                              shape == Services::BrushShape::Circle,
                              "Circular brush shape")) {
-    service_->setBrushShape(Services::BrushShape::Circle);
+    service.setBrushShape(Services::BrushShape::Circle);
   }
 
   // 7 legacy size preset buttons ({0, 1, 2, 4, 6, 8, 11})
-  const auto presets = Services::BrushSettingsService::getStandardSizeProgression();
+  const auto presets =
+      Services::BrushSettingsService::getStandardSizeProgression();
   const char *prefix =
       (shape == Services::BrushShape::Circle) ? "circular_" : "rectangular_";
   for (size_t i = 0; i < presets.size(); ++i) {
@@ -104,23 +112,29 @@ void BrushSettingsPanel::renderSize() {
     const std::string id = std::format("preset_{}", i);
     const std::string iconName = std::format("{}{}", prefix, i + 1);
     const std::string fallback = std::to_string(i + 1);
-    const std::string tip = std::format("Size preset {} (radius {})", i + 1, preset);
+    const std::string tip =
+        std::format("Size preset {} (radius {})", i + 1, preset);
     const bool isActive = !exact && (activePreset == preset);
-    if (renderPresetIconButton(id.c_str(), iconCache_, iconName,
+    if (renderPresetIconButton(id.c_str(), iconCache, iconName,
                                fallback.c_str(), iconBtnSize, isActive,
                                tip.c_str())) {
-      service_->setExactBrushSize(false);
-      service_->setStandardSize(preset);
-      sizeX = service_->getBrushSizeX();
-      sizeY = service_->getBrushSizeY();
+      service.setExactBrushSize(false);
+      service.setStandardSize(preset);
     }
   }
+}
 
-  // Row X
+void BrushSizeSectionView::renderAxisSliders(
+    Services::BrushSettingsService &service, float btnSize) const {
+  const ImVec2 iconBtnSize(btnSize, btnSize);
+  const bool exact = service.isExactBrushSize();
+  int sizeX = service.getBrushSizeX();
+  int sizeY = service.getBrushSizeY();
+
   ImGui::PushID("exact_toggle");
   pushActiveGreenIf(exact);
   if (ImGui::Button(ICON_FA_BULLSEYE, iconBtnSize)) {
-    service_->setExactBrushSize(!exact);
+    service.setExactBrushSize(!exact);
   }
   popActiveGreenIf(exact);
   ImGui::SetItemTooltip("Toggle exact size (bullseye)");
@@ -135,21 +149,20 @@ void BrushSettingsPanel::renderSize() {
   const int maxVal = Services::BrushSettingsService::maxAxisSize(exact);
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
   if (ImGui::SliderInt("##SizeX", &sizeX, minVal, maxVal)) {
-    service_->setBrushSizeX(sizeX);
+    service.setBrushSizeX(sizeX);
   }
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("Brush axis size (Ctrl+Click to enter an exact number)");
   }
   ImGui::SameLine();
-  ImGui::Text("%d", service_->getEffectiveAxisSpanX());
+  ImGui::Text("%d", service.getEffectiveAxisSpanX());
 
-  // Row Y
-  const bool aspectLocked = service_->isBrushAspectRatioLocked();
+  const bool aspectLocked = service.isBrushAspectRatioLocked();
   ImGui::PushID("aspect_toggle");
   pushActiveGreenIf(aspectLocked);
   if (ImGui::Button(aspectLocked ? ICON_FA_LINK : ICON_FA_LINK_SLASH,
                     iconBtnSize)) {
-    service_->setBrushAspectRatioLocked(!aspectLocked);
+    service.setBrushAspectRatioLocked(!aspectLocked);
   }
   popActiveGreenIf(aspectLocked);
   ImGui::SetItemTooltip("Toggle aspect ratio lock");
@@ -162,13 +175,13 @@ void BrushSettingsPanel::renderSize() {
 
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
   if (ImGui::SliderInt("##SizeY", &sizeY, minVal, maxVal)) {
-    service_->setBrushSizeY(sizeY);
+    service.setBrushSizeY(sizeY);
   }
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("Brush axis size (Ctrl+Click to enter an exact number)");
   }
   ImGui::SameLine();
-  ImGui::Text("%d", service_->getEffectiveAxisSpanY());
+  ImGui::Text("%d", service.getEffectiveAxisSpanY());
 }
 
 } // namespace MapEditor::UI::Panels

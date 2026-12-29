@@ -1,4 +1,4 @@
-#include "BrushSettingsPanel.h"
+#include "UI/Panels/BrushSettings/BrushOtherSectionView.h"
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Core/BrushCast.h"
@@ -275,35 +275,49 @@ void renderFloorBelowControls(Services::BrushSettingsService &service) {
 
 } // namespace
 
-void BrushSettingsPanel::renderOther() {
-  if (!controller_ || !service_) {
-    return;
-  }
-  const auto *activeBrush = controller_->getCurrentBrush();
-  const bool showThickness = BrushToolOptionsModel::hasThicknessControl(activeBrush);
-  const bool showRandomizeDoodads =
-      BrushToolOptionsModel::hasRandomizeDoodadsControl(activeBrush);
-  const bool showRawLikeSimone =
-      BrushToolOptionsModel::hasRawLikeSimoneControl(activeBrush);
-  const bool showSpawn = BrushToolOptionsModel::hasSpawnControls(activeBrush);
-  const bool showPreviewBorder =
-      BrushToolOptionsModel::hasPreviewBorderControl(activeBrush);
-  const bool showAutoBorder =
-      BrushToolOptionsModel::hasAutoBorderControl(activeBrush);
-  const bool showLockDoors = BrushToolOptionsModel::hasLockDoorsControl(activeBrush);
-  const bool showDrawBelow =
-      BrushToolOptionsModel::hasDrawOnFloorBelowControl(activeBrush);
-  const bool showStructureProtection =
-      BrushToolOptionsModel::hasStructureProtectionControls(activeBrush);
-  const bool showBorderInvert =
-      BrushToolOptionsModel::hasBorderInvertControl(activeBrush);
-  const bool showBorderGroundMerge =
-      BrushToolOptionsModel::hasBorderGroundMergeControl(activeBrush);
+bool BrushOtherSectionView::Visibility::any() const noexcept {
+  return hasNumericInputs() || hasCheckboxes();
+}
 
-  if (!showThickness && !showRandomizeDoodads && !showRawLikeSimone &&
-      !showSpawn && !showPreviewBorder && !showAutoBorder && !showLockDoors &&
-      !showDrawBelow && !showStructureProtection && !showBorderInvert &&
-      !showBorderGroundMerge) {
+bool BrushOtherSectionView::Visibility::hasNumericInputs() const noexcept {
+  return thickness || spawn;
+}
+
+bool BrushOtherSectionView::Visibility::hasCheckboxes() const noexcept {
+  return randomizeDoodads || rawLikeSimone || spawn || previewBorder ||
+         autoBorder || lockDoors || drawBelow || structureProtection ||
+         borderInvert || borderGroundMerge;
+}
+
+BrushOtherSectionView::Visibility
+BrushOtherSectionView::resolveVisibility(const Brushes::IBrush *activeBrush) {
+  return Visibility{
+      .thickness = BrushToolOptionsModel::hasThicknessControl(activeBrush),
+      .randomizeDoodads =
+          BrushToolOptionsModel::hasRandomizeDoodadsControl(activeBrush),
+      .rawLikeSimone =
+          BrushToolOptionsModel::hasRawLikeSimoneControl(activeBrush),
+      .spawn = BrushToolOptionsModel::hasSpawnControls(activeBrush),
+      .previewBorder =
+          BrushToolOptionsModel::hasPreviewBorderControl(activeBrush),
+      .autoBorder = BrushToolOptionsModel::hasAutoBorderControl(activeBrush),
+      .lockDoors = BrushToolOptionsModel::hasLockDoorsControl(activeBrush),
+      .drawBelow =
+          BrushToolOptionsModel::hasDrawOnFloorBelowControl(activeBrush),
+      .structureProtection =
+          BrushToolOptionsModel::hasStructureProtectionControls(activeBrush),
+      .borderInvert =
+          BrushToolOptionsModel::hasBorderInvertControl(activeBrush),
+      .borderGroundMerge =
+          BrushToolOptionsModel::hasBorderGroundMergeControl(activeBrush),
+  };
+}
+
+void BrushOtherSectionView::render(Services::BrushSettingsService &service,
+                                   Brushes::BrushController &controller) const {
+  const auto *activeBrush = controller.getCurrentBrush();
+  const Visibility vis = resolveVisibility(activeBrush);
+  if (!vis.any()) {
     return;
   }
 
@@ -311,29 +325,33 @@ void BrushSettingsPanel::renderOther() {
     return;
   }
 
-  if (showThickness) {
-    renderThicknessControl(*service_, *controller_, activeBrush);
+  if (vis.thickness) {
+    renderThicknessControl(service, controller, activeBrush);
   }
-  if (showSpawn) {
-    renderSpawnControls(*service_, *controller_, activeBrush);
+  if (vis.spawn) {
+    renderSpawnControls(service, controller, activeBrush);
   }
 
-  const bool hasNumericInputs = showThickness || showSpawn;
-  const bool hasCheckboxes = showRandomizeDoodads || showRawLikeSimone ||
-                             showSpawn || showPreviewBorder ||
-                             showAutoBorder || showLockDoors ||
-                             showDrawBelow || showStructureProtection ||
-                             showBorderInvert || showBorderGroundMerge;
-  if (hasNumericInputs && hasCheckboxes) {
+  if (vis.hasNumericInputs() && vis.hasCheckboxes()) {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
   }
 
-  if (showRandomizeDoodads) {
-    bool randomizeDoodads = service_->getRandomizeDoodads();
+  renderTopCheckboxes(service, vis);
+  renderBorderOptions(service, activeBrush, vis);
+  if (vis.drawBelow) {
+    renderFloorBelowControls(service);
+  }
+  renderBottomCheckboxes(service, vis);
+}
+
+void BrushOtherSectionView::renderTopCheckboxes(
+    Services::BrushSettingsService &service, const Visibility &vis) const {
+  if (vis.randomizeDoodads) {
+    bool randomizeDoodads = service.getRandomizeDoodads();
     if (ImGui::Checkbox("Randomize Doodads", &randomizeDoodads)) {
-      service_->setRandomizeDoodads(randomizeDoodads);
+      service.setRandomizeDoodads(randomizeDoodads);
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip(
@@ -342,25 +360,29 @@ void BrushSettingsPanel::renderOther() {
           "previous stamp.");
     }
   }
-  if (showRawLikeSimone) {
-    bool rawLikeSimone = service_->getRawLikeSimone();
+  if (vis.rawLikeSimone) {
+    bool rawLikeSimone = service.getRawLikeSimone();
     if (ImGui::Checkbox("RAW like Simone", &rawLikeSimone)) {
-      service_->setRawLikeSimone(rawLikeSimone);
+      service.setRawLikeSimone(rawLikeSimone);
     }
   }
-  if (showSpawn) {
-    bool autoSpawn = service_->getAutoCreateSpawn();
+  if (vis.spawn) {
+    bool autoSpawn = service.getAutoCreateSpawn();
     if (ImGui::Checkbox("Place spawn with creature", &autoSpawn)) {
-      service_->setAutoCreateSpawn(autoSpawn);
+      service.setAutoCreateSpawn(autoSpawn);
     }
   }
+}
 
-  renderAutoBorderControls(*service_, activeBrush, showAutoBorder,
-                           showStructureProtection);
-  if (showBorderInvert) {
-    bool invertEdges = service_->getBorderBrushInvertEdges();
+void BrushOtherSectionView::renderBorderOptions(
+    Services::BrushSettingsService &service, const Brushes::IBrush *activeBrush,
+    const Visibility &vis) const {
+  renderAutoBorderControls(service, activeBrush, vis.autoBorder,
+                           vis.structureProtection);
+  if (vis.borderInvert) {
+    bool invertEdges = service.getBorderBrushInvertEdges();
     if (ImGui::Checkbox("Invert border edges", &invertEdges)) {
-      service_->setBorderBrushInvertEdges(invertEdges);
+      service.setBorderBrushInvertEdges(invertEdges);
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip(
@@ -369,12 +391,12 @@ void BrushSettingsPanel::renderOther() {
           "templates.");
     }
   }
-  if (showBorderGroundMerge) {
-    const bool autoBorder = service_->getAutoBorder();
-    bool mergeWithGround = service_->getBorderBrushMergeWithGround();
+  if (vis.borderGroundMerge) {
+    const bool autoBorder = service.getAutoBorder();
+    bool mergeWithGround = service.getBorderBrushMergeWithGround();
     ImGui::BeginDisabled(!autoBorder);
     if (ImGui::Checkbox("Merge manual borders", &mergeWithGround)) {
-      service_->setBorderBrushMergeWithGround(mergeWithGround);
+      service.setBorderBrushMergeWithGround(mergeWithGround);
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -387,14 +409,14 @@ void BrushSettingsPanel::renderOther() {
           "tiles.");
     }
   }
-  if (showDrawBelow) {
-    renderFloorBelowControls(*service_);
-  }
+}
 
-  if (showPreviewBorder) {
-    bool previewBorder = service_->getPreviewBorder();
+void BrushOtherSectionView::renderBottomCheckboxes(
+    Services::BrushSettingsService &service, const Visibility &vis) const {
+  if (vis.previewBorder) {
+    bool previewBorder = service.getPreviewBorder();
     if (ImGui::Checkbox("Preview Border", &previewBorder)) {
-      service_->setPreviewBorder(previewBorder);
+      service.setPreviewBorder(previewBorder);
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip(
@@ -406,14 +428,14 @@ void BrushSettingsPanel::renderOther() {
     }
   }
 
-  if (showLockDoors) {
-    bool lockDoors = service_->getLockDoors();
+  if (vis.lockDoors) {
+    bool lockDoors = service.getLockDoors();
     if (ImGui::Checkbox("Lock Doors", &lockDoors)) {
-      service_->setLockDoors(lockDoors);
+      service.setLockDoors(lockDoors);
     }
-    bool autoDoorId = service_->getAutoAssignDoorId();
+    bool autoDoorId = service.getAutoAssignDoorId();
     if (ImGui::Checkbox("Auto-assign House Door ID", &autoDoorId)) {
-      service_->setAutoAssignDoorId(autoDoorId);
+      service.setAutoAssignDoorId(autoDoorId);
     }
   }
 }

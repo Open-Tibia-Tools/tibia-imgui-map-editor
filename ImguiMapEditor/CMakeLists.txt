@@ -491,9 +491,10 @@ set(UI_SOURCES
     UI/Panels/NewMapPanel.cpp
     UI/Panels/MapPropertiesPanel.cpp
     UI/Panels/BrushSettingsPanel.cpp
-    UI/Panels/BrushSettingsSizeSection.cpp
-    UI/Panels/BrushSettingsOtherSection.cpp
-    UI/Panels/BrushSettingsExperimentalSection.cpp
+    UI/Panels/BrushSettings/BrushMainToolsSectionView.cpp
+    UI/Panels/BrushSettings/BrushSizeSectionView.cpp
+    UI/Panels/BrushSettings/BrushOtherSectionView.cpp
+    UI/Panels/BrushSettings/BrushExperimentalSectionView.cpp
     UI/Panels/Zones/ZonePanelRegistry.cpp
     UI/Panels/Zones/CanaryZonePanelView.cpp
     UI/Panels/Zones/TfsZonePanelView.cpp
@@ -515,10 +516,12 @@ set(UI_SOURCES
     UI/Core/ThemeDocument.cpp
     UI/Core/ThemeLight.cpp
     UI/PreferencesDialog.cpp
-    UI/PreferencesDialogBrushSection.cpp
-    UI/PreferencesDialogEditorSections.cpp
-    UI/PreferencesDialogSelectionSection.cpp
-    UI/PreferencesDialogTabs.cpp
+    UI/Preferences/PreferencesAppearanceSection.cpp
+    UI/Preferences/PreferencesBrushSection.cpp
+    UI/Preferences/PreferencesEditorTab.cpp
+    UI/Preferences/PreferencesHotkeysTab.cpp
+    UI/Preferences/PreferencesSecondaryClientTab.cpp
+    UI/Preferences/PreferencesSelectionSection.cpp
     UI/Ribbon/Panels/BrushesPanel.cpp
     UI/Ribbon/Panels/EditPanel.cpp
     UI/Ribbon/Panels/FilePanel.cpp
