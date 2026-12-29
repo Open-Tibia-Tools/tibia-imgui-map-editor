@@ -6,6 +6,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Dialogs/Import/ImportDialogHelpers.h"
 #include "UI/Utils/UIUtils.h"
+#include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 namespace MapEditor::UI {
@@ -17,6 +18,7 @@ constexpr const char *kPopupTitle = "Import Monsters/NPC###ImportMonstersDialog"
 } // namespace
 
 void ImportMonstersDialog::show() {
+  file_dialog_owner_.cancelPending();
   should_open_ = true;
   options_ = ImportOptions{};
   path_buffer_.clear();
@@ -75,6 +77,16 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
           .filter_name = "XML Files",
           .filter_spec = "xml",
           .frame_height = frame_h,
+          .file_dialog_service = file_dialog_service_,
+          .owner_token = file_dialog_owner_.token(),
+          .on_async_picked =
+              [this](const std::filesystem::path &picked) {
+                if (!is_open_) {
+                  return;
+                }
+                path_buffer_ = MapEditor::Utils::fromUtf8Path(picked);
+                last_checked_path_.clear();
+              },
       });
 
   if (path_buffer_ != last_classified_path_) {
@@ -160,10 +172,12 @@ ImportMonstersDialog::Result ImportMonstersDialog::renderFooter(float frame_h) {
   });
 
   if (action == ImportDialogHelpers::FooterAction::Confirmed) {
+    file_dialog_owner_.cancelPending();
     is_open_ = false;
     return Result::Confirmed;
   }
   if (action == ImportDialogHelpers::FooterAction::Cancelled) {
+    file_dialog_owner_.cancelPending();
     is_open_ = false;
     return Result::Cancelled;
   }
@@ -214,6 +228,7 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
 
     ImGui::EndPopup();
   } else if (is_open_) {
+    file_dialog_owner_.cancelPending();
     is_open_ = false;
     result = Result::Cancelled;
   }

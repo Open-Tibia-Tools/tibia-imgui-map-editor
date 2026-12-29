@@ -1,6 +1,7 @@
 #include "MapOperationHandler.h"
 
 #include "ClientVersionManager.h"
+#include "Domain/FormatRules.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
@@ -11,7 +12,6 @@
 #include "Utils/PathUtf8.h"
 #include "Utils/ScopedFlag.h"
 #include <format>
-#include <nfd.hpp>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <utility>
@@ -150,10 +150,21 @@ void MapOperationHandler::setExistingResources(
     Services::SpriteManager *sprite_manager) {
   existing_client_data_ = client_data;
   existing_sprite_manager_ = sprite_manager;
+  if (!client_data && !sprite_manager) {
+    file_dialog_owner_.cancelPending();
+  }
 
   // Update conversion handler with client data
   if (conversion_handler_) {
     conversion_handler_->setClientData(client_data);
+  }
+}
+
+void MapOperationHandler::setFileDialogService(
+    Core::IFileDialogService *service) noexcept {
+  file_dialog_service_ = service;
+  if (conversion_handler_) {
+    conversion_handler_->setFileDialogService(service);
   }
 }
 
@@ -182,21 +193,44 @@ MapOperationHandler::getDetectedFluidMapping() const noexcept {
 }
 
 void MapOperationHandler::handleOpenMap() {
-  NFD::UniquePath outPath;
-  nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
-  nfdresult_t result = NFD::OpenDialog(outPath, filters, 1);
-
-  if (result == NFD_OKAY) {
-    pending_map_path_ = outPath.get();
-
-    // Client data must already be loaded from StartupDialog
-    if (existing_client_data_) {
-      handleSecondMapOpen(pending_map_path_);
-    } else {
-      notify(NotificationType::Error,
-             "No client loaded. Please restart and select a client.");
-    }
+  if (!file_dialog_service_) {
+    notify(NotificationType::Error, "File dialog service unavailable.");
+    return;
   }
+
+  Core::OpenFileDialogOptions opts;
+  opts.filters = {{"OTBM Maps", "otbm"}};
+  file_dialog_service_->showOpenFileDialog(
+      opts, file_dialog_owner_.token(),
+      [this](const Core::FileDialogResult &res) {
+        if (!res.isSelected()) {
+          return;
+        }
+        pending_map_path_ = res.firstPath();
+
+        // Client data must already be loaded from StartupDialog
+        if (existing_client_data_) {
+          handleSecondMapOpen(pending_map_path_);
+        } else {
+          notify(NotificationType::Error,
+                 "No client loaded. Please restart and select a client.");
+        }
+      });
+}
+
+void MapOperationHandler::handleOpenSecMapBrowse() {
+  if (!file_dialog_service_) {
+    notify(NotificationType::Error, "File dialog service unavailable.");
+    return;
+  }
+
+  file_dialog_service_->showOpenFolderDialog(
+      {}, file_dialog_owner_.token(),
+      [this](const Core::FileDialogResult &res) {
+        if (res.isSelected()) {
+          handleOpenSecMapFromMenu(res.firstPath());
+        }
+      });
 }
 
 EditorSession *MapOperationHandler::findSessionById(
@@ -225,7 +259,7 @@ void MapOperationHandler::handleSaveMap() {
     if (on_map_saved_) on_map_saved_(false);
     return;
   }
-  (void)handleSaveSession(session->getID());
+  saveSessionAsync(session->getID(), nullptr);
 }
 
 bool MapOperationHandler::handleSaveSession(SessionID session_id) {
@@ -236,20 +270,64 @@ bool MapOperationHandler::handleSaveSession(SessionID session_id) {
     return false;
   }
 
-  std::filesystem::path save_path =
+  const std::filesystem::path save_path =
       Utils::toUtf8Path(session->getMap()->getFilename());
   if (save_path.empty()) {
-    NFD::UniquePath outPath;
-    nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
-    if (NFD::SaveDialog(outPath, filters, 1, nullptr, "untitled.otbm") !=
-        NFD_OKAY) {
-      if (on_map_saved_) on_map_saved_(false);
-      return false;
-    }
-    save_path = outPath.get();
+    if (on_map_saved_) on_map_saved_(false);
+    return false;
   }
 
   return performSave(*session, save_path, false);
+}
+
+void MapOperationHandler::saveSessionAsync(SessionID session_id,
+                                           std::function<void(bool)> cb) {
+  auto *session = findSessionById(session_id);
+  if (!session || !session->getMap()) {
+    spdlog::warn("Target map session {} not found for save", session_id);
+    if (on_map_saved_) on_map_saved_(false);
+    if (cb) cb(false);
+    return;
+  }
+
+  const std::filesystem::path save_path =
+      Utils::toUtf8Path(session->getMap()->getFilename());
+  if (!save_path.empty()) {
+    const bool ok = performSave(*session, save_path, false);
+    if (cb) cb(ok);
+    return;
+  }
+
+  if (!file_dialog_service_) {
+    notify(NotificationType::Error, "File dialog service unavailable.");
+    if (on_map_saved_) on_map_saved_(false);
+    if (cb) cb(false);
+    return;
+  }
+
+  Core::SaveFileDialogOptions opts;
+  opts.filters = {{"OTBM Maps", "otbm"}};
+  opts.default_filename = "untitled.otbm";
+  file_dialog_service_->showSaveFileDialog(
+      opts, file_dialog_owner_.token(),
+      [this, session_id, cb = std::move(cb)](
+          const Core::FileDialogResult &res) {
+        if (!res.isSelected()) {
+          if (on_map_saved_) on_map_saved_(false);
+          if (cb) cb(false);
+          return;
+        }
+        auto *target = findSessionById(session_id);
+        if (!target || !target->getMap()) {
+          spdlog::warn("Target map session {} closed before save completed",
+                       session_id);
+          if (on_map_saved_) on_map_saved_(false);
+          if (cb) cb(false);
+          return;
+        }
+        const bool ok = performSave(*target, res.firstPath(), false);
+        if (cb) cb(ok);
+      });
 }
 
 void MapOperationHandler::handleSaveAsMap() {
@@ -258,147 +336,54 @@ void MapOperationHandler::handleSaveAsMap() {
     spdlog::warn("No active map to save");
     return;
   }
+  if (!file_dialog_service_) {
+    notify(NotificationType::Error, "File dialog service unavailable.");
+    return;
+  }
 
   auto *map = session->getMap();
-
-  // Always show file dialog for Save As
-  NFD::UniquePath outPath;
-  nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
-
-  // Suggest current filename if it exists
   std::string default_name = "untitled.otbm";
   std::filesystem::path current_path = Utils::toUtf8Path(map->getFilename());
   if (!current_path.empty()) {
     default_name = Utils::fromUtf8Path(current_path.filename());
   }
 
-  nfdresult_t result =
-      NFD::SaveDialog(outPath, filters, 1, nullptr, default_name.c_str());
+  Core::SaveFileDialogOptions opts;
+  opts.filters = {{"OTBM Maps", "otbm"}};
+  opts.default_directory = current_path.parent_path();
+  opts.default_filename = default_name;
 
-  if (result != NFD_OKAY) {
-    return;
-  }
-
-  std::filesystem::path save_path = outPath.get();
-  (void)performSave(*session, save_path, true);
+  const SessionID target_sid = session->getID();
+  file_dialog_service_->showSaveFileDialog(
+      opts, file_dialog_owner_.token(),
+      [this, target_sid](const Core::FileDialogResult &res) {
+        if (!res.isSelected()) {
+          return;
+        }
+        auto *target = findSessionById(target_sid);
+        if (!target || !target->getMap()) {
+          spdlog::warn("Target map session {} closed before Save As completed",
+                       target_sid);
+          return;
+        }
+        (void)performSave(*target, res.firstPath(), true);
+      });
 }
 
 void MapOperationHandler::handleSaveConvertedCopy(
     const Domain::MapFormatProfile &target_profile, uint32_t items_major,
     uint32_t items_minor, bool remap_fluid_subtypes) {
-  auto *session = tab_manager_.getActiveSession();
-  if (!session || !session->getMap()) {
-    notify(NotificationType::Warning, "No active map to convert.");
+  if (!conversion_handler_) {
+    notify(NotificationType::Error, "Conversion handler unavailable.");
     return;
   }
-
-  const auto *map = session->getMap();
-  const auto current_family = map->getFormatProfile().server_family;
-  const auto conversion_mode = Services::MapSavingService::resolveConversionMode(
-      current_family, target_profile.server_family);
-
-  if (conversion_mode != IO::OtbmConversionMode::None && !existing_client_data_) {
-    notify(NotificationType::Error,
-           "Client item catalog is required to save an ID-converted copy.");
-    return;
-  }
-
-  std::string stem = "untitled";
-  const std::filesystem::path current_path =
-      Utils::toUtf8Path(map->getFilename());
-  if (!current_path.empty() && !current_path.stem().empty()) {
-    stem = Utils::fromUtf8Path(current_path.stem());
-  }
-  const std::string suffix =
-      (current_family != target_profile.server_family)
-          ? ("_" + Utils::toLowerAscii(std::string(
-                       Domain::serverFamilyDisplayName(
-                           target_profile.server_family))))
-          : std::string("_converted");
-  const std::string default_name = stem + suffix + ".otbm";
-
-  NFD::UniquePath outPath;
-  nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
-  const nfdresult_t nfd_result =
-      NFD::SaveDialog(outPath, filters, 1, nullptr, default_name.c_str());
-  if (nfd_result != NFD_OKAY) {
-    return;
-  }
-
-  const std::filesystem::path save_path = Utils::toUtf8Path(outPath.get());
-  Utils::ScopedFlag loading(is_loading_);
-
-  Services::MapSavingService saving_service(
-      existing_client_data_, &loading_service_->zoneCodecs());
-  saving_service.setSaveHouses(true);
-  saving_service.setSaveSpawns(true);
-
   const Domain::ClientVersion *loaded_cv =
       version_manager_ ? version_manager_->getLoadedClientSnapshot() : nullptr;
-  const bool loaded_matches_target =
-      loaded_cv &&
-      (Domain::inferServerFamily(loaded_cv->getDataSource()) ==
-           target_profile.server_family ||
-       (loaded_cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
-        Domain::isProtobufServerFamily(target_profile.server_family)));
-  const Domain::ClientVersion *target_cv =
-      loaded_matches_target ? loaded_cv : nullptr;
-
-  const Services::ConvertedCopyOptions copy_opts{
-      .target_profile = target_profile,
-      .target_items_major = items_major,
-      .target_items_minor = items_minor,
-      .client_version = target_cv,
-      .conversion_mode = conversion_mode,
-      .remap_fluid_subtypes = remap_fluid_subtypes,
-  };
-
-  spdlog::info("Saving converted copy ({} OTBM v{}) to: {}",
-               Domain::serverFamilyDisplayName(target_profile.server_family),
-               Domain::toDisplayOtbmVersion(target_profile.otbm_version),
-               Utils::fromUtf8Path(save_path));
-
-  const auto save_result = saving_service.saveConvertedCopy(
-      save_path, *map, copy_opts,
-      [](int percent, const std::string &status) {
-        spdlog::info("Converted copy progress: {}% - {}", percent, status);
-      });
-
-  if (!save_result.success) {
-    spdlog::error("Failed to save converted copy: {}", save_result.error);
-    notify(NotificationType::Error,
-           "Failed to save converted copy: " + save_result.error);
-    return;
-  }
-
-  for (const auto &w : save_result.warnings) {
-    spdlog::warn("Converted copy warning: {}", w);
-  }
-
-  const std::string filename = Utils::fromUtf8Path(save_path.filename());
-  const std::string_view family_label =
-      Domain::serverFamilyDisplayName(target_profile.server_family);
-  std::string summary =
-      (conversion_mode != IO::OtbmConversionMode::None)
-          ? std::format("Saved converted copy '{}' ({} OTBM v{}, {} IDs "
-                        "converted, {} skipped).",
-                        filename, family_label,
-                        Domain::toDisplayOtbmVersion(target_profile.otbm_version),
-                        save_result.items_converted, save_result.items_skipped)
-          : std::format("Saved converted copy '{}' ({} OTBM v{}, {} tiles).",
-                        filename, family_label,
-                        Domain::toDisplayOtbmVersion(target_profile.otbm_version),
-                        save_result.tiles_saved);
-
-  if (!save_result.warnings.empty() || save_result.items_skipped > 0u) {
-    if (!save_result.warnings.empty()) {
-      summary += std::format(" {} warning(s) logged.",
-                             save_result.warnings.size());
-    }
-    notify(NotificationType::Warning, summary);
-  } else {
-    notify(NotificationType::Success, summary);
-  }
+  const IO::ZoneCodecRegistry *zone_codecs =
+      loading_service_ ? &loading_service_->zoneCodecs() : nullptr;
+  conversion_handler_->saveConvertedCopy(
+      target_profile, items_major, items_minor, remap_fluid_subtypes,
+      zone_codecs, loaded_cv, &is_loading_);
 }
 
 bool MapOperationHandler::performSave(EditorSession &session,
@@ -489,6 +474,58 @@ void MapOperationHandler::handleSaveAllMaps() {
       return;
     }
   }
+}
+
+void MapOperationHandler::saveAllModifiedAsync(std::function<void(bool)> cb) {
+  std::vector<SessionID> modified_ids;
+  for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
+    if (auto *session = tab_manager_.getSession(i);
+        session && session->isModified()) {
+      modified_ids.push_back(session->getID());
+    }
+  }
+  saveModifiedQueueStep(std::move(modified_ids), 0, std::move(cb));
+}
+
+void MapOperationHandler::saveModifiedQueueStep(
+    std::vector<SessionID> modified_ids,
+    size_t index,
+    std::function<void(bool)> cb) {
+  while (index < modified_ids.size()) {
+    const SessionID target_id = modified_ids[index];
+    int tab_idx = -1;
+    EditorSession *session = findSessionById(target_id, &tab_idx);
+    if (!session || !session->getMap() || !session->isModified()) {
+      ++index;
+      continue;
+    }
+    if (tab_idx >= 0) {
+      tab_manager_.setActiveTab(tab_idx);
+    }
+    const std::filesystem::path existing_path =
+        Utils::toUtf8Path(session->getMap()->getFilename());
+    if (!existing_path.empty()) {
+      if (!performSave(*session, existing_path, false)) {
+        if (cb) cb(false);
+        return;
+      }
+      ++index;
+      continue;
+    }
+    saveSessionAsync(
+        target_id,
+        [this, modified_ids = std::move(modified_ids), index,
+         cb = std::move(cb)](bool saved) mutable {
+          if (!saved) {
+            if (cb) cb(false);
+            return;
+          }
+          saveModifiedQueueStep(std::move(modified_ids), index + 1,
+                                std::move(cb));
+        });
+    return;
+  }
+  if (cb) cb(true);
 }
 
 void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,

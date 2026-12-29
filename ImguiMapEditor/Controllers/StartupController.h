@@ -1,4 +1,6 @@
 #pragma once
+#include "Core/IFileDialogService.h"
+#include "Core/ISystemLauncher.h"
 #include "Domain/FluidColorMap.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
@@ -90,6 +92,12 @@ public:
       std::function<std::optional<Domain::FluidMapping>()> provider) {
     detected_fluid_mapping_provider_ = std::move(provider);
   }
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
+  }
+  void setSystemLauncher(Core::ISystemLauncher *launcher) noexcept {
+    system_launcher_ = launcher;
+  }
 
   [[nodiscard]] static UI::SelectedMapInfo
   buildSelectedMapInfo(const std::filesystem::path &path,
@@ -129,6 +137,9 @@ private:
   Services::ClientVersionRegistry &registry_;
   Services::RecentLocationsService &recent_locations_;
   AppStateManager &state_manager_;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ISystemLauncher *system_launcher_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 
   // === Cached view data (zero per-frame FS I/O) ===
   std::vector<UI::ClientRowCache> cached_client_rows_;

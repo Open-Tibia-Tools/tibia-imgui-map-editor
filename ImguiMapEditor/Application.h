@@ -134,12 +134,12 @@ private:
   std::unique_ptr<AppLogic::SessionLifecycleManager> session_lifecycle_;
   std::unique_ptr<SessionWiringService> session_wiring_;
 
-  // Close All / deferred version switch tracking
-  bool pending_close_all_ = false;
+  // Deferred version switch tracking
   bool pending_version_switch_ = false;
   std::filesystem::path shader_directory_;
 
   void openClientConfiguration();
+  void armPendingVersionSwitchModal();
 
   /**
    * Process deferred actions (session destruction) at end of frame.

@@ -346,38 +346,11 @@ void RenderOrchestrator::renderDialogs(
     Context &ctx, const Rendering::AnimationTicks *anim_ticks) {
   auto &dialogs = *ctx.dialogs;
 
-  // Unsaved changes modal
-  auto modal_result = dialogs.unsaved_changes.render();
-  switch (modal_result) {
-  case UI::UnsavedChangesModal::Result::Save: {
-    if (*ctx.pending_close_all) {
-      *ctx.pending_close_all = false;
-      if (!ctx.tab_manager->hasUnsavedChanges()) {
-        if (ctx.on_perform_version_switch) {
-          ctx.on_perform_version_switch();
-        }
-      } else if (ctx.version_manager) {
-        ctx.version_manager->clearPendingSwitchTarget();
-      }
-    }
-    break;
-  }
-  case UI::UnsavedChangesModal::Result::Discard:
-    if (*ctx.pending_close_all) {
-      *ctx.pending_close_all = false;
-      if (ctx.on_perform_version_switch) {
-        ctx.on_perform_version_switch();
-      }
-    }
-    break;
-  case UI::UnsavedChangesModal::Result::Cancel:
-    *ctx.pending_close_all = false;
-    if (ctx.version_manager) {
-      ctx.version_manager->clearPendingSwitchTarget();
-    }
-    break;
-  case UI::UnsavedChangesModal::Result::None:
-    break;
+  // Unsaved changes modal (async save/discard callbacks drive completion)
+  if (dialogs.unsaved_changes.render() ==
+          UI::UnsavedChangesModal::Result::Cancel &&
+      ctx.version_manager) {
+    ctx.version_manager->clearPendingSwitchTarget();
   }
 
   // Import map dialog

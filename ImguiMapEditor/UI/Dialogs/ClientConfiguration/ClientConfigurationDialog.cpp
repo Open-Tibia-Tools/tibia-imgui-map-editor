@@ -11,7 +11,6 @@
 #include <cfloat>
 #include <filesystem>
 #include <imgui.h>
-#include <nfd.hpp>
 #include <string>
 
 namespace MapEditor {
@@ -40,7 +39,11 @@ std::string sanitizeFilename(const std::string& raw) {
 
 void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEditorModel& model) {
     const auto st = model.status();
-    if (!st.is_open) return;
+    if (!st.is_open) {
+        file_dialog_owner_.cancelPending();
+        property_editor_.cancelPendingFileDialogs();
+        return;
+    }
 
     const bool was_popup_open = ImGui::IsPopupOpen(kMainModalId);
     if (!was_popup_open) {
@@ -64,6 +67,8 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
                 ImGui::OpenPopup(kMainModalId);
             } else {
                 reopen_unsaved_next_frame_ = false;
+                file_dialog_owner_.cancelPending();
+                property_editor_.cancelPendingFileDialogs();
                 model.close();
             }
         }
@@ -84,6 +89,8 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
         if (st.has_dirty) {
             pending_unsaved_changes_ = true;
         } else {
+            file_dialog_owner_.cancelPending();
+            property_editor_.cancelPendingFileDialogs();
             model.close();
             ImGui::CloseCurrentPopup();
         }
@@ -114,22 +121,26 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
         status_notice_.clear();
         property_editor_.requestFocusInspector();
     }
-    if (list_actions.request_import) {
-        NFD::UniquePath out_path;
-        constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Client Profile (TOML)", "toml"}}};
-        if (NFD::OpenDialog(out_path, filters.data(),
-                            static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
-            std::string err;
-            if (model.importProfile(MapEditor::Utils::toUtf8Path(out_path.get()), &err)) {
-                status_notice_ = "Imported profile (unsaved draft).";
-                status_notice_is_error_ = false;
-                list_panel_.requestScrollToSelected();
-            } else {
-                status_notice_ = err;
-                status_notice_is_error_ = true;
-                pending_validation_error_ = true;
-            }
-        }
+    if (list_actions.request_import && file_dialog_service_) {
+        Core::OpenFileDialogOptions opts;
+        opts.filters = {{"Client Profile (TOML)", "toml"}};
+        file_dialog_service_->showOpenFileDialog(
+            opts, file_dialog_owner_.token(),
+            [this, &model](const Core::FileDialogResult& res) {
+                if (!res.isSelected() || !model.status().is_open) {
+                    return;
+                }
+                std::string err;
+                if (model.importProfile(res.firstPath(), &err)) {
+                    status_notice_ = "Imported profile (unsaved draft).";
+                    status_notice_is_error_ = false;
+                    list_panel_.requestScrollToSelected();
+                } else {
+                    status_notice_ = err;
+                    status_notice_is_error_ = true;
+                    pending_validation_error_ = true;
+                }
+            });
     }
     if (list_actions.request_duplicate.has_value()) {
         model.duplicateClient(*list_actions.request_duplicate);
@@ -247,7 +258,11 @@ void ClientConfigurationDialog::renderFooter(
     {
         ScopedAccentButton accent(SemanticColors::INFO);
         if (ImGui::Button(save_lbl, ImVec2(btn_w, frame_h))) {
-            if (!dirty || model.saveAll()) model.close();
+            if (!dirty || model.saveAll()) {
+                file_dialog_owner_.cancelPending();
+                property_editor_.cancelPendingFileDialogs();
+                model.close();
+            }
             else pending_validation_error_ = true;
         }
     }
@@ -256,7 +271,11 @@ void ClientConfigurationDialog::renderFooter(
     ImGui::SameLine();
     if (ImGui::Button(cancel_lbl, ImVec2(btn_w, frame_h))) {
         if (dirty) pending_unsaved_changes_ = true;
-        else model.close();
+        else {
+            file_dialog_owner_.cancelPending();
+            property_editor_.cancelPendingFileDialogs();
+            model.close();
+        }
     }
     Utils::SetTooltipOnHover(dirty ? "Cancel and discard unsaved changes" : "Close Client Configuration");
 }
@@ -328,6 +347,8 @@ void ClientConfigurationDialog::renderUnsavedChangesModal(
         ScopedAccentButton accent(SemanticColors::INFO);
         if (ImGui::Button("Save", ImVec2(btn_w, frame_h))) {
             if (model.saveAll()) {
+                file_dialog_owner_.cancelPending();
+                property_editor_.cancelPendingFileDialogs();
                 model.close();
                 ImGui::CloseCurrentPopup();
             } else {
@@ -341,6 +362,8 @@ void ClientConfigurationDialog::renderUnsavedChangesModal(
         ScopedAccentButton accent(SemanticColors::DANGER);
         if (ImGui::Button("Discard", ImVec2(btn_w, frame_h))) {
             model.discardChanges();
+            file_dialog_owner_.cancelPending();
+            property_editor_.cancelPendingFileDialogs();
             model.close();
             ImGui::CloseCurrentPopup();
         }
@@ -462,24 +485,31 @@ void ClientConfigurationDialog::renderExportProfileModal(
     alignClusterRight(2u, btn_w);
     {
         ScopedAccentButton accent(SemanticColors::INFO);
-        if (ImGui::Button(export_lbl, ImVec2(btn_w, frame_h))) {
-            NFD::UniquePath out_path;
-            constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Client Profile (TOML)", "toml"}}};
-            const std::string def_name = sanitizeFilename(prof_name) + ".toml";
-            if (NFD::SaveDialog(out_path, filters.data(),
-                                static_cast<nfdfiltersize_t>(filters.size()),
-                                nullptr, def_name.c_str()) == NFD_OKAY) {
-                std::string err;
-                if (model.exportActiveProfile(
-                        MapEditor::Utils::toUtf8Path(out_path.get()), export_strip_local_paths_, &err)) {
-                    status_notice_ = "Exported profile to TOML.";
-                    status_notice_is_error_ = false;
-                } else {
-                    status_notice_ = err;
-                    status_notice_is_error_ = true;
-                }
-                ImGui::CloseCurrentPopup();
-            }
+        if (ImGui::Button(export_lbl, ImVec2(btn_w, frame_h)) && file_dialog_service_) {
+            Core::SaveFileDialogOptions opts;
+            opts.filters = {{"Client Profile (TOML)", "toml"}};
+            opts.default_filename = sanitizeFilename(prof_name) + ".toml";
+            const bool strip_paths = export_strip_local_paths_;
+            const uint32_t target_client_index = draft ? draft->client.getIndex() : 0u;
+            file_dialog_service_->showSaveFileDialog(
+                opts, file_dialog_owner_.token(),
+                [this, &model, strip_paths, target_client_index](const Core::FileDialogResult& res) {
+                    if (!res.isSelected() || !model.status().is_open) {
+                        return;
+                    }
+                    if (target_client_index != 0u) {
+                        model.selectClient(target_client_index);
+                    }
+                    std::string err;
+                    if (model.exportActiveProfile(res.firstPath(), strip_paths, &err)) {
+                        status_notice_ = "Exported profile to TOML.";
+                        status_notice_is_error_ = false;
+                    } else {
+                        status_notice_ = err;
+                        status_notice_is_error_ = true;
+                    }
+                });
+            ImGui::CloseCurrentPopup();
         }
     }
     ImGui::SameLine();

@@ -11,7 +11,6 @@
 #include <format>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
-#include <nfd.hpp>
 #include <string>
 
 namespace MapEditor {
@@ -23,18 +22,32 @@ using Services::ClientConfig::ClientConfigBoolField;
 using Services::ClientConfig::ClientConfigIntField;
 using Services::ClientConfig::ClientConfigTextField;
 
-void openFileAndApplyPath(Services::ClientConfig::IClientConfigEditorModel& model,
+void openFileAndApplyPath(Core::IFileDialogService* file_dialog_service,
+                          Core::FileDialogOwnerToken owner_token,
+                          Services::ClientConfig::IClientConfigEditorModel& model,
+                          uint32_t target_client_index,
                           ClientConfigTextField field,
                           const char* filter_name,
                           const char* filter_spec) {
-    NFD::UniquePath out_path;
-    const std::array<nfdfilteritem_t, 1> filters = {{{filter_name, filter_spec}}};
-    if (NFD::OpenDialog(out_path, filters.data(),
-                        static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
-        const std::string formatted =
-            Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
-        model.setTextField(field, formatted, true);
+    if (!file_dialog_service) {
+        return;
     }
+    Core::OpenFileDialogOptions opts;
+    opts.filters = {{filter_name, filter_spec}};
+    file_dialog_service->showOpenFileDialog(
+        opts, std::move(owner_token),
+        [&model, target_client_index, field](const Core::FileDialogResult& res) {
+            if (!res.isSelected()) {
+                return;
+            }
+            const auto st = model.status();
+            if (!st.is_open || st.selected_index != target_client_index) {
+                return;
+            }
+            const std::string formatted =
+                Services::ClientConfig::formatNativePath(res.firstPath());
+            model.setTextField(field, formatted, true);
+        });
 }
 
 struct AssetPathRowSpec {
@@ -117,6 +130,11 @@ void renderAssetPathRow(const AssetPathRowSpec& s,
 void ClientPropertyEditor::renderFilesSection(
     Services::ClientConfig::IClientConfigEditorModel& model,
     const Services::ClientConfig::ClientConfigDraft& draft) {
+    const uint32_t target_client_index = draft.client.getIndex();
+    if (last_selected_client_index_ != target_client_index) {
+        file_dialog_owner_.cancelPending();
+        last_selected_client_index_ = target_client_index;
+    }
     if (!ImGui::CollapsingHeader("Files & Paths", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
     const auto& cv = draft.client;
@@ -145,10 +163,25 @@ void ClientPropertyEditor::renderFilesSection(
         [&]() { model.setTextField(ClientConfigTextField::ClientPath, scratch_.client_path, false); },
         [&]() { model.setTextField(ClientConfigTextField::ClientPath, scratch_.client_path, true); },
         [&]() {
-            NFD::UniquePath out_path;
-            if (NFD::PickFolder(out_path) == NFD_OKAY) {
-                model.applyClientFolderAndDetect(MapEditor::Utils::toUtf8Path(out_path.get()));
+            if (!file_dialog_service_) {
+                return;
             }
+            Core::OpenFolderDialogOptions opts;
+            if (!cv.getClientPath().empty()) {
+                opts.default_directory = cv.getClientPath();
+            }
+            file_dialog_service_->showOpenFolderDialog(
+                opts, file_dialog_owner_.token(),
+                [&model, target_client_index](const Core::FileDialogResult& res) {
+                    if (!res.isSelected()) {
+                        return;
+                    }
+                    const auto st = model.status();
+                    if (!st.is_open || st.selected_index != target_client_index) {
+                        return;
+                    }
+                    model.applyClientFolderAndDetect(res.firstPath());
+                });
         },
         noReset);
 
@@ -172,7 +205,7 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::MetadataFile, scratch_.metadata_file, false); },
         [&]() { model.setTextField(ClientConfigTextField::MetadataFile, scratch_.metadata_file, true); },
-        [&]() { openFileAndApplyPath(model, ClientConfigTextField::MetadataFile, "Metadata / Catalog", "dat,json"); },
+        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::MetadataFile, "Metadata / Catalog", "dat;json"); },
         noReset);
 
     // 3. Sprites File
@@ -188,7 +221,7 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::SpritesFile, scratch_.sprites_file, false); },
         [&]() { model.setTextField(ClientConfigTextField::SpritesFile, scratch_.sprites_file, true); },
-        [&]() { openFileAndApplyPath(model, ClientConfigTextField::SpritesFile, "Sprites / Catalog", "spr,json"); },
+        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::SpritesFile, "Sprites / Catalog", "spr;json"); },
         noReset);
 
     // 4. Items Database (OTB / SRV) - NEVER clears Client Folder
@@ -206,7 +239,7 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, scratch_.items_db, false); },
         [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, scratch_.items_db, true); },
-        [&]() { openFileAndApplyPath(model, ClientConfigTextField::ItemsDbPath, "Items Database (OTB / SRV)", "otb,srv"); },
+        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::ItemsDbPath, "Items Database (OTB / SRV)", "otb;srv"); },
         [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, "", true); });
 
     // 5. Items XML - Bundled from Data Directory unless explicitly overridden by user
@@ -223,7 +256,7 @@ void ClientPropertyEditor::renderFilesSection(
         states,
         [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, scratch_.items_xml, false); },
         [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, scratch_.items_xml, true); },
-        [&]() { openFileAndApplyPath(model, ClientConfigTextField::ItemsXmlPath, "Items XML", "xml"); },
+        [&]() { openFileAndApplyPath(file_dialog_service_, file_dialog_owner_.token(), model, target_client_index, ClientConfigTextField::ItemsXmlPath, "Items XML", "xml"); },
         [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, "", true); });
 
     // 6. Data Directory
@@ -239,12 +272,23 @@ void ClientPropertyEditor::renderFilesSection(
         [&]() { model.setTextField(ClientConfigTextField::DataDirectory, scratch_.data_dir, false); },
         [&]() { model.setTextField(ClientConfigTextField::DataDirectory, scratch_.data_dir, true); },
         [&]() {
-            NFD::UniquePath out_path;
-            if (NFD::PickFolder(out_path) == NFD_OKAY) {
-                const std::string formatted =
-                    Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
-                model.setTextField(ClientConfigTextField::DataDirectory, formatted, true);
+            if (!file_dialog_service_) {
+                return;
             }
+            file_dialog_service_->showOpenFolderDialog(
+                {}, file_dialog_owner_.token(),
+                [&model, target_client_index](const Core::FileDialogResult& res) {
+                    if (!res.isSelected()) {
+                        return;
+                    }
+                    const auto st = model.status();
+                    if (!st.is_open || st.selected_index != target_client_index) {
+                        return;
+                    }
+                    const std::string formatted =
+                        Services::ClientConfig::formatNativePath(res.firstPath());
+                    model.setTextField(ClientConfigTextField::DataDirectory, formatted, true);
+                });
         },
         noReset);
 

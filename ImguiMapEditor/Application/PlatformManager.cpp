@@ -1,6 +1,5 @@
 #include "Application/PlatformManager.h"
 #include "Services/StoragePaths.h"
-#include <nfd.hpp>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -28,11 +27,7 @@ bool PlatformManager::initialize(Services::ConfigService &config) {
                                  config.getImGuiIniPath().c_str()))
     return false;
 
-  if (NFD::Init() != NFD_OKAY) {
-    spdlog::error("Failed to initialize Native File Dialog.");
-    return false;
-  }
-  nfd_initialized_ = true;
+  file_dialog_service_.setWindow(&window_controller_.getWindow());
 
   return true;
 }
@@ -43,10 +38,7 @@ void PlatformManager::shutdown() {
   }
   shutdown_ = true;
 
-  if (nfd_initialized_) {
-    NFD::Quit();
-    nfd_initialized_ = false;
-  }
+  file_dialog_service_.setWindow(nullptr);
   imgui_backend_.shutdown();
   window_controller_.shutdown();
   if (paths_registered_) {

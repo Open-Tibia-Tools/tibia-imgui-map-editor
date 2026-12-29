@@ -22,7 +22,6 @@
 #include <filesystem>
 #include <format>
 #include <memory>
-#include <nfd.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
@@ -42,10 +41,8 @@ void wireFileAndImportMenuCallbacks(const CallbackMediator::Context &ctx) {
   ctx.menu_bar->setOpenMapCallback(
       [ctx]() { ctx.map_operations->handleOpenMap(); });
   ctx.menu_bar->setOpenSecMapCallback([ctx]() {
-    NFD::UniquePath outPath;
-    if (NFD::PickFolder(outPath) == NFD_OKAY) {
-      ctx.map_operations->handleOpenSecMapFromMenu(
-          Utils::toUtf8Path(outPath.get()));
+    if (ctx.map_operations) {
+      ctx.map_operations->handleOpenSecMapBrowse();
     }
   });
   ctx.menu_bar->setSaveMapCallback(

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/IFileDialogService.h"
 #include "IO/OtCreatureXmlReader.h"
 #include <filesystem>
 #include <string>
@@ -40,6 +41,9 @@ public:
 
   [[nodiscard]] const ImportOptions &getOptions() const { return options_; }
   [[nodiscard]] bool isOpen() const { return is_open_; }
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
+  }
 
 private:
   void renderImportModeSection();
@@ -55,6 +59,8 @@ private:
   std::string last_classified_path_;
   bool source_file_exists_ = false;
   IO::CreatureXmlFileKind detected_kind_ = IO::CreatureXmlFileKind::Unknown;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
+  Core::ScopedFileDialogOwner file_dialog_owner_;
 };
 
 } // namespace MapEditor::UI

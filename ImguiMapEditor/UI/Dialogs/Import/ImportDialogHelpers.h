@@ -10,8 +10,8 @@
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
-#include <nfd.hpp>
 
+#include "Core/IFileDialogService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include "Utils/PathUtf8.h"
@@ -34,6 +34,9 @@ struct FilePickerSpec {
   const char *filter_spec = "*";
   float frame_height = 0.0f;
   const std::function<std::filesystem::path()> *custom_browse = nullptr;
+  Core::IFileDialogService *file_dialog_service = nullptr;
+  Core::FileDialogOwnerToken owner_token{};
+  std::function<void(const std::filesystem::path &)> on_async_picked;
 };
 
 enum class FooterAction : uint8_t {
@@ -72,26 +75,9 @@ inline void updateCachedFilePathValidation(CachedFilePathRef path_state) {
 }
 
 /**
- * Open a native single-file chooser for the given filter and return a UTF-8
- * decoded path (or empty path if cancelled).
- */
-[[nodiscard]] inline std::filesystem::path
-openSingleFileDialog(const char *filter_name, const char *filter_spec) {
-  NFD::UniquePath out_path;
-  const std::array<nfdfilteritem_t, 1> filters = {
-      {{filter_name, filter_spec}}};
-  if (NFD::OpenDialog(out_path, filters.data(),
-                      static_cast<nfdfiltersize_t>(filters.size())) ==
-          NFD_OKAY &&
-      out_path.get() != nullptr) {
-    return MapEditor::Utils::toUtf8Path(out_path.get());
-  }
-  return {};
-}
-
-/**
  * Render a file-path input row with a compact square icon-only Browse button
- * (honoring an optional custom browse callback) and cached path validation.
+ * (honoring an optional custom browse callback or async IFileDialogService)
+ * and cached path validation.
  */
 inline void renderFilePathPickerRow(CachedFilePathRef path_state,
                                     const FilePickerSpec &spec) {
@@ -105,13 +91,24 @@ inline void renderFilePathPickerRow(CachedFilePathRef path_state,
   ImGui::InputText(spec.input_id, &path_state.buffer);
   ImGui::SameLine();
   if (ImGui::Button(spec.browse_button_id, ImVec2(frame_h, frame_h))) {
-    const std::filesystem::path picked =
-        (spec.custom_browse && *spec.custom_browse)
-            ? (*spec.custom_browse)()
-            : openSingleFileDialog(spec.filter_name, spec.filter_spec);
-    if (!picked.empty()) {
-      path_state.buffer = MapEditor::Utils::fromUtf8Path(picked);
-      path_state.last_checked.clear();
+    if (spec.custom_browse && *spec.custom_browse) {
+      const std::filesystem::path picked = (*spec.custom_browse)();
+      if (!picked.empty()) {
+        path_state.buffer = MapEditor::Utils::fromUtf8Path(picked);
+        path_state.last_checked.clear();
+      }
+    } else if (spec.file_dialog_service && spec.on_async_picked) {
+      Core::OpenFileDialogOptions opts;
+      opts.filters = {{spec.filter_name ? spec.filter_name : "All Files",
+                       spec.filter_spec ? spec.filter_spec : "*"}};
+      spec.file_dialog_service->showOpenFileDialog(
+          opts, spec.owner_token,
+          [on_picked = spec.on_async_picked](
+              const Core::FileDialogResult &res) {
+            if (res.isSelected()) {
+              on_picked(res.firstPath());
+            }
+          });
     }
   }
   Utils::SetTooltipOnHover(spec.browse_tooltip,

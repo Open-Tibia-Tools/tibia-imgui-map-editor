@@ -2,7 +2,9 @@
 
 #include "Controllers/WindowController.h"
 #include "Platform/ImGuiBackend.h"
+#include "Platform/SdlFileDialogService.h"
 #include "Platform/SdlPlatformPaths.h"
+#include "Platform/SdlSystemLauncher.h"
 #include "Services/ConfigService.h"
 
 namespace MapEditor {
@@ -18,7 +20,7 @@ public:
   /// Register SDL3 platform paths with StoragePaths (safe before SettingsRegistry::load)
   void initializePaths();
 
-  /// Initialize platform components (Window, ImGui, NFD)
+  /// Initialize platform components (Window, ImGui)
   /// Must be called after SettingsRegistry is loaded
   bool initialize(Services::ConfigService &config);
 
@@ -40,13 +42,24 @@ public:
   Platform::ImGuiBackend &getImGuiBackend() { return imgui_backend_; }
   const Platform::ImGuiBackend &getImGuiBackend() const { return imgui_backend_; }
 
+  Core::IFileDialogService &getFileDialogService() noexcept {
+    return file_dialog_service_;
+  }
+  Platform::SdlFileDialogService &getSdlFileDialogService() noexcept {
+    return file_dialog_service_;
+  }
+  Core::ISystemLauncher &getSystemLauncher() noexcept {
+    return system_launcher_;
+  }
+
 private:
   Platform::SdlPlatformPaths platform_paths_;
   Core::WindowController window_controller_;
   Platform::ImGuiBackend imgui_backend_;
+  Platform::SdlFileDialogService file_dialog_service_;
+  Platform::SdlSystemLauncher system_launcher_;
   bool paths_registered_ = false;
   bool shutdown_ = false;
-  bool nfd_initialized_ = false;
 };
 
 } // namespace MapEditor

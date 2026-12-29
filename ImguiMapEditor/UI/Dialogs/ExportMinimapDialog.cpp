@@ -1,6 +1,7 @@
 #include "ExportMinimapDialog.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -9,7 +10,6 @@
 #include <filesystem>
 #include <format>
 #include <imgui.h>
-#include <nfd.hpp>
 #include <system_error>
 
 namespace MapEditor::UI {
@@ -48,6 +48,7 @@ void ExportMinimapDialog::show(const std::string &default_dir,
 }
 
 void ExportMinimapDialog::close() {
+  file_dialog_owner_.cancelPending();
   is_open_ = false;
   should_close_ = true;
 }
@@ -115,15 +116,24 @@ void ExportMinimapDialog::renderLeftColumn() {
     }
     ImGui::SameLine();
     if (ImGui::Button(ICON_FA_FOLDER_OPEN "##BrowseExportDir",
-                      ImVec2(frame_h, frame_h))) {
-      NFD::UniquePath picked;
-      const char *start =
-          (output_dir_buf_[0] != '\0') ? output_dir_buf_ : nullptr;
-      if (NFD::PickFolder(picked, start) == NFD_OKAY) {
-        Utils::copyTruncate(output_dir_buf_, picked.get());
-        last_checked_dir_.clear();
-        status_msg_.clear();
+                      ImVec2(frame_h, frame_h)) &&
+        file_dialog_service_) {
+      Core::OpenFolderDialogOptions opts;
+      if (output_dir_buf_[0] != '\0') {
+        opts.default_directory = MapEditor::Utils::toUtf8Path(output_dir_buf_);
       }
+      file_dialog_service_->showOpenFolderDialog(
+          opts, file_dialog_owner_.token(),
+          [this](const Core::FileDialogResult &res) {
+            if (!res.isSelected() || !is_open_) {
+              return;
+            }
+            MapEditor::Utils::copyTruncate(
+                output_dir_buf_,
+                MapEditor::Utils::fromUtf8Path(res.firstPath()));
+            last_checked_dir_.clear();
+            status_msg_.clear();
+          });
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Select output folder...");
@@ -268,6 +278,7 @@ ExportMinimapDialog::render(const Domain::ChunkedMap *map) {
           ICON_FA_FILE_EXPORT " Export Minimap###ExportMinimapDialog", &is_open_,
           flags)) {
     if (should_close_) {
+      file_dialog_owner_.cancelPending();
       should_close_ = false;
       is_open_ = false;
       ImGui::CloseCurrentPopup();
@@ -355,6 +366,7 @@ ExportMinimapDialog::render(const Domain::ChunkedMap *map) {
     if (ImGui::Button(cancel_lbl, ImVec2(btn_w, frame_h)) ||
         (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
          !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+      file_dialog_owner_.cancelPending();
       result = Result::Cancelled;
       is_open_ = false;
       ImGui::CloseCurrentPopup();
@@ -362,6 +374,7 @@ ExportMinimapDialog::render(const Domain::ChunkedMap *map) {
 
     ImGui::EndPopup();
   } else if (is_open_) {
+    file_dialog_owner_.cancelPending();
     is_open_ = false;
     result = Result::Cancelled;
   }
