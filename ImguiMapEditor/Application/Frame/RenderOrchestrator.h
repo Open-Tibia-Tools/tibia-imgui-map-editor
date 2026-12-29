@@ -6,6 +6,8 @@
 #include <functional>
 #include <memory>
 
+struct SDL_GPUCommandBuffer;
+
 // Forward declarations
 namespace MapEditor {
 
@@ -55,6 +57,7 @@ class RenderingManager;
 namespace UI {
 class MapPanel;
 class MinimapWindow;
+class IngameBoxWindow;
 class BrowseTileWindow;
 class StartupDialog;
 class PaletteWindowManager;
@@ -120,6 +123,7 @@ public:
     // UI Components
     UI::MapPanel *map_panel = nullptr;
     UI::MinimapWindow *minimap = nullptr;
+    UI::IngameBoxWindow *ingame_box = nullptr;
     UI::BrowseTileWindow *browse_tile = nullptr;
     UI::Ribbon::RibbonController *ribbon = nullptr;
     UI::Ribbon::FilePanel *file_panel = nullptr;
@@ -172,6 +176,11 @@ public:
    */
   void render(Context &ctx);
 
+  /**
+   * Release owned GPU resources (e.g. startup background texture).
+   */
+  void shutdown() noexcept;
+
 private:
   void beginFrame(Context &ctx);
   void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
@@ -183,6 +192,7 @@ private:
 
   // Startup background image renderer
   Presentation::BackgroundRenderer background_renderer_;
+  SDL_GPUCommandBuffer *active_cmd_ = nullptr;
 };
 
 } // namespace MapEditor

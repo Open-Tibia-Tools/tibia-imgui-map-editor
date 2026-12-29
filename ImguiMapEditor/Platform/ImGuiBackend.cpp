@@ -1,8 +1,10 @@
 #include "Platform/ImGuiBackend.h"
 
+#include "Rendering/Core/GpuDevice.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "Utils/PathUtf8.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -10,8 +12,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <imgui.h>
-#include <imgui_impl_opengl3.h>
 #include <imgui_impl_sdl3.h>
+#include <imgui_impl_sdlgpu3.h>
 #include <imgui_internal.h>
 #include <misc/freetype/imgui_freetype.h>
 #include <spdlog/spdlog.h>
@@ -198,9 +200,20 @@ ImGuiBackend::~ImGuiBackend() {
     shutdown();
 }
 
-bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
+bool ImGuiBackend::initialize(IWindow& window, Rendering::GpuDevice& gpu_device,
+                              const char* ini_path) {
     if (initialized_) {
         return true;
+    }
+    if (!gpu_device.isValid()) {
+        spdlog::error("Cannot initialize ImGuiBackend without a valid GpuDevice.");
+        return false;
+    }
+
+    auto* sdl_window = static_cast<SDL_Window*>(window.getNativeHandle());
+    if (!sdl_window) {
+        spdlog::error("Cannot initialize ImGuiBackend without a valid SDL_Window.");
+        return false;
     }
 
     window_ = &window;
@@ -229,10 +242,8 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
 
     ImGui::StyleColorsDark();
 
-    auto* sdl_window = static_cast<SDL_Window*>(window.getNativeHandle());
-    void* gl_context = window.getGLContext();
-    if (!ImGui_ImplSDL3_InitForOpenGL(sdl_window, gl_context)) {
-        spdlog::error("Failed to initialize ImGui SDL3 OpenGL backend.");
+    if (!ImGui_ImplSDL3_InitForSDLGPU(sdl_window)) {
+        spdlog::error("Failed to initialize ImGui SDL3 GPU backend.");
         ImGui::DestroyContext();
         window_ = nullptr;
         return false;
@@ -240,18 +251,11 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
 
     crosshair_cursor_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
 
-    const int gl_major = window.getGLVersionMajor();
-    const int gl_minor = window.getGLVersionMinor();
-
-    const char* glsl_version = "#version 330";
-    if (gl_major >= 4 && gl_minor >= 6) {
-        glsl_version = "#version 460";
-    } else if (gl_major >= 4 && gl_minor >= 3) {
-        glsl_version = "#version 430";
-    }
-
-    if (!ImGui_ImplOpenGL3_Init(glsl_version)) {
-        spdlog::error("Failed to initialize ImGui OpenGL3 backend ({}).", glsl_version);
+    const SDL_GPUTextureFormat swapchain_format =
+        SDL_GetGPUSwapchainTextureFormat(gpu_device.handle(), sdl_window);
+    if (swapchain_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+        spdlog::error("Failed to query SDL_GPU swapchain format: {}",
+                      SDL_GetError());
         if (crosshair_cursor_) {
             SDL_DestroyCursor(crosshair_cursor_);
             crosshair_cursor_ = nullptr;
@@ -261,6 +265,32 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
         window_ = nullptr;
         return false;
     }
+
+    ImGui_ImplSDLGPU3_InitInfo init_info{};
+    init_info.Device = gpu_device.handle();
+    init_info.ColorTargetFormat = swapchain_format;
+    init_info.MSAASamples = SDL_GPU_SAMPLECOUNT_1;
+    init_info.SwapchainComposition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+    init_info.PresentMode = SDL_GPU_PRESENTMODE_VSYNC;
+
+    if (!ImGui_ImplSDLGPU3_Init(&init_info)) {
+        spdlog::error("Failed to initialize ImGui SDL_GPU3 backend.");
+        if (crosshair_cursor_) {
+            SDL_DestroyCursor(crosshair_cursor_);
+            crosshair_cursor_ = nullptr;
+        }
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        window_ = nullptr;
+        return false;
+    }
+
+    ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+    UI::SetSamplerCallbacks(UI::SamplerCallbacks{
+        .set_nearest = platform_io.DrawCallback_SetSamplerNearest,
+        .set_linear = platform_io.DrawCallback_SetSamplerLinear,
+        .reset_render_state = platform_io.DrawCallback_ResetRenderState,
+    });
 
     // FreeType light hinting matches ClearType-style vertical snapping while
     // preserving horizontal glyph spacing across DPI scales.
@@ -353,8 +383,8 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
     }
     UI::Typography::setBoldFont(bold_font);
 
-    spdlog::info("ImGui initialized with SDL3 + {} + FreeType (UI scale: {:.2f}x, base font: {:.0f} pt)",
-                 glsl_version, dpi_scale_, base_font_size);
+    spdlog::info("ImGui initialized with SDL3 + SDL_GPU3 ({}) + FreeType (UI scale: {:.2f}x, base font: {:.0f} pt)",
+                 gpu_device.getDriverName(), dpi_scale_, base_font_size);
     initialized_ = true;
     return true;
 }
@@ -364,6 +394,7 @@ void ImGuiBackend::shutdown() {
         return;
     }
 
+    UI::SetSamplerCallbacks({});
     UI::Typography::setBoldFont(nullptr);
     if (crosshair_cursor_) {
         if (crosshair_override_active_) {
@@ -376,7 +407,7 @@ void ImGuiBackend::shutdown() {
     }
     crosshair_override_active_ = false;
 
-    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDLGPU3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 
@@ -390,21 +421,38 @@ void ImGuiBackend::shutdown() {
 void ImGuiBackend::newFrame() {
     syncDpiScale();
     syncBaseFontSize();
-    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDLGPU3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 }
 
-void ImGuiBackend::renderDrawData() {
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+void ImGuiBackend::prepareDrawData(SDL_GPUCommandBuffer* cmd) {
+    if (!initialized_ || !cmd) {
+        return;
+    }
+    if (ImDrawData* draw_data = ImGui::GetDrawData()) {
+        ImGui_ImplSDLGPU3_PrepareDrawData(draw_data, cmd);
+    }
+}
 
+void ImGuiBackend::renderDrawData(SDL_GPUCommandBuffer* cmd,
+                                  SDL_GPURenderPass* render_pass) {
+    if (!initialized_ || !cmd || !render_pass) {
+        return;
+    }
+    if (ImDrawData* draw_data = ImGui::GetDrawData()) {
+        ImGui_ImplSDLGPU3_RenderDrawData(draw_data, cmd, render_pass);
+    }
+}
+
+void ImGuiBackend::renderPlatformWindows() {
+    if (!initialized_) {
+        return;
+    }
     const ImGuiIO& io = ImGui::GetIO();
     if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
-        SDL_Window* backup_win = SDL_GL_GetCurrentWindow();
-        SDL_GLContext backup_ctx = SDL_GL_GetCurrentContext();
         ImGui::UpdatePlatformWindows();
         ImGui::RenderPlatformWindowsDefault();
-        SDL_GL_MakeCurrent(backup_win, backup_ctx);
     }
 }
 

@@ -429,9 +429,11 @@ bool MapLoadingService::loadClientData(
       client_data_service_->getSpriteSource(), version_info->isTransparent());
 
   sprite_manager_->initializeAsync(Config::Performance::SPRITE_LOADER_THREADS);
-  (void)sprite_manager_->getAtlasManager().getWhitePixel();
-  (void)sprite_manager_->getInvalidItemPlaceholder();
-  sprite_manager_->syncLUTWithAtlas();
+  if (sprite_manager_->getAtlasManager().isInitialized()) {
+    (void)sprite_manager_->getAtlasManager().getWhitePixel();
+    (void)sprite_manager_->getInvalidItemPlaceholder();
+    sprite_manager_->syncLUTWithAtlas();
+  }
 
   spdlog::info("Client data loaded: {} items, {} sprites", result.item_count,
                result.sprite_count);

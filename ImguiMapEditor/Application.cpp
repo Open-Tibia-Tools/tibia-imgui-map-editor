@@ -20,8 +20,10 @@
 
 // Domain & Rendering
 #include "Domain/ChunkedMap.h"
+#include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include <SDL3/SDL.h>
 
 // Services
 #include "Services/ClientDataService.h"
@@ -58,16 +60,11 @@ bool Application::initialize() {
   wireCallbacks();
 
   // === Final Wiring ===
-  dialogs_.preferences.setFileDialogService(
-      &platform_manager_.getFileDialogService());
-  dialogs_.export_minimap.setFileDialogService(
-      &platform_manager_.getFileDialogService());
-  dialogs_.import_map.setFileDialogService(
-      &platform_manager_.getFileDialogService());
-  dialogs_.import_monsters.setFileDialogService(
-      &platform_manager_.getFileDialogService());
-  dialogs_.client_config.setFileDialogService(
-      &platform_manager_.getFileDialogService());
+  dialogs_.preferences.setFileDialogService(&platform_manager_.getFileDialogService());
+  dialogs_.export_minimap.setFileDialogService(&platform_manager_.getFileDialogService());
+  dialogs_.import_map.setFileDialogService(&platform_manager_.getFileDialogService());
+  dialogs_.import_monsters.setFileDialogService(&platform_manager_.getFileDialogService());
+  dialogs_.client_config.setFileDialogService(&platform_manager_.getFileDialogService());
   dialogs_.preferences.setNotificationSink(notification_sink_.get());
   dialogs_.preferences.setHotkeyRegistry(&settings_registry_->getHotkeyRegistry());
   dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
@@ -136,14 +133,29 @@ bool Application::initializePlatform() {
                 Services::AppSettings::MAX_UI_FONT_SIZE == UI::Typography::MAX_BASE_SIZE,
                 "AppSettings UI font size bounds must match UI::Typography.");
 
-  if (!settings_registry_->load())
-    return false;
-
-  // Apply persisted base font size before ImGuiBackend initializes fonts/style.
+  if (!settings_registry_->load()) return false;
   UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
 
-  if (!platform_manager_.initialize(settings_registry_->getConfig()))
+  if (const auto shaders_dir = Services::StoragePaths::findBundledShadersDir();
+      !shaders_dir.empty()) {
+    shader_directory_ = shaders_dir;
+    rendering_manager_.setShaderDirectory(shaders_dir);
+  } else {
+    spdlog::warn("Bundled shaders directory not found; using default shader directory");
+  }
+
+  if (!platform_manager_.initializeWindow(settings_registry_->getConfig())) return false;
+  auto *sdl_window = static_cast<SDL_Window *>(platform_manager_.getWindow().getNativeHandle());
+  if (!rendering_manager_.initializeGpu(sdl_window)) {
+    platform_manager_.shutdownWindow();
     return false;
+  }
+  auto *gpu_device = rendering_manager_.getGpuDevice();
+  if (!gpu_device || !platform_manager_.initializeImGui(*gpu_device, settings_registry_->getConfig())) {
+    rendering_manager_.shutdownGpu();
+    platform_manager_.shutdownWindow();
+    return false;
+  }
 
   // Apply theme, slot style, and typography AFTER ImGui context exists.
   const ThemeType theme = settings_registry_->getAppSettings().theme;
@@ -159,15 +171,6 @@ bool Application::initializePlatform() {
 }
 
 void Application::initializeLifecycleManagers() {
-  if (const auto shaders_dir = Services::StoragePaths::findBundledShadersDir();
-      !shaders_dir.empty()) {
-    shader_directory_ = shaders_dir;
-    rendering_manager_.setShaderDirectory(shaders_dir);
-  } else {
-    spdlog::warn(
-        "Bundled shaders directory not found; using default shader directory");
-  }
-
   session_lifecycle_ = std::make_unique<AppLogic::SessionLifecycleManager>();
   rendering_manager_.setTechnicalItemRegistry(&settings_registry_->getTechnicalItems());
 
@@ -230,6 +233,7 @@ void Application::initializeUIComponents() {
       .tileset_service = brush_system_->getTilesetService(),
       .technical_items = &settings_registry_->getTechnicalItems(),
       .shader_directory = shader_directory_,
+      .rendering_manager = &rendering_manager_,
       .file_dialog_service = &platform_manager_.getFileDialogService(),
       .system_launcher = &platform_manager_.getSystemLauncher()};
 
@@ -357,21 +361,13 @@ void Application::wireCallbacks() {
   // properties/bulk/clear/replace controllers, and evict minimap cache
   if (session_lifecycle_) {
     session_lifecycle_->setSessionDestroyCallback(
-        [mm = ui_.minimap_window.get(),
-         sc = ui_.search_controller.get(),
-         dialogs = &dialogs_,
-         rm = &replace_mediator_](
+        [mm = ui_.minimap_window.get(), sc = ui_.search_controller.get(),
+         dialogs = &dialogs_, rm = &replace_mediator_](
             const AppLogic::EditorSession &session) {
           PropertiesWiring::cancelForSession(dialogs, session.getID());
-          if (sc) {
-            sc->onSessionDestroyed(session.getID());
-          }
-          if (rm) {
-            rm->onSessionDestroyed(session.getID());
-          }
-          if (auto *map = session.getMap()) {
-            if (mm) mm->forgetMap(map);
-          }
+          if (sc) sc->onSessionDestroyed(session.getID());
+          if (rm) rm->onSessionDestroyed(session.getID());
+          if (auto *map = session.getMap(); map && mm) mm->forgetMap(map);
         });
   }
 
@@ -431,26 +427,37 @@ void Application::onMapLoaded(
 }
 
 void Application::shutdown() {
-  SearchMediator::onClientUnloaded(buildSearchMediatorContext());
-  replace_mediator_.onClientUnloaded();
-
-  // Save palette window state before persisting settings
-  if (ui_.palette_window_manager) {
-    ui_.palette_window_manager->saveState();
+  if (rendering_manager_.isGpuInitialized()) {
+    if (auto *gpu_device = rendering_manager_.getGpuDevice();
+        gpu_device && gpu_device->isValid()) {
+      (void)gpu_device->waitForIdle();
+    }
   }
 
+  SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+  replace_mediator_.onClientUnloaded();
+  if (ui_.palette_window_manager) ui_.palette_window_manager->saveState();
+
   if (settings_registry_) {
-    if (brush_system_) {
-      brush_system_->saveSettings();
-    }
+    if (brush_system_) brush_system_->saveSettings();
     persistence_manager_.saveApplicationState(
         *settings_registry_, platform_manager_, version_manager_);
   }
 
+  render_orchestrator_.shutdown();
+  if (ui_.icon_texture_cache) ui_.icon_texture_cache->clear();
+  if (ui_.map_panel) ui_.map_panel->releaseGpuResources();
   if (ui_.minimap_window) ui_.minimap_window->releaseGpuResources();
+  if (ui_.ingame_box_window) ui_.ingame_box_window->releaseGpuResources();
   rendering_manager_.release();
+  version_manager_.releaseAll();
+  session_lifecycle_.reset();
+  (void)tab_manager_.extractAllSessions();
+
   UI::detachImGuiContextData(&imgui_context_data_);
-  platform_manager_.shutdown();
+  platform_manager_.shutdownImGui();
+  rendering_manager_.shutdownGpu();
+  platform_manager_.shutdownWindow();
   spdlog::info("Application shutdown complete");
 }
 
@@ -654,6 +661,7 @@ void Application::render() {
       // UI Components
       .map_panel = ui_.map_panel.get(),
       .minimap = ui_.minimap_window.get(),
+      .ingame_box = ui_.ingame_box_window.get(),
       .browse_tile = ui_.browse_tile_window.get(),
       .ribbon = ui_.ribbon_controller.get(),
       .file_panel = ui_.file_panel_ptr,

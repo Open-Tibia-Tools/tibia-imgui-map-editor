@@ -9,6 +9,10 @@
 
 namespace MapEditor {
 
+namespace Rendering {
+class GpuDevice;
+}
+
 class PlatformManager {
 public:
   PlatformManager();
@@ -20,11 +24,21 @@ public:
   /// Register SDL3 platform paths with StoragePaths (safe before SettingsRegistry::load)
   void initializePaths();
 
-  /// Initialize platform components (Window, ImGui)
-  /// Must be called after SettingsRegistry is loaded
-  bool initialize(Services::ConfigService &config);
+  /// Initialize SDL3 window and file dialog service.
+  /// Must be called after SettingsRegistry is loaded and before GpuDevice init.
+  bool initializeWindow(Services::ConfigService &config);
 
-  /// Shutdown platform components
+  /// Initialize ImGui SDL3 + SDL_GPU3 backend after GpuDevice creation.
+  bool initializeImGui(Rendering::GpuDevice &gpu_device,
+                       Services::ConfigService &config);
+
+  /// Shutdown ImGui backend (must run BEFORE RenderingManager::shutdownGpu()).
+  void shutdownImGui();
+
+  /// Shutdown SDL3 window and platform paths (must run AFTER shutdownGpu()).
+  void shutdownWindow();
+
+  /// Shutdown all platform components (ImGui then Window).
   void shutdown();
 
   /// Update window state. Returns false if frame should be skipped.
@@ -37,10 +51,14 @@ public:
   void saveWindowState(Services::ConfigService &config) const;
 
   Platform::SdlWindow &getWindow() { return window_controller_.getWindow(); }
-  const Platform::SdlWindow &getWindow() const { return window_controller_.getWindow(); }
+  const Platform::SdlWindow &getWindow() const {
+    return window_controller_.getWindow();
+  }
 
   Platform::ImGuiBackend &getImGuiBackend() { return imgui_backend_; }
-  const Platform::ImGuiBackend &getImGuiBackend() const { return imgui_backend_; }
+  const Platform::ImGuiBackend &getImGuiBackend() const {
+    return imgui_backend_;
+  }
 
   Core::IFileDialogService &getFileDialogService() noexcept {
     return file_dialog_service_;
@@ -59,7 +77,7 @@ private:
   Platform::SdlFileDialogService file_dialog_service_;
   Platform::SdlSystemLauncher system_launcher_;
   bool paths_registered_ = false;
-  bool shutdown_ = false;
+  bool window_initialized_ = false;
 };
 
 } // namespace MapEditor

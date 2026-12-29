@@ -19,7 +19,7 @@ public:
     virtual ~IWindow() = default;
     
     /**
-     * Initialize the window and graphics context.
+     * Initialize the window.
      * @param width Initial window width
      * @param height Initial window height  
      * @param title Window title
@@ -36,11 +36,6 @@ public:
      * Poll for window/input events.
      */
     virtual void pollEvents() = 0;
-    
-    /**
-     * Swap front/back buffers.
-     */
-    virtual void swapBuffers() = 0;
     
     /**
      * Check if window should close.
@@ -71,21 +66,6 @@ public:
      * Get native window handle for ImGui/other libraries.
      */
     virtual void* getNativeHandle() const = 0;
-
-    /**
-     * Get graphics context handle (e.g., SDL_GLContext during OpenGL bridge).
-     */
-    virtual void* getGLContext() const = 0;
-    
-    /**
-     * Get OpenGL major version.
-     */
-    virtual int getGLVersionMajor() const = 0;
-    
-    /**
-     * Get OpenGL minor version.
-     */
-    virtual int getGLVersionMinor() const = 0;
 };
 
 } // namespace Platform
