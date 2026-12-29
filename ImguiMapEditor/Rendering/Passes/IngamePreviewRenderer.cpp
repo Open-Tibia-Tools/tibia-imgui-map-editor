@@ -252,8 +252,9 @@ void IngamePreviewRenderer::applyCurrentLightMap(GpuRenderTarget &dst_target,
   const glm::vec2 uv_max((static_cast<float>(lw) - 0.5f) / static_cast<float>(lw),
                          (static_cast<float>(lh) - 0.5f) / static_cast<float>(lh));
 
-  light_overlay_.applyWithMvp(render_pass, light_mvp, light_tex_.handle(),
-                              dst_target.format(), uv_scale, uv_min, uv_max);
+  light_overlay_.applyWithMvp(fp.cmd, render_pass, light_tex_.handle(),
+                              dst_target.format(), light_mvp, uv_scale, uv_min,
+                              uv_max);
   SDL_EndGPURenderPass(render_pass);
 }
 

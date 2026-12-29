@@ -452,8 +452,8 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
     cb_payload_frame_ = currentFrame;
   }
 
-  const Core::TextureHandle atlasTex = Core::TextureHandle::fromUint(
-      ctx.spriteManager->getAtlasManager().getTextureId());
+  const Core::TextureHandle atlasTex =
+      ctx.spriteManager->getAtlasManager().getTextureHandle();
   const ImDrawCallback resetCb =
       ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
   const ImDrawCallback effectiveResetCb =
