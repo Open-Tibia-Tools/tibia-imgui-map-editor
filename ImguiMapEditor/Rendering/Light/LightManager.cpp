@@ -1,11 +1,15 @@
 #include "Rendering/Light/LightManager.h"
+
 #include "Core/Config.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include <algorithm>
 #include <cmath>
 #include <spdlog/spdlog.h>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 namespace {
 
@@ -26,21 +30,57 @@ inline int32_t clampCenterWindow(int32_t &cmin, int32_t &cmax) {
 
 } // namespace
 
-bool LightManager::initialize() {
+bool LightManager::initialize(GpuDevice &device, GpuPipelineCache &pipelines) {
+  shutdown();
+
+  if (!device.isValid() || !pipelines.isInitialized()) {
+    spdlog::error("LightManager::initialize: invalid GpuDevice or "
+                  "GpuPipelineCache");
+    return false;
+  }
+
   cache_ = std::make_unique<LightCache>();
   texture_ = std::make_unique<LightTexture>();
-  overlay_ = std::make_unique<LightOverlay>(shader_directory_);
+  overlay_ = std::make_unique<LightOverlay>();
   gatherer_ = std::make_unique<LightGatherer>();
 
-  if (!texture_->initialize()) {
-    spdlog::error("LightManager: Failed to initialize texture");
+  if (!texture_->initialize(device)) {
+    spdlog::error("LightManager: Failed to initialize LightTexture");
+    shutdown();
     return false;
   }
-  if (!overlay_->initialize()) {
-    spdlog::error("LightManager: Failed to initialize overlay");
+  if (!overlay_->initialize(device, pipelines)) {
+    spdlog::error("LightManager: Failed to initialize LightOverlay");
+    shutdown();
     return false;
   }
+
+  device_ = &device;
+  initialized_ = true;
   return true;
+}
+
+void LightManager::shutdown() noexcept {
+  resetWorkerPool();
+  if (overlay_) {
+    overlay_->shutdown();
+  }
+  if (texture_) {
+    texture_->shutdown();
+  }
+  cache_.reset();
+  gatherer_.reset();
+  texture_.reset();
+  overlay_.reset();
+  device_ = nullptr;
+  initialized_ = false;
+  tex_valid_ = false;
+  tex_clamped_x_ = false;
+  tex_clamped_y_ = false;
+  force_update_ = true;
+  has_last_sig_ = false;
+  last_config_ = {};
+  resetDirtyBox();
 }
 
 void LightManager::setConfig(bool show_all_floors) {
@@ -116,39 +156,34 @@ void LightManager::invalidateAll() {
   }
 }
 
-void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
-                          int viewport_height, float camera_x, float camera_y,
-                          float zoom, int start_floor, int end_floor,
-                          int current_floor, uint8_t ambient_level,
-                          uint8_t ambient_color) {
-  Domain::LightConfig config;
-  config.enabled = true;
-  config.ambient_level = ambient_level;
-  config.ambient_color = ambient_color;
-  render(map, viewport_width, viewport_height, camera_x, camera_y, zoom,
-         current_floor, start_floor, end_floor, config);
-}
-
-void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
-                          int viewport_height, float camera_x, float camera_y,
-                          float zoom, int current_floor, int start_floor,
-                          int end_floor, const Domain::LightConfig &config) {
-  if (!config.enabled || !cache_ || !texture_ || !overlay_ || !gatherer_) {
-    return;
+LightManager::PlannedUpload LightManager::planLightUpdate(
+    const Domain::ChunkedMap &map, int viewport_width, int viewport_height,
+    float camera_x, float camera_y, float zoom, int current_floor,
+    int start_floor, int end_floor, const Domain::LightConfig &config) {
+  if (!config.enabled) {
+    last_config_.enabled = false;
+    return {};
+  }
+  if (!initialized_ || !cache_ || !texture_ || !overlay_ || !gatherer_) {
+    return {};
   }
   if (viewport_width <= 0 || viewport_height <= 0 || zoom <= 0.0f ||
       !std::isfinite(zoom)) {
-    return;
+    return {};
   }
 
   const float tiles_x = viewport_width / (32.0f * zoom);
   const float tiles_y = viewport_height / (32.0f * zoom);
-  const int req_start_x = static_cast<int>(std::floor(camera_x - tiles_x / 2)) - 1;
-  const int req_end_x = static_cast<int>(std::ceil(camera_x + tiles_x / 2)) + 2;
-  const int req_start_y = static_cast<int>(std::floor(camera_y - tiles_y / 2)) - 1;
-  const int req_end_y = static_cast<int>(std::ceil(camera_y + tiles_y / 2)) + 2;
+  const int req_start_x =
+      static_cast<int>(std::floor(camera_x - tiles_x / 2)) - 1;
+  const int req_end_x =
+      static_cast<int>(std::ceil(camera_x + tiles_x / 2)) + 2;
+  const int req_start_y =
+      static_cast<int>(std::floor(camera_y - tiles_y / 2)) - 1;
+  const int req_end_y =
+      static_cast<int>(std::ceil(camera_y + tiles_y / 2)) + 2;
   if (req_end_x <= req_start_x || req_end_y <= req_start_y) {
-    return;
+    return {};
   }
 
   const bool effective_show_all = (show_all_floors_override_ >= 0)
@@ -194,13 +229,13 @@ void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
       need_clamp_y ? (tex_clamped_y_ && target_cmin_y == tex_chunk_start_y_)
                    : (req_start_y >= tex_start_y_ &&
                       req_end_y <= tex_start_y_ + tex_h_);
-  const bool fits_in_tex = tex_valid_ && fits_x && fits_y;
+  const bool fits_in_tex =
+      tex_valid_ && texture_->isValid() && fits_x && fits_y;
 
   // Path 1: Fast hit (steady, pan within overscan, or zoom-in)
   if (fits_in_tex && !floor_or_config_changed && !force_update_ &&
       !has_dirty_chunks_) {
-    applyOverlay(viewport_width, viewport_height, camera_x, camera_y, zoom);
-    return;
+    return {};
   }
 
   // Path 2: Dirty sub-rect update (brush edits / undo / redo)
@@ -246,14 +281,15 @@ void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
         }
       }
 
-      texture_->uploadSubRect(subrect_scratch_.data(),
-                              (sub_cmin_x - tex_chunk_start_x_) * 32,
-                              (sub_cmin_y - tex_chunk_start_y_) * 32, sub_w,
-                              sub_h);
+      return PlannedUpload{
+          .kind = UploadKind::SubRect,
+          .x = (sub_cmin_x - tex_chunk_start_x_) * 32,
+          .y = (sub_cmin_y - tex_chunk_start_y_) * 32,
+          .w = sub_w,
+          .h = sub_h,
+      };
     }
-
-    applyOverlay(viewport_width, viewport_height, camera_x, camera_y, zoom);
-    return;
+    return {};
   }
 
   // Path 3: Chunk-aligned overscan window rebuild
@@ -319,10 +355,147 @@ void LightManager::render(const Domain::ChunkedMap &map, int viewport_width,
     }
   }
 
-  texture_->upload(viewport_buffer_, tex_w_, tex_h_);
-  tex_valid_ = true;
-  applyOverlay(viewport_width, viewport_height, camera_x, camera_y, zoom);
+  return PlannedUpload{
+      .kind = UploadKind::Full,
+      .x = 0,
+      .y = 0,
+      .w = tex_w_,
+      .h = tex_h_,
+  };
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
+                           int viewport_height, float camera_x, float camera_y,
+                           float zoom, int start_floor, int end_floor,
+                           int current_floor, uint8_t ambient_level,
+                           uint8_t ambient_color, SDL_GPUCopyPass *copy_pass,
+                           GpuStagingRing &staging) {
+  Domain::LightConfig config;
+  config.enabled = true;
+  config.ambient_level = ambient_level;
+  config.ambient_color = ambient_color;
+  prepare(map, viewport_width, viewport_height, camera_x, camera_y, zoom,
+          current_floor, start_floor, end_floor, config, copy_pass, staging);
+}
+
+void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
+                           int viewport_height, float camera_x, float camera_y,
+                           float zoom, int current_floor, int start_floor,
+                           int end_floor, const Domain::LightConfig &config,
+                           SDL_GPUCopyPass *copy_pass,
+                           GpuStagingRing &staging) {
+  if (copy_pass == nullptr) {
+    return;
+  }
+  const PlannedUpload plan =
+      planLightUpdate(map, viewport_width, viewport_height, camera_x, camera_y,
+                      zoom, current_floor, start_floor, end_floor, config);
+  switch (plan.kind) {
+  case UploadKind::None:
+    break;
+  case UploadKind::SubRect:
+    if (!texture_->uploadSubRect(copy_pass, staging, subrect_scratch_.data(),
+                                 plan.x, plan.y, plan.w, plan.h)) {
+      tex_valid_ = false;
+      force_update_ = true;
+    }
+    break;
+  case UploadKind::Full:
+    if (texture_->upload(copy_pass, staging, viewport_buffer_, plan.w,
+                         plan.h)) {
+      tex_valid_ = true;
+    } else {
+      tex_valid_ = false;
+      force_update_ = true;
+    }
+    break;
+  }
+}
+
+void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
+                           int viewport_height, float camera_x, float camera_y,
+                           float zoom, int start_floor, int end_floor,
+                           int current_floor, uint8_t ambient_level,
+                           uint8_t ambient_color, GpuDevice &device) {
+  Domain::LightConfig config;
+  config.enabled = true;
+  config.ambient_level = ambient_level;
+  config.ambient_color = ambient_color;
+  prepare(map, viewport_width, viewport_height, camera_x, camera_y, zoom,
+          current_floor, start_floor, end_floor, config, device);
+}
+
+void LightManager::prepare(const Domain::ChunkedMap &map, int viewport_width,
+                           int viewport_height, float camera_x, float camera_y,
+                           float zoom, int current_floor, int start_floor,
+                           int end_floor, const Domain::LightConfig &config,
+                           GpuDevice &device) {
+  if (!device.isValid()) {
+    return;
+  }
+  const PlannedUpload plan =
+      planLightUpdate(map, viewport_width, viewport_height, camera_x, camera_y,
+                      zoom, current_floor, start_floor, end_floor, config);
+  switch (plan.kind) {
+  case UploadKind::None:
+    break;
+  case UploadKind::SubRect:
+    if (!texture_->uploadSubRect(device, subrect_scratch_.data(), plan.x,
+                                 plan.y, plan.w, plan.h)) {
+      tex_valid_ = false;
+      force_update_ = true;
+    }
+    break;
+  case UploadKind::Full:
+    if (texture_->upload(device, viewport_buffer_, plan.w, plan.h)) {
+      tex_valid_ = true;
+    } else {
+      tex_valid_ = false;
+      force_update_ = true;
+    }
+    break;
+  }
+}
+
+void LightManager::record(SDL_GPUCommandBuffer *cmd,
+                          SDL_GPURenderPass *render_pass,
+                          SDL_GPUTextureFormat target_format,
+                          int viewport_width, int viewport_height,
+                          float camera_x, float camera_y, float zoom) const {
+  if (!initialized_ || !tex_valid_ || !texture_ || !texture_->isValid() ||
+      !overlay_ || !last_config_.enabled || cmd == nullptr ||
+      render_pass == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+    return;
+  }
+  if (viewport_width <= 0 || viewport_height <= 0 || zoom <= 0.0f ||
+      !std::isfinite(zoom)) {
+    return;
+  }
+
+  const float world_x = static_cast<float>(tex_start_x_) * 32.0f;
+  const float world_y = static_cast<float>(tex_start_y_) * 32.0f;
+  const float screen_x =
+      (world_x - camera_x * 32.0f) * zoom + viewport_width / 2.0f;
+  const float screen_y =
+      (world_y - camera_y * 32.0f) * zoom + viewport_height / 2.0f;
+  const float screen_w = static_cast<float>(tex_w_) * 32.0f * zoom;
+  const float screen_h = static_cast<float>(tex_h_) * 32.0f * zoom;
+
+  overlay_->apply(cmd, render_pass, texture_->handle(), target_format,
+                  glm::vec4(screen_x, screen_y, screen_w, screen_h),
+                  glm::vec2(viewport_width, viewport_height),
+                  texture_->getUvScale(), texture_->getUvMin(),
+                  texture_->getUvMax());
+}
+
+void LightManager::record(const GpuFrameContext &frame_ctx,
+                          SDL_GPURenderPass *render_pass,
+                          SDL_GPUTextureFormat target_format,
+                          int viewport_width, int viewport_height,
+                          float camera_x, float camera_y, float zoom) const {
+  record(frame_ctx.commandBuffer(), render_pass, target_format, viewport_width,
+         viewport_height, camera_x, camera_y, zoom);
+}
+
+} // namespace MapEditor::Rendering

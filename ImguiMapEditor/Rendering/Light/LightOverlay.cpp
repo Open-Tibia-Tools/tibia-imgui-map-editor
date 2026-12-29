@@ -1,73 +1,55 @@
-#include "LightOverlay.h"
-#include "Rendering/Core/GLOffset.h"
-#include "Rendering/Resources/ShaderLoader.h"
-#include "Utils/PathUtf8.h"
+#include "Rendering/Light/LightOverlay.h"
+
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include <SDL3/SDL_error.h>
 #include <array>
-#include <filesystem>
-#include <glad/glad.h>
+#include <cstdint>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
-#include <utility>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 namespace {
 
-constexpr const char *kFallbackVertexShader = R"(
-#version 330 core
-layout(location = 0) in vec2 aPos;
-layout(location = 1) in vec2 aTexCoord;
+struct alignas(16) LightOverlayFragUniforms {
+  glm::vec2 uv_scale{1.0f, 1.0f};
+  glm::vec2 uv_min{0.0f, 0.0f};
+  glm::vec2 uv_max{1.0f, 1.0f};
+  glm::vec2 pad0{0.0f, 0.0f};
+};
+static_assert(sizeof(LightOverlayFragUniforms) == 32);
 
-uniform mat4 uMVP;
-
-out vec2 TexCoord;
-
-void main() {
-    gl_Position = uMVP * vec4(aPos, 0.0, 1.0);
-    TexCoord = aTexCoord;
-}
-)";
-
-constexpr const char *kFallbackFragmentShader = R"(
-#version 330 core
-in vec2 TexCoord;
-out vec4 FragColor;
-
-uniform sampler2D uLightTexture;
-uniform vec2 uUvScale;
-uniform vec2 uUvMin;
-uniform vec2 uUvMax;
-
-void main() {
-    vec2 uv = clamp(TexCoord * uUvScale, uUvMin, uUvMax);
-    FragColor = texture(uLightTexture, uv);
-}
-)";
+constexpr std::array<float, 24> kUnitQuadVertices = {
+    0.0f, 0.0f, 0.0f, 0.0f,
+    1.0f, 0.0f, 1.0f, 0.0f,
+    1.0f, 1.0f, 1.0f, 1.0f,
+    0.0f, 0.0f, 0.0f, 0.0f,
+    1.0f, 1.0f, 1.0f, 1.0f,
+    0.0f, 1.0f, 0.0f, 1.0f,
+};
 
 } // namespace
 
-LightOverlay::LightOverlay(std::filesystem::path shader_directory)
-    : shader_directory_(std::move(shader_directory)) {}
-
-LightOverlay::~LightOverlay() = default;
-
-void LightOverlay::setShaderDirectory(std::filesystem::path shader_directory) {
-  shader_directory_ = std::move(shader_directory);
-}
-
-bool LightOverlay::initialize() {
-  if (initialized_) {
+bool LightOverlay::initialize(GpuDevice &device, GpuPipelineCache &pipelines) {
+  if (initialized_ && device_ == &device && pipelines_ == &pipelines) {
     return true;
   }
+  shutdown();
 
-  if (!createShader()) {
-    spdlog::error("LightOverlay: Failed to create shader");
+  if (!device.isValid() || !pipelines.isInitialized()) {
+    spdlog::error("LightOverlay::initialize: invalid GpuDevice or "
+                  "GpuPipelineCache");
     return false;
   }
 
+  device_ = &device;
+  pipelines_ = &pipelines;
+
   if (!createQuad()) {
-    spdlog::error("LightOverlay: Failed to create quad");
+    spdlog::error("LightOverlay: Failed to create unit quad buffer");
+    shutdown();
     return false;
   }
 
@@ -75,149 +57,150 @@ bool LightOverlay::initialize() {
   return true;
 }
 
-bool LightOverlay::createShader() {
-  const auto effective_dir =
-      ShaderLoader::resolveEffectiveDirectory(shader_directory_);
-  if (const auto resolved =
-          ShaderLoader::resolveShaderPaths("light_overlay", effective_dir)) {
-    if (auto loaded =
-            ShaderLoader::loadFromFiles(resolved->vertex, resolved->fragment);
-        loaded && loaded->isValid()) {
-      shader_ = std::move(loaded);
-      return true;
-    }
-  }
-
-  spdlog::warn(
-      "LightOverlay: shader files unavailable in '{}', using inline GLSL fallback",
-      Utils::fromUtf8Path(effective_dir));
-  auto fallback =
-      std::make_unique<Shader>(kFallbackVertexShader, kFallbackFragmentShader);
-  if (!fallback->isValid()) {
-    spdlog::error("LightOverlay fallback shader error: {}",
-                  fallback->getError());
-    return false;
-  }
-
-  shader_ = std::move(fallback);
-  return true;
+void LightOverlay::shutdown() noexcept {
+  quad_buffer_.reset();
+  device_ = nullptr;
+  pipelines_ = nullptr;
+  initialized_ = false;
 }
 
 bool LightOverlay::createQuad() {
-  constexpr std::array<float, 24> vertices = {
-      0.0f, 0.0f, 0.0f, 0.0f,
-      1.0f, 0.0f, 1.0f, 0.0f,
-      1.0f, 1.0f, 1.0f, 1.0f,
-      0.0f, 0.0f, 0.0f, 0.0f,
-      1.0f, 1.0f, 1.0f, 1.0f,
-      0.0f, 1.0f, 0.0f, 1.0f,
-  };
-
-  vao_.create();
-  vbo_.create();
-  if (!vao_.isValid() || !vbo_.isValid()) {
+  if (device_ == nullptr || !device_->isValid()) {
     return false;
   }
 
-  glBindVertexArray(vao_.get());
+  constexpr uint32_t kBufferBytes =
+      static_cast<uint32_t>(sizeof(kUnitQuadVertices));
+  SDL_GPUBufferCreateInfo buf_info{};
+  buf_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+  buf_info.size = kBufferBytes;
 
-  glBindBuffer(GL_ARRAY_BUFFER, vbo_.get());
-  glBufferData(GL_ARRAY_BUFFER,
-               static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
-               vertices.data(), GL_STATIC_DRAW);
+  quad_buffer_.reset(device_->handle(),
+                     SDL_CreateGPUBuffer(device_->handle(), &buf_info));
+  if (!quad_buffer_) {
+    spdlog::error("LightOverlay: SDL_CreateGPUBuffer failed: {}",
+                  SDL_GetError());
+    return false;
+  }
 
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-  glEnableVertexAttribArray(0);
-
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        glByteOffset(2 * sizeof(float)));
-  glEnableVertexAttribArray(1);
-
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
-  glBindVertexArray(0);
+  if (!device_->uploadBufferImmediate(quad_buffer_.get(),
+                                      kUnitQuadVertices.data(), kBufferBytes,
+                                      0u)) {
+    spdlog::error("LightOverlay: Failed to upload static unit quad");
+    quad_buffer_.reset();
+    return false;
+  }
 
   return true;
 }
 
-void LightOverlay::apply(uint32_t light_texture_id, const glm::vec4 &dest_rect,
+void LightOverlay::apply(SDL_GPUCommandBuffer *cmd,
+                         SDL_GPURenderPass *render_pass,
+                         SDL_GPUTexture *light_tex,
+                         SDL_GPUTextureFormat target_format,
+                         const glm::vec4 &dest_rect,
                          const glm::vec2 &viewport_size,
                          const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
-                         const glm::vec2 &uv_max) {
+                         const glm::vec2 &uv_max) const {
   if (viewport_size.x <= 0.0f || viewport_size.y <= 0.0f ||
       dest_rect.z <= 0.0f || dest_rect.w <= 0.0f) {
     return;
   }
 
-  const glm::mat4 projection =
-      glm::ortho(0.0f, viewport_size.x, viewport_size.y, 0.0f);
+  const glm::mat4 projection = glm::ortho(
+      0.0f, viewport_size.x, viewport_size.y, 0.0f, -1.0f, 1.0f);
   glm::mat4 model(1.0f);
   model = glm::translate(model, glm::vec3(dest_rect.x, dest_rect.y, 0.0f));
   model = glm::scale(model, glm::vec3(dest_rect.z, dest_rect.w, 1.0f));
-  applyWithMvp(light_texture_id, projection * model, uv_scale, uv_min, uv_max);
+  applyWithMvp(cmd, render_pass, light_tex, target_format, projection * model,
+               uv_scale, uv_min, uv_max);
 }
 
-void LightOverlay::applyNdc(uint32_t light_texture_id,
+void LightOverlay::apply(const GpuFrameContext &frame_ctx,
+                         SDL_GPURenderPass *render_pass,
+                         SDL_GPUTexture *light_tex,
+                         SDL_GPUTextureFormat target_format,
+                         const glm::vec4 &dest_rect,
+                         const glm::vec2 &viewport_size,
+                         const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
+                         const glm::vec2 &uv_max) const {
+  apply(frame_ctx.commandBuffer(), render_pass, light_tex, target_format,
+        dest_rect, viewport_size, uv_scale, uv_min, uv_max);
+}
+
+void LightOverlay::applyNdc(SDL_GPUCommandBuffer *cmd,
+                            SDL_GPURenderPass *render_pass,
+                            SDL_GPUTexture *light_tex,
+                            SDL_GPUTextureFormat target_format,
                             const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
-                            const glm::vec2 &uv_max) {
-  const glm::mat4 mvp = glm::ortho(0.0f, 1.0f, 1.0f, 0.0f);
-  applyWithMvp(light_texture_id, mvp, uv_scale, uv_min, uv_max);
+                            const glm::vec2 &uv_max) const {
+  const glm::mat4 mvp = glm::ortho(0.0f, 1.0f, 1.0f, 0.0f, -1.0f, 1.0f);
+  applyWithMvp(cmd, render_pass, light_tex, target_format, mvp, uv_scale,
+               uv_min, uv_max);
 }
 
-void LightOverlay::applyWithMvp(uint32_t light_texture_id, const glm::mat4 &mvp,
+void LightOverlay::applyNdc(const GpuFrameContext &frame_ctx,
+                            SDL_GPURenderPass *render_pass,
+                            SDL_GPUTexture *light_tex,
+                            SDL_GPUTextureFormat target_format,
+                            const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
+                            const glm::vec2 &uv_max) const {
+  applyNdc(frame_ctx.commandBuffer(), render_pass, light_tex, target_format,
+           uv_scale, uv_min, uv_max);
+}
+
+void LightOverlay::applyWithMvp(SDL_GPUCommandBuffer *cmd,
+                                SDL_GPURenderPass *render_pass,
+                                SDL_GPUTexture *light_tex,
+                                SDL_GPUTextureFormat target_format,
+                                const glm::mat4 &mvp,
                                 const glm::vec2 &uv_scale,
                                 const glm::vec2 &uv_min,
-                                const glm::vec2 &uv_max) {
-  if (!initialized_ || !shader_ || !shader_->isValid() ||
-      light_texture_id == 0) {
+                                const glm::vec2 &uv_max) const {
+  if (!initialized_ || device_ == nullptr || pipelines_ == nullptr ||
+      cmd == nullptr || render_pass == nullptr || light_tex == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID ||
+      !quad_buffer_.isValid()) {
     return;
   }
 
-  struct BlendStateGuard {
-    GLboolean blend_enabled = GL_FALSE;
-    GLint src_rgb = GL_SRC_ALPHA;
-    GLint dst_rgb = GL_ONE_MINUS_SRC_ALPHA;
-    GLint src_alpha = GL_ONE;
-    GLint dst_alpha = GL_ZERO;
-    BlendStateGuard() {
-      blend_enabled = glIsEnabled(GL_BLEND);
-      glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
-      glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
-      glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
-      glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
-    }
-    ~BlendStateGuard() {
-      glBlendFuncSeparate(static_cast<GLenum>(src_rgb),
-                          static_cast<GLenum>(dst_rgb),
-                          static_cast<GLenum>(src_alpha),
-                          static_cast<GLenum>(dst_alpha));
-      if (blend_enabled == GL_TRUE) {
-        glEnable(GL_BLEND);
-      } else {
-        glDisable(GL_BLEND);
-      }
-    }
-  } blend_guard;
+  SDL_GPUGraphicsPipeline *pso =
+      pipelines_->getOrCreate(PipelineId::LightOverlayMultiply, target_format);
+  SDL_GPUSampler *sampler = device_->linearClamp();
+  if (pso == nullptr || sampler == nullptr) {
+    return;
+  }
 
-  glEnable(GL_BLEND);
-  glBlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
+  SDL_BindGPUGraphicsPipeline(render_pass, pso);
+  SDL_PushGPUVertexUniformData(cmd, 0u, &mvp, sizeof(mvp));
 
-  shader_->use();
-  shader_->setMat4("uMVP", mvp);
-  shader_->setVec2("uUvScale", uv_scale);
-  shader_->setVec2("uUvMin", uv_min);
-  shader_->setVec2("uUvMax", uv_max);
+  const LightOverlayFragUniforms frag_uniforms{
+      .uv_scale = uv_scale,
+      .uv_min = uv_min,
+      .uv_max = uv_max,
+      .pad0 = {0.0f, 0.0f},
+  };
+  SDL_PushGPUFragmentUniformData(cmd, 0u, &frag_uniforms,
+                                 sizeof(frag_uniforms));
 
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, light_texture_id);
-  shader_->setInt("uLightTexture", 0);
+  const SDL_GPUTextureSamplerBinding tex_binding{light_tex, sampler};
+  SDL_BindGPUFragmentSamplers(render_pass, 0u, &tex_binding, 1u);
 
-  glBindVertexArray(vao_.get());
-  glDrawArrays(GL_TRIANGLES, 0, 6);
-  glBindVertexArray(0);
-
-  glBindTexture(GL_TEXTURE_2D, 0);
-  shader_->unbind();
+  const SDL_GPUBufferBinding vb_binding{quad_buffer_.get(), 0u};
+  SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
+  SDL_DrawGPUPrimitives(render_pass, 6u, 1u, 0u, 0u);
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+void LightOverlay::applyWithMvp(const GpuFrameContext &frame_ctx,
+                                SDL_GPURenderPass *render_pass,
+                                SDL_GPUTexture *light_tex,
+                                SDL_GPUTextureFormat target_format,
+                                const glm::mat4 &mvp,
+                                const glm::vec2 &uv_scale,
+                                const glm::vec2 &uv_min,
+                                const glm::vec2 &uv_max) const {
+  applyWithMvp(frame_ctx.commandBuffer(), render_pass, light_tex, target_format,
+               mvp, uv_scale, uv_min, uv_max);
+}
+
+} // namespace MapEditor::Rendering

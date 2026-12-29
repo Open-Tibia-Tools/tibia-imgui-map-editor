@@ -1,54 +1,79 @@
 #pragma once
 
-#include "Rendering/Core/GLHandle.h"
-#include "Rendering/Core/Shader.h"
-#include <cstdint>
-#include <filesystem>
+#include "Rendering/Core/GpuHandles.h"
+#include <SDL3/SDL_gpu.h>
 #include <glm/glm.hpp>
-#include <memory>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
+
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
 
 class LightOverlay {
 public:
-  explicit LightOverlay(std::filesystem::path shader_directory = {});
-  ~LightOverlay();
+  LightOverlay() noexcept = default;
+  ~LightOverlay() = default;
 
   LightOverlay(const LightOverlay &) = delete;
   LightOverlay &operator=(const LightOverlay &) = delete;
+  LightOverlay(LightOverlay &&) noexcept = default;
+  LightOverlay &operator=(LightOverlay &&) noexcept = default;
 
-  void setShaderDirectory(std::filesystem::path shader_directory);
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines);
+  void shutdown() noexcept;
 
-  bool initialize();
+  [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
-  void apply(uint32_t light_texture_id,
+  void apply(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+             SDL_GPUTexture *light_tex, SDL_GPUTextureFormat target_format,
              const glm::vec4 &dest_rect, // x, y, width, height in pixels
              const glm::vec2 &viewport_size,
              const glm::vec2 &uv_scale = {1.0f, 1.0f},
              const glm::vec2 &uv_min = {0.0f, 0.0f},
-             const glm::vec2 &uv_max = {1.0f, 1.0f});
+             const glm::vec2 &uv_max = {1.0f, 1.0f}) const;
 
-  void applyNdc(uint32_t light_texture_id,
+  void apply(const GpuFrameContext &frame_ctx, SDL_GPURenderPass *render_pass,
+             SDL_GPUTexture *light_tex, SDL_GPUTextureFormat target_format,
+             const glm::vec4 &dest_rect, const glm::vec2 &viewport_size,
+             const glm::vec2 &uv_scale = {1.0f, 1.0f},
+             const glm::vec2 &uv_min = {0.0f, 0.0f},
+             const glm::vec2 &uv_max = {1.0f, 1.0f}) const;
+
+  void applyNdc(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+                SDL_GPUTexture *light_tex, SDL_GPUTextureFormat target_format,
                 const glm::vec2 &uv_scale = {1.0f, 1.0f},
                 const glm::vec2 &uv_min = {0.0f, 0.0f},
-                const glm::vec2 &uv_max = {1.0f, 1.0f});
+                const glm::vec2 &uv_max = {1.0f, 1.0f}) const;
 
-  void applyWithMvp(uint32_t light_texture_id, const glm::mat4 &mvp,
+  void applyNdc(const GpuFrameContext &frame_ctx,
+                SDL_GPURenderPass *render_pass, SDL_GPUTexture *light_tex,
+                SDL_GPUTextureFormat target_format,
+                const glm::vec2 &uv_scale = {1.0f, 1.0f},
+                const glm::vec2 &uv_min = {0.0f, 0.0f},
+                const glm::vec2 &uv_max = {1.0f, 1.0f}) const;
+
+  void applyWithMvp(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+                    SDL_GPUTexture *light_tex,
+                    SDL_GPUTextureFormat target_format, const glm::mat4 &mvp,
                     const glm::vec2 &uv_scale = {1.0f, 1.0f},
                     const glm::vec2 &uv_min = {0.0f, 0.0f},
-                    const glm::vec2 &uv_max = {1.0f, 1.0f});
+                    const glm::vec2 &uv_max = {1.0f, 1.0f}) const;
+
+  void applyWithMvp(const GpuFrameContext &frame_ctx,
+                    SDL_GPURenderPass *render_pass, SDL_GPUTexture *light_tex,
+                    SDL_GPUTextureFormat target_format, const glm::mat4 &mvp,
+                    const glm::vec2 &uv_scale = {1.0f, 1.0f},
+                    const glm::vec2 &uv_min = {0.0f, 0.0f},
+                    const glm::vec2 &uv_max = {1.0f, 1.0f}) const;
 
 private:
-  bool createShader();
-  bool createQuad();
+  [[nodiscard]] bool createQuad();
 
-  std::filesystem::path shader_directory_;
-  std::unique_ptr<Shader> shader_;
-  DeferredVAOHandle vao_;
-  DeferredVBOHandle vbo_;
+  GpuDevice *device_ = nullptr;
+  GpuPipelineCache *pipelines_ = nullptr;
+  GpuBuffer quad_buffer_;
   bool initialized_ = false;
 };
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering

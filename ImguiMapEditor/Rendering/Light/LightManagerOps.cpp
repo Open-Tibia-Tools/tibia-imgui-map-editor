@@ -6,14 +6,11 @@
 #include <condition_variable>
 #include <cstring>
 #include <functional>
-#include <glm/vec2.hpp>
-#include <glm/vec4.hpp>
 #include <mutex>
 #include <thread>
 #include <utility>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
 struct LightManager::LightWorkerPool {
   std::vector<std::thread> workers;
@@ -102,10 +99,8 @@ struct LightManager::LightWorkerPool {
   }
 };
 
-LightManager::LightManager(Services::ClientDataService *client_data,
-                           std::filesystem::path shader_directory)
-    : client_data_(client_data),
-      shader_directory_(std::move(shader_directory)) {}
+LightManager::LightManager(Services::ClientDataService *client_data)
+    : client_data_(client_data) {}
 
 LightManager::~LightManager() = default;
 
@@ -116,6 +111,8 @@ void LightManager::ensureWorkerPool() {
         std::clamp<size_t>(hw / 2u, 2u, 7u));
   }
 }
+
+void LightManager::resetWorkerPool() noexcept { worker_pool_.reset(); }
 
 void LightManager::prepareSourcesAndComputeChunks(
     const Domain::ChunkedMap &map,
@@ -226,23 +223,4 @@ void LightManager::copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx,
   }
 }
 
-void LightManager::applyOverlay(int viewport_width, int viewport_height,
-                                float camera_x, float camera_y, float zoom) {
-  const float world_x = static_cast<float>(tex_start_x_) * 32.0f;
-  const float world_y = static_cast<float>(tex_start_y_) * 32.0f;
-  const float screen_x =
-      (world_x - camera_x * 32.0f) * zoom + viewport_width / 2.0f;
-  const float screen_y =
-      (world_y - camera_y * 32.0f) * zoom + viewport_height / 2.0f;
-  const float screen_w = static_cast<float>(tex_w_) * 32.0f * zoom;
-  const float screen_h = static_cast<float>(tex_h_) * 32.0f * zoom;
-
-  overlay_->apply(texture_->getTextureId(),
-                  glm::vec4(screen_x, screen_y, screen_w, screen_h),
-                  glm::vec2(viewport_width, viewport_height),
-                  texture_->getUvScale(), texture_->getUvMin(),
-                  texture_->getUvMax());
-}
-
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Rendering
