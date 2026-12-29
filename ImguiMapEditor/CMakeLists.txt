@@ -112,8 +112,8 @@ set(DOMAIN_SOURCES
     Domain/MapInstance.cpp
     Domain/Chunk.cpp
     Domain/ChunkedMap.cpp
-    Domain/ChunkedMapEntities.cpp
-    Domain/ChunkedMapZones.cpp
+    Domain/MapEntityRegistry.cpp
+    Domain/MapZoneFacade.cpp
     Domain/HouseMetrics.cpp
     Domain/Zones/TileZoneStoreBase.cpp
     Domain/Zones/TileZoneStoreClusters.cpp

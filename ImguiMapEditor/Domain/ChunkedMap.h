@@ -3,26 +3,23 @@
 #include "Core/Config.h"
 #include "Core/FlatHashMap.h"
 #include "House.h"
+#include "MapEntityRegistry.h"
 #include "MapFormatProfile.h"
+#include "MapZoneFacade.h"
 #include "SpawnOpaqueXml.h"
 #include "Tile.h"
 #include "Zones/IZoneStore.h"
-#include <algorithm>
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace MapEditor {
 namespace Domain {
-
-class CanaryZoneStore;
-class TfsZoneStore;
 
 struct FloorSpawnSummary {
   int32_t max_finite_radius = 0;
@@ -284,10 +281,10 @@ public:
   }
 
   [[nodiscard]] const OpaqueSpawnXmlStore &getOpaqueSpawnXml() const noexcept {
-    return opaque_spawn_xml_;
+    return entities_.getOpaqueSpawnXml();
   }
   [[nodiscard]] OpaqueSpawnXmlStore &mutableOpaqueSpawnXml() noexcept {
-    return opaque_spawn_xml_;
+    return entities_.mutableOpaqueSpawnXml();
   }
 
   [[nodiscard]] uint64_t getInstanceId() const noexcept {
@@ -295,8 +292,7 @@ public:
   }
 
   // ========== Format Profile & Pluggable Zones ==========
-  using ZoneStoreFactory =
-      std::function<std::unique_ptr<IZoneStore>(std::string_view)>;
+  using ZoneStoreFactory = MapZoneFacade::ZoneStoreFactory;
 
   [[nodiscard]] const MapFormatProfile &getFormatProfile() const noexcept {
     return format_profile_;
@@ -306,9 +302,9 @@ public:
     version_.otbm_version = toRawOtbmVersion(profile.otbm_version);
     markChanged();
   }
-  [[nodiscard]] IZoneStore *getZoneStore() noexcept { return zone_store_.get(); }
+  [[nodiscard]] IZoneStore *getZoneStore() noexcept { return zones_.getStore(); }
   [[nodiscard]] const IZoneStore *getZoneStore() const noexcept {
-    return zone_store_.get();
+    return zones_.getStore();
   }
   void setZoneStore(std::unique_ptr<IZoneStore> store);
   void ensureZoneStoreForProfile(const ZoneStoreFactory &factory = {});
@@ -333,16 +329,8 @@ public:
 
   // ========== Towns & Waypoints ==========
 
-  struct Town {
-    uint32_t id;
-    std::string name;
-    Position temple_position;
-  };
-
-  struct Waypoint {
-    std::string name;
-    Position position;
-  };
+  using Town = MapEntityRegistry::Town;
+  using Waypoint = MapEntityRegistry::Waypoint;
 
   void addTown(uint32_t id, const std::string &name,
                const Position &temple_pos);
@@ -375,7 +363,7 @@ public:
   bool removeHouseTile(uint32_t house_id, const Position &pos);
   const std::unordered_map<uint32_t, std::unique_ptr<House>> &
   getHouses() const {
-    return houses_;
+    return entities_.getHouses();
   }
 
   // ========== Version Info ==========
@@ -401,19 +389,17 @@ public:
   }
   uint32_t getRevision() const { return revision_; }
 
-  const std::vector<Town> &getTowns() const { return towns_; }
-  std::vector<Town> &getTowns() { return towns_; }
-  const std::vector<Waypoint> &getWaypoints() const { return waypoints_; }
+  const std::vector<Town> &getTowns() const { return entities_.getTowns(); }
+  std::vector<Town> &getTowns() { return entities_.getTowns(); }
+  const std::vector<Waypoint> &getWaypoints() const {
+    return entities_.getWaypoints();
+  }
   Waypoint *getWaypointAtMutable(const Position &pos) {
-    auto it = std::find_if(waypoints_.begin(), waypoints_.end(),
-                           [&pos](const Waypoint &wp) { return wp.position == pos; });
-    return (it != waypoints_.end()) ? &(*it) : nullptr;
+    return entities_.getWaypointAtMutable(pos);
   }
 
   const Waypoint *getWaypointAt(const Position &pos) const {
-    auto it = std::find_if(waypoints_.begin(), waypoints_.end(),
-                           [&pos](const Waypoint &wp) { return wp.position == pos; });
-    return (it != waypoints_.end()) ? &(*it) : nullptr;
+    return entities_.getWaypointAt(pos);
   }
 
   const Waypoint *getWaypointByName(const std::string &name) const;
@@ -426,7 +412,6 @@ private:
     }
     return next_tile_epoch_++;
   }
-  void rebuildWaypointLookup();
 
   uint64_t instance_id_ = allocateInstanceId();
   std::array<ChunkedFloor, FLOOR_COUNT> floors_;
@@ -446,12 +431,8 @@ private:
   uint32_t client_version_ = 0;
 
   MapFormatProfile format_profile_;
-  OpaqueSpawnXmlStore opaque_spawn_xml_;
-  std::unique_ptr<IZoneStore> zone_store_;
-  std::vector<Town> towns_;
-  std::vector<Waypoint> waypoints_;
-  std::unordered_map<std::string, size_t> waypoint_name_lookup_;
-  std::unordered_map<uint32_t, std::unique_ptr<House>> houses_;
+  MapZoneFacade zones_;
+  MapEntityRegistry entities_;
 
   MapVersion version_;
   bool has_changes_ = false;
