@@ -1,30 +1,27 @@
 #pragma once
+
 #include "Core/Config.h"
+#include "Core/TextureHandle.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Camera/ViewCamera.h"
+#include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Core/IRenderPass.h"
 #include "Rendering/Core/RenderPipeline.h"
-#include "Rendering/Core/RenderTarget.h"
-#include "Rendering/Core/Shader.h"
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Overlays/OverlayCollector.h"
-#include "Rendering/Passes/GhostFloorRenderer.h"
-#include "Rendering/Passes/IngamePreviewRenderer.h"
-#include "Rendering/Passes/ShadeRenderer.h"
-#include "Rendering/Passes/WallOutlineRenderer.h"
-#include "Rendering/Tile/ChunkRenderingStrategy.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
-#include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ViewSettings.h"
+#include <SDL3/SDL_gpu.h>
+#include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
-#include <vector>
 
 namespace MapEditor {
 
@@ -40,17 +37,15 @@ class TechnicalItemRegistry;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class TerrainPass;
 class ISelectionDataProvider;
 
 /**
- * Renders a Tibia map with isometric-style tile display.
- *
- * Orchestrates rendering using extracted components:
- * - TileRenderer: Tile/item sprite queueing
- * - FloorIterator: Multi-floor iteration with parallax (RME-style)
- * - IngamePreviewRenderer: Preview window rendering
- * - ViewCamera: Handles camera state and view matrices
+ * Renders a Tibia map with isometric-style tile display via two-phase SDL_GPU.
  */
 class MapRenderer {
 public:
@@ -61,20 +56,24 @@ public:
   MapRenderer(const MapRenderer &) = delete;
   MapRenderer &operator=(const MapRenderer &) = delete;
 
+  [[nodiscard]] bool initialize(GpuDevice &device, GpuPipelineCache &pipelines,
+                                GpuStagingRing &staging);
   bool initialize();
+  void releaseGpuResources() noexcept;
+  [[nodiscard]] bool isInitialized() const noexcept {
+    return gpu_device_ != nullptr && pipeline_cache_ != nullptr &&
+           staging_ring_ != nullptr && sprite_batch_ != nullptr &&
+           sprite_batch_->isInitialized() && tile_renderer_ != nullptr;
+  }
 
-  /**
-   * Render with explicit per-session state and external timing.
-   * This is the preferred method for multi-map support.
-   * @param map Map to render
-   * @param state Per-session render state (cache, lighting, overlays)
-   * @param viewport_width Viewport width in pixels
-   * @param viewport_height Viewport height in pixels
-   * @param anim_ticks Animation timing state
-   */
-  void render(const Domain::ChunkedMap &map, RenderState &state,
-              int viewport_width, int viewport_height,
+  void render(GpuFrameContext &frame_ctx, const Domain::ChunkedMap &map,
+              RenderState &state, int viewport_width, int viewport_height,
               const AnimationTicks &anim_ticks);
+
+  void renderToTarget(GpuFrameContext &frame_ctx, GpuRenderTarget &target,
+                      const Domain::ChunkedMap &map, RenderState &state,
+                      int viewport_width, int viewport_height,
+                      const AnimationTicks &anim_ticks);
 
   // Camera control delegates
   void setCameraPosition(float x, float y);
@@ -88,13 +87,9 @@ public:
   void setGridVisible(bool visible) { show_grid_ = visible; }
   bool isGridVisible() const { return show_grid_; }
   void setViewSettings(Services::ViewSettings *settings);
-
-  /**
-   * Set LOD mode to enable/disable simplified rendering and optimizations.
-   */
   void setLODMode(bool enabled);
 
-  // Selection provider (interface for clean separation)
+  // Selection provider
   void setSelectionProvider(const ISelectionDataProvider *provider);
   void setClassicSelectionShade(bool enabled) noexcept;
   [[nodiscard]] bool isClassicSelectionShadeEnabled() const noexcept {
@@ -118,11 +113,6 @@ public:
   }
   void setShaderDirectory(std::filesystem::path shader_directory);
 
-  /**
-   * Set physical-to-logical framebuffer scale (e.g. ImGui DisplayFramebufferScale).
-   * FBO pixel dimensions scale by (sx, sy) while logical ViewCamera and
-   * orthographic projection keep logical units so zoom and tile coverage stay unchanged.
-   */
   void setFramebufferScale(float sx, float sy) noexcept;
   [[nodiscard]] float getFramebufferScaleX() const noexcept {
     return fb_scale_x_;
@@ -131,13 +121,26 @@ public:
     return fb_scale_y_;
   }
 
-  // Output
-  uint32_t getTextureId() const;
+  // Output & GPU resource accessors
+  [[nodiscard]] Core::TextureHandle getTextureHandle() const noexcept {
+    return Core::TextureHandle::fromPtr(getTexture());
+  }
+  [[nodiscard]] SDL_GPUTexture *getTexture() const noexcept {
+    return render_target_.isValid() ? render_target_.texture() : nullptr;
+  }
+  [[nodiscard]] const GpuRenderTarget &getRenderTarget() const noexcept {
+    return render_target_;
+  }
+  [[nodiscard]] GpuDevice *getGpuDevice() const noexcept {
+    return gpu_device_;
+  }
+  [[nodiscard]] GpuPipelineCache *getPipelineCache() const noexcept {
+    return pipeline_cache_;
+  }
+  [[nodiscard]] GpuStagingRing *getStagingRing() const noexcept {
+    return staging_ring_;
+  }
 
-  /**
-   * @brief Gets a constant reference to the view camera.
-   * @return A constant reference to the `ViewCamera` instance.
-   */
   const ViewCamera &getCamera() const { return camera_; }
 
   // Stats
@@ -149,30 +152,19 @@ public:
   Services::ClientDataService *getClientData() const { return client_data_; }
   Services::SpriteManager *getSpriteManager() const { return sprite_manager_; }
 
-  // Overlay sprite cache for ImGui overlay rendering (preview, tooltips)
-  // Delegates to SpriteManager which owns the cache
   OverlaySpriteCache *getOverlaySpriteCache() {
     return sprite_manager_ ? &sprite_manager_->getOverlaySpriteCache()
                            : nullptr;
   }
 
-  // TileRenderer access for secondary client wiring
   TileRenderer &getTileRenderer() { return *tile_renderer_; }
 
-  // SpriteBatch access for secondary renderers
   SpriteBatch *getSpriteBatch() { return sprite_batch_.get(); }
   const SpriteBatch *getSpriteBatch() const { return sprite_batch_.get(); }
 
 private:
   void syncViewSettings();
 
-  // --- render() helper methods (extracted for readability) ---
-
-  /** Setup frame: updates camera, syncs settings, prepares render target.
-      Returns false if viewport is invalid and rendering should abort. */
-  bool setupFrame(int viewport_width, int viewport_height);
-
-  // Services (not owned)
   Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
@@ -181,36 +173,29 @@ private:
   uint32_t current_house_id_ = 0;
   std::filesystem::path shader_directory_;
 
-  // OpenGL resources
-  RenderTarget render_target_; // RAII wrapper for Framebuffer + projection
-  std::unique_ptr<SpriteBatch> sprite_batch_;
+  GpuDevice *gpu_device_ = nullptr;
+  GpuPipelineCache *pipeline_cache_ = nullptr;
+  GpuStagingRing *staging_ring_ = nullptr;
 
-  // Shared Services / Components (Owned by MapRenderer, shared with Passes)
+  GpuRenderTarget render_target_;
+  std::unique_ptr<SpriteBatch> sprite_batch_;
   std::unique_ptr<TileRenderer> tile_renderer_;
 
-  // Rendering Pipeline
   RenderPipeline render_pipeline_;
-  TerrainPass *terrain_pass_ = nullptr; // Non-owning pointer into render_pipeline_
+  TerrainPass *terrain_pass_ = nullptr;
   bool classic_selection_shade_ = true;
 
-  // Camera component (handles position, zoom, matrix)
   ViewCamera camera_;
   bool show_grid_ = true;
   float fb_scale_x_ = 1.0f;
   float fb_scale_y_ = 1.0f;
   Domain::RenderParityFlags last_parity_flags_{};
 
-  // Stats
   int last_draw_calls_ = 0;
   int last_sprite_count_ = 0;
   int last_chunk_count_ = 0;
 
-  // Reusable buffer for missing sprites (avoids per-frame allocation)
-  // Frame data collection (manages missing sprites and overlay collection)
   FrameDataCollector frame_data_collector_;
-
-  // Chunk visibility manager (handles culling and screen position calculation)
-  // Shared with TerrainPass and GhostFloorPass
   ChunkVisibilityManager chunk_visibility_;
 
   static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;

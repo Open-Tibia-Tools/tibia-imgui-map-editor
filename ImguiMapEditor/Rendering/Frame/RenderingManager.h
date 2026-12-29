@@ -1,16 +1,22 @@
 #pragma once
+
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <span>
 #include <unordered_map>
+
+struct SDL_Window;
 
 namespace MapEditor {
 namespace Domain {
 class ClientVersion;
 struct Position;
-}
+} // namespace Domain
 namespace Rendering {
 class MapRenderer;
 class RenderState;
@@ -26,8 +32,8 @@ class TechnicalItemRegistry;
 namespace MapEditor::Rendering {
 
 /**
- * Manages the lifecycle of MapRenderer.
- * Provides clean ownership semantics and integrates with sprite loading.
+ * Manages the SDL_GPU device/pipeline/staging lifecycle, MapRenderer,
+ * TeleportPreviewRenderer, and per-session RenderStates.
  */
 class RenderingManager {
 public:
@@ -37,21 +43,46 @@ public:
   RenderingManager(const RenderingManager &) = delete;
   RenderingManager &operator=(const RenderingManager &) = delete;
 
+  // === SDL_GPU Lifecycle ===
+  [[nodiscard]] bool initializeGpu(SDL_Window *window);
+  [[nodiscard]] bool initializeGpu(SDL_Window *window,
+                                   const GpuDevice::Options &opts);
+  void shutdownGpu() noexcept;
+  [[nodiscard]] bool isGpuInitialized() const noexcept;
+
+  [[nodiscard]] GpuDevice *getGpuDevice() noexcept {
+    return gpu_device_.isValid() ? &gpu_device_ : nullptr;
+  }
+  [[nodiscard]] const GpuDevice *getGpuDevice() const noexcept {
+    return gpu_device_.isValid() ? &gpu_device_ : nullptr;
+  }
+  [[nodiscard]] GpuPipelineCache *getPipelineCache() noexcept {
+    return pipeline_cache_.isInitialized() ? &pipeline_cache_ : nullptr;
+  }
+  [[nodiscard]] const GpuPipelineCache *getPipelineCache() const noexcept {
+    return pipeline_cache_.isInitialized() ? &pipeline_cache_ : nullptr;
+  }
+  [[nodiscard]] GpuStagingRing *getStagingRing() noexcept {
+    return staging_ring_.isInitialized() ? &staging_ring_ : nullptr;
+  }
+  [[nodiscard]] const GpuStagingRing *getStagingRing() const noexcept {
+    return staging_ring_.isInitialized() ? &staging_ring_ : nullptr;
+  }
+  [[nodiscard]] GpuFrameContext *getFrameContext() noexcept {
+    return isGpuInitialized() ? &frame_context_ : nullptr;
+  }
+  [[nodiscard]] const GpuFrameContext *getFrameContext() const noexcept {
+    return isGpuInitialized() ? &frame_context_ : nullptr;
+  }
+
   /**
    * Factory method to create a MapRenderer.
    * Ensures rendering components are created in the rendering layer.
-   * @param client_data Service providing item type and sprite data
-   * @param sprite_manager Manages sprite loading and caching
-   * @return Unique pointer to initialized MapRenderer
    */
   std::unique_ptr<MapRenderer>
   createRenderer(Services::ClientDataService *client_data,
                  Services::SpriteManager *sprite_manager);
 
-  /**
-   * Take ownership of a newly created renderer.
-   * Optionally wire sprite-loaded callback to invalidate cache.
-   */
   void setRenderer(std::unique_ptr<MapRenderer> renderer,
                    Services::SpriteManager *sprite_manager = nullptr);
 
@@ -64,31 +95,13 @@ public:
   void setCurrentHouseId(uint32_t house_id);
   void setShaderDirectory(std::filesystem::path shader_directory);
 
-  /**
-   * Get non-owning pointer to renderer. May be null.
-   */
   MapRenderer *getRenderer() const { return renderer_.get(); }
 
-  /**
-   * Lazily create or retrieve the shared TeleportPreviewRenderer bound to the
-   * current MapRenderer. Returns nullptr if MapRenderer or its services are unset.
-   */
   [[nodiscard]] TeleportPreviewRenderer *getOrCreateTeleportPreview();
 
-  /**
-   * Check if renderer is available.
-   */
   bool hasRenderer() const { return renderer_ != nullptr; }
 
-  /**
-   * Invalidate all cached chunks (e.g., on sprite reload).
-   */
   void invalidateCache();
-
-  /**
-   * Release renderer and clear resources.
-   * Called during version switch or shutdown.
-   */
   void release();
 
   // === Session Render State Management ===
@@ -102,15 +115,22 @@ public:
                        std::span<const Domain::Position> positions);
 
 private:
+  SDL_Window *claimed_window_ = nullptr;
+  GpuDevice gpu_device_;
+  GpuPipelineCache pipeline_cache_;
+  GpuStagingRing staging_ring_;
+  GpuFrameContext frame_context_;
+
+  // Render states and renderers declared after GPU device/caches so reverse
+  // destruction order releases GPU children before device shutdown.
+  std::unordered_map<SessionID, std::unique_ptr<RenderState>> session_states_;
   std::unique_ptr<MapRenderer> renderer_;
   std::unique_ptr<TeleportPreviewRenderer> teleport_preview_;
+
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   const Domain::ClientVersion *client_version_ = nullptr;
   uint32_t current_house_id_ = 0;
   std::filesystem::path shader_directory_;
-
-  // Render states for all active sessions, keyed by SessionID
-  std::unordered_map<SessionID, std::unique_ptr<RenderState>> session_states_;
 };
 
 } // namespace MapEditor::Rendering

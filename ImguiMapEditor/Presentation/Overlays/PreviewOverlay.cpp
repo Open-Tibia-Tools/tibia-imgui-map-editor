@@ -61,6 +61,18 @@ void PreviewOverlay::setShaderDirectory(
   atlas_renderer_.setShaderDirectory(std::move(shader_directory));
 }
 
+bool PreviewOverlay::initializeGpu(Rendering::GpuDevice &device,
+                                   Rendering::GpuPipelineCache &pipelines,
+                                   Rendering::GpuStagingRing *staging_ring) {
+  return atlas_renderer_.initialize(device, pipelines, staging_ring);
+}
+
+void PreviewOverlay::shutdownGpu() noexcept {
+  atlas_renderer_.shutdown();
+  silhouette_renderer_.clearCache();
+  resetFrameCaches();
+}
+
 void PreviewOverlay::setSilhouettePipeline(
     Rendering::SilhouetteOverlayRenderer *pipeline,
     SilhouetteSubmissionQueue *queue) noexcept {
@@ -347,6 +359,7 @@ PreviewOverlay::renderSpritePass(const PreviewRenderRequest &req, int viewFloor,
       .previewRevision = req.previewRevision,
       .providerId = req.providerId,
       .entriesRebuilt = !cacheHit,
+      .gpuFrameContext = req.gpuFrameContext,
   };
   if (atlas_renderer_.tryRender(atlasCtx)) {
     if (isModern) {

@@ -7,6 +7,7 @@
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
+#include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,6 +24,7 @@ namespace Rendering {
 class TileRenderer;
 class SpriteBatch;
 class AtlasManager;
+class GpuStagingRing;
 
 /**
  * Strategy for rendering a map chunk via either the unified GPU mega-buffer
@@ -74,19 +76,21 @@ public:
   void prewarmColdChunks(const std::vector<VisibleChunk> &visible_chunks,
                          RenderState &state, const AnimationTicks &anim_ticks,
                          std::vector<uint32_t> &missing_sprites, int floor_z,
-                         uint64_t view_key, bool animate_items = true);
+                         uint64_t view_key, bool animate_items = true,
+                         SDL_GPUCopyPass *copy_pass = nullptr,
+                         GpuStagingRing *staging = nullptr);
 
   /**
    * Render a chunk using the cached GPU arena + MDI path.
-   * Assumes SpriteBatch is in Tile mode (beginTileBatch called with
-   * floor_offset already translated into uMVP).
    * Returns pointer to the CachedChunk (for tooltip metadata access).
    */
-  ChunkSpriteCache::CachedChunk *renderCached(const Domain::Chunk &chunk,
-                                              const Context &ctx);
+  ChunkSpriteCache::CachedChunk *
+  renderCached(const Domain::Chunk &chunk, const Context &ctx,
+               SDL_GPUCopyPass *copy_pass = nullptr,
+               GpuStagingRing *staging = nullptr);
 
   /**
-   * Queue a previously generated cached chunk for MDI execution.
+   * Mark a previously generated cached chunk as drawn this frame.
    */
   void renderFromCache(ChunkSpriteCache::CachedChunk *cached,
                        const ChunkSpriteCache &cache);
@@ -102,12 +106,15 @@ public:
 
 private:
   void generateCachedChunk(const Domain::Chunk &chunk, const Context &ctx,
-                           ChunkSpriteCache::CachedChunk *cached);
+                           ChunkSpriteCache::CachedChunk *cached,
+                           SDL_GPUCopyPass *copy_pass = nullptr,
+                           GpuStagingRing *staging = nullptr);
 
   void updateAnimatedPatches(ChunkSpriteCache::CachedChunk *cached,
                              const Context &ctx, bool patch_items,
-                             bool patch_creatures,
-                             const Domain::Chunk &chunk);
+                             bool patch_creatures, const Domain::Chunk &chunk,
+                             SDL_GPUCopyPass *copy_pass = nullptr,
+                             GpuStagingRing *staging = nullptr);
 
   TileRenderer &tile_renderer_;
   SpriteBatch &sprite_batch_;

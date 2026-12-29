@@ -48,6 +48,18 @@ void SpriteManager::setGpuDevice(Rendering::GpuDevice *device) {
   if (async_loader_) {
     async_loader_->setGpuDevice(gpu_device_);
   }
+  if (ui_sprite_factory_) {
+    ui_sprite_factory_->setGpuDevice(gpu_device_);
+  }
+  if (item_compositor_) {
+    item_compositor_->setGpuDevice(gpu_device_);
+  }
+  if (creature_sprite_service_) {
+    creature_sprite_service_->setGpuDevice(gpu_device_);
+  }
+  if (overlay_sprite_cache_) {
+    overlay_sprite_cache_->setGpuDevice(gpu_device_);
+  }
   if (gpu_device_->isValid()) {
     ensureGpuResourcesInitialized();
   }
@@ -56,6 +68,18 @@ void SpriteManager::setGpuDevice(Rendering::GpuDevice *device) {
 void SpriteManager::shutdownGpu() noexcept {
   if (async_loader_) {
     async_loader_->setGpuDevice(nullptr);
+  }
+  if (ui_sprite_factory_) {
+    ui_sprite_factory_->setGpuDevice(nullptr);
+  }
+  if (item_compositor_) {
+    item_compositor_->setGpuDevice(nullptr);
+  }
+  if (creature_sprite_service_) {
+    creature_sprite_service_->setGpuDevice(nullptr);
+  }
+  if (overlay_sprite_cache_) {
+    overlay_sprite_cache_->setGpuDevice(nullptr);
   }
   sprite_lut_.shutdown();
   atlas_manager_.shutdown();
@@ -66,6 +90,18 @@ void SpriteManager::ensureGpuResourcesInitialized() {
   if (gpu_device_ == nullptr || !gpu_device_->isValid()) {
     return;
   }
+  if (ui_sprite_factory_) {
+    ui_sprite_factory_->setGpuDevice(gpu_device_);
+  }
+  if (item_compositor_) {
+    item_compositor_->setGpuDevice(gpu_device_);
+  }
+  if (creature_sprite_service_) {
+    creature_sprite_service_->setGpuDevice(gpu_device_);
+  }
+  if (overlay_sprite_cache_) {
+    overlay_sprite_cache_->setGpuDevice(gpu_device_);
+  }
   if (!atlas_manager_.isInitialized() &&
       !atlas_manager_.initialize(*gpu_device_)) {
     spdlog::warn("SpriteManager: Failed to initialize AtlasManager");
@@ -75,7 +111,12 @@ void SpriteManager::ensureGpuResourcesInitialized() {
       spdlog::warn("SpriteManager: Failed to initialize SpriteAtlasLUT");
     } else {
       uploadSentinelLutEntries(nullptr);
+      if (atlas_manager_.getTotalSpriteCount() > 0u) {
+        syncLUTWithAtlas(nullptr);
+      }
     }
+  } else {
+    uploadSentinelLutEntries(nullptr);
   }
 }
 

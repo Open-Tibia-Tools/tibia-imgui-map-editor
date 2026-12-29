@@ -39,6 +39,8 @@ static_assert(sizeof(SpriteBatchFSUniforms) == 64);
 SpriteBatch::SpriteBatch(std::filesystem::path shader_directory)
     : shader_directory_(std::move(shader_directory)) {
   pending_sprites_.reserve(INITIAL_CPU_CAPACITY);
+  segment_sprites_.reserve(INITIAL_CPU_CAPACITY);
+  segments_.reserve(64u);
 }
 
 SpriteBatch::~SpriteBatch() { shutdown(); }
@@ -56,12 +58,17 @@ SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
       instance_buffer_bytes_(std::exchange(other.instance_buffer_bytes_, 0u)),
       prepared_instance_count_(
           std::exchange(other.prepared_instance_count_, 0u)),
+      prepared_segment_total_instances_(
+          std::exchange(other.prepared_segment_total_instances_, 0u)),
       pending_sprites_(std::move(other.pending_sprites_)),
+      segment_sprites_(std::move(other.segment_sprites_)),
+      segments_(std::move(other.segments_)),
       projection_(other.projection_), floor_offset_(other.floor_offset_),
       global_tint_(other.global_tint_),
       placeholder_color_(other.placeholder_color_),
       alpha_mode_(other.alpha_mode_), mode_(other.mode_),
       in_batch_(std::exchange(other.in_batch_, false)),
+      in_segment_(std::exchange(other.in_segment_, false)),
       tile_setup_recorded_(std::exchange(other.tile_setup_recorded_, false)),
       draw_call_count_(std::exchange(other.draw_call_count_, 0)),
       sprite_count_(std::exchange(other.sprite_count_, 0)),
@@ -83,7 +90,11 @@ SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
     instance_buffer_bytes_ = std::exchange(other.instance_buffer_bytes_, 0u);
     prepared_instance_count_ =
         std::exchange(other.prepared_instance_count_, 0u);
+    prepared_segment_total_instances_ =
+        std::exchange(other.prepared_segment_total_instances_, 0u);
     pending_sprites_ = std::move(other.pending_sprites_);
+    segment_sprites_ = std::move(other.segment_sprites_);
+    segments_ = std::move(other.segments_);
     projection_ = other.projection_;
     floor_offset_ = other.floor_offset_;
     global_tint_ = other.global_tint_;
@@ -91,6 +102,7 @@ SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
     alpha_mode_ = other.alpha_mode_;
     mode_ = other.mode_;
     in_batch_ = std::exchange(other.in_batch_, false);
+    in_segment_ = std::exchange(other.in_segment_, false);
     tile_setup_recorded_ = std::exchange(other.tile_setup_recorded_, false);
     draw_call_count_ = std::exchange(other.draw_call_count_, 0);
     sprite_count_ = std::exchange(other.sprite_count_, 0);
@@ -145,10 +157,12 @@ bool SpriteBatch::initialize(GpuDevice &device, GpuPipelineCache &pipelines,
     return false;
   }
 
-  if (!device.uploadBufferImmediate(quad_vb_.get(), kQuadVertices.data(),
-                                    static_cast<uint32_t>(sizeof(kQuadVertices))) ||
-      !device.uploadBufferImmediate(quad_ib_.get(), kQuadIndices.data(),
-                                    static_cast<uint32_t>(sizeof(kQuadIndices)))) {
+  if (!device.uploadBufferImmediate(
+          quad_vb_.get(), kQuadVertices.data(),
+          static_cast<uint32_t>(sizeof(kQuadVertices))) ||
+      !device.uploadBufferImmediate(
+          quad_ib_.get(), kQuadIndices.data(),
+          static_cast<uint32_t>(sizeof(kQuadIndices)))) {
     spdlog::error("SpriteBatch: failed to upload unit quad geometry");
     shutdown();
     return false;
@@ -173,12 +187,16 @@ void SpriteBatch::shutdown() noexcept {
   quad_vb_.reset();
   instance_buffer_bytes_ = 0u;
   prepared_instance_count_ = 0u;
+  prepared_segment_total_instances_ = 0u;
   pending_sprites_.clear();
+  segment_sprites_.clear();
+  segments_.clear();
   device_ = nullptr;
   pipelines_ = nullptr;
   staging_ = nullptr;
   active_cmd_ = nullptr;
   in_batch_ = false;
+  in_segment_ = false;
   tile_setup_recorded_ = false;
 }
 
@@ -212,7 +230,8 @@ bool SpriteBatch::ensureInstanceBufferCapacity(uint32_t needed_bytes) {
   return true;
 }
 
-void SpriteBatch::begin(const glm::mat4 &projection, AlphaBlendMode alpha_mode) {
+void SpriteBatch::begin(const glm::mat4 &projection,
+                        AlphaBlendMode alpha_mode) {
   projection_ = projection;
   floor_offset_ = glm::vec2(0.0f, 0.0f);
   global_tint_ = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -221,13 +240,57 @@ void SpriteBatch::begin(const glm::mat4 &projection, AlphaBlendMode alpha_mode) 
   pending_sprites_.clear();
   prepared_instance_count_ = 0u;
   in_batch_ = true;
+  in_segment_ = false;
   tile_setup_recorded_ = false;
   draw_call_count_ = 0;
   sprite_count_ = 0;
 }
 
+void SpriteBatch::resetFrameSegments() noexcept {
+  segments_.clear();
+  segment_sprites_.clear();
+  in_segment_ = false;
+  prepared_segment_total_instances_ = 0u;
+}
+
+void SpriteBatch::beginSegment(const glm::mat4 &projection,
+                               AlphaBlendMode alpha_mode) {
+  if (in_segment_) {
+    (void)endSegment();
+  }
+  in_batch_ = false;
+  in_segment_ = true;
+  mode_ = BatchMode::Sprites;
+  global_tint_ = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+
+  SpriteSegment &seg = segments_.emplace_back();
+  seg.projection = projection;
+  seg.global_tint = global_tint_;
+  seg.overlay_uniforms = overlay_uniforms_;
+  seg.alpha_mode = alpha_mode;
+  seg.first_instance = static_cast<uint32_t>(segment_sprites_.size());
+  seg.instance_count = 0u;
+}
+
+uint32_t SpriteBatch::endSegment() {
+  if (!in_segment_ || segments_.empty()) {
+    in_segment_ = false;
+    return UINT32_MAX;
+  }
+  const uint32_t seg_id = static_cast<uint32_t>(segments_.size() - 1u);
+  SpriteSegment &seg = segments_[seg_id];
+  seg.instance_count =
+      static_cast<uint32_t>(segment_sprites_.size()) - seg.first_instance;
+  in_segment_ = false;
+  return seg_id;
+}
+
 void SpriteBatch::setGlobalTint(float r, float g, float b, float a) {
   global_tint_ = glm::vec4(r, g, b, a);
+  if (in_segment_ && !segments_.empty()) {
+    segments_.back().global_tint = global_tint_;
+    return;
+  }
   if (mode_ == BatchMode::Tiles && tile_setup_recorded_ &&
       active_cmd_ != nullptr) {
     pushTileFragmentUniforms(active_cmd_);
@@ -248,12 +311,14 @@ void SpriteBatch::draw(float x, float y, float w, float h,
 void SpriteBatch::draw(float x, float y, float w, float h,
                        const AtlasRegion &region, float r, float g, float b,
                        float a, uint32_t flags, uint32_t house_id) {
-  if (!in_batch_) {
+  if (!in_segment_ && !in_batch_) {
     spdlog::warn("SpriteBatch::draw called outside begin");
     return;
   }
 
-  SpriteInstance &inst = pending_sprites_.emplace_back();
+  std::vector<SpriteInstance> &target =
+      in_segment_ ? segment_sprites_ : pending_sprites_;
+  SpriteInstance &inst = target.emplace_back();
   inst.x = x;
   inst.y = y;
   inst.w = w;
@@ -272,36 +337,31 @@ void SpriteBatch::draw(float x, float y, float w, float h,
   inst._pad3 = 0u;
 }
 
-void SpriteBatch::prepare(SDL_GPUCopyPass *copy_pass) {
-  in_batch_ = false;
-  prepared_instance_count_ = 0u;
-
-  if (pending_sprites_.empty() || !isInitialized()) {
-    pending_sprites_.clear();
-    return;
+uint32_t SpriteBatch::uploadInstances(
+    SDL_GPUCopyPass *copy_pass,
+    const std::vector<SpriteInstance> &instances) {
+  if (instances.empty() || !isInitialized()) {
+    return 0u;
   }
 
   const uint64_t needed_bytes_64 =
-      static_cast<uint64_t>(pending_sprites_.size()) * sizeof(SpriteInstance);
+      static_cast<uint64_t>(instances.size()) * sizeof(SpriteInstance);
   if (needed_bytes_64 == 0u || needed_bytes_64 > UINT32_MAX) {
-    pending_sprites_.clear();
-    return;
+    return 0u;
   }
   const uint32_t needed_bytes = static_cast<uint32_t>(needed_bytes_64);
 
   if (!ensureInstanceBufferCapacity(needed_bytes)) {
-    pending_sprites_.clear();
-    return;
+    return 0u;
   }
 
   const auto alloc = staging_->allocate(needed_bytes, 16u);
   if (!alloc.isValid()) {
-    spdlog::error("SpriteBatch::prepare: GpuStagingRing::allocate({}) failed",
+    spdlog::error("SpriteBatch::uploadInstances: allocate({}) failed",
                   needed_bytes);
-    pending_sprites_.clear();
-    return;
+    return 0u;
   }
-  std::memcpy(alloc.cpu_ptr, pending_sprites_.data(), needed_bytes);
+  std::memcpy(alloc.cpu_ptr, instances.data(), needed_bytes);
   staging_->unmapAll();
 
   SDL_GPUCommandBuffer *standalone_cmd = nullptr;
@@ -309,17 +369,15 @@ void SpriteBatch::prepare(SDL_GPUCopyPass *copy_pass) {
   if (active_pass == nullptr) {
     standalone_cmd = SDL_AcquireGPUCommandBuffer(device_->handle());
     if (standalone_cmd == nullptr) {
-      spdlog::error("SpriteBatch::prepare: SDL_AcquireGPUCommandBuffer failed: "
-                    "{}",
+      spdlog::error("SpriteBatch::uploadInstances: SDL_AcquireGPUCommandBuffer "
+                    "failed: {}",
                     SDL_GetError());
-      pending_sprites_.clear();
-      return;
+      return 0u;
     }
     active_pass = SDL_BeginGPUCopyPass(standalone_cmd);
     if (active_pass == nullptr) {
       SDL_CancelGPUCommandBuffer(standalone_cmd);
-      pending_sprites_.clear();
-      return;
+      return 0u;
     }
   }
 
@@ -330,16 +388,92 @@ void SpriteBatch::prepare(SDL_GPUCopyPass *copy_pass) {
   if (standalone_cmd != nullptr) {
     SDL_EndGPUCopyPass(active_pass);
     if (!SDL_SubmitGPUCommandBuffer(standalone_cmd)) {
-      spdlog::error("SpriteBatch::prepare: SDL_SubmitGPUCommandBuffer failed: "
-                    "{}",
+      spdlog::error("SpriteBatch::uploadInstances: SDL_SubmitGPUCommandBuffer "
+                    "failed: {}",
                     SDL_GetError());
-      pending_sprites_.clear();
-      return;
+      return 0u;
     }
   }
 
-  prepared_instance_count_ = static_cast<uint32_t>(pending_sprites_.size());
+  return static_cast<uint32_t>(instances.size());
+}
+
+void SpriteBatch::prepare(SDL_GPUCopyPass *copy_pass) {
+  in_batch_ = false;
+  prepared_instance_count_ = uploadInstances(copy_pass, pending_sprites_);
   pending_sprites_.clear();
+}
+
+void SpriteBatch::prepareAllSegments(SDL_GPUCopyPass *copy_pass) {
+  if (in_segment_) {
+    (void)endSegment();
+  }
+  prepared_segment_total_instances_ =
+      uploadInstances(copy_pass, segment_sprites_);
+  segment_sprites_.clear();
+}
+
+void SpriteBatch::recordSlice(
+    SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *render_pass,
+    const AtlasManager &atlas, SDL_GPUTextureFormat target_format,
+    const glm::mat4 &projection, const glm::vec4 &tint,
+    const RenderOverlayUniforms &overlays, AlphaBlendMode alpha_mode,
+    uint32_t first_instance, uint32_t instance_count) {
+  if (instance_count == 0u || !isInitialized() || cmd == nullptr ||
+      render_pass == nullptr || atlas.getTexture() == nullptr ||
+      target_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
+    return;
+  }
+
+  const PipelineId pso_id = (alpha_mode == AlphaBlendMode::Accumulate)
+                                ? PipelineId::SpriteBatchAccumulate
+                                : PipelineId::SpriteBatchPreserveDest;
+  SDL_GPUGraphicsPipeline *pso = pipelines_->getOrCreate(pso_id, target_format);
+  if (pso == nullptr) {
+    return;
+  }
+
+  SDL_BindGPUGraphicsPipeline(render_pass, pso);
+
+  const SpriteBatchVSUniforms vs_ubo{.mvp = projection};
+  SDL_PushGPUVertexUniformData(cmd, 0u, &vs_ubo, sizeof(vs_ubo));
+
+  const SpriteBatchFSUniforms fs_ubo{
+      .global_tint = tint,
+      .show_technical_items = overlays.show_technical_items ? 1 : 0,
+      .show_invalid_tiles = overlays.show_invalid_tiles ? 1 : 0,
+      .show_invalid_zones = overlays.show_invalid_zones ? 1 : 0,
+      .show_houses = overlays.show_houses ? 1 : 0,
+      .ext_house_shader = overlays.ext_house_shader ? 1 : 0,
+      .current_house_id = overlays.current_house_id,
+      .show_blocking = overlays.show_blocking ? 1 : 0,
+      .ext_pathing_shader = overlays.ext_pathing_shader ? 1 : 0,
+      .show_towns = overlays.show_towns ? 1 : 0,
+      ._pad0 = {0, 0, 0},
+  };
+  SDL_PushGPUFragmentUniformData(cmd, 0u, &fs_ubo, sizeof(fs_ubo));
+
+  const SDL_GPUTextureSamplerBinding tex_binding{
+      .texture = atlas.getTexture(),
+      .sampler = device_->nearestClamp(),
+  };
+  SDL_BindGPUFragmentSamplers(render_pass, 0u, &tex_binding, 1u);
+
+  const uint32_t instance_byte_offset =
+      first_instance * static_cast<uint32_t>(sizeof(SpriteInstance));
+  const std::array<SDL_GPUBufferBinding, 2> vertex_bindings = {{
+      {.buffer = quad_vb_.get(), .offset = 0u},
+      {.buffer = instance_buffer_.get(), .offset = instance_byte_offset},
+  }};
+  SDL_BindGPUVertexBuffers(render_pass, 0u, vertex_bindings.data(),
+                           static_cast<Uint32>(vertex_bindings.size()));
+
+  const SDL_GPUBufferBinding index_binding{quad_ib_.get(), 0u};
+  SDL_BindGPUIndexBuffer(render_pass, &index_binding,
+                         SDL_GPU_INDEXELEMENTSIZE_16BIT);
+
+  SDL_DrawGPUIndexedPrimitives(render_pass, 6u, instance_count, 0u, 0, 0u);
+  recordDrawStats(1u, instance_count);
 }
 
 void SpriteBatch::record(SDL_GPURenderPass *render_pass,
@@ -352,67 +486,31 @@ void SpriteBatch::record(SDL_GPUCommandBuffer *cmd,
                          SDL_GPURenderPass *render_pass,
                          const AtlasManager &atlas,
                          SDL_GPUTextureFormat target_format) {
-  if (prepared_instance_count_ == 0u) {
-    return;
-  }
-  if (!isInitialized() || cmd == nullptr || render_pass == nullptr ||
-      atlas.getTexture() == nullptr ||
-      target_format == SDL_GPU_TEXTUREFORMAT_INVALID) {
-    prepared_instance_count_ = 0u;
-    return;
-  }
-
-  const PipelineId pso_id = (alpha_mode_ == AlphaBlendMode::Accumulate)
-                                ? PipelineId::SpriteBatchAccumulate
-                                : PipelineId::SpriteBatchPreserveDest;
-  SDL_GPUGraphicsPipeline *pso = pipelines_->getOrCreate(pso_id, target_format);
-  if (pso == nullptr) {
-    prepared_instance_count_ = 0u;
-    return;
-  }
-
-  SDL_BindGPUGraphicsPipeline(render_pass, pso);
-
-  const SpriteBatchVSUniforms vs_ubo{.mvp = projection_};
-  SDL_PushGPUVertexUniformData(cmd, 0u, &vs_ubo, sizeof(vs_ubo));
-
-  const SpriteBatchFSUniforms fs_ubo{
-      .global_tint = global_tint_,
-      .show_technical_items = overlay_uniforms_.show_technical_items ? 1 : 0,
-      .show_invalid_tiles = overlay_uniforms_.show_invalid_tiles ? 1 : 0,
-      .show_invalid_zones = overlay_uniforms_.show_invalid_zones ? 1 : 0,
-      .show_houses = overlay_uniforms_.show_houses ? 1 : 0,
-      .ext_house_shader = overlay_uniforms_.ext_house_shader ? 1 : 0,
-      .current_house_id = overlay_uniforms_.current_house_id,
-      .show_blocking = overlay_uniforms_.show_blocking ? 1 : 0,
-      .ext_pathing_shader = overlay_uniforms_.ext_pathing_shader ? 1 : 0,
-      .show_towns = overlay_uniforms_.show_towns ? 1 : 0,
-      ._pad0 = {0, 0, 0},
-  };
-  SDL_PushGPUFragmentUniformData(cmd, 0u, &fs_ubo, sizeof(fs_ubo));
-
-  const SDL_GPUTextureSamplerBinding tex_binding{
-      .texture = atlas.getTexture(),
-      .sampler = device_->nearestClamp(),
-  };
-  SDL_BindGPUFragmentSamplers(render_pass, 0u, &tex_binding, 1u);
-
-  const std::array<SDL_GPUBufferBinding, 2> vertex_bindings = {{
-      {.buffer = quad_vb_.get(), .offset = 0u},
-      {.buffer = instance_buffer_.get(), .offset = 0u},
-  }};
-  SDL_BindGPUVertexBuffers(render_pass, 0u, vertex_bindings.data(),
-                           static_cast<Uint32>(vertex_bindings.size()));
-
-  const SDL_GPUBufferBinding index_binding{quad_ib_.get(), 0u};
-  SDL_BindGPUIndexBuffer(render_pass, &index_binding,
-                         SDL_GPU_INDEXELEMENTSIZE_16BIT);
-
-  SDL_DrawGPUIndexedPrimitives(render_pass, 6u, prepared_instance_count_, 0u, 0,
-                               0u);
-
-  recordDrawStats(1u, prepared_instance_count_);
+  const uint32_t count = prepared_instance_count_;
   prepared_instance_count_ = 0u;
+  if (count == 0u) {
+    return;
+  }
+  recordSlice(cmd, render_pass, atlas, target_format, projection_, global_tint_,
+              overlay_uniforms_, alpha_mode_, 0u, count);
+}
+
+void SpriteBatch::recordSegment(uint32_t seg_id, SDL_GPUCommandBuffer *cmd,
+                                SDL_GPURenderPass *render_pass,
+                                const AtlasManager &atlas,
+                                SDL_GPUTextureFormat target_format) {
+  if (seg_id >= segments_.size() || prepared_segment_total_instances_ == 0u) {
+    return;
+  }
+  const SpriteSegment &seg = segments_[seg_id];
+  if (seg.instance_count == 0u ||
+      seg.first_instance + seg.instance_count >
+          prepared_segment_total_instances_) {
+    return;
+  }
+  recordSlice(cmd, render_pass, atlas, target_format, seg.projection,
+              seg.global_tint, seg.overlay_uniforms, seg.alpha_mode,
+              seg.first_instance, seg.instance_count);
 }
 
 } // namespace MapEditor::Rendering

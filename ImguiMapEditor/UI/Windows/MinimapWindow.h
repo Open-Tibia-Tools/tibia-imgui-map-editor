@@ -22,6 +22,13 @@ namespace Domain {
 class ChunkedMap;
 }
 
+namespace Rendering {
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
+} // namespace Rendering
+
 namespace Services {
 class ClientDataService;
 struct ViewSettings;
@@ -49,14 +56,16 @@ public:
 
   void setMap(Domain::ChunkedMap *map, Services::ClientDataService *client_data);
   void forgetMap(const Domain::ChunkedMap *map);
+  void setGpuContext(Rendering::GpuDevice *device,
+                     Rendering::GpuPipelineCache *pipelines,
+                     Rendering::GpuStagingRing *staging,
+                     Rendering::GpuFrameContext *frame_ctx);
   void releaseGpuResources();
 
   void setViewSettings(Services::ViewSettings *settings) {
     view_settings_ = settings;
   }
-  void setShaderDirectory(std::filesystem::path shader_directory) {
-    renderer_.setShaderDirectory(std::move(shader_directory));
-  }
+  void setShaderDirectory(std::filesystem::path /*shader_directory*/) {}
   void setViewportSyncCallback(ViewportSyncCallback callback) {
     viewport_sync_callback_ = std::move(callback);
   }
@@ -92,6 +101,10 @@ private:
 
   Rendering::MinimapRenderer renderer_;
   std::unique_ptr<Rendering::ChunkedMapMinimapSource> data_source_;
+  Rendering::GpuDevice *gpu_device_ = nullptr;
+  Rendering::GpuPipelineCache *pipeline_cache_ = nullptr;
+  Rendering::GpuStagingRing *staging_ring_ = nullptr;
+  Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Domain::ChunkedMap *current_map_ = nullptr;
   Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;

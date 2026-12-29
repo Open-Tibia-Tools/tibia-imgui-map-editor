@@ -5,7 +5,9 @@
 #include "Rendering/Camera/ViewCamera.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Visibility/VisibleBounds.h"
+#include <SDL3/SDL_gpu.h>
 #include <glm/glm.hpp>
+#include <vector>
 
 namespace MapEditor {
 namespace Services {
@@ -14,12 +16,14 @@ struct ViewSettings;
 
 namespace Rendering {
 
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class SpriteBatch;
-class IRenderPass;
 
 /**
  * Context containing all necessary state for a render pass.
- * Replaces the long argument lists passed around in MapRenderer.
  */
 struct RenderContext {
   const Domain::ChunkedMap &map;
@@ -44,20 +48,38 @@ struct RenderContext {
 
   // View settings (optional, can be nullptr)
   const Services::ViewSettings *view_settings;
+
+  // SDL_GPU resources (nullable for headless/CPU tests)
+  GpuDevice *gpu_device = nullptr;
+  GpuPipelineCache *pipeline_cache = nullptr;
+  GpuStagingRing *staging_ring = nullptr;
+  GpuFrameContext *frame_context = nullptr;
 };
 
 /**
  * Interface for a discrete rendering pass.
- * Allows decoupling specific rendering effects from the main MapRenderer.
+ * Supports two-phase SDL_GPU execution (prepare in CopyPass, record in RenderPass).
  */
 class IRenderPass {
 public:
   virtual ~IRenderPass() = default;
 
   /**
-   * Execute the rendering pass.
-   * @param context Common rendering context with map, camera, and frame state.
-   * @param context Common rendering context with map, camera, and frame state.
+   * Phase 1: Upload buffers/textures and record GPU draw commands during CopyPass.
+   */
+  virtual void prepare(SDL_GPUCopyPass * /*copy_pass*/,
+                       const RenderContext & /*context*/) {}
+
+  /**
+   * Phase 2: Bind pipelines/resources and issue draws inside RenderPass.
+   */
+  virtual void record(SDL_GPUCommandBuffer * /*cmd*/,
+                      SDL_GPURenderPass * /*render_pass*/,
+                      SDL_GPUTextureFormat /*target_format*/,
+                      const RenderContext & /*context*/) {}
+
+  /**
+   * Legacy single-phase execution hook (no-op for two-phase SDL_GPU passes).
    */
   virtual void render(const RenderContext &context) = 0;
 

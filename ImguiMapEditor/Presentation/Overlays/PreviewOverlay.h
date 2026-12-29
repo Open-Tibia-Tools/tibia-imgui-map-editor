@@ -37,6 +37,10 @@ class PreviewTileOverrideProvider;
 
 namespace MapEditor::Rendering {
 struct AnimationTicks;
+class GpuDevice;
+class GpuFrameContext;
+class GpuPipelineCache;
+class GpuStagingRing;
 class SilhouetteOverlayRenderer;
 }
 
@@ -72,6 +76,7 @@ struct PreviewRenderRequest {
       nullptr;
   const Services::ViewSettings *viewSettings = nullptr;
   uint64_t mapMutationEpoch = 0;
+  Rendering::GpuFrameContext *gpuFrameContext = nullptr;
 };
 
 /**
@@ -86,6 +91,11 @@ public:
   PreviewOverlay() = default;
 
   void setShaderDirectory(std::filesystem::path shader_directory);
+
+  [[nodiscard]] bool initializeGpu(
+      Rendering::GpuDevice &device, Rendering::GpuPipelineCache &pipelines,
+      Rendering::GpuStagingRing *staging_ring = nullptr);
+  void shutdownGpu() noexcept;
 
   void setSilhouettePipeline(Rendering::SilhouetteOverlayRenderer *pipeline,
                              SilhouetteSubmissionQueue *queue) noexcept;

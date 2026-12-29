@@ -21,6 +21,10 @@ namespace IO {
 class SprReader;
 }
 
+namespace Rendering {
+class GpuDevice;
+}
+
 namespace Services {
 
 /**
@@ -47,6 +51,11 @@ public:
   CreatureSpriteService(std::shared_ptr<IO::SprReader> spr_reader,
                         Rendering::AtlasManager &atlas_manager);
   ~CreatureSpriteService() = default;
+
+  void setGpuDevice(Rendering::GpuDevice *device);
+  [[nodiscard]] Rendering::GpuDevice *getGpuDevice() const noexcept {
+    return device_;
+  }
 
   // Non-copyable
   CreatureSpriteService(const CreatureSpriteService &) = delete;
@@ -163,6 +172,7 @@ private:
 
   std::shared_ptr<IO::ISpriteSource> sprite_source_;
   Rendering::AtlasManager &atlas_manager_;
+  Rendering::GpuDevice *device_ = nullptr;
 
   // Colorized outfit texture cache (bounded LRU)
   static constexpr size_t MAX_COLORIZED_TEXTURE_CACHE_SIZE = 2048u;

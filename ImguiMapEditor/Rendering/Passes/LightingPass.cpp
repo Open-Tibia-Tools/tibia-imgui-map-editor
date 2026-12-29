@@ -1,4 +1,5 @@
 #include "Rendering/Passes/LightingPass.h"
+
 #include "Domain/LightingSettings.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Light/LightManager.h"
@@ -8,21 +9,24 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Rendering {
 
-void LightingPass::render(const RenderContext &context) {
-  if (!context.view_settings || !context.view_settings->map_lighting_enabled) {
+void LightingPass::prepare(SDL_GPUCopyPass *copy_pass,
+                           const RenderContext &context) {
+  lighting_active_this_frame_ = false;
+  if (copy_pass == nullptr || context.staging_ring == nullptr ||
+      !context.view_settings || !context.view_settings->map_lighting_enabled) {
     return;
   }
 
-  if (!context.state.light_manager) {
+  if (!context.state.light_manager ||
+      !context.state.light_manager->isInitialized()) {
     return;
   }
 
   const Domain::WorldLight server_light{
-      static_cast<uint8_t>(
-          std::clamp(context.view_settings->map_server_light_intensity, 0, 255)),
+      static_cast<uint8_t>(std::clamp(
+          context.view_settings->map_server_light_intensity, 0, 255)),
       static_cast<uint8_t>(
           std::clamp(context.view_settings->map_server_light_color, 0, 215)),
   };
@@ -73,12 +77,25 @@ void LightingPass::render(const RenderContext &context) {
   context.state.light_manager->setConfig(show_all_floors);
   // Pass floor_range.end_z (not super_end_z) so upper hidden roofs/floors
   // never pollute lighting on the active floor.
-  context.state.light_manager->render(
+  context.state.light_manager->prepare(
       context.map, context.viewport_width, context.viewport_height,
       context.camera.getX(), context.camera.getY(), context.camera.getZoom(),
-      static_cast<int>(context.current_floor),
-      floor_range.start_z, floor_range.end_z, config);
+      static_cast<int>(context.current_floor), floor_range.start_z,
+      floor_range.end_z, config, copy_pass, *context.staging_ring);
+  lighting_active_this_frame_ = true;
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+void LightingPass::record(SDL_GPUCommandBuffer *cmd,
+                          SDL_GPURenderPass *render_pass,
+                          SDL_GPUTextureFormat target_format,
+                          const RenderContext &context) {
+  if (!lighting_active_this_frame_ || !context.state.light_manager) {
+    return;
+  }
+  context.state.light_manager->record(
+      cmd, render_pass, target_format, context.viewport_width,
+      context.viewport_height, context.camera.getX(), context.camera.getY(),
+      context.camera.getZoom());
+}
+
+} // namespace MapEditor::Rendering

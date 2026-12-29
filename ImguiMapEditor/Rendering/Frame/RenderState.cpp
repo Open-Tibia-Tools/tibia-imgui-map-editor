@@ -1,5 +1,7 @@
 #include "Rendering/Frame/RenderState.h"
 #include "Domain/ChunkedMap.h"
+#include "Rendering/Core/GpuDevice.h"
+#include "Rendering/Core/GpuPipelineCache.h"
 #include <spdlog/spdlog.h>
 #include <unordered_set>
 #include <utility>
@@ -43,15 +45,35 @@ struct ChunkKeyHash {
 } // namespace
 
 RenderState::RenderState(Services::ClientDataService* client_data,
-                         std::filesystem::path shader_directory) {
-    light_manager = std::make_unique<LightManager>(
-        client_data, std::move(shader_directory));
-    if (!light_manager->initialize()) {
-        spdlog::warn("Failed to initialize LightManager for RenderState");
-    }
+                         std::filesystem::path /*shader_directory*/) {
+    light_manager = std::make_unique<LightManager>(client_data);
 }
 
-RenderState::~RenderState() = default;
+RenderState::~RenderState() { releaseGpuResources(); }
+
+bool RenderState::ensureGpuInitialized(GpuDevice& device,
+                                       GpuPipelineCache& pipelines) {
+    if (!device.isValid() || !pipelines.isInitialized()) {
+        return false;
+    }
+    if (chunk_cache.getGpuDevice() != &device) {
+        chunk_cache.setGpuDevice(&device);
+    }
+    if (light_manager && !light_manager->isInitialized()) {
+        if (!light_manager->initialize(device, pipelines)) {
+            spdlog::warn("Failed to initialize LightManager for RenderState");
+            return false;
+        }
+    }
+    return true;
+}
+
+void RenderState::releaseGpuResources() noexcept {
+    chunk_cache.setGpuDevice(nullptr);
+    if (light_manager) {
+        light_manager->shutdown();
+    }
+}
 
 void RenderState::invalidateAll() {
     chunk_cache.invalidateAll();
