@@ -49,7 +49,7 @@ namespace {
 
 [[nodiscard]] bool isSafeRelative(std::string_view raw) {
   if (raw.empty()) return false;
-  std::filesystem::path p(raw);
+  std::filesystem::path p = Utils::toUtf8Path(raw);
   if (p.is_absolute()) return false;
   for (const auto &part : p) if (part == "..") return false;
   return true;
@@ -61,7 +61,7 @@ namespace {
 
 [[nodiscard]] std::filesystem::path resolveSinglePath(const std::filesystem::path &base_dir, std::string_view cand) {
   if (cand.empty()) return {};
-  std::filesystem::path p(cand);
+  std::filesystem::path p = Utils::toUtf8Path(cand);
   std::filesystem::path full = p.is_absolute()
       ? p.lexically_normal()
       : (isSafeRelative(cand) ? (base_dir / p).lexically_normal() : std::filesystem::path{});
@@ -158,7 +158,9 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
                                                        const std::filesystem::path &client_path,
                                                        const IO::CatalogContentDocument &doc) {
   if (auto app = doc.appearancesFile()) {
-    for (const auto &c : {catalog_dir / *app, client_path / *app, client_path / "assets" / *app})
+    const std::filesystem::path app_rel = Utils::toUtf8Path(*app);
+    for (const auto &c : {catalog_dir / app_rel, client_path / app_rel,
+                          client_path / "assets" / app_rel})
       if (isRegularFile(c)) return c;
   }
   std::error_code ec;

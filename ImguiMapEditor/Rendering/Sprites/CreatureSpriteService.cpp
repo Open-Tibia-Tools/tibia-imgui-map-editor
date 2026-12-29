@@ -203,10 +203,10 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
 
   const Rendering::AtlasRegion *region = atlas_manager_.addSprite(
       atlas_sprite_id, colorized->rgba_data.data(), colorized->width,
-      colorized->height);
+      colorized->height, active_copy_pass_);
   if (region) {
     if (sprite_lut_ && sprite_lut_->isInitialized()) {
-      sprite_lut_->update(atlas_sprite_id, *region);
+      sprite_lut_->update(atlas_sprite_id, *region, active_copy_pass_);
     }
     colorized_region_lru_.push_front(cache_key);
     colorized_region_lru_map_[cache_key] = colorized_region_lru_.begin();

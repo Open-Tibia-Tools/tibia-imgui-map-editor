@@ -86,9 +86,9 @@ public:
   public:
     ScopedCopyPass(SpriteManager &mgr, SDL_GPUCopyPass *copy_pass) noexcept
         : mgr_(mgr), prev_(mgr.active_copy_pass_) {
-      mgr_.active_copy_pass_ = copy_pass;
+      mgr_.setActiveCopyPass(copy_pass);
     }
-    ~ScopedCopyPass() { mgr_.active_copy_pass_ = prev_; }
+    ~ScopedCopyPass() { mgr_.setActiveCopyPass(prev_); }
     ScopedCopyPass(const ScopedCopyPass &) = delete;
     ScopedCopyPass &operator=(const ScopedCopyPass &) = delete;
 
@@ -206,6 +206,7 @@ public:
                              bool preload_sprites = true);
 
 private:
+  void setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept;
   void ensureGpuResourcesInitialized();
   void uploadSentinelLutEntries(SDL_GPUCopyPass *copy_pass);
   const Rendering::AtlasRegion *

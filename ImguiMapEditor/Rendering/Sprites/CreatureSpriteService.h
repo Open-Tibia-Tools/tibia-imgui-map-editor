@@ -56,6 +56,12 @@ public:
   [[nodiscard]] Rendering::GpuDevice *getGpuDevice() const noexcept {
     return device_;
   }
+  void setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept {
+    active_copy_pass_ = copy_pass;
+  }
+  [[nodiscard]] SDL_GPUCopyPass *getActiveCopyPass() const noexcept {
+    return active_copy_pass_;
+  }
 
   // Non-copyable
   CreatureSpriteService(const CreatureSpriteService &) = delete;
@@ -173,6 +179,7 @@ private:
   std::shared_ptr<IO::ISpriteSource> sprite_source_;
   Rendering::AtlasManager &atlas_manager_;
   Rendering::GpuDevice *device_ = nullptr;
+  SDL_GPUCopyPass *active_copy_pass_ = nullptr;
 
   // Colorized outfit texture cache (bounded LRU)
   static constexpr size_t MAX_COLORIZED_TEXTURE_CACHE_SIZE = 2048u;

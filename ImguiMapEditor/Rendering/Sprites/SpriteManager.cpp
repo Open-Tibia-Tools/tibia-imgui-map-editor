@@ -435,9 +435,18 @@ void SpriteManager::clearCache() {
   spdlog::debug("Sprite cache cleared");
 }
 
+void SpriteManager::setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept {
+  active_copy_pass_ = copy_pass;
+  if (creature_sprite_service_) {
+    creature_sprite_service_->setActiveCopyPass(copy_pass);
+  }
+}
+
 const Rendering::AtlasRegion *
 SpriteManager::getInvalidItemPlaceholder(SDL_GPUCopyPass *copy_pass) {
-  return atlas_manager_.getInvalidItemPlaceholder(copy_pass);
+  SDL_GPUCopyPass *effective_pass =
+      (copy_pass != nullptr) ? copy_pass : active_copy_pass_;
+  return atlas_manager_.getInvalidItemPlaceholder(effective_pass);
 }
 
 size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
