@@ -17,7 +17,8 @@
 #include "IO/XmlUtils.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Resources/ShaderLoader.h"
+#include "Rendering/Core/GpuShaderLoader.h"
+#include "Rendering/Resources/ShaderMetadata.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/CreatureRenderer.h"
 #include "Rendering/Tile/SpriteGeometry.h"
@@ -242,42 +243,54 @@ void testHybridSpawnAndNpcSidecarLoading() {
 }
 
 void testShaderLoaderResolveShaderPaths() {
-  TestHarness::ScopedTempDir tmp("tme_shader_paths");
-  writeTextFile(tmp.path / "complete.vert", "// vert\n");
-  writeTextFile(tmp.path / "complete.frag", "// frag\n");
-  writeTextFile(tmp.path / "vert_only.vert", "// vert only\n");
-  writeTextFile(tmp.path / "frag_only.frag", "// frag only\n");
+  const auto *light_meta =
+      Rendering::findShaderMetadata("light_overlay");
+  require(light_meta != nullptr &&
+              light_meta->id == Rendering::ShaderId::LightOverlay &&
+              light_meta->vertex.name == "light_overlay.vert" &&
+              light_meta->fragment.name == "light_overlay.frag" &&
+              light_meta->fragment.num_samplers == 1u,
+          "ShaderMetadata must define light_overlay metadata");
 
-  const auto complete =
-      Rendering::ShaderLoader::resolveShaderPaths("complete", tmp.path);
-  require(complete.has_value() &&
-              complete->vertex.filename() == "complete.vert" &&
-              complete->fragment.filename() == "complete.frag",
-          "resolveShaderPaths must succeed when both .vert and .frag exist");
+  const auto *sprite_meta =
+      Rendering::findShaderMetadata("sprite_batch");
+  require(sprite_meta != nullptr &&
+              sprite_meta->id == Rendering::ShaderId::SpriteBatch &&
+              sprite_meta->vertex.name == "sprite_batch.vert" &&
+              sprite_meta->fragment.name == "sprite_batch.frag" &&
+              sprite_meta->fragment.num_samplers == 1u,
+          "ShaderMetadata must define sprite_batch metadata");
 
-  require(!Rendering::ShaderLoader::resolveShaderPaths("vert_only", tmp.path)
-               .has_value(),
-          "resolveShaderPaths must return nullopt when .frag is missing");
-  require(!Rendering::ShaderLoader::resolveShaderPaths("frag_only", tmp.path)
-               .has_value(),
-          "resolveShaderPaths must return nullopt when .vert is missing");
-  require(!Rendering::ShaderLoader::resolveShaderPaths("missing", tmp.path)
-               .has_value(),
-          "resolveShaderPaths must return nullopt when both files are missing");
-  require(!Rendering::ShaderLoader::resolveShaderPaths("", tmp.path).has_value() &&
-              !Rendering::ShaderLoader::resolveShaderPaths("complete", {})
-                   .has_value(),
-          "resolveShaderPaths must reject empty shader name or empty directory");
+  require(Rendering::findShaderMetadata("") == nullptr &&
+              Rendering::findShaderMetadata("missing_shader") == nullptr,
+          "findShaderMetadata must return nullptr for unknown names");
 
   const auto bundled = Services::StoragePaths::findBundledShadersDir();
   require(!bundled.empty(),
           "StoragePaths::findBundledShadersDir() must locate shaders directory");
-  require(Rendering::ShaderLoader::resolveShaderPaths("light_overlay", bundled)
-              .has_value(),
-          "Bundled shaders dir must resolve light_overlay.{vert,frag}");
-  require(Rendering::ShaderLoader::resolveShaderPaths("sprite_batch", bundled)
-              .has_value(),
-          "Bundled shaders dir must resolve sprite_batch.{vert,frag}");
+  const auto compiled_root =
+      Rendering::GpuShaderLoader::resolveCompiledShadersRoot(bundled);
+  require(!compiled_root.empty() && fs::is_directory(compiled_root),
+          "GpuShaderLoader::resolveCompiledShadersRoot must locate compiled shaders");
+
+  for (const std::string_view shader_name :
+       {"light_overlay", "sprite_batch"}) {
+    for (const auto &[subdir, ext] :
+         std::array<std::pair<std::string_view, std::string_view>, 3>{{
+             {"spv", "spv"},
+             {"dxil", "dxil"},
+             {"msl", "msl"},
+         }}) {
+      for (const std::string_view stage : {"vert", "frag"}) {
+        const fs::path shader_file =
+            compiled_root / subdir /
+            (std::string(shader_name) + "." + std::string(stage) + "." +
+             std::string(ext));
+        require(fs::is_regular_file(shader_file) && fs::file_size(shader_file) > 0u,
+                "Missing compiled shader artifact: " + shader_file.string());
+      }
+    }
+  }
 }
 
 void testPreviewProviderParityAndRevisions() {

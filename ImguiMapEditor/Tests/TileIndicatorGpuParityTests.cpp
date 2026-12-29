@@ -1,26 +1,33 @@
-#include "Tests/SdlGlTestGuard.h"
-
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/OpaqueTileData.h"
 #include "IO/ISpriteSource.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Backend/MultiDrawIndirectRenderer.h"
 #include "Rendering/Backend/SpriteBatch.h"
+#include "Rendering/Core/GpuFrameContext.h"
+#include "Rendering/Core/GpuPipelineCache.h"
+#include "Rendering/Core/GpuReadback.h"
+#include "Rendering/Core/GpuRenderTarget.h"
+#include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Frame/RenderState.h"
+#include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Services/ClientDataService.h"
+#include "Services/StoragePaths.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
+#include "Tests/GpuTestContext.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-
+#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -39,11 +46,6 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
-struct GlContextGuard {
-  TestSupport::SdlGlTestGuard guard;
-  GlContextGuard() : guard("TileIndicatorGpuParityTests", 64, 64) {}
-};
-
 class SyntheticSpriteSource final : public IO::ISpriteSource {
 public:
   struct Entry {
@@ -61,7 +63,9 @@ public:
   }
   std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
     auto it = entries_.find(id);
-    if (it == entries_.end()) return std::nullopt;
+    if (it == entries_.end()) {
+      return std::nullopt;
+    }
     IO::DecodedSprite s;
     s.width = 32;
     s.height = 32;
@@ -80,38 +84,16 @@ private:
   uint32_t max_id_ = 0;
 };
 
-struct OffscreenFbo {
-  GLuint fbo = 0;
-  GLuint tex = 0;
-  int w = 0;
-  int h = 0;
-  OffscreenFbo(int width, int height) : w(width), h(height) {
-    glGenFramebuffers(1, &fbo);
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           tex, 0);
-    require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
-            "OffscreenFbo incomplete");
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  }
-  ~OffscreenFbo() {
-    if (tex) glDeleteTextures(1, &tex);
-    if (fbo) glDeleteFramebuffers(1, &fbo);
-  }
-  std::vector<uint8_t> readPixels() const {
-    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4u);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    return out;
-  }
-};
+std::vector<uint8_t> readTarget(TestSupport::GpuTestContext &ctx,
+                                const Rendering::GpuRenderTarget &t) {
+  std::vector<uint8_t> out;
+  require(t.isValid(), "Invalid GpuRenderTarget");
+  require(Rendering::GpuReadback::downloadTextureRgba(
+              ctx.device(), t.texture(), static_cast<uint32_t>(t.getWidth()),
+              static_cast<uint32_t>(t.getHeight()), out),
+          "GpuReadback failed");
+  return out;
+}
 
 size_t countDiffPixels(const std::vector<uint8_t> &a,
                        const std::vector<uint8_t> &b) {
@@ -127,17 +109,23 @@ size_t countDiffPixels(const std::vector<uint8_t> &a,
 }
 
 void runGpuParityTest() {
-  GlContextGuard gl;
-  const auto shader_dir =
-      std::filesystem::path(TILE_INDICATOR_GPU_SOURCE_DIR) / "shaders";
+  TestSupport::GpuTestContext ctx(true);
+  const auto shader_dir = Services::StoragePaths::findBundledShadersDir();
+  Rendering::GpuPipelineCache pipelines;
+  require(pipelines.initialize(ctx.device().handle(), shader_dir),
+          "GpuPipelineCache::initialize failed");
+  Rendering::GpuStagingRing staging;
+  require(staging.initialize(ctx.device().handle()),
+          "GpuStagingRing::initialize failed");
 
   auto source = std::make_shared<SyntheticSpriteSource>();
   source->add(1001, 60, 140, 60);  // Ground
   source->add(1002, 160, 120, 80); // Blocking item
   source->add(1003, 180, 180, 190); // House wall / non-ground item
-  source->add(1004, 120, 120, 120); // Tech sprite fallback (should be replaced by badge)
+  source->add(1004, 120, 120, 120); // Tech sprite fallback
 
   Services::SpriteManager sprite_mgr(source, true);
+  sprite_mgr.setGpuDevice(&ctx.device());
   require(sprite_mgr.initializeAsync(2), "SpriteManager init failed");
   for (uint32_t id : {1001u, 1002u, 1003u, 1004u}) {
     require(sprite_mgr.preloadSprite(id) != nullptr, "Preload failed");
@@ -178,32 +166,36 @@ void runGpuParityTest() {
   tech_wall_t.sprite_ids = {1004};
 
   Domain::ChunkedMap map;
-  // (0,0): normal ground + blocking item
   auto *t0 = map.getOrCreateTile(0, 0, 7);
   t0->emplaceGround(100, &ground_t);
-  { auto it = std::make_unique<Domain::Item>(200); it->setType(&blocker_t); t0->addItem(std::move(it)); }
-  // (1,0): tech stair (459)
+  {
+    auto it = std::make_unique<Domain::Item>(200);
+    it->setType(&blocker_t);
+    t0->addItem(std::move(it));
+  }
   map.getOrCreateTile(1, 0, 7)->emplaceGround(459, &tech_stair_t);
-  // (2,0): tech invisible wall (1548) on ground (must NOT double-tint blocking)
   auto *t2 = map.getOrCreateTile(2, 0, 7);
   t2->emplaceGround(100, &ground_t);
-  { auto it = std::make_unique<Domain::Item>(1548); it->setType(&tech_wall_t); t2->addItem(std::move(it)); }
-  // (3,0): invalid ground (no type)
+  {
+    auto it = std::make_unique<Domain::Item>(1548);
+    it->setType(&tech_wall_t);
+    t2->addItem(std::move(it));
+  }
   map.getOrCreateTile(3, 0, 7)->emplaceGround(9999, nullptr);
-  // (0,1): house 1 tile with wall
   auto *t4 = map.getOrCreateTile(0, 1, 7);
   t4->emplaceGround(100, &ground_t);
   t4->setHouseId(1);
-  { auto it = std::make_unique<Domain::Item>(201); it->setType(&wall_t); t4->addItem(std::move(it)); }
-  // (1,1): house 2 tile
+  {
+    auto it = std::make_unique<Domain::Item>(201);
+    it->setType(&wall_t);
+    t4->addItem(std::move(it));
+  }
   auto *t5 = map.getOrCreateTile(1, 1, 7);
   t5->emplaceGround(100, &ground_t);
   t5->setHouseId(2);
-  // (2,1): house exit (HouseEntry)
   auto *t6 = map.getOrCreateTile(2, 1, 7);
   t6->emplaceGround(100, &ground_t);
   t6->setHouseExitHouseId(1);
-  // (3,1): opaque tile data (InvalidZone)
   auto *t7 = map.getOrCreateTile(3, 1, 7);
   t7->emplaceGround(100, &ground_t);
   auto opaque = std::make_unique<Domain::InvalidZoneState>();
@@ -214,7 +206,8 @@ void runGpuParityTest() {
   require(chunk != nullptr, "Test chunk missing");
 
   Rendering::SpriteBatch batch(shader_dir);
-  require(batch.initialize(), "SpriteBatch::initialize failed");
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "SpriteBatch::initialize failed");
 
   Services::ViewSettings settings;
   Rendering::TileRenderer tile_renderer(batch, sprite_mgr, &client_data,
@@ -222,11 +215,15 @@ void runGpuParityTest() {
   tile_renderer.setTechnicalItemRegistry(&tech_items);
   Rendering::ChunkRenderingStrategy strategy(tile_renderer, batch, sprite_mgr);
   Rendering::RenderState state(nullptr, shader_dir);
+  require(state.ensureGpuInitialized(ctx.device(), pipelines),
+          "RenderState::ensureGpuInitialized failed");
   Rendering::AnimationTicks ticks{};
 
   constexpr int W = 128, H = 64;
-  OffscreenFbo fbo_cached(W, H);
-  OffscreenFbo fbo_dynamic(W, H);
+  Rendering::GpuRenderTarget rt_cached(ctx.device().handle());
+  Rendering::GpuRenderTarget rt_dynamic(ctx.device().handle());
+  require(rt_cached.resize(W, H) && rt_dynamic.resize(W, H),
+          "GpuRenderTarget::resize failed");
   const glm::mat4 mvp = glm::ortho(0.0f, static_cast<float>(W),
                                    static_cast<float>(H), 0.0f, -1.0f, 1.0f);
 
@@ -269,80 +266,156 @@ void runGpuParityTest() {
   for (size_t m = 0; m < 3; ++m) {
     batch.setOverlayUniforms(modes[m]);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_cached.fbo);
-    glViewport(0, 0, W, H);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    batch.beginTileBatch(mvp, sprite_mgr.getAtlasManager(),
-                         sprite_mgr.getSpriteLUT());
-    Rendering::ChunkRenderingStrategy::Context ctx_c(
-        state, ticks, missing, rendered, 7, 0.0f, *chunk, 1u, false);
-    auto *cached = strategy.renderCached(*chunk, ctx_c);
-    batch.endTileBatch();
-    glFinish();
-    require(cached != nullptr && cached->valid, "Cached chunk missing");
-    if (m == 0) {
-      orig_slab = cached->slab_index;
-      orig_base = cached->base_instance;
-    } else {
-      require(cached->slab_index == orig_slab &&
-                  cached->base_instance == orig_base,
-              "Overlay uniform change unexpectedly rebuilt chunk VBO");
+    // Cached path
+    {
+      staging.reset();
+      require(staging.mapBatch(true), "Cached mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+      require(cp != nullptr, "SDL_BeginGPUCopyPass failed");
+      Rendering::ChunkRenderingStrategy::Context ctx_c(
+          state, ticks, missing, rendered, 7, 0.0f, *chunk, 1u, false);
+      auto *cached = strategy.renderCached(*chunk, ctx_c, cp, &staging);
+      SDL_EndGPUCopyPass(cp);
+      staging.unmapAll();
+      require(cached != nullptr && cached->valid, "Cached chunk missing");
+      if (m == 0) {
+        orig_slab = cached->slab_index;
+        orig_base = cached->base_instance;
+      } else {
+        require(cached->slab_index == orig_slab &&
+                    cached->base_instance == orig_base,
+                "Overlay uniform change unexpectedly rebuilt chunk buffer");
+      }
+
+      const SDL_GPUColorTargetInfo ct =
+          rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+      SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+      require(rp != nullptr, "SDL_BeginGPURenderPass failed");
+      batch.beginTiles(mvp);
+      batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
+                            sprite_mgr.getSpriteLUT(), rt_cached.format());
+      Rendering::MultiDrawIndirectRenderer mdi;
+      mdi.addDrawRange(cached->base_instance, cached->instance_count);
+      mdi.drawQueued(rp, state.chunk_cache.getSlabBuffer(cached->slab_index));
+      SDL_EndGPURenderPass(rp);
+      ctx.submitAndWait(cmd);
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-    glViewport(0, 0, W, H);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    batch.begin(mvp);
-    Rendering::ChunkRenderingStrategy::Context ctx_d(
-        state, ticks, missing, rendered, 7, 0.0f, *chunk, 1u, false);
-    strategy.renderDynamic(*chunk, ctx_d);
-    batch.end(sprite_mgr.getAtlasManager());
-    glFinish();
+    // Dynamic path
+    {
+      staging.reset();
+      require(staging.mapBatch(true), "Dynamic mapBatch failed");
+      batch.begin(mvp);
+      Rendering::ChunkRenderingStrategy::Context ctx_d(
+          state, ticks, missing, rendered, 7, 0.0f, *chunk, 1u, false);
+      strategy.renderDynamic(*chunk, ctx_d);
+      staging.unmapAll();
 
-    auto px_c = fbo_cached.readPixels();
-    auto px_d = fbo_dynamic.readPixels();
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+      require(cp != nullptr, "SDL_BeginGPUCopyPass dyn failed");
+      batch.prepare(cp);
+      SDL_EndGPUCopyPass(cp);
+
+      const SDL_GPUColorTargetInfo ct =
+          rt_dynamic.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+      SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+      require(rp != nullptr, "SDL_BeginGPURenderPass dyn failed");
+      batch.record(cmd, rp, sprite_mgr.getAtlasManager(), rt_dynamic.format());
+      SDL_EndGPURenderPass(rp);
+      ctx.submitAndWait(cmd);
+    }
+
+    auto px_c = readTarget(ctx, rt_cached);
+    auto px_d = readTarget(ctx, rt_dynamic);
     const size_t parity_diffs = countDiffPixels(px_c, px_d);
     require(parity_diffs == 0,
             "Cached vs dynamic indicator parity failed for mode " +
                 std::to_string(m) + " diffs=" + std::to_string(parity_diffs));
     mode_pixels[m] = std::move(px_c);
   }
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
   require(countDiffPixels(mode_pixels[0], mode_pixels[1]) > 0,
           "Expected pixel diff between ext ON/house 1 and classic/house 2");
   require(countDiffPixels(mode_pixels[0], mode_pixels[2]) > 0,
           "Expected pixel diff between all overlays ON and all overlays OFF");
 
-  // Verify Waypoint (blue "waypt") and Spawn (magenta "spawn") GPU badges.
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-  glViewport(0, 0, W, H);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  Rendering::AtlasRegion dummy{};
-  batch.begin(mvp);
-  batch.draw(0.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
-             static_cast<uint32_t>(Core::TileIndicatorType::Waypoint), 0u);
-  batch.draw(32.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
-             static_cast<uint32_t>(Core::TileIndicatorType::Spawn), 0u);
-  batch.draw(64.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
-             static_cast<uint32_t>(Core::TileIndicatorType::NpcSpawn), 0u);
-  batch.end(sprite_mgr.getAtlasManager());
-  glFinish();
-  const auto ind_px = fbo_dynamic.readPixels();
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  // Also verify MapRenderer::render with technical items + house + blocking overlays
+  {
+    Rendering::MapRenderer mr(&client_data, &sprite_mgr);
+    mr.setTechnicalItemRegistry(&tech_items);
+    mr.setShaderDirectory(shader_dir);
+    require(mr.initialize(ctx.device(), pipelines, staging),
+            "MapRenderer::initialize failed");
+    settings.show_all_floors = false;
+    settings.show_technical_items = true;
+    settings.show_invalid_tiles = true;
+    settings.show_houses = true;
+    settings.show_blocking = true;
+    settings.current_floor = 7;
+    settings.zoom = 1.0f;
+    mr.setViewSettings(&settings);
+    mr.setCameraPosition(2.0f, 1.0f);
+    mr.setZoom(1.0f);
+    mr.setFloor(7);
+    mr.setCurrentHouseId(1u);
+
+    Rendering::RenderState mr_state(&client_data, shader_dir);
+    staging.reset();
+    require(staging.mapBatch(true), "MapRenderer mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    Rendering::GpuFrameContext frame;
+    frame.beginFrame(ctx.device().handle(), cmd, &staging);
+    mr.render(frame, map, mr_state, W, H, ticks);
+    frame.endFrame();
+    staging.unmapAll();
+    ctx.submitAndWait(cmd);
+    require(!readTarget(ctx, mr.getRenderTarget()).empty(),
+            "MapRenderer::render readback failed");
+    mr_state.releaseGpuResources();
+    mr.releaseGpuResources();
+  }
+
+  // Verify Waypoint (blue "waypt"), Spawn (magenta "spawn"), and NpcSpawn (orange "npc") GPU badges.
+  std::vector<uint8_t> ind_px;
+  {
+    staging.reset();
+    require(staging.mapBatch(true), "Indicator badge mapBatch failed");
+    Rendering::AtlasRegion dummy{};
+    batch.setOverlayUniforms(Rendering::RenderOverlayUniforms{});
+    batch.begin(mvp);
+    batch.draw(0.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
+               static_cast<uint32_t>(Core::TileIndicatorType::Waypoint), 0u);
+    batch.draw(32.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
+               static_cast<uint32_t>(Core::TileIndicatorType::Spawn), 0u);
+    batch.draw(64.0f, 0.0f, 32.0f, 32.0f, dummy, 1.0f, 1.0f, 1.0f, 1.0f,
+               static_cast<uint32_t>(Core::TileIndicatorType::NpcSpawn), 0u);
+    staging.unmapAll();
+
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    batch.prepare(cp);
+    SDL_EndGPUCopyPass(cp);
+    const SDL_GPUColorTargetInfo ct =
+        rt_dynamic.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    batch.record(cmd, rp, sprite_mgr.getAtlasManager(), rt_dynamic.format());
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+    ind_px = readTarget(ctx, rt_dynamic);
+  }
 
   auto pxAt = [&](int x, int y_top) -> const uint8_t * {
-    return &ind_px[(static_cast<size_t>(H - 1 - y_top) * W + x) * 4u];
+    return &ind_px[(static_cast<size_t>(y_top) * W + x) * 4u];
   };
   auto hasWhiteGlyph = [&](int x0, int x1) {
     for (int y = 11; y <= 19; ++y) {
       for (int x = x0; x <= x1; ++x) {
         const uint8_t *p = pxAt(x, y);
-        if (p[0] > 240 && p[1] > 240 && p[2] > 240)
+        if (p[0] > 240 && p[1] > 240 && p[2] > 240) {
           return true;
+        }
       }
     }
     return false;
@@ -369,9 +442,17 @@ void runGpuParityTest() {
           "NpcSpawn badge corner must be dark border");
   require(npc_wash[0] > 80 && npc_wash[1] > 40 && npc_wash[2] < 30,
           "NpcSpawn badge interior must be orange #FF9900 wash");
-  require(hasWhiteGlyph(66, 93), "NpcSpawn badge missing white 'npc' glyph pixels");
+  require(hasWhiteGlyph(66, 93),
+          "NpcSpawn badge missing white 'npc' glyph pixels");
 
-  std::cout << "[PASS] TileIndicatorGpuParityTests (0 parity diffs, zero VBO rebuilds, Waypoint+Spawn+NpcSpawn badges)\n";
+  state.releaseGpuResources();
+  batch.shutdown();
+  sprite_mgr.shutdownGpu();
+  staging.shutdown();
+  pipelines.shutdown();
+  ctx.assertZeroValidationErrors();
+
+  std::cout << "[PASS] TileIndicatorGpuParityTests (0 parity diffs, zero buffer rebuilds, Waypoint+Spawn+NpcSpawn badges)\n";
 }
 
 } // namespace
