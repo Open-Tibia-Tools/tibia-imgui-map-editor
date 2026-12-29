@@ -302,9 +302,9 @@ set(SERVICES_SOURCES
     Services/ClientAssetDetector.cpp
     Services/AsyncClientDetector.cpp
     Services/ClientDataService.cpp
-    Services/ClientDataServiceCreatures.cpp
+    Services/ClientCreatureRegistry.cpp
+    Services/ClientProtobufLoader.cpp
     Services/CreatureImportService.cpp
-    Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
     Services/ItemXmlOverrideApplier.cpp
     Services/ItemFactory.cpp

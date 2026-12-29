@@ -13,7 +13,6 @@
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Core/Texture.h"
 #include "Services/ClientDataService.h"
-#include "Services/TechnicalItemRegistry.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
@@ -170,9 +169,8 @@ void drawItemSpriteInSlot(ImDrawList *draw_list, ImVec2 slot_min, ImVec2 slot_ma
   if (ctx.technical_items && item_id > 0) {
     const Core::TileIndicatorType ind =
         type ? Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items)
-             : ctx.technical_items->classify(
-                   item_id, 0,
-                   ctx.client_data && ctx.client_data->getDataSource() != Domain::ItemDataSource::Protobuf);
+             : Services::ClientDataService::classifyTechnicalItemId(
+                   item_id, ctx.client_data, ctx.technical_items);
     if (ind != Core::TileIndicatorType::None) {
       drawTileIndicator(draw_list, ind, slot_min, slot_max);
       return;

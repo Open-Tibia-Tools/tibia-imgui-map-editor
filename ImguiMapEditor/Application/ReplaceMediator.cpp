@@ -152,7 +152,7 @@ ReplaceMediator::resolveSessionBinding(Controllers::SessionID sid) const {
       .history = &session->getHistoryManager(),
       .selection = &session->getSelectionService(),
       .brush_registry = registry,
-      .has_otb = cd && cd->getDataSource() == Domain::ItemDataSource::OTB,
+      .has_otb = cd && cd->usesServerIdSpace(),
       .catalog_epoch = cd ? cd->getCatalogEpoch() : 0u,
       .brush_epoch = registry ? registry->getNamedBrushEpoch() : 0u,
       .map_mutation_epoch = session->getMapMutationEpoch(),

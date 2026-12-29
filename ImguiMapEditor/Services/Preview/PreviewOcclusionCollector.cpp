@@ -79,9 +79,7 @@ void growAndRehash(std::vector<Slot> &table, uint32_t gen, size_t targetCap) {
   if (!techItems) {
     return true;
   }
-  const bool hasOtb =
-      clientData && clientData->getDataSource() != Domain::ItemDataSource::Protobuf;
-  return techItems->classify(type->server_id, type->client_id, hasOtb) ==
+  return ClientDataService::classifyTechnicalItem(type, clientData, techItems) ==
          Core::TileIndicatorType::None;
 }
 

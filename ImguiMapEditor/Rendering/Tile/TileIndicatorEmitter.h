@@ -6,7 +6,6 @@
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Utils/SpriteEmitter.h"
 #include "Services/ClientDataService.h"
-#include "Services/TechnicalItemRegistry.h"
 
 #include <cmath>
 #include <cstdint>
@@ -37,13 +36,8 @@ isItemRenderInvalid(const Domain::Item *item, const Domain::ItemType *type,
 classifyTechnicalItem(const Domain::ItemType *type,
                       const Services::ClientDataService *client_data,
                       const Services::TechnicalItemRegistry *tech_items) noexcept {
-  if (!type || !tech_items) {
-    return Core::TileIndicatorType::None;
-  }
-  const bool has_otb =
-      client_data &&
-      client_data->getDataSource() != Domain::ItemDataSource::Protobuf;
-  return tech_items->classify(type->server_id, type->client_id, has_otb);
+  return Services::ClientDataService::classifyTechnicalItem(
+      type, client_data, tech_items);
 }
 
 [[nodiscard]] inline bool
