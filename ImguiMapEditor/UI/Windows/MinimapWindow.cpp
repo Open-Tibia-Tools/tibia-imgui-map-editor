@@ -569,7 +569,7 @@ void MinimapWindow::savePngSnapshot() {
         if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w,
                                                          h, &err)) {
           spdlog::info("Saved minimap snapshot: {}",
-                       Utils::fromUtf8Path(target.filename()));
+                       MapEditor::Utils::fromUtf8Path(target.filename()));
         } else {
           spdlog::error("{}", err);
         }
