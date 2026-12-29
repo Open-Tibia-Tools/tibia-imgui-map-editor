@@ -61,14 +61,6 @@ public:
 
   // ========== Cache State ==========
 
-  [[nodiscard]] uint64_t getCachedMapInstanceId() const noexcept {
-    return cached_map_instance_id_;
-  }
-
-  [[nodiscard]] size_t getCachedChunkCount() const noexcept {
-    return chunk_cache_.size();
-  }
-
   void clearCache() noexcept;
 
   // ========== Undoable 1-Click Fixes (delegates to MapParityFixer) ==========
@@ -86,13 +78,6 @@ public:
       const Domain::EffectiveFormatRules &rules,
       std::span<const ParityIssue> issues,
       Domain::History::HistoryManager *history = nullptr) const;
-
-  ParityFixResult fixAllSafe(
-      Domain::ChunkedMap &map,
-      const Domain::ItemDefinitionStore *catalog,
-      uint64_t catalog_epoch,
-      const Domain::ClientVersion *client = nullptr,
-      Domain::History::HistoryManager *history = nullptr);
 
   static ParityFixResult remapFluidSubtypes(
       Domain::ChunkedMap &map,

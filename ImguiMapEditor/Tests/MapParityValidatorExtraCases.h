@@ -177,40 +177,48 @@ inline void testFixAllSafeMismatchedCachedMapGuard() {
 
   MapParityValidator validator;
   const ParityScanReport &rep_a = validator.scan(map_a, store, epoch, &tfs_cv);
-  requireExtra(rep_a.fixable_count == 2u &&
-                   validator.getCachedMapInstanceId() == map_a.getInstanceId(),
+  requireExtra(rep_a.fixable_count == 2u && rep_a.stats.chunks_rescanned == 1u,
                "Map A must report 2 fixable errors");
 
-  // Calling fixAllSafe(map_b, ...) when cached_map_instance_id_ == map_a must auto-rescan
+  // Scanning clean map_b after map_a invalidates cache and fixAllSafe leaves map_b untouched
+  const ParityScanReport &rep_b = validator.scan(map_b, store, epoch, &tfs_cv);
+  const auto &vb = map_b.getVersion();
+  const EffectiveFormatRules rules_b = resolveFormatRules(
+      map_b.getFormatProfile(), &tfs_cv, vb.items_major_version,
+      vb.items_minor_version);
   HistoryManager hist_b;
   const ParityFixResult res_b =
-      validator.fixAllSafe(map_b, store, epoch, &tfs_cv, &hist_b);
-  requireExtra(!res_b.anyChanged() && !hist_b.canUndo() &&
-                   validator.getCachedMapInstanceId() == map_b.getInstanceId() &&
-                   map_b.getHouse(10) != nullptr,
+      validator.fixAllSafe(map_b, store, rules_b, rep_b.issues, &hist_b);
+  requireExtra(rep_b.stats.chunks_rescanned == 1u &&
+                   rep_b.stats.chunks_reused == 0u && !res_b.anyChanged() &&
+                   !hist_b.canUndo() && map_b.getHouse(10) != nullptr,
                "fixAllSafe on clean map_b must rescan and leave map_b untouched");
 
-  // Calling fixAllSafe(map_c, ...) on an unscanned map fixes map_c undoably
+  // Scanning and calling live fixAllSafe on map_c fixes map_c undoably
   ChunkedMap map_c = makeValidTfsMap();
   auto prof_c = map_c.getFormatProfile();
   prof_c.compress_gzip = true;
   map_c.setFormatProfile(prof_c);
   map_c.addHouse(makeHouse(77, "EmptyC"));
 
+  const ParityScanReport &rep_c = validator.scan(map_c, store, epoch, &tfs_cv);
+  const auto &vc = map_c.getVersion();
+  const EffectiveFormatRules rules_c = resolveFormatRules(
+      map_c.getFormatProfile(), &tfs_cv, vc.items_major_version,
+      vc.items_minor_version);
   HistoryManager hist_c;
   const ParityFixResult res_c =
-      validator.fixAllSafe(map_c, store, epoch, &tfs_cv, &hist_c);
+      validator.fixAllSafe(map_c, store, rules_c, rep_c.issues, &hist_c);
   requireExtra(res_c.anyChanged() && res_c.houses_removed == 1u &&
                    res_c.map_properties_changed && !map_c.isCompressed() &&
-                   map_c.getHouse(77) == nullptr && hist_c.canUndo() &&
-                   validator.getCachedMapInstanceId() == map_c.getInstanceId(),
-               "fixAllSafe on unscanned map_c must auto-rescan and fix map_c issues");
+                   map_c.getHouse(77) == nullptr && hist_c.canUndo(),
+               "fixAllSafe on map_c must fix map_c issues undoably");
   requireExtra(!hist_c.undo(&map_c, store).empty() && map_c.isCompressed() &&
                    map_c.getHouse(77) != nullptr,
-               "Undo must restore map_c after guarded fixAllSafe");
+               "Undo must restore map_c after fixAllSafe");
   requireExtra(!hist_c.redo(&map_c, store).empty() && !map_c.isCompressed() &&
                    map_c.getHouse(77) == nullptr,
-               "Redo must reapply guarded fixAllSafe on map_c");
+               "Redo must reapply fixAllSafe on map_c");
 }
 
 inline void testAbaInstanceIdSafety() {
@@ -243,13 +251,14 @@ inline void testAbaInstanceIdSafety() {
 
   const uint64_t id_a = map_a->getInstanceId();
   const ParityScanReport &r1 = validator.scan(*map_a, &catalog, 1u, &tfs_cv);
-  requireExtra(r1.error_count == 1u &&
-                   validator.getCachedMapInstanceId() == id_a,
-               "First scan must populate instance ID cache");
+  requireExtra(r1.error_count == 1u && r1.stats.chunks_rescanned == 1u &&
+                   r1.stats.chunks_reused == 0u,
+               "First scan must populate chunk cache");
 
   // Unchanged rescan must hit cache
   const ParityScanReport &r2 = validator.scan(*map_a, &catalog, 1u, &tfs_cv);
-  requireExtra(r2.stats.chunks_rescanned == 0u && r2.stats.chunks_purged == 0u,
+  requireExtra(r2.stats.chunks_rescanned == 0u &&
+                   r2.stats.chunks_reused == 1u && r2.stats.chunks_purged == 0u,
                "Unchanged cache-hit scan must reuse all cached chunks");
 
   // Destroying map_a and constructing map_b at the EXACT same address must invalidate cache
@@ -261,14 +270,18 @@ inline void testAbaInstanceIdSafety() {
   tb->emplaceGround(100, catalog.getItemTypeByServerId(100));
 
   const uint64_t id_b = map_b->getInstanceId();
-  requireExtra(id_b != id_a && validator.getCachedMapInstanceId() == id_a &&
-                   validator.getCachedMapInstanceId() != id_b,
+  requireExtra(id_b != id_a,
                "Placement-reused ChunkedMap must receive a distinct instance ID");
 
   const ParityScanReport &rb = validator.scan(*map_b, &catalog, 1u, &tfs_cv);
   requireExtra(rb.error_count == 0u && rb.stats.chunks_rescanned == 1u &&
-                   validator.getCachedMapInstanceId() == id_b,
+                   rb.stats.chunks_reused == 0u,
                "ABA address reuse must force a full rescan");
+
+  const ParityScanReport &rb2 = validator.scan(*map_b, &catalog, 1u, &tfs_cv);
+  requireExtra(rb2.error_count == 0u && rb2.stats.chunks_rescanned == 0u &&
+                   rb2.stats.chunks_reused == 1u,
+               "Subsequent scan on map_b must reuse refreshed cache");
 
   map_b->~ChunkedMap();
 }

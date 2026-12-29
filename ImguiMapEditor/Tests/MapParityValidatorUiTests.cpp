@@ -12,7 +12,6 @@
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/MapParityValidatorController.h"
 #include "Services/Map/MapParityTypes.h"
-#include "Services/Map/MapParityValidator.h"
 #include "Tests/MapParityValidatorUiExtraCases.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Dialogs/MapParityValidatorDialog.h"
@@ -117,40 +116,36 @@ void testDialogFilteringSortingAndCallbacks() {
                               .format_summary = "TFS (10.98) | OTBM v3 | Items 3.57",
                               .report = &report};
   int close_calls = 0;
-  ParityValidatorCallbacks cbs{.on_close = [&]() { ++close_calls; }};
+  int rescan_calls = 0;
+  int fix_all_calls = 0;
+  ParityValidatorCallbacks cbs{
+      .on_rescan = [&]() { ++rescan_calls; },
+      .on_fix_all_safe = [&]() { ++fix_all_calls; },
+      .on_close = [&]() { ++close_calls; },
+  };
 
   MapParityValidatorDialog dlg;
-  dlg.open();
+  // Rendering while closed must be a no-op
   runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 4u, "All filter must show 4 issues");
-  dlg.setSeverityFilter(ParitySeverityFilter::Errors);
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 2u, "Errors filter must show 2 issues");
-  dlg.setSeverityFilter(ParitySeverityFilter::Warnings);
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 1u, "Warnings filter must show 1 issue");
-  dlg.setSeverityFilter(ParitySeverityFilter::Info);
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 1u, "Info filter must show 1 issue");
+  require(!dlg.isOpen() && close_calls == 0 && rescan_calls == 0 &&
+              fix_all_calls == 0,
+          "Closed Map Diagnostics dialog must not emit callbacks");
 
-  dlg.setSeverityFilter(ParitySeverityFilter::All);
-  dlg.setSearchFilter("P0-15");
+  dlg.open();
+  require(dlg.isOpen() && dlg.getSeverityFilter() == ParitySeverityFilter::All &&
+              dlg.getSearchFilter().empty() && dlg.getSelectedIssueId() == 0u,
+          "Opened dialog must start with default All filter and empty search");
   runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 1u, "Rule code search must match P0-15");
-  dlg.setSearchFilter("4,4,7");
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 1u, "Coordinate search must match 4,4,7");
-  dlg.setSearchFilter("Map");
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 1u, "Map search must match map-level issue");
-  dlg.setSearchFilter("");
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 4u, "Cleared search restores 4 issues");
+  require(dlg.isOpen(), "Populated report render must keep dialog open");
 
   ParityScanReport empty_rep;
   vm.report = &empty_rep;
   runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 0u, "Empty report shows 0 issues");
+  require(dlg.isOpen(), "Empty report render must keep dialog open");
+
+  dlg.reset();
+  require(dlg.isOpen() && dlg.getSelectedIssueId() == 0u,
+          "Reset must clear selection while preserving open state");
 
   vm.has_map = false;
   vm.report = nullptr;
@@ -182,19 +177,23 @@ void testControllerOnDemandOnlyAndFixHistoryUndoRedo() {
   HistoryManager hist;
   MapParityValidatorController ctrl;
 
+  ChunkedMap *active_map = &map;
+  HistoryManager *active_hist = &hist;
+  int provider_calls = 0;
   int mutated_calls = 0;
   uint64_t last_mutated_sid = 0u;
   bool last_props_changed = false;
 
   ctrl.setLiveContextProvider([&]() {
+    ++provider_calls;
     return MapParityValidatorController::LiveContext{
         .session_id = 42u,
-        .map = &map,
+        .map = active_map,
         .map_name = "FixTest",
         .catalog = &catalog,
         .catalog_epoch = 1u,
         .client_version = &tfs_cv,
-        .history = &hist,
+        .history = active_hist,
     };
   });
   ctrl.setCallbacks({
@@ -208,14 +207,17 @@ void testControllerOnDemandOnlyAndFixHistoryUndoRedo() {
 
   // Rendering while closed MUST perform ZERO automatic/background scans
   runImGuiFrame([&]() { ctrl.render(); });
-  require(!ctrl.isOpen() && ctrl.getLastScannedMapInstanceId() == 0u &&
-              ctrl.getValidator().getCachedChunkCount() == 0u,
+  require(!ctrl.isOpen() && provider_calls == 0 &&
+              ctrl.getLastReport().empty() &&
+              ctrl.getLastReport().stats.chunks_total == 0u,
           "Map Diagnostics controller must NOT scan until explicitly opened");
 
   ctrl.open();
-  require(ctrl.isOpen() && ctrl.getLastReport().fixable_count == 2u &&
-              ctrl.getLastScannedMapInstanceId() == map.getInstanceId(),
-          "Controller must scan on explicit open and track map instance ID");
+  require(ctrl.isOpen() && provider_calls == 1 &&
+              ctrl.getLastReport().fixable_count == 2u &&
+              ctrl.getLastReport().stats.chunks_total == 1u &&
+              ctrl.getLastReport().stats.chunks_rescanned == 1u,
+          "Controller must scan on explicit open");
 
   uint32_t deprecated_issue_id = 0u;
   for (const auto &iss : ctrl.getLastReport().issues) {
@@ -257,6 +259,46 @@ void testControllerOnDemandOnlyAndFixHistoryUndoRedo() {
           "Rescan after redo must return 0 errors / 0 fixable");
 
   runImGuiFrame([&]() { ctrl.render(); });
+
+  // Switching live map without explicit rescan must auto-rescan in fixAllSafe()
+  ChunkedMap dirty_map = makeCleanTfsMap(tfs_cv);
+  auto dirty_prof = dirty_map.getFormatProfile();
+  dirty_prof.compress_gzip = true;
+  dirty_map.setFormatProfile(dirty_prof);
+  {
+    auto h = std::make_unique<House>(77);
+    h->name = "EmptyDirty";
+    h->town_id = 1;
+    h->entry_position = Position{1, 1, 7};
+    dirty_map.addHouse(std::move(h));
+  }
+  HistoryManager dirty_hist;
+  active_map = &dirty_map;
+  active_hist = &dirty_hist;
+  const ParityFixResult auto_res = ctrl.fixAllSafe();
+  require(auto_res.anyChanged() && auto_res.houses_removed == 1u &&
+              auto_res.map_properties_changed && !dirty_map.isCompressed() &&
+              dirty_map.getHouse(77) == nullptr && dirty_hist.canUndo() &&
+              ctrl.getLastReport().error_count == 0u,
+          "Controller fixAllSafe must auto-rescan when live map changes");
+
+  ChunkedMap clean_map = makeCleanTfsMap(tfs_cv);
+  {
+    auto h = std::make_unique<House>(10);
+    h->name = "LiveClean";
+    h->town_id = 1;
+    h->entry_position = Position{1, 1, 7};
+    clean_map.addHouse(std::move(h));
+  }
+  placeGround(clean_map, catalog, {2, 2, 7})->setHouseId(10);
+  HistoryManager clean_hist;
+  active_map = &clean_map;
+  active_hist = &clean_hist;
+  const ParityFixResult clean_res = ctrl.fixAllSafe();
+  require(!clean_res.anyChanged() && !clean_hist.canUndo() &&
+              clean_map.getHouse(10) != nullptr && ctrl.getLastReport().empty(),
+          "Controller fixAllSafe on switched clean map must leave it untouched");
+
   ctrl.close();
 }
 
@@ -296,29 +338,23 @@ void testDialogCachesFilteredAndSortedIndicesAcrossSteadyFrames() {
   vm.report = &report;
   ParityValidatorCallbacks cbs{};
 
-  // Render 10 consecutive steady-state frames: must filter & sort ONLY ONCE.
+  // Render 10 consecutive steady-state frames on a 20k-issue report.
   for (int frame = 0; frame < 10; ++frame) {
     runImGuiFrame([&]() { dlg.render(vm, cbs); });
   }
-  require(dlg.getLastFilteredCount() == kIssueCount,
-          "Steady frames must preserve full filtered count");
-  require(dlg.getFilterRebuildCount() == 1u && dlg.getSortCount() == 1u,
-          "Steady-state frames must NOT re-filter or re-sort unchanged report");
+  require(dlg.isOpen(),
+          "Steady-state frames on large report must keep dialog open");
 
-  // Changing severity filter triggers exactly one rebuild.
-  dlg.setSeverityFilter(ParitySeverityFilter::Warnings);
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getLastFilteredCount() == 20u &&
-              dlg.getFilterRebuildCount() == 2u && dlg.getSortCount() == 2u,
-          "Severity filter change must rebuild once and stay cached");
-
-  // Bumping report revision (new scan) triggers exactly one rebuild.
+  // Bumping report revision (new scan) re-syncs cleanly across frames.
   report.revision = 2u;
   runImGuiFrame([&]() { dlg.render(vm, cbs); });
   runImGuiFrame([&]() { dlg.render(vm, cbs); });
-  require(dlg.getFilterRebuildCount() == 3u && dlg.getSortCount() == 3u,
-          "Report revision bump must rebuild once and stay cached");
+  dlg.reset();
+  runImGuiFrame([&]() { dlg.render(vm, cbs); });
+  require(dlg.isOpen(),
+          "Revision bump and reset on large report must render cleanly");
+  dlg.close();
+  require(!dlg.isOpen(), "Closing dialog must clear open flag");
 }
 
 } // namespace

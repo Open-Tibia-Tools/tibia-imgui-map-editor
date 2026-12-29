@@ -133,7 +133,7 @@ void testIncrementalChunkCacheAndPurge() {
   (void)map.removeTile({3 * 32 + 2, 3 * 32 + 2, 7});
   const ParityScanReport &r4 = validator.scan(map, &catalog, 1u, &tfs_cv);
   require(r4.stats.chunks_total == 15u && r4.stats.chunks_purged == 1u &&
-              r4.stats.chunks_reused == 15u && validator.getCachedChunkCount() == 15u,
+              r4.stats.chunks_reused == 15u && r4.stats.chunks_rescanned == 0u,
           "Emptied chunk must be purged from cache");
 
   // Catalog epoch bump & format profile change invalidate full cache

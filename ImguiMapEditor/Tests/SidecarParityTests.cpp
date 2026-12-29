@@ -1,3 +1,4 @@
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/FormatRules.h"
@@ -709,10 +710,10 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
 
     HistoryManager hist;
     const auto tfs_rules = resolveFormatRules(tfs_map.getFormatProfile());
-    require(SpawnValidatorService::fixAllSpawntimeIssues(tfs_map, &hist,
-                                                         tfs_issues, tfs_rules) == 1u &&
+    const int32_t tfs_min = std::max<int32_t>(Config::Spawn::MIN_SPAWN_TIME, tfs_rules.min_spawn_time_sec);
+    require(SpawnValidatorService::fixAllSpawntimeIssues(tfs_map, &hist, tfs_issues, tfs_min, Config::Spawn::MAX_SPAWN_TIME) == 1u &&
                 tfs_map.getTile({80, 10, 7})->getCreature()->spawn_time == 10,
-            "fixAllSpawntimeIssues(rules) must clamp TFS spawntime to 10s");
+            "fixAllSpawntimeIssues must clamp TFS spawntime to 10s");
 
     // Canary map also enforces global minimum spawntime = 10s (P1-10)
     ChunkedMap canary_map;

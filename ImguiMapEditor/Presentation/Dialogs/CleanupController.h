@@ -52,16 +52,6 @@ public:
   }
 
   /**
-   * Set the pending cleanup operation type directly (internal use).
-   */
-  void setPendingCleanup(CleanupType type) { pending_ = type; }
-
-  /**
-   * Get the current pending cleanup type.
-   */
-  CleanupType getPendingCleanup() const { return pending_; }
-
-  /**
    * Process dialog result and execute cleanup if confirmed.
    */
   void processResult(const Context &ctx);

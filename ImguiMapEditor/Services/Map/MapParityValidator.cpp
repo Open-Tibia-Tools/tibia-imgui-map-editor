@@ -486,25 +486,6 @@ ParityFixResult MapParityValidator::fixAllSafe(
   return MapParityFixer::fixAllSafe(map, catalog, rules, issues, history);
 }
 
-ParityFixResult MapParityValidator::fixAllSafe(
-    Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
-    uint64_t catalog_epoch, const Domain::ClientVersion *client,
-    Domain::History::HistoryManager *history) {
-  const auto &ver = map.getVersion();
-  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      map.getFormatProfile(), client, ver.items_major_version, ver.items_minor_version);
-  const bool catalog_available =
-      catalog != nullptr && !catalog->getItemTypes().empty();
-  const uint64_t rules_hash =
-      computeFormatRulesHash(map.getFormatProfile(), rules, catalog_available);
-  if (cached_map_instance_id_ != map.getInstanceId() ||
-      cached_format_rules_hash_ != rules_hash ||
-      cached_catalog_epoch_ != catalog_epoch) {
-    (void)scanWithRules(map, rules, catalog, catalog_epoch);
-  }
-  return MapParityFixer::fixAllSafe(map, catalog, rules, last_report_.issues, history);
-}
-
 ParityFixResult MapParityValidator::remapFluidSubtypes(
     Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
     Domain::FluidMapping from_mapping, Domain::FluidMapping to_mapping,

@@ -27,6 +27,7 @@
 #include "Services/Properties/PropertyValidator.h"
 #include "Services/ViewSettings.h"
 #include "UI/Helpers/BuiltinToolDescriptors.h"
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -180,8 +181,7 @@ void testSplitIsolationAndTwoSlotTile(const Domain::ItemType *ground) {
           "Redo must restore both Monster and NPC slots + alternatives");
 
   // P1-04: SpawnValidatorService flags weight == 0 on split map
-  const auto issues = Services::SpawnValidatorService::scanMap(
-      map, nullptr, Services::SpawnValidatorService::defaultSettingsForMap(map));
+  const auto issues = Services::SpawnValidatorService::scanMap(map, nullptr);
   bool foundInvalidWeight = false;
   for (const auto &iss : issues) {
     if (iss.type == Services::SpawnIssueType::InvalidWeight &&
@@ -445,8 +445,7 @@ void testSpawnValidatorAlternativesPzAndEmptyNpcRadius(const Domain::ItemType *g
         .name = "Orc Spearman", .weight = 1u, .spawn_time = 4, .direction = 0});
     map.getTile(c)->setMonster(std::move(mon));
 
-    const auto issues = Services::SpawnValidatorService::scanMap(
-        map, nullptr, Services::SpawnValidatorService::defaultSettingsForMap(map));
+    const auto issues = Services::SpawnValidatorService::scanMap(map, nullptr);
     bool foundAltTime = false;
     for (const auto &iss : issues) {
       if (iss.type == Services::SpawnIssueType::InvalidSpawntime && iss.spawntime == 4) {
@@ -457,7 +456,10 @@ void testSpawnValidatorAlternativesPzAndEmptyNpcRadius(const Domain::ItemType *g
 
     Domain::History::HistoryManager hist;
     const auto rules = Domain::resolveFormatRules(map.getFormatProfile());
-    require(Services::SpawnValidatorService::fixAllSpawntimeIssues(map, &hist, issues, rules) == 1u &&
+    const int32_t min_time = std::max<int32_t>(Config::Spawn::MIN_SPAWN_TIME,
+                                               rules.min_spawn_time_sec);
+    require(Services::SpawnValidatorService::fixAllSpawntimeIssues(
+                map, &hist, issues, min_time, Config::Spawn::MAX_SPAWN_TIME) == 1u &&
                 map.getTile(c)->getMonster()->alternatives[0].spawn_time == 10,
             "P2-05: fixAllSpawntimeIssues must clamp alternative spawntime to 10s");
 
@@ -494,8 +496,7 @@ void testSpawnValidatorAlternativesPzAndEmptyNpcRadius(const Domain::ItemType *g
         .name = "Orc Warrior", .weight = 1u, .spawn_time = 3, .direction = 0});
     iso.getTile(c)->setMonster(std::move(mon));
 
-    const auto issues = Services::SpawnValidatorService::scanMap(
-        iso, nullptr, Services::SpawnValidatorService::defaultSettingsForMap(iso));
+    const auto issues = Services::SpawnValidatorService::scanMap(iso, nullptr);
     const Services::SpawnIssue *alt0Issue = nullptr;
     for (const auto &iss : issues) {
       if (iss.type == Services::SpawnIssueType::InvalidSpawntime &&
@@ -556,8 +557,7 @@ void testSpawnValidatorAlternativesPzAndEmptyNpcRadius(const Domain::ItemType *g
         c, 1, Domain::SpawnKind::Monster | Domain::SpawnKind::Npc, 0));
     tfs.getTile(c)->setNpc(std::make_unique<Domain::Creature>("Banker", 60, 2, true));
 
-    const auto issues = Services::SpawnValidatorService::scanMap(
-        tfs, nullptr, Services::SpawnValidatorService::defaultSettingsForMap(tfs));
+    const auto issues = Services::SpawnValidatorService::scanMap(tfs, nullptr);
     for (const auto &iss : issues) {
       require(iss.type != Services::SpawnIssueType::UnwalkableZone,
               "P2-05: Unified TFS PZ spawn containing only NPCs must not emit UnwalkableZone");

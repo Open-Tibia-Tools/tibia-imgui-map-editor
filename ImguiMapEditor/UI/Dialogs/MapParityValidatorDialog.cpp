@@ -151,7 +151,6 @@ void MapParityValidatorDialog::close() noexcept { is_open_ = false; }
 
 void MapParityValidatorDialog::reset() noexcept {
   selected_issue_id_ = 0u;
-  last_filtered_count_ = 0u;
   filtered_indices_.clear();
   filter_dirty_ = true;
   cached_report_ptr_ = nullptr;
@@ -164,18 +163,12 @@ void MapParityValidatorDialog::reset() noexcept {
   cached_search_text_.clear();
 }
 
-void MapParityValidatorDialog::setSearchFilter(std::string_view text) noexcept {
-  (void)formatToBuf(search_buf_, "{}", text);
-  filter_dirty_ = true;
-}
-
 void MapParityValidatorDialog::syncFilteredIndices(
     const Services::ParityScanReport *report) {
   if (!report) {
     if (filter_dirty_ || cached_report_ptr_ != nullptr ||
         !filtered_indices_.empty()) {
       filtered_indices_.clear();
-      last_filtered_count_ = 0u;
       cached_report_ptr_ = nullptr;
       cached_report_data_ = nullptr;
       cached_report_revision_ = 0u;
@@ -232,7 +225,6 @@ void MapParityValidatorDialog::rebuildFilteredIndices(
     const Services::ParityScanReport *report) {
   filtered_indices_.clear();
   if (!report) {
-    last_filtered_count_ = 0u;
     return;
   }
   const std::string_view needle(search_buf_.data());
@@ -244,14 +236,11 @@ void MapParityValidatorDialog::rebuildFilteredIndices(
       filtered_indices_.push_back(i);
     }
   }
-  ++filter_rebuild_count_;
   sortFilteredIndices(*report);
-  last_filtered_count_ = filtered_indices_.size();
 }
 
 void MapParityValidatorDialog::sortFilteredIndices(
     const Services::ParityScanReport &report) {
-  ++sort_count_;
   std::sort(filtered_indices_.begin(), filtered_indices_.end(),
             [&](size_t ia, size_t ib) {
               const auto &a = report.issues[ia];

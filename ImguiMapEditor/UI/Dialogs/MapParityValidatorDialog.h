@@ -61,27 +61,11 @@ public:
   [[nodiscard]] ParitySeverityFilter getSeverityFilter() const noexcept {
     return severity_filter_;
   }
-  void setSeverityFilter(ParitySeverityFilter filter) noexcept {
-    if (severity_filter_ != filter) {
-      severity_filter_ = filter;
-      filter_dirty_ = true;
-    }
-  }
   [[nodiscard]] std::string_view getSearchFilter() const noexcept {
     return search_buf_.data();
   }
-  void setSearchFilter(std::string_view text) noexcept;
   [[nodiscard]] uint32_t getSelectedIssueId() const noexcept {
     return selected_issue_id_;
-  }
-  [[nodiscard]] size_t getLastFilteredCount() const noexcept {
-    return last_filtered_count_;
-  }
-  [[nodiscard]] uint64_t getFilterRebuildCount() const noexcept {
-    return filter_rebuild_count_;
-  }
-  [[nodiscard]] uint64_t getSortCount() const noexcept {
-    return sort_count_;
   }
 
 private:
@@ -109,7 +93,6 @@ private:
   int sort_column_ = 0; // 0=Severity, 1=Rule, 2=Location, 3=Message
   bool sort_ascending_ = false; // Severity descending (Errors first)
   uint32_t selected_issue_id_ = 0;
-  size_t last_filtered_count_ = 0;
   std::vector<size_t> filtered_indices_;
 
   bool filter_dirty_ = true;
@@ -124,8 +107,6 @@ private:
   std::string cached_search_text_;
   int cached_sort_column_ = 0;
   bool cached_sort_ascending_ = false;
-  uint64_t filter_rebuild_count_ = 0;
-  uint64_t sort_count_ = 0;
 };
 
 } // namespace MapEditor::UI
