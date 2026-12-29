@@ -3,7 +3,9 @@
 #include "Brushes/BrushRegistry.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
+#include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Protobuf/CipBmpLzma.h"
+#include "IO/Readers/DatReaderFactory.h"
 #include "Services/ClientAssetDetector.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientSignatureDetector.h"
@@ -311,6 +313,35 @@ void testClientAssetDetector(const fs::path& protoDir, const fs::path& legacyDir
                 pDet.sprite_count == 180u, "Protobuf counts mismatch");
     require(pDet.base.sprites_file_name == "assets/catalog-content.json" &&
                 pDet.base.transparency == true && pDet.base.extended == true, "Protobuf path/flags mismatch");
+
+    // C-074: Single Version->DatFormat SSoT (versions 1001..1009 must map to Format96 and never throw)
+    for (uint32_t v = 1001u; v <= 1009u; ++v) {
+        require(datFormatForVersion(v) == DatFormat::Format96, "1001..1009 must map to Format96");
+        auto r = DatReaderFactory::create(v);
+        require(r != nullptr && r->usesExtendedSprites() && !r->hasFrameDurations() && !r->hasFrameGroups(),
+                "DatReaderFactory::create(1001..1009) must match Format96 without throwing");
+    }
+    {
+        auto r86 = DatReaderFactory::createForFormat(DatFormat::Format86, 1098u);
+        auto r96 = DatReaderFactory::createForFormat(DatFormat::Format96, 860u);
+        auto r1057 = DatReaderFactory::createForFormat(DatFormat::Format1057, 860u);
+        require(r86 && !r86->usesExtendedSprites(), "createForFormat(Format86) must not use extended sprites");
+        require(r96 && r96->usesExtendedSprites() && !r96->hasFrameDurations(), "createForFormat(Format96) mismatch");
+        require(r1057 && r1057->usesExtendedSprites() && r1057->hasFrameDurations() && r1057->hasFrameGroups(),
+                "createForFormat(Format1057) mismatch");
+    }
+
+    // C-073: CatalogContentCodec resolves JSON \uXXXX escapes properly (nlohmann::json SSoT)
+    const fs::path escDir = protoDir.parent_path() / "proto_unicode_escape";
+    writeTextFile(escDir / "assets" / "catalog-content.json",
+                  R"([{"type":"appearances","file":"appearances-\u0031\u0032\u0033\u0034.dat"}])");
+    writeTextFile(escDir / "assets" / "appearances-1234.dat", "stub");
+    ClientVersion escCv(9, 1525, "EscProto", 4);
+    escCv.setDataSource(ItemDataSource::Protobuf);
+    escCv.setClientPath(escDir);
+    const fs::path resolvedApp = CatalogContentCodec::resolveAppearancesPath(escCv);
+    require(resolvedApp == (escDir / "assets" / "appearances-1234.dat").lexically_normal(),
+            "CatalogContentCodec::resolveAppearancesPath must decode \\uXXXX JSON escapes");
 }
 
 void testClientSignatureDetector(const fs::path& legacyDir) {

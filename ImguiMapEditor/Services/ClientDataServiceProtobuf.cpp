@@ -2,81 +2,10 @@
 #include "IO/Protobuf/AppearancesCodec.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Protobuf/ProtobufToDatConverter.h"
-#include "Utils/AsciiStringUtils.h"
-#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
-#include <system_error>
 
 namespace MapEditor {
 namespace Services {
-
-namespace {
-
-bool isRegularFile(const std::filesystem::path &p) {
-  std::error_code ec;
-  return !p.empty() && std::filesystem::is_regular_file(p, ec);
-}
-
-std::filesystem::path resolveProtobufCatalogPath(
-    const std::filesystem::path &client_path,
-    const Domain::ClientVersion &cv) {
-  const auto cat = cv.getCatalogPath();
-  if (isRegularFile(cat) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(cat.extension()), ".json")) {
-    return cat;
-  }
-  const auto spr = cv.getSprPath();
-  if (isRegularFile(spr) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(spr.extension()), ".json")) {
-    return spr;
-  }
-  const auto dat = cv.getDatPath();
-  if (!dat.empty()) {
-    const auto sibling = dat.parent_path() / "catalog-content.json";
-    if (isRegularFile(sibling)) {
-      return sibling;
-    }
-  }
-  for (const auto &base : {client_path, cv.getClientPath()}) {
-    if (base.empty()) continue;
-    for (const auto &rel : {base / "assets" / "catalog-content.json",
-                            base / "catalog-content.json"}) {
-      if (isRegularFile(rel)) {
-        return rel;
-      }
-    }
-  }
-  return {};
-}
-
-std::filesystem::path resolveProtobufAppearancesPath(
-    const std::filesystem::path &catalog_path,
-    const std::filesystem::path &client_path,
-    const Domain::ClientVersion &cv,
-    const IO::CatalogContentDocument &doc) {
-  if (auto app_file = doc.appearancesFile()) {
-    for (const auto &cand : {catalog_path.parent_path() / *app_file,
-                             client_path / *app_file,
-                             client_path / "assets" / *app_file}) {
-      if (isRegularFile(cand)) {
-        return cand;
-      }
-    }
-  }
-  const auto dat = cv.getDatPath();
-  if (isRegularFile(dat) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(dat.extension()), ".dat")) {
-    return dat;
-  }
-  std::error_code ec;
-  for (const auto &entry : std::filesystem::directory_iterator(catalog_path.parent_path(), ec)) {
-    if (!entry.is_regular_file(ec)) continue;
-    const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(entry.path().filename()));
-    if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) {
-      return entry.path();
-    }
-  }
-  return {};
-}
-
-} // namespace
 
 ClientDataResult ClientDataService::loadProtobuf(
     const std::filesystem::path &client_path,
@@ -86,7 +15,7 @@ ClientDataResult ClientDataService::loadProtobuf(
 
   if (progress) progress(10, "Locating catalog-content.json...");
   const std::filesystem::path catalog_path =
-      resolveProtobufCatalogPath(client_path, client_version);
+      IO::CatalogContentCodec::findCatalogPath(client_version, client_path);
   if (catalog_path.empty()) {
     result.error = "Failed to locate catalog-content.json in client assets";
     return result;
@@ -101,7 +30,8 @@ ClientDataResult ClientDataService::loadProtobuf(
 
   if (progress) progress(30, "Loading appearances...");
   const std::filesystem::path appearances_path =
-      resolveProtobufAppearancesPath(catalog_path, client_path, client_version, catalog_doc);
+      IO::CatalogContentCodec::findAppearancesPath(
+          catalog_path, client_path, catalog_doc, client_version.getDatPath());
   if (appearances_path.empty()) {
     result.error = "Failed to locate appearances DAT file from catalog-content.json";
     return result;

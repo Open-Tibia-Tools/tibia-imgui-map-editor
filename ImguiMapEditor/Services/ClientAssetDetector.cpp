@@ -1,5 +1,6 @@
 #include "ClientAssetDetector.h"
 #include "ClientSignatureDetector.h"
+#include "IO/ClientAssetProbe.h"
 #include "IO/OtbReader.h"
 #include "IO/OtfiReader.h"
 #include "IO/Protobuf/AppearancesCodec.h"
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -19,26 +19,6 @@
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Services {
-
-namespace detail {
-struct SprProbeSummary {
-  bool header_valid = false, extended = false, extended_ambiguous = false;
-  bool transparency = false, transparency_ambiguous = false, monotonic = true;
-  uint32_t sprite_count = 0;
-  size_t non_empty_sprites = 0, sampled_pixel_sprites = 0, opaque_matches = 0, alpha_matches = 0;
-};
-struct DatProbeSummary {
-  bool header_valid = false;
-  uint32_t signature = 0;
-  uint16_t max_item_id = 0, max_outfit_id = 0, max_effect_id = 0, max_missile_id = 0;
-};
-struct OtfiFeatureHint { std::optional<bool> extended, frame_durations, frame_groups; };
-SprProbeSummary probeSprFile(const std::filesystem::path &spr_path);
-DatProbeSummary probeDatConsensus(const std::filesystem::path &dat_path, uint32_t dat_signature,
-                                  const std::vector<ClientVersionHint> &hints,
-                                  const OtfiFeatureHint &otfi_hint,
-                                  Domain::ClientAssetDetectionResult &result);
-} // namespace detail
 
 namespace {
 
@@ -74,13 +54,6 @@ namespace {
   return {};
 }
 
-[[nodiscard]] std::filesystem::path resolveCatalogCandidate(
-    const std::filesystem::path &client_path, std::string_view meta, std::string_view spr) {
-  if (isJsonFileName(spr)) if (auto f = resolveSinglePath(client_path, spr); !f.empty()) return f;
-  if (isJsonFileName(meta)) if (auto f = resolveSinglePath(client_path, meta); !f.empty()) return f;
-  return resolveCandidate(client_path, {"assets/catalog-content.json", "catalog-content.json"});
-}
-
 [[nodiscard]] std::string toRelativeOrString(const std::filesystem::path &file,
                                              const std::filesystem::path &base_dir) {
   std::error_code ec;
@@ -91,16 +64,14 @@ namespace {
   return Utils::fromUtf8Path(file.lexically_normal().make_preferred());
 }
 
-[[nodiscard]] std::optional<uint32_t> readU32FromFile(const std::filesystem::path &path,
-                                                      std::vector<std::string> &warnings) {
-  std::ifstream file(path, std::ios::binary);
-  if (!file) { warnings.push_back("Could not open file: " + Utils::fromUtf8Path(path)); return std::nullopt; }
-  uint32_t val = 0;
-  if (!file.read(reinterpret_cast<char *>(&val), 4)) {
-    warnings.push_back("Could not read header from: " + Utils::fromUtf8Path(path));
-    return std::nullopt;
+[[nodiscard]] std::optional<uint32_t> readHeaderWithWarning(const std::filesystem::path &path,
+                                                            std::vector<std::string> &warnings) {
+  std::string err;
+  auto sig = ClientSignatureDetector::readSignatureFromFile(path, &err);
+  if (!sig && !err.empty()) {
+    warnings.push_back(std::move(err));
   }
-  return val;
+  return sig;
 }
 
 [[nodiscard]] bool looksLikeProtobufHint(std::string_view meta, std::string_view spr) {
@@ -154,24 +125,6 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   return {};
 }
 
-[[nodiscard]] std::filesystem::path findAppearancesDat(const std::filesystem::path &catalog_dir,
-                                                       const std::filesystem::path &client_path,
-                                                       const IO::CatalogContentDocument &doc) {
-  if (auto app = doc.appearancesFile()) {
-    const std::filesystem::path app_rel = Utils::toUtf8Path(*app);
-    for (const auto &c : {catalog_dir / app_rel, client_path / app_rel,
-                          client_path / "assets" / app_rel})
-      if (isRegularFile(c)) return c;
-  }
-  std::error_code ec;
-  for (const auto &e : std::filesystem::directory_iterator(catalog_dir, ec)) {
-    if (!e.is_regular_file(ec)) continue;
-    const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(e.path().filename()));
-    if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) return e.path();
-  }
-  return {};
-}
-
 [[nodiscard]] std::filesystem::path resolveBundledVersionDir(
     const std::filesystem::path &bundled_data_root, const std::optional<std::string> &matched_data_dir,
     const std::optional<uint32_t> &matched_version) {
@@ -216,29 +169,42 @@ void detectCompanionItemFiles(const std::filesystem::path &client_path, const st
 
 void matchBestHint(const std::vector<ClientVersionHint> &hints, uint32_t dat_sig, uint32_t spr_sig,
                    uint32_t otb_minor, uint32_t otb_major, DetailedAssetDetection &out) {
-  const ClientVersionHint *best = nullptr;
-  using RankKey = std::tuple<bool, bool, bool, bool, int, bool, bool, uint32_t>;
-  RankKey best_key{};
+  std::vector<SignatureCandidate> candidates;
+  candidates.reserve(hints.size());
   for (const auto &h : hints) {
-    if (h.source == Domain::ItemDataSource::Protobuf) continue;
-    const bool dat_ok = (dat_sig != 0u && h.dat_signature == dat_sig);
-    const bool spr_ok = (spr_sig != 0u && h.spr_signature == spr_sig);
-    const bool otb_ok = (otb_minor != 0u && h.otb_id == otb_minor &&
-                         (otb_major == 0u || h.otb_major == 0u || h.otb_major == otb_major));
-    if (!dat_ok && !spr_ok && !otb_ok) continue;
-    int flag_score = 0;
-    if (out.base.extended) flag_score += (*out.base.extended == h.extended) ? 1 : -1;
-    if (out.base.frame_durations) flag_score += (*out.base.frame_durations == h.frame_durations) ? 1 : -1;
-    if (out.base.frame_groups) flag_score += (*out.base.frame_groups == h.frame_groups) ? 1 : -1;
-    const RankKey key{dat_ok && spr_ok, dat_ok || spr_ok, dat_ok, otb_ok,
-                      flag_score, !h.data_directory.empty(), !h.is_template, h.version};
-    if (!best || key > best_key) { best = &h; best_key = key; }
+    candidates.push_back(SignatureCandidate{
+        .version = h.version,
+        .dat_signature = h.dat_signature,
+        .spr_signature = h.spr_signature,
+        .otb_minor = h.otb_id,
+        .otb_major = h.otb_major,
+        .source = h.source,
+        .extended = h.extended,
+        .frame_durations = h.frame_durations,
+        .frame_groups = h.frame_groups,
+        .is_default = false,
+        .has_paths_or_data_dir = !h.data_directory.empty(),
+        .is_saved_profile = !h.is_template,
+    });
   }
-  if (!best) return;
-  out.matched_template_name = best->name; out.matched_version = best->version; out.matched_source = best->source;
-  if (!best->data_directory.empty()) out.matched_data_directory = best->data_directory;
-  if (best->otb_id != 0u) out.matched_otb_id = best->otb_id;
-  if (best->otb_major != 0u) out.matched_otb_major = best->otb_major;
+
+  const SignatureProbeFlags probe_flags{
+      .extended = out.base.extended,
+      .frame_durations = out.base.frame_durations,
+      .frame_groups = out.base.frame_groups,
+  };
+  const auto best_idx = ClientSignatureDetector::selectBestCandidateIndex(
+      dat_sig, spr_sig, otb_minor, otb_major, candidates, probe_flags,
+      /*exclude_protobuf=*/true, /*include_default_fallback=*/false);
+  if (!best_idx) return;
+
+  const auto &best = hints[*best_idx];
+  out.matched_template_name = best.name;
+  out.matched_version = best.version;
+  out.matched_source = best.source;
+  if (!best.data_directory.empty()) out.matched_data_directory = best.data_directory;
+  if (best.otb_id != 0u) out.matched_otb_id = best.otb_id;
+  if (best.otb_major != 0u) out.matched_otb_major = best.otb_major;
 }
 
 std::optional<std::string> resolveProtobufBundledDataDirName(
@@ -283,7 +249,8 @@ void detectProtobuf(const std::filesystem::path &client_path, const std::filesys
   out.sprite_count = cat_doc.maxSpriteId();
   out.base.sprites_file_name = toRelativeOrString(catalog_path, client_path);
 
-  const auto app_path = findAppearancesDat(catalog_path.parent_path(), client_path, cat_doc);
+  const auto app_path =
+      IO::CatalogContentCodec::findAppearancesPath(catalog_path, client_path, cat_doc);
   if (app_path.empty()) {
     out.base.warnings.push_back("Appearances DAT file from catalog-content.json was not found.");
     return;
@@ -418,7 +385,8 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
   }
 
   // 1. Protobuf discovery (strictly requires .json catalog filename/extension)
-  const auto catalog_cand = resolveCatalogCandidate(client_path, metadata_file, sprites_file);
+  const auto catalog_cand =
+      IO::CatalogContentCodec::findCatalogPath(client_path, metadata_file, sprites_file);
   const bool has_explicit_legacy =
       (!metadata_file.empty() && !isJsonFileName(metadata_file) && !resolveSinglePath(client_path, metadata_file).empty()) ||
       (!sprites_file.empty() && !isJsonFileName(sprites_file) && !resolveSinglePath(client_path, sprites_file).empty());
@@ -442,11 +410,11 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
 
   if (!dat_cand.empty()) {
     out.base.metadata_file_name = toRelativeOrString(dat_cand, client_path);
-    out.base.dat_signature = readU32FromFile(dat_cand, out.base.warnings);
+    out.base.dat_signature = readHeaderWithWarning(dat_cand, out.base.warnings);
   } else out.base.warnings.push_back("DAT file not found in: " + Utils::fromUtf8Path(client_path));
   if (!spr_cand.empty()) {
     out.base.sprites_file_name = toRelativeOrString(spr_cand, client_path);
-    out.base.spr_signature = readU32FromFile(spr_cand, out.base.warnings);
+    out.base.spr_signature = readHeaderWithWarning(spr_cand, out.base.warnings);
   } else out.base.warnings.push_back("SPR file not found in: " + Utils::fromUtf8Path(client_path));
 
   // 4. Explicit Tibia 11 'ENC3' encrypted archive check
@@ -462,16 +430,29 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
   }
 
   // 5. Binary DAT & SPR probing + OTFI reconciliation
-  detail::OtfiFeatureHint otfi_hint;
+  IO::OtfiFeatureHint otfi_hint;
   if (otfi_meta) otfi_hint = {otfi_meta->extended, otfi_meta->frame_durations, otfi_meta->frame_groups};
   if (!dat_cand.empty() && out.base.dat_signature) {
-    if (const auto ds = detail::probeDatConsensus(dat_cand, *out.base.dat_signature, hints, otfi_hint, out.base); ds.header_valid) {
+    std::vector<IO::DatProbeHint> dat_hints;
+    dat_hints.reserve(hints.size());
+    for (const auto &h : hints) {
+      if (h.source == Domain::ItemDataSource::Protobuf) continue;
+      dat_hints.push_back(IO::DatProbeHint{
+          .version = h.version,
+          .dat_signature = h.dat_signature,
+          .dat_format = h.dat_format,
+          .extended = h.extended,
+          .frame_durations = h.frame_durations,
+          .frame_groups = h.frame_groups,
+      });
+    }
+    if (const auto ds = IO::probeDatConsensus(dat_cand, *out.base.dat_signature, dat_hints, otfi_hint, out.base); ds.header_valid) {
       out.object_count = (ds.max_item_id >= 100u) ? (ds.max_item_id - 99u) : 0u;
       out.outfit_count = ds.max_outfit_id; out.effect_count = ds.max_effect_id; out.missile_count = ds.max_missile_id;
     }
   }
   if (!spr_cand.empty()) {
-    const auto spr = detail::probeSprFile(spr_cand);
+    const auto spr = IO::probeSprFile(spr_cand);
     if (!spr.header_valid) {
       out.base.warnings.push_back("Could not derive SPR structure from binary.");
       out.base.transparency = (otfi_meta && otfi_meta->transparency) ? *otfi_meta->transparency : false;
@@ -501,11 +482,6 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
   const auto bundled_dir = resolveBundledVersionDir(bundled_data_root, out.matched_data_directory, out.matched_version);
   detectCompanionItemFiles(client_path, bundled_dir, false, out.matched_source == Domain::ItemDataSource::SRV, out);
   return out;
-}
-
-uint32_t ClientAssetDetector::detectVersion(const std::filesystem::path &folder,
-                                            const std::map<uint32_t, Domain::ClientVersion> &versions) {
-  return ClientSignatureDetector::detectFromFolder(folder, versions);
 }
 
 } // namespace MapEditor::Services

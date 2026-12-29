@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/ClientVersion.h"
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -71,6 +72,41 @@ public:
     [[nodiscard]] static bool loadFromFile(const std::filesystem::path& path,
                                            CatalogContentDocument& out,
                                            std::string& error);
+
+    /**
+     * Locate catalog-content.json from configured metadata/sprites filenames
+     * and client directory (assets/catalog-content.json or catalog-content.json).
+     */
+    [[nodiscard]] static std::filesystem::path findCatalogPath(
+        const std::filesystem::path& client_path,
+        std::string_view metadata_file = {},
+        std::string_view sprites_file = {});
+
+    /**
+     * Locate catalog-content.json for a ClientVersion (with optional client_path override).
+     */
+    [[nodiscard]] static std::filesystem::path findCatalogPath(
+        const Domain::ClientVersion& client_version,
+        const std::filesystem::path& client_path_override = {});
+
+    /**
+     * Locate appearances-*.dat referenced by a parsed CatalogContentDocument
+     * (falling back to configured .dat or directory scan only when the catalog
+     * does not declare an appearances entry).
+     */
+    [[nodiscard]] static std::filesystem::path findAppearancesPath(
+        const std::filesystem::path& catalog_path,
+        const std::filesystem::path& client_path,
+        const CatalogContentDocument& doc,
+        const std::filesystem::path& configured_metadata_path = {});
+
+    /**
+     * Parse catalog-content.json (via nlohmann::json) and resolve the
+     * authoritative appearances-*.dat file for a ClientVersion.
+     */
+    [[nodiscard]] static std::filesystem::path resolveAppearancesPath(
+        const Domain::ClientVersion& client_version,
+        const std::filesystem::path& client_path_override = {});
 };
 
 } // namespace MapEditor::IO

@@ -262,6 +262,7 @@ set(IO_SOURCES
     IO/ReplaceRulesTomlCodec.cpp
     IO/VisualIndexCacheCodec.cpp
     IO/OtfiReader.cpp
+    IO/ClientAssetProbe.cpp
     IO/Readers/DatReaderBase.cpp
     IO/Readers/DatReaderBaseOps.cpp
     IO/Readers/DatReaderV710.cpp
@@ -304,7 +305,6 @@ set(SERVICES_SOURCES
     Services/ClientConfig/ClientFormMapper.cpp
     Services/ClientSignatureDetector.cpp
     Services/ClientAssetDetector.cpp
-    Services/ClientAssetDetectorOps.cpp
     Services/AsyncClientDetector.cpp
     Services/ClientDataService.cpp
     Services/ClientDataServiceCreatures.cpp

@@ -45,43 +45,7 @@ std::filesystem::path resolveLegacyFile(
 
 std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
     const Domain::ClientVersion &cv) {
-  const uint32_t ver = cv.getVersion();
-  std::unique_ptr<IO::DatReaderBase> reader;
-
-  switch (cv.getDatFormat()) {
-  case Domain::DatFormat::Format710:
-    reader = IO::DatReaderFactory::createForGeneration(1, ver != 0 ? ver : 710u);
-    break;
-  case Domain::DatFormat::Format74:
-    reader = IO::DatReaderFactory::createForGeneration(2, ver != 0 ? ver : 740u);
-    break;
-  case Domain::DatFormat::Format755:
-    reader = IO::DatReaderFactory::createForGeneration(3, ver != 0 ? ver : 755u);
-    break;
-  case Domain::DatFormat::Format78:
-    reader = IO::DatReaderFactory::createForGeneration(4, ver != 0 ? ver : 780u);
-    break;
-  case Domain::DatFormat::Format86:
-    reader = IO::DatReaderFactory::createForGeneration(5, 860u);
-    break;
-  case Domain::DatFormat::Format96:
-    reader = IO::DatReaderFactory::createForGeneration(5, 960u);
-    break;
-  case Domain::DatFormat::Format1010:
-    reader = IO::DatReaderFactory::createForGeneration(6, 1010u);
-    break;
-  case Domain::DatFormat::Format1050:
-    reader = IO::DatReaderFactory::createForGeneration(6, 1050u);
-    break;
-  case Domain::DatFormat::Format1057:
-    reader = IO::DatReaderFactory::createForGeneration(6, 1057u);
-    break;
-  case Domain::DatFormat::Unknown:
-  default:
-    reader = IO::DatReaderFactory::create(ver);
-    break;
-  }
-
+  auto reader = IO::DatReaderFactory::createForFormat(cv.getDatFormat(), cv.getVersion());
   if (reader) {
     reader->setFeatureOverrides(
         cv.getExtendedOverride(),
@@ -450,11 +414,6 @@ const IO::ClientItem *ClientDataService::getOutfitData(uint32_t lookType) const 
   return (it != outfit_index_.end()) ? &outfits_[it->second] : nullptr;
 }
 
-std::vector<uint32_t> ClientDataService::getOutfitSpriteIds(uint32_t lookType) const {
-  const IO::ClientItem *data = getOutfitData(lookType);
-  return data ? data->sprite_ids : std::vector<uint32_t>{};
-}
-
 const std::unordered_map<uint16_t, IO::ClientItem> &
 ClientDataService::getOutfits() const {
   if (outfits_cache_dirty_) {
@@ -491,10 +450,6 @@ uint16_t ClientDataService::resolveToggledDoorId(uint16_t server_id) const {
     return it->second;
   }
   return preview_interactions_.resolveDoorOrWindowToggle(server_id);
-}
-
-uint16_t ClientDataService::resolveOpenedHoleId(uint16_t server_id) const noexcept {
-  return preview_interactions_.resolveOpenedHole(server_id);
 }
 
 bool ClientDataService::loadPreviewItemsToml(

@@ -2,9 +2,9 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/WallBrush.h"
+#include "IO/Protobuf/CatalogContentCodec.h"
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
-#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <climits>
 #include <spdlog/spdlog.h>
@@ -14,10 +14,6 @@ namespace MapEditor {
 namespace AppLogic {
 
 namespace {
-
-bool hasJsonExtension(const std::filesystem::path &p) {
-  return Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(p.extension()), ".json");
-}
 
 bool isFilePresent(const std::filesystem::path &p) {
   std::error_code ec;
@@ -29,32 +25,6 @@ std::filesystem::path safeCurrentPath() {
   std::error_code ec;
   const auto cwd = std::filesystem::current_path(ec);
   return ec ? std::filesystem::path() : cwd;
-}
-
-std::filesystem::path resolveProtobufCatalog(const Domain::ClientVersion &cv,
-                                             const std::filesystem::path &client_path) {
-  const auto cat = cv.getCatalogPath();
-  if (isFilePresent(cat) && hasJsonExtension(cat)) {
-    return cat;
-  }
-  const auto spr = cv.getSprPath();
-  if (isFilePresent(spr) && hasJsonExtension(spr)) {
-    return spr;
-  }
-  const auto dat = cv.getDatPath();
-  if (!dat.empty()) {
-    const auto sibling = dat.parent_path() / "catalog-content.json";
-    if (isFilePresent(sibling)) {
-      return sibling;
-    }
-  }
-  for (const auto &cand : {client_path / "assets" / "catalog-content.json",
-                           client_path / "catalog-content.json"}) {
-    if (isFilePresent(cand)) {
-      return cand;
-    }
-  }
-  return {};
 }
 
 bool hasAuthoritativeItemsXml(
@@ -123,7 +93,8 @@ bool MapLoadingService::validateClientFiles(
                dataSourceLabel(effective_source));
 
   if (effective_source == Domain::ItemDataSource::Protobuf) {
-    const auto catalog_path = resolveProtobufCatalog(version_info, client_path);
+    const auto catalog_path =
+        IO::CatalogContentCodec::findCatalogPath(version_info, client_path);
     spdlog::info("  Catalog: {} -> {}", Utils::fromUtf8Path(catalog_path),
                  isFilePresent(catalog_path) ? "EXISTS" : "NOT FOUND");
     if (!isFilePresent(catalog_path)) {

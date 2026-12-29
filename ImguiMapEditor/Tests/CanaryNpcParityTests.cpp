@@ -252,13 +252,11 @@ void testProtobufTemplatesAndDataDirMigration(const fs::path &root) {
   ClientVersion probe_cv;
   probe_cv.setVersion(1525);
   probe_cv.setDataSource(ItemDataSource::Protobuf);
-  probe_cv.autoDetectDataDirectory(real_data);
-  require(probe_cv.getDataDirectory() == "1525-CrystalServer",
-          "autoDetectDataDirectory must pick 1525-CrystalServer when present");
-  probe_cv.setDataDirectory("");
-  probe_cv.autoDetectDataDirectory(synth_data);
-  require(probe_cv.getDataDirectory() == "1330",
-          "A2: autoDetectDataDirectory must fall back to 1330 when absent");
+  probe_cv.setDataDirectory("nonexistent-pack");
+  require(probe_cv.resolveDataPath(real_data) == real_data / "1525-CrystalServer",
+          "resolveDataPath must fall back to 1525-CrystalServer when present");
+  require(probe_cv.resolveDataPath(synth_data) == synth_data / "1330",
+          "A2: resolveDataPath must fall back to 1330 when 1525-CrystalServer is absent");
 
   // Re-pointing an existing Protobuf profile heals stale "1330" dataDirectory.
   ClientDraftStore draft_store;

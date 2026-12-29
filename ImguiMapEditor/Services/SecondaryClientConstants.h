@@ -14,23 +14,6 @@ class SecondaryClientData;
 /// headroom.
 constexpr uint32_t SECONDARY_SPRITE_OFFSET = 1'000'000;
 
-/// Check if a sprite ID belongs to the secondary client.
-inline constexpr bool isSecondarySpriteId(uint32_t sprite_id) {
-  return sprite_id >= SECONDARY_SPRITE_OFFSET;
-}
-
-/// Convert a secondary sprite ID back to its base ID.
-inline constexpr uint32_t getBaseSpriteId(uint32_t sprite_id) {
-  return sprite_id >= SECONDARY_SPRITE_OFFSET
-             ? sprite_id - SECONDARY_SPRITE_OFFSET
-             : sprite_id;
-}
-
-/// Convert a base sprite ID to a secondary sprite ID.
-inline constexpr uint32_t toSecondarySpriteId(uint32_t base_id) {
-  return base_id + SECONDARY_SPRITE_OFFSET;
-}
-
 /// Provider callback type for safe SecondaryClientData access.
 /// Returns nullptr if secondary client is not loaded.
 using SecondaryClientProvider = std::function<SecondaryClientData *()>;

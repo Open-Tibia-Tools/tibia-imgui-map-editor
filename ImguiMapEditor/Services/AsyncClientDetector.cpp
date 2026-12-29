@@ -73,11 +73,6 @@ bool AsyncClientDetector::isBusy() const noexcept {
          (active_request_id_ != 0u && active_request_id_ == latest_request_id_);
 }
 
-uint64_t AsyncClientDetector::latestRequestId() const noexcept {
-  std::lock_guard lock(mutex_);
-  return latest_request_id_;
-}
-
 void AsyncClientDetector::shutdown() {
   std::thread to_join;
   {

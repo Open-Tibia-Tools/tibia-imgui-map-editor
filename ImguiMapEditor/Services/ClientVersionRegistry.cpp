@@ -277,17 +277,6 @@ ClientVersionRegistry::getAllVersions() const {
   return result;
 }
 
-bool ClientVersionRegistry::hasAnyValidPaths() const {
-  const auto data_root = StoragePaths::getBundledDataDir();
-  for (const auto &[num, version] : versions_) {
-    (void)num;
-    if (version.validateFiles(data_root)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 void ClientVersionRegistry::setDefaultVersion(uint32_t index) {
   for (auto &[num, version] : versions_) {
     version.setDefault(false);
@@ -355,21 +344,6 @@ bool ClientVersionRegistry::removeClient(uint32_t index) {
   versions_.erase(it);
   spdlog::info("Removed client with index {}", index);
   return true;
-}
-
-void ClientVersionRegistry::backupVersion(uint32_t index) {
-  auto it = versions_.find(index);
-  if (it != versions_.end()) {
-    it->second.backup();
-  }
-}
-
-void ClientVersionRegistry::restoreVersion(uint32_t index) {
-  auto it = versions_.find(index);
-  if (it != versions_.end()) {
-    it->second.restore();
-    it->second.clearDirty();
-  }
 }
 
 } // namespace Services

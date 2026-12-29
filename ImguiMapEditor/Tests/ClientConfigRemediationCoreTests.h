@@ -208,9 +208,9 @@ inline void testClientVersionPersistenceToml(const fs::path& tmp) {
 inline void testDomainClientVersion(const fs::path& tmp) {
     ClientVersion cv(1, 1098, "10.98", 57);
     cv.setDatFormat(DatFormat::Format1057);
-    cv.setOtbmVersion(0u);
+    cv.setMapVersionsSupported({0u});
     require(cv.getOtbmVersion() == 0u && cv.getMapVersionsSupported() == std::vector<uint32_t>({0u}),
-            "setOtbmVersion(0) must store raw version 0");
+            "setMapVersionsSupported({0}) must store raw version 0");
 
     // Explicit false overrides on version 1098
     require(cv.supportsExtendedSprites() && cv.supportsFrameDurations() && cv.supportsFrameGroups(),
@@ -220,18 +220,20 @@ inline void testDomainClientVersion(const fs::path& tmp) {
     cv.setFrameGroups(false);
     require(!cv.supportsExtendedSprites() && !cv.supportsFrameDurations() && !cv.supportsFrameGroups(),
             "Explicit false overrides must disable features even on 1098");
-    cv.clearFeatureOverrides();
+    cv.setExtendedOverride(std::nullopt);
+    cv.setFrameDurationsOverride(std::nullopt);
+    cv.setFrameGroupsOverride(std::nullopt);
     require(cv.supportsExtendedSprites() && cv.supportsFrameDurations() && cv.supportsFrameGroups(),
-            "clearFeatureOverrides must restore defaults");
+            "Clearing feature overrides must restore defaults");
 
-    // custom_items_xml_path_ backup/restore
+    // custom_items_xml_path_ value copy semantics
     const fs::path xmlA = tmp / "a" / "items.xml";
     const fs::path xmlB = tmp / "b" / "items.xml";
     cv.setCustomItemsXmlPath(xmlA);
-    cv.backup();
+    const ClientVersion snapshot = cv;
     cv.setCustomItemsXmlPath(xmlB);
-    cv.restore();
-    require(cv.getCustomItemsXmlPath() == xmlA, "backup/restore must preserve custom_items_xml_path_");
+    require(cv.getCustomItemsXmlPath() == xmlB && snapshot.getCustomItemsXmlPath() == xmlA,
+            "ClientVersion value copy must preserve custom_items_xml_path_");
 
     // getItemMetadataPath(ItemDataSource::SRV) override
     const fs::path dataRoot = tmp / "bundled_data";

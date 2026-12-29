@@ -507,9 +507,10 @@ void testTraversalAndRmbAndSimulator() {
   cd.getItemTypes().push_back(hole_s_open);
   cd.getItemTypes().push_back(unpaired_door);
   cd.rebuildItemIndexes();
-  require(cd.resolveOpenedHoleId(468) == 469 && cd.resolveOpenedHoleId(293) == 294 &&
-              cd.resolveOpenedHoleId(9999) == 0,
-          "Data-driven resolveOpenedHoleId mismatch");
+  require(cd.getPreviewInteractions().resolveOpenedHole(468) == 469 &&
+              cd.getPreviewInteractions().resolveOpenedHole(293) == 294 &&
+              cd.getPreviewInteractions().resolveOpenedHole(9999) == 0,
+          "Data-driven resolveOpenedHole mismatch");
 
   Domain::PreviewTileOverrides preview_opened;
   map.getOrCreateTile(13, 14, 7)->emplaceGround(468, cd.getItemTypeByServerId(468));

@@ -5,6 +5,7 @@
 #include <system_error>
 #include <vector>
 
+#include "IO/Protobuf/CatalogContentCodec.h"
 #include "Services/StoragePaths.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -67,8 +68,8 @@ void evaluateDataDirReadiness(const ClientConfigDraft& draft,
 void evaluateProtobufAssetsReadiness(const ClientConfigDraft& draft,
                                      ClientReadinessInfo& info) {
     const auto& cv = draft.client;
-    const auto catalog = cv.getCatalogPath();
-    const auto appearances = cv.getAppearancesPath();
+    const auto catalog = IO::CatalogContentCodec::findCatalogPath(cv);
+    const auto appearances = IO::CatalogContentCodec::resolveAppearancesPath(cv);
 
     info.has_sprites = isRegularFile(catalog);
     info.resolved_sprites_path = info.has_sprites

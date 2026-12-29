@@ -35,7 +35,6 @@ void ClientDraftStore::cloneFromRegistry(const ClientVersionRegistry* registry) 
         draft.client = cv;
         draft.client.setIndex(idx);
         draft.client.setDefault(draft_default_index_ != 0u && idx == draft_default_index_);
-        draft.client.clearDirty();
         draft.is_dirty = false;
         draft.is_new = false;
         ClientReadinessEvaluator::initDraftOrigins(draft);
@@ -323,8 +322,6 @@ bool ClientDraftStore::commitToRegistry(ClientVersionRegistry& registry, std::st
 
     registry.setNextIndex(next_draft_index_);
     for (auto& [idx, cv] : committed) {
-        cv.clearDirty();
-        cv.backup();
         if (registry.getVersion(idx)) {
             registry.updateClient(idx, cv);
         } else {
@@ -339,7 +336,6 @@ bool ClientDraftStore::commitToRegistry(ClientVersionRegistry& registry, std::st
         if (const auto it = committed.find(idx); it != committed.end()) {
             draft.client = it->second;
         }
-        draft.client.clearDirty();
         draft.is_dirty = false;
         draft.is_new = false;
         draft.dat_sig_valid = true;

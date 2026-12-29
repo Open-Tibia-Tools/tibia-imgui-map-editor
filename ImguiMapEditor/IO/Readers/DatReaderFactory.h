@@ -6,6 +6,7 @@
 #include "DatReaderV780.h"
 #include "DatReaderV860.h"
 #include "DatReaderV1010.h"
+#include "Domain/ClientVersionTypes.h"
 #include <memory>
 #include <stdexcept>
 
@@ -13,31 +14,49 @@ namespace MapEditor {
 namespace IO {
 
 /**
- * Factory for creating the appropriate DAT reader based on client version or DAT generation.
+ * Factory for creating the appropriate DAT reader based on client version,
+ * Domain::DatFormat, or DAT generation.
+ *
+ * Uses Domain::datFormatForVersion() as the single source of truth for
+ * Version -> DatFormat mapping.
  */
 class DatReaderFactory {
 public:
-    static std::unique_ptr<DatReaderBase> create(uint32_t version) {
-        if (version >= 710 && version < 740) {
-            return std::make_unique<DatReaderV710>();
-        }
-        if (version >= 740 && version < 755) {
-            return std::make_unique<DatReaderV740>();
-        }
-        if (version >= 755 && version < 780) {
-            return std::make_unique<DatReaderV755>();
-        }
-        if (version >= 780 && version < 855) {
-            return std::make_unique<DatReaderV780>();
-        }
-        if (version >= 855 && version < 1000) {
-            return std::make_unique<DatReaderV860>(version);
-        }
-        if (version == 1000 || version >= 1010) {
-            return std::make_unique<DatReaderV1010>(version);
-        }
+    static std::unique_ptr<DatReaderBase> createForFormat(Domain::DatFormat format,
+                                                          uint32_t fallback_version = 0) {
+        const Domain::DatFormat effective =
+            (format != Domain::DatFormat::Unknown)
+                ? format
+                : Domain::datFormatForVersion(fallback_version);
 
-        throw std::runtime_error("Unsupported client version: " + std::to_string(version));
+        switch (effective) {
+            case Domain::DatFormat::Format710:
+                return std::make_unique<DatReaderV710>();
+            case Domain::DatFormat::Format74:
+                return std::make_unique<DatReaderV740>();
+            case Domain::DatFormat::Format755:
+                return std::make_unique<DatReaderV755>();
+            case Domain::DatFormat::Format78:
+                return std::make_unique<DatReaderV780>();
+            case Domain::DatFormat::Format86:
+                return std::make_unique<DatReaderV860>(860u);
+            case Domain::DatFormat::Format96:
+                return std::make_unique<DatReaderV860>(960u);
+            case Domain::DatFormat::Format1010:
+                return std::make_unique<DatReaderV1010>(1010u);
+            case Domain::DatFormat::Format1050:
+                return std::make_unique<DatReaderV1010>(1050u);
+            case Domain::DatFormat::Format1057:
+                return std::make_unique<DatReaderV1010>(1057u);
+            case Domain::DatFormat::Unknown:
+            default:
+                throw std::runtime_error(
+                    "Unsupported client version: " + std::to_string(fallback_version));
+        }
+    }
+
+    static std::unique_ptr<DatReaderBase> create(uint32_t version) {
+        return createForFormat(Domain::datFormatForVersion(version), version);
     }
 
     static std::unique_ptr<DatReaderBase> createForGeneration(uint8_t generation, uint32_t version = 0) {

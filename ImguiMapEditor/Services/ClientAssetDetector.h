@@ -91,10 +91,6 @@ public:
                  const std::string &sprites_file,
                  const std::vector<ClientVersionHint> &hints,
                  const std::filesystem::path &bundled_data_root = {});
-
-  [[nodiscard]] static uint32_t
-  detectVersion(const std::filesystem::path &folder,
-                const std::map<uint32_t, Domain::ClientVersion> &versions);
 };
 
 } // namespace Services

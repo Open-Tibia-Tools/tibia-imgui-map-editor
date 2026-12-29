@@ -146,7 +146,6 @@ public:
     void registerDoorToggleMapping(uint16_t from_id, uint16_t to_id);
     void registerDoorTogglePair(uint16_t id_a, uint16_t id_b);
     [[nodiscard]] uint16_t resolveToggledDoorId(uint16_t server_id) const;
-    [[nodiscard]] uint16_t resolveOpenedHoleId(uint16_t server_id) const noexcept;
 
     bool loadPreviewItemsToml(const std::filesystem::path& toml_path,
                               bool layer_on_existing = false);
@@ -175,7 +174,6 @@ public:
     void registerOutfitData(IO::ClientItem outfit);
 
     const IO::ClientItem* getOutfitData(uint32_t lookType) const;
-    std::vector<uint32_t> getOutfitSpriteIds(uint32_t lookType) const;
     const std::unordered_map<uint16_t, IO::ClientItem>& getOutfits() const;
     size_t getOutfitCount() const { return outfits_.size(); }
 
@@ -203,7 +201,6 @@ public:
     uint32_t getMaxClientId() const { return max_client_id_; }
 
     const std::vector<std::unique_ptr<Domain::CreatureType>>& getCreatures() const { return creatures_; }
-    const std::unordered_map<std::string, Domain::CreatureType*>& getCreatureMap() const { return creature_map_; }
 
     void clear();
 

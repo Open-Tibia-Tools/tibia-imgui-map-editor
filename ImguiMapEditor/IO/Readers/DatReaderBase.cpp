@@ -1,8 +1,8 @@
 #include "DatReaderBase.h"
+#include "DatWireCodec.h"
 #include "IO/Flags/CanonicalFlags.h"
 #include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
-#include <algorithm>
 #include <array>
 #include <format>
 #include <ranges>
@@ -12,6 +12,126 @@ namespace MapEditor {
 namespace IO {
 
 using namespace CanonicalFlags;
+
+namespace {
+
+struct ClientItemFlagSink {
+    ClientItem& item;
+
+    void onSimpleFlag(uint8_t flag) noexcept {
+        switch (flag) {
+            case GROUND_BORDER:
+                item.is_ground_border = true;
+                item.is_on_bottom = true;
+                break;
+            case ON_BOTTOM: item.is_on_bottom = true; break;
+            case ON_TOP: item.is_on_top = true; break;
+            case CONTAINER: item.is_container = true; break;
+            case STACKABLE: item.is_stackable = true; break;
+            case FORCE_USE: item.force_use = true; break;
+            case MULTI_USE: item.is_useable = true; break;
+            case FLUID_CONTAINER: item.is_fluid_container = true; break;
+            case FLUID: item.is_fluid = true; break;
+            case UNPASSABLE: item.is_unpassable = true; break;
+            case UNMOVEABLE: item.is_unmoveable = true; break;
+            case BLOCK_MISSILE: item.blocks_missiles = true; break;
+            case BLOCK_PATHFINDER: item.blocks_pathfinder = true; break;
+            case PICKUPABLE: item.is_pickupable = true; break;
+            case HANGABLE: item.is_hangable = true; break;
+            case HOOK_SOUTH: item.is_vertical = true; break;
+            case HOOK_EAST: item.is_horizontal = true; break;
+            case ROTATABLE: item.is_rotatable = true; break;
+            case DONT_HIDE: item.dont_hide = true; break;
+            case TRANSLUCENT: item.is_translucent = true; break;
+            case LYING_OBJECT: item.is_lying_object = true; break;
+            case ANIMATE_ALWAYS: item.animate_always = true; break;
+            case FULL_GROUND: item.full_ground = true; break;
+            case IGNORE_LOOK: item.ignore_look = true; break;
+            case WRAPPABLE: item.wrappable = true; break;
+            case UNWRAPPABLE: item.unwrappable = true; break;
+            case TOP_EFFECT: item.top_effect = true; break;
+            case USABLE: item.usable = true; break;
+            case NO_MOVE_ANIMATION: item.no_move_animation = true; break;
+            case FLOOR_CHANGE: item.floor_change = true; break;
+            case CHARGEABLE: item.has_charges = true; break;
+            default: break;
+        }
+    }
+
+    void onGround(uint16_t speed) noexcept {
+        item.is_ground = true;
+        item.ground_speed = speed;
+    }
+
+    void onWritable(uint16_t max_len, bool once) noexcept {
+        if (once) {
+            item.writable_once = true;
+        } else {
+            item.is_writable = true;
+        }
+        item.max_text_length = max_len;
+    }
+
+    void onLight(uint16_t level, uint16_t color) noexcept {
+        item.has_light = true;
+        item.light_level = level;
+        item.light_color = color;
+    }
+
+    void onOffset(int16_t dx, int16_t dy) noexcept {
+        item.has_offset = true;
+        item.offset_x = dx;
+        item.offset_y = dy;
+    }
+
+    void onElevation(uint16_t elevation) noexcept {
+        item.has_elevation = true;
+        item.elevation = elevation;
+    }
+
+    void onMinimapColor(uint16_t color) noexcept {
+        item.has_minimap_color = true;
+        item.minimap_color = color;
+    }
+
+    void onLensHelp(uint16_t lens) noexcept {
+        item.lens_help = lens;
+    }
+
+    void onCloth(uint16_t slot) noexcept {
+        item.is_cloth = true;
+        item.cloth_slot = slot;
+    }
+
+    void onDefaultAction(uint16_t action) noexcept {
+        item.has_default_action = true;
+        item.default_action = action;
+    }
+
+    void onBones(const std::array<int16_t, 8>& offsets) noexcept {
+        item.has_bones = true;
+        item.bones_offset = offsets;
+    }
+
+    void onMarketItem(uint16_t category, uint16_t trade_as, uint16_t show_as,
+                      std::string&& name, uint16_t profession, uint16_t level) noexcept {
+        item.has_market_data = true;
+        item.market_category = category;
+        item.trade_as = trade_as;
+        item.show_as = show_as;
+        item.market_name = std::move(name);
+        item.market_profession = profession;
+        item.market_level = level;
+    }
+
+    [[nodiscard]] bool consumeMarketName(DatWire::BinaryReaderSource& src,
+                                         uint16_t len,
+                                         std::string& out) {
+        return src.readString(len, out);
+    }
+};
+
+} // namespace
 
 DatResult DatReaderBase::read(const std::filesystem::path& path,
                               uint32_t expected_signature,
@@ -34,12 +154,14 @@ DatResult DatReaderBase::read(const std::filesystem::path& path,
         return result;
     }
 
-    result.signature = reader.readU32();
-    if (!reader.good()) {
-        result.error = "Failed to read DAT signature: " + path_utf8;
+    DatWire::BinaryReaderSource src{reader};
+    DatWire::DatHeader hdr;
+    if (!DatWire::readHeader(src, hdr)) {
+        result.error = "Failed to read DAT header: " + path_utf8;
         return result;
     }
 
+    result.signature = hdr.signature;
     if (expected_signature != 0 && result.signature != expected_signature) {
         result.error = "DAT signature mismatch. Expected: " +
                        std::to_string(expected_signature) +
@@ -47,14 +169,10 @@ DatResult DatReaderBase::read(const std::filesystem::path& path,
         return result;
     }
 
-    result.max_item_id = reader.readU16();
-    result.max_outfit_id = reader.readU16();
-    result.max_effect_id = reader.readU16();
-    result.max_missile_id = reader.readU16();
-    if (!reader.good()) {
-        result.error = "Failed to read DAT header counts: " + path_utf8;
-        return result;
-    }
+    result.max_item_id = hdr.max_item_id;
+    result.max_outfit_id = hdr.max_outfit_id;
+    result.max_effect_id = hdr.max_effect_id;
+    result.max_missile_id = hdr.max_missile_id;
 
     spdlog::debug("DAT header: items={}, outfits={}, effects={}, missiles={}",
                   result.max_item_id, result.max_outfit_id,
@@ -115,9 +233,12 @@ void DatReaderBase::readCategory(BinaryReader& reader, std::vector<ClientItem>& 
 }
 
 void DatReaderBase::readItemFlags(ClientItem& item, BinaryReader& reader) {
+    DatWire::BinaryReaderSource src{reader};
+    ClientItemFlagSink sink{item};
+
     while (true) {
-        const uint8_t raw_flag = reader.readU8();
-        if (!reader.good()) {
+        uint8_t raw_flag = 0;
+        if (!src.readU8(raw_flag)) {
             break;
         }
 
@@ -131,214 +252,18 @@ void DatReaderBase::readItemFlags(ClientItem& item, BinaryReader& reader) {
             continue;
         }
 
-        switch (flag) {
-            case GROUND:
-                item.is_ground = true;
-                item.ground_speed = reader.readU16();
-                break;
-
-            case GROUND_BORDER:
-                item.is_ground_border = true;
-                item.is_on_bottom = true;
-                break;
-
-            case ON_BOTTOM:
-                item.is_on_bottom = true;
-                break;
-
-            case ON_TOP:
-                item.is_on_top = true;
-                break;
-
-            case CONTAINER:
-                item.is_container = true;
-                break;
-
-            case STACKABLE:
-                item.is_stackable = true;
-                break;
-
-            case FORCE_USE:
-                item.force_use = true;
-                break;
-
-            case MULTI_USE:
-                item.is_useable = true;
-                break;
-
-            case WRITABLE:
-                item.is_writable = true;
-                item.max_text_length = reader.readU16();
-                break;
-
-            case WRITABLE_ONCE:
-                item.writable_once = true;
-                item.max_text_length = reader.readU16();
-                break;
-
-            case FLUID_CONTAINER:
-                item.is_fluid_container = true;
-                break;
-
-            case FLUID:
-                item.is_fluid = true;
-                break;
-
-            case UNPASSABLE:
-                item.is_unpassable = true;
-                break;
-
-            case UNMOVEABLE:
-                item.is_unmoveable = true;
-                break;
-
-            case BLOCK_MISSILE:
-                item.blocks_missiles = true;
-                break;
-
-            case BLOCK_PATHFINDER:
-                item.blocks_pathfinder = true;
-                break;
-
-            case PICKUPABLE:
-                item.is_pickupable = true;
-                break;
-
-            case HANGABLE:
-                item.is_hangable = true;
-                break;
-
-            case HOOK_SOUTH:
-                item.is_vertical = true;
-                break;
-
-            case HOOK_EAST:
-                item.is_horizontal = true;
-                break;
-
-            case ROTATABLE:
-                item.is_rotatable = true;
-                break;
-
-            case HAS_LIGHT:
-                item.has_light = true;
-                item.light_level = reader.readU16();
-                item.light_color = reader.readU16();
-                break;
-
-            case DONT_HIDE:
-                item.dont_hide = true;
-                break;
-
-            case TRANSLUCENT:
-                item.is_translucent = true;
-                break;
-
-            case HAS_OFFSET:
-                item.has_offset = true;
-                item.offset_x = static_cast<int16_t>(reader.readU16());
-                item.offset_y = static_cast<int16_t>(reader.readU16());
-                break;
-
-            case HAS_ELEVATION:
-                item.has_elevation = true;
-                item.elevation = reader.readU16();
-                break;
-
-            case LYING_OBJECT:
-                item.is_lying_object = true;
-                break;
-
-            case ANIMATE_ALWAYS:
-                item.animate_always = true;
-                break;
-
-            case MINI_MAP:
-                item.has_minimap_color = true;
-                item.minimap_color = reader.readU16();
-                break;
-
-            case LENS_HELP:
-                item.lens_help = reader.readU16();
-                break;
-
-            case FULL_GROUND:
-                item.full_ground = true;
-                break;
-
-            case IGNORE_LOOK:
-                item.ignore_look = true;
-                break;
-
-            case CLOTH:
-                item.is_cloth = true;
-                item.cloth_slot = reader.readU16();
-                break;
-
-            case MARKET_ITEM:
-                item.has_market_data = true;
-                item.market_category = reader.readU16();
-                item.trade_as = reader.readU16();
-                item.show_as = reader.readU16();
-                {
-                    const uint16_t name_len = reader.readU16();
-                    item.market_name = reader.readString(name_len);
-                }
-                item.market_profession = reader.readU16();
-                item.market_level = reader.readU16();
-                break;
-
-            case DEFAULT_ACTION:
-                item.has_default_action = true;
-                item.default_action = reader.readU16();
-                break;
-
-            case WRAPPABLE:
-                item.wrappable = true;
-                break;
-
-            case UNWRAPPABLE:
-                item.unwrappable = true;
-                break;
-
-            case TOP_EFFECT:
-                item.top_effect = true;
-                break;
-
-            case HAS_BONES: {
-                item.has_bones = true;
-                static constexpr std::array<size_t, 8> kBonesWireOrder{0u, 1u, 4u, 5u, 2u, 3u, 6u, 7u};
-                for (const size_t idx : kBonesWireOrder) {
-                    item.bones_offset[idx] = reader.readS16();
-                }
-                break;
+        const DatWire::FlagStatus status = DatWire::dispatchCanonicalFlag(src, flag, sink);
+        if (status == DatWire::FlagStatus::ReadError) {
+            break;
+        }
+        if (status == DatWire::FlagStatus::Unknown) {
+            if (strict_unknown_flags_) {
+                throw std::runtime_error(std::format(
+                    "Unknown DAT flag 0x{:02X} (raw: 0x{:02X}) for item {}",
+                    flag, raw_flag, item.id));
             }
-
-            case USABLE:
-                item.usable = true;
-                break;
-
-            case NO_MOVE_ANIMATION:
-                item.no_move_animation = true;
-                break;
-
-            case FLOOR_CHANGE:
-                item.floor_change = true;
-                break;
-
-            case CHARGEABLE:
-                item.has_charges = true;
-                break;
-
-            default:
-                if (strict_unknown_flags_) {
-                    throw std::runtime_error(std::format(
-                        "Unknown DAT flag 0x{:02X} (raw: 0x{:02X}) for item {}",
-                        flag, raw_flag, item.id));
-                }
-                spdlog::warn("Unknown flag 0x{:02X} (raw: 0x{:02X}) for item {}",
-                             flag, raw_flag, item.id);
-                break;
+            spdlog::warn("Unknown flag 0x{:02X} (raw: 0x{:02X}) for item {}",
+                         flag, raw_flag, item.id);
         }
     }
 }
