@@ -3,6 +3,7 @@
 #include "Core/ISessionHistoryView.h"
 #include "Core/ISessionPasteView.h"
 #include "Domain/CopyBuffer.h"
+#include "Services/ClipboardPasteExecutor.h"
 #include <concepts>
 #include <functional>
 #include <vector>
@@ -13,7 +14,6 @@ class BrushRegistry;
 
 namespace MapEditor::Domain {
 class ChunkedMap;
-class IZoneClipboardPayload;
 namespace History {
 class HistoryManager;
 }
@@ -38,17 +38,7 @@ public:
         on_borderize_tiles;
   };
 
-  struct PasteOptions {
-    bool merge_paste = false;
-    bool replace_mode = false;
-    bool select_pasted = true;
-    bool borderize_paste = false;
-    const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
-    std::function<void(const std::vector<Domain::Position> &)>
-        on_borderize_tiles;
-    std::vector<Domain::Position> *out_affected_tiles = nullptr;
-    const Domain::IZoneClipboardPayload *zone_payload = nullptr;
-  };
+  using PasteOptions = ClipboardPasteOptions;
 
   explicit ClipboardService(Domain::CopyBuffer &buffer);
 
@@ -105,12 +95,6 @@ public:
              Domain::History::HistoryManager *history = nullptr,
              std::vector<Domain::Position> *out_affected_tiles = nullptr,
              const CutOptions &options = {});
-
-  size_t pasteAt(Domain::ChunkedMap *map,
-                 Services::Selection::SelectionService *selection,
-                 Domain::History::HistoryManager *history,
-                 const Domain::Position &target_pos,
-                 const PasteOptions &options = {}) const;
 
   static size_t commitTiles(
       const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,

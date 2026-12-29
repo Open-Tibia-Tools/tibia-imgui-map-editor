@@ -275,16 +275,10 @@ private:
   std::vector<Domain::Selection::SelectionEntry> batch_added_;
   std::vector<Domain::Selection::SelectionEntry> batch_removed_;
 
-  static Domain::Selection::SelectionEntry
-  createGroundEntry(const Domain::Position &pos, const Domain::Item *ground);
-  static Domain::Selection::SelectionEntry
-  createItemEntry(const Domain::Position &pos, uint32_t stack_index,
-                  const Domain::Item *item);
-  static Domain::Selection::SelectionEntry
-  createCreatureEntry(const Domain::Position &pos);
-  static Domain::Selection::SelectionEntry
-  createSpawnEntry(const Domain::Position &pos);
-
+  void applyEntityMutation(
+      const std::vector<Domain::Selection::SelectionEntry> &added,
+      const std::vector<Domain::Selection::SelectionEntry> &removed,
+      bool state_changed);
   void
   notifyChanged(const std::vector<Domain::Selection::SelectionEntry> &added,
                 const std::vector<Domain::Selection::SelectionEntry> &removed);

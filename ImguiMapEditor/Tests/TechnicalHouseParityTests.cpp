@@ -344,31 +344,43 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
   // 2. ClipboardService copy/cut/paste/replace + cross-tab paste + moveItems
   {
     auto mapPtr = makeCanaryMap();
-    auto &map = *mapPtr;
+    EditorSession session(std::make_unique<MapInstance>(std::move(mapPtr)), 2);
+    auto &map = *session.getMap();
     auto *zs = map.getCanaryZoneStore();
     const uint16_t zid = zs->createZone("Keep");
     map.addHouse(std::make_unique<House>(1));
     const Position pSrc{10, 10, 7}, pDst{14, 10, 7};
     Tile *st = putHouseTile(map, fx, pSrc, 1);
     addItem(*st, 200, fx.moveable);
-    SelectionService sel, otherSel;
-    HistoryManager hist, otherHist;
+    auto &sel = session.getSelectionService();
+    auto &hist = session.getHistoryManager();
     CopyBuffer buf;
     ClipboardService clip(buf);
-    ClipboardService::PasteOptions opts, repOpts;
-    repOpts.replace_mode = true;
     sel.selectTile(&map, pSrc);
-    require(clip.copy(&map, sel) == 1 && clip.pasteAt(&map, &sel, &hist, pDst, opts) == 1 &&
-                map.getTile(pDst)->getHouseId() == 1 && hasPos(map.getHouse(1)->tiles, pDst),
+    require(clip.copy(session) == 1 && clip.paste(session) == 1,
+            "Same-map copy/paste start failed");
+    session.confirmPaste(pDst, false);
+    require(map.getTile(pDst) != nullptr &&
+                map.getTile(pDst)->getHouseId() == 1 &&
+                hasPos(map.getHouse(1)->tiles, pDst),
             "Same-map copy/paste must preserve house_id and sync House::tiles");
-    ChunkedMap otherMap;
-    otherMap.createNew(64, 64, 1098, 2, 3, 57);
-    require(clip.pasteAt(&otherMap, &otherSel, &otherHist, {5, 5, 7}, opts) == 1 &&
-                otherMap.getTile({5, 5, 7})->getHouseId() == 0,
+    auto otherMapPtr = std::make_unique<ChunkedMap>();
+    otherMapPtr->createNew(64, 64, 1098, 2, 3, 57);
+    EditorSession otherSession(
+        std::make_unique<MapInstance>(std::move(otherMapPtr)), 3);
+    require(clip.paste(otherSession) == 1, "Cross-tab paste start failed");
+    otherSession.confirmPaste({5, 5, 7}, false);
+    require(otherSession.getMap()->getTile({5, 5, 7}) != nullptr &&
+                otherSession.getMap()->getTile({5, 5, 7})->getHouseId() == 0,
             "Cross-tab paste must not leak orphan house_id");
-    sel.clear(); sel.selectItem(&map, pSrc, 0);
-    require(clip.copy(&map, sel) == 1 && clip.pasteAt(&map, &sel, &hist, pDst, repOpts) == 1 &&
-                map.getTile(pDst)->getHouseId() == 0 && !hasPos(map.getHouse(1)->tiles, pDst),
+    sel.clear();
+    sel.selectItem(&map, pSrc, 0);
+    require(clip.copy(session) == 1 && clip.paste(session) == 1,
+            "Replace copy/paste start failed");
+    session.confirmPaste(pDst, true);
+    require(map.getTile(pDst) != nullptr &&
+                map.getTile(pDst)->getHouseId() == 0 &&
+                !hasPos(map.getHouse(1)->tiles, pDst),
             "Replace paste must detach destination from House::tiles");
     sel.clear(); sel.selectGround(&map, pSrc);
     require(clip.cut(&map, sel, &hist) == 1 && st->getHouseId() == 0 &&

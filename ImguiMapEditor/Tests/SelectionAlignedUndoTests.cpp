@@ -432,10 +432,15 @@ void testRawOwnedAlignedItemsRetainSelectionOnMoveAndPaste(
   const BrushId rcId = reg.getBrushId(rawCarpet);
   const BrushId rtId = reg.getBrushId(rawTable);
 
-  ChunkedMap map;
-  map.createNew(64, 64, 1098);
-  SelectionService sel;
-  HistoryManager hist;
+  auto mapPtr = std::make_unique<ChunkedMap>();
+  mapPtr->createNew(64, 64, 1098);
+  EditorSession session(std::make_unique<MapInstance>(std::move(mapPtr)), 30,
+                        &env.cd);
+  session.setBrushSystem(&env.bs);
+  session.setSelectionSettings(&env.selSettings);
+  auto &map = *session.getMap();
+  auto &sel = session.getSelectionService();
+  auto &hist = session.getHistoryManager();
   MapEditingService editor;
 
   // Move anchors: Walls at (19,10)+(21,10) make (20,10) realign 1000->1001 (Horiz);
@@ -489,15 +494,10 @@ void testRawOwnedAlignedItemsRetainSelectionOnMoveAndPaste(
 
   CopyBuffer copyBuf;
   ClipboardService clip(copyBuf);
-  require(clip.copy(&map, sel) == 3, "Copy of 3 Raw-owned aligned items failed");
-  ClipboardService::PasteOptions pOpts;
-  pOpts.select_pasted = true;
-  pOpts.borderize_paste = true;
-  pOpts.brush_registry = &reg;
-  pOpts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
-      map, env.bs, &hist, nullptr, false);
-  require(clip.pasteAt(&map, &sel, &hist, {35, 30, 7}, pOpts) == 3,
-          "Paste of 3 Raw-owned aligned items failed");
+  require(clip.copy(session) == 3, "Copy of 3 Raw-owned aligned items failed");
+  require(clip.paste(session) == 3,
+          "Start paste of 3 Raw-owned aligned items failed");
+  session.confirmPaste({35, 30, 7}, false);
   require(getFirstItemId(map, {35, 30, 7}) == 1001 &&
               sel.isItemSelected({35, 30, 7}, 0),
           "Raw-owned Wall must realign and retain selection after Paste");

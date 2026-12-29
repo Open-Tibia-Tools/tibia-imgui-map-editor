@@ -1,4 +1,4 @@
-#include "ClipboardService.h"
+#include "ClipboardPasteExecutor.h"
 #include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -8,10 +8,12 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Domain/Zones/IZoneClipboardPayload.h"
 #include "Services/Selection/PostBorderizeSelectionTracker.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -30,8 +32,7 @@ struct PastedEntities {
 void recordPasteZoneHistory(
     const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
     Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-    const Domain::Position &target_pos,
-    const ClipboardService::PasteOptions &options) {
+    const Domain::Position &target_pos, const ClipboardPasteOptions &options) {
   if (!map.getZoneStore()) {
     return;
   }
@@ -60,7 +61,7 @@ void recordPasteZoneHistory(
 void applyCopiedTileToMap(
     const Domain::CopyBuffer::CopiedTile &ct, const Domain::Position &world_pos,
     Domain::ChunkedMap &map, Domain::Tile &target_tile,
-    const ClipboardService::PasteOptions &options, bool effective_merge,
+    const ClipboardPasteOptions &options, bool effective_merge,
     PastedEntities &pasted, std::vector<Domain::Position> &zone_clear_positions,
     std::vector<Domain::Position> &skipped_merge_positions) {
   if (options.replace_mode) {
@@ -140,7 +141,7 @@ void applyCopiedTileToMap(
 
 void applyPastedZones(
     Domain::ChunkedMap &map, const Domain::Position &target_pos,
-    const ClipboardService::PasteOptions &options, bool effective_merge,
+    const ClipboardPasteOptions &options, bool effective_merge,
     const PastedEntities &pasted,
     const std::vector<Domain::Position> &zone_clear_positions,
     const std::vector<Domain::Position> &skipped_merge_positions) {
@@ -209,7 +210,7 @@ void selectPastedEntities(
 
 } // namespace
 
-size_t ClipboardService::commitTiles(
+size_t ClipboardPasteExecutor::commitTiles(
     const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
     Domain::ChunkedMap *map, Services::Selection::SelectionService *selection,
     Domain::History::HistoryManager *history,

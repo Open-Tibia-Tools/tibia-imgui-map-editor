@@ -167,7 +167,10 @@ void testThirdRectZoneSystemProof(const fs::path &root,
   canary_map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
   canary_map.setZoneStore(std::make_unique<CanaryZoneStore>());
   Services::ClipboardService::PasteOptions opts;
-  require(clip.pasteAt(&canary_map, nullptr, nullptr, Position{20, 20, 7}, opts) == 1,
+  opts.zone_payload = buf.getZonePayload();
+  require(Services::ClipboardService::commitTiles(
+              buf.getTiles(), &canary_map, nullptr, nullptr,
+              Position{20, 20, 7}, opts) == 1,
           "Cross-system paste into Canary failed");
   require(canary_map.getCanaryZoneStore()->empty(),
           "Cross-system paste must safely ignore MockRect payload in Canary store");

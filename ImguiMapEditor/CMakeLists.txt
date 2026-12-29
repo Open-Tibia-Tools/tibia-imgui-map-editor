@@ -358,14 +358,14 @@ set(SERVICES_SOURCES
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
     Services/ClipboardService.cpp
-    Services/ClipboardServicePaste.cpp
+    Services/ClipboardPasteExecutor.cpp
     Services/MapMergeService.cpp
     Services/SettingsRegistry.cpp
     Services/TechnicalItemRegistry.cpp
     Services/Selection/SelectionService.cpp
-    Services/Selection/SelectionServiceEntities.cpp
+    Services/Selection/SelectionEntityOps.cpp
     Services/Selection/SelectionActions.cpp
-    Services/Selection/SelectionRotateAction.cpp
+    Services/Selection/SelectionTransformActions.cpp
     Services/Selection/BulkSpawnOperations.cpp
     Services/Selection/PostBorderizeSelectionTracker.cpp
     Services/Selection/FloorScopeHelper.cpp

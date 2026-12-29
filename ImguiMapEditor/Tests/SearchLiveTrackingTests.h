@@ -480,8 +480,9 @@ inline void testCopyPasteAndDeleteRecreateAbaSafety() {
   ClipboardService clipboard(copy_buffer);
   require(clipboard.copy(&map, selection) == 1u,
           "ClipboardService::copy must copy source tile");
-  require(clipboard.pasteAt(&map, &selection, &history, p_paste) == 1u,
-          "ClipboardService::pasteAt must paste onto destination tile");
+  require(ClipboardService::commitTiles(copy_buffer.getTiles(), &map,
+                                        &selection, &history, p_paste) == 1u,
+          "ClipboardService::commitTiles must paste onto destination tile");
   const Tile *t_paste = map.getTile(p_paste);
   require(t_paste != nullptr && t_paste->getGround() != nullptr &&
               t_paste->getItem(0) != nullptr &&

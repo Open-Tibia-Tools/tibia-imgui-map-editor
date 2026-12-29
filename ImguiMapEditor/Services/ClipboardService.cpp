@@ -420,16 +420,13 @@ size_t ClipboardService::paste(Core::ISessionPasteView &paste_view) {
   return buffer_.size();
 }
 
-size_t ClipboardService::pasteAt(
+size_t ClipboardService::commitTiles(
+    const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
     Domain::ChunkedMap *map, Services::Selection::SelectionService *selection,
     Domain::History::HistoryManager *history,
-    const Domain::Position &target_pos, const PasteOptions &options) const {
-  PasteOptions effective = options;
-  if (!effective.zone_payload) {
-    effective.zone_payload = buffer_.getZonePayload();
-  }
-  return commitTiles(buffer_.getTiles(), map, selection, history, target_pos,
-                     effective);
+    const Domain::Position &target_pos, const PasteOptions &options) {
+  return ClipboardPasteExecutor::commitTiles(tiles, map, selection, history,
+                                             target_pos, options);
 }
 
 bool ClipboardService::canPaste() const { return !buffer_.empty(); }

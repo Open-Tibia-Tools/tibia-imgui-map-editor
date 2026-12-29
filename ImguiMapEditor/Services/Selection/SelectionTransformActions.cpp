@@ -1,7 +1,9 @@
-#include "SelectionActions.h"
+#include "SelectionTransformActions.h"
+#include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/DoorResolveUtils.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
@@ -16,6 +18,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ItemRotationUtils.h"
 #include "Services/Selection/SelectionService.h"
+#include <cstdint>
 #include <unordered_set>
 #include <vector>
 
@@ -72,8 +75,9 @@ bool resolveItemRotate(const ClientDataService *client_data,
 
 std::vector<RotateTarget> collectRotateTargets(
     Domain::ChunkedMap &map, const std::vector<SelectionEntry> &entries,
-    const ClientDataService *client_data, ::MapEditor::Brushes::BrushRegistry *registry,
-    bool backwards, std::unordered_set<Domain::Position> &affected_set) {
+    const ClientDataService *client_data,
+    ::MapEditor::Brushes::BrushRegistry *registry, bool backwards,
+    std::unordered_set<Domain::Position> &affected_set) {
   std::vector<RotateTarget> targets;
   for (const auto &entry : entries) {
     Domain::Tile *tile = map.getTile(entry.getPosition());
@@ -87,7 +91,8 @@ std::vector<RotateTarget> collectRotateTargets(
         continue;
       }
       if (registry) {
-        const auto door = ::MapEditor::Brushes::resolveDoorTarget(tile, registry, item);
+        const auto door =
+            ::MapEditor::Brushes::resolveDoorTarget(tile, registry, item);
         if (door.wallBrush && door.item == item) {
           targets.push_back({.kind = RotateKind::Door,
                              .pos = entry.getPosition(),
@@ -226,9 +231,151 @@ bool applyRotateTarget(Domain::ChunkedMap &map, SelectionService &selection,
 
 } // namespace
 
-size_t SelectionActions::rotateSelection(Core::IMapDocumentView &document,
-                                         Core::ISessionHistoryView &history_view,
-                                         bool clockwise) {
+size_t SelectionTransformActions::randomizeGroundTiles(
+    Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
+    std::span<const Domain::Position> positions,
+    const ClientDataService *client_data,
+    Domain::History::HistoryManager *history,
+    std::vector<Domain::Position> *out_mutated_tiles) {
+  if (positions.empty()) {
+    return 0;
+  }
+
+  const ClientDataService *resolved_client_data =
+      client_data ? client_data : registry.getClientDataService();
+
+  size_t mutated_count = 0;
+  std::vector<uint32_t> weights;
+  std::vector<uint16_t> ids;
+
+  for (const auto &pos : positions) {
+    Domain::Tile *tile = map.getTile(pos);
+    Domain::Item *ground = tile ? tile->getGround() : nullptr;
+    if (!tile || !ground) {
+      continue;
+    }
+    // Preserve ground-equivalent border variants (e.g. Banuta floor edges in
+    // 7.60-8.00) stored directly in tile->ground_ — matching RME PR #1188.
+    if (::MapEditor::Brushes::GroundBrush::resolveBorderBaseGroundId(
+            registry, ground) != 0) {
+      continue;
+    }
+    const auto *gb =
+        ::MapEditor::Brushes::GroundBrush::resolveGroundBrush(registry, *tile);
+    if (!gb || !gb->isReRandomizable()) {
+      continue;
+    }
+
+    weights.clear();
+    ids.clear();
+    for (const auto &[id, chance] : gb->getGroundItems()) {
+      if (id != 0 && chance > 0) {
+        ids.push_back(id);
+        weights.push_back(chance);
+      }
+    }
+    if (ids.size() <= 1) {
+      continue;
+    }
+
+    const auto picked = ::MapEditor::Brushes::WeightedSelection::select(
+        registry.getRng(), weights);
+    uint16_t new_id = picked ? ids[*picked] : ids.front();
+    if (const auto *md = registry.getBorderItemMetadata(new_id);
+        md && md->groundEquivalent != 0) {
+      new_id = md->groundEquivalent;
+    }
+
+    if (new_id == 0 || new_id == ground->getServerId()) {
+      continue;
+    }
+
+    const Domain::ItemType *type =
+        resolved_client_data
+            ? resolved_client_data->getItemTypeByServerId(new_id)
+            : nullptr;
+    if (resolved_client_data && !type) {
+      continue;
+    }
+    if (!resolved_client_data &&
+        (ground->getType() != nullptr || ground->getClientId() != 0)) {
+      continue;
+    }
+
+    if (history) {
+      history->recordTileBefore(pos, tile);
+    }
+    ground->setServerId(new_id);
+    if (type) {
+      ground->setType(type);
+      ground->setClientId(type->client_id);
+    }
+    tile->markDirty();
+
+    ++mutated_count;
+    if (out_mutated_tiles) {
+      out_mutated_tiles->push_back(pos);
+    }
+  }
+
+  return mutated_count;
+}
+
+size_t SelectionTransformActions::randomizeSelection(
+    Core::IMapDocumentView &document, Core::ISessionHistoryView &history_view,
+    ::MapEditor::Brushes::BrushSystem *brush_system) {
+  auto *map = document.getMap();
+  auto &selection = history_view.getSelectionService();
+  if (!map || !brush_system || selection.isEmpty()) {
+    return 0;
+  }
+
+  const auto selected_positions = selection.getPositions();
+  std::vector<Domain::Position> candidate_positions;
+  candidate_positions.reserve(selected_positions.size());
+  for (const auto &pos : selected_positions) {
+    if (selection.isGroundSelected(pos)) {
+      candidate_positions.push_back(pos);
+    }
+  }
+  if (candidate_positions.empty()) {
+    return 0;
+  }
+
+  auto &history = history_view.getHistoryManager();
+  history.beginOperation("Randomize selection",
+                         Domain::History::ActionType::Other, &selection);
+
+  std::vector<Domain::Position> mutated;
+  mutated.reserve(candidate_positions.size());
+  const size_t changed = randomizeGroundTiles(
+      *map, brush_system->getRegistry(), candidate_positions,
+      document.getClientData(), &history, &mutated);
+  if (changed == 0) {
+    history.cancelOperation();
+    return 0;
+  }
+
+  {
+    SelectionService::BatchScope batch(selection);
+    for (const auto &pos : mutated) {
+      if (const Domain::Tile *tile = map->getTile(pos);
+          tile && tile->hasGround() && selection.isGroundSelected(pos)) {
+        selection.removeEntity(EntityId{pos, EntityType::Ground, 0});
+        selection.addEntity(
+            SelectionEntry::forGround(pos, tile->getGround()->getServerId()));
+      }
+    }
+  }
+
+  history.endOperation(map, &selection);
+  document.notifyTilesMutated(mutated);
+  return changed;
+}
+
+size_t SelectionTransformActions::rotateSelection(
+    Core::IMapDocumentView &document, Core::ISessionHistoryView &history_view,
+    bool clockwise) {
   auto *map = document.getMap();
   auto &selection = history_view.getSelectionService();
   if (!map || selection.isEmpty()) {
@@ -243,9 +390,9 @@ size_t SelectionActions::rotateSelection(Core::IMapDocumentView &document,
   const bool backwards = !clockwise;
 
   std::unordered_set<Domain::Position> affected_set;
-  const auto targets = collectRotateTargets(
-      *map, selection.getAllEntries(), client_data, registry, backwards,
-      affected_set);
+  const auto targets = collectRotateTargets(*map, selection.getAllEntries(),
+                                            client_data, registry, backwards,
+                                            affected_set);
   if (targets.empty()) {
     return 0;
   }
