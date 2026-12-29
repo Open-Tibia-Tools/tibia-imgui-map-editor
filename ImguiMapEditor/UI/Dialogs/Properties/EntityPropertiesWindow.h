@@ -128,13 +128,6 @@ public:
   }
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
-  void setTeleportPreviewTab(Properties::TeleportPreviewTab tab) noexcept {
-    teleport_preview_state_.selectTab(tab);
-  }
-  [[nodiscard]] Properties::TeleportPreviewTab
-  getTeleportPreviewTab() const noexcept {
-    return teleport_preview_state_.active_tab;
-  }
   void setBatchSpawnTime(int32_t seconds) noexcept {
     batch_spawn_time_ = seconds;
   }

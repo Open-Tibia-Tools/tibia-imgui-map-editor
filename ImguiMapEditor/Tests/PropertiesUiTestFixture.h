@@ -17,6 +17,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -330,6 +331,88 @@ template <typename StepFn>
 inline void clickPopupAtY(StepFn &&step, ImGuiWindow *popup, float y) {
   const float px = (popup->InnerRect.Min.x + popup->InnerRect.Max.x) * 0.5f;
   clickScreenPos(step, px, y);
+}
+
+[[nodiscard]] inline ImGuiWindow *activePopupWindow() noexcept {
+  ImGuiContext *g = ImGui::GetCurrentContext();
+  return (g && !g->OpenPopupStack.empty()) ? g->OpenPopupStack.back().Window
+                                           : nullptr;
+}
+
+[[nodiscard]] inline std::string_view activePopupTitle() noexcept {
+  ImGuiWindow *popup = activePopupWindow();
+  return (popup && popup->Name) ? std::string_view(popup->Name)
+                                : std::string_view{};
+}
+
+[[nodiscard]] inline ImGuiID findTabItemId(ImGuiWindow *win,
+                                           int tab_index) noexcept {
+  ImGuiContext *g = ImGui::GetCurrentContext();
+  if (!g || !win || tab_index < 0) return 0;
+  for (int n = 0; n < g->TabBars.GetMapSize(); ++n) {
+    if (ImGuiTabBar *bar = g->TabBars.TryGetMapData(n);
+        bar && bar->Window == win && tab_index < bar->Tabs.Size) {
+      return bar->Tabs[tab_index].ID;
+    }
+  }
+  return 0;
+}
+
+template <typename StepFn>
+inline void activateItem(ImGuiWindow *win, ImGuiID id, StepFn &&step) {
+  require(win != nullptr, "activateItem: target window must exist");
+  ImGui::FocusWindow(win);
+  ImGui::ActivateItemByID(id);
+  step();
+  ImGui::ClearActiveID();
+  step();
+}
+
+template <typename StepFn>
+inline void ensureCollapsingHeaderOpen(ImGuiWindow *win, ImGuiID id,
+                                       StepFn &&step) {
+  require(win != nullptr, "ensureCollapsingHeaderOpen: target window must exist");
+  if (win->StateStorage.GetInt(id, 0) == 0) {
+    activateItem(win, id, step);
+  }
+}
+
+template <typename StepFn>
+inline void setInputTextValue(ImGuiWindow *win, ImGuiID id, const char *text,
+                              StepFn &&step) {
+  require(win != nullptr, "setInputTextValue: target window must exist");
+  ImGui::FocusWindow(win);
+  ImGui::ActivateItemByID(id);
+  step();
+  ImGuiIO &io = ImGui::GetIO();
+  io.AddKeyEvent(ImGuiMod_Ctrl, true);
+  io.AddKeyEvent(ImGuiKey_A, true);
+  step();
+  io.AddKeyEvent(ImGuiKey_A, false);
+  io.AddKeyEvent(ImGuiMod_Ctrl, false);
+  step();
+  io.AddInputCharactersUTF8(text);
+  step();
+  ImGui::ClearActiveID();
+  step();
+}
+
+template <typename StepFn>
+inline void selectComboOption(ImGuiWindow *win, ImGuiID combo_id,
+                              const char *option_label,
+                              std::optional<int> push_idx, StepFn &&step) {
+  require(win != nullptr, "selectComboOption: target window must exist");
+  ImGui::FocusWindow(win);
+  ImGui::ActivateItemByID(combo_id);
+  step();
+  ImGui::ClearActiveID();
+  ImGuiWindow *popup = activePopupWindow();
+  require(popup != nullptr, "selectComboOption: combo popup must open");
+  const ImGuiID item_id =
+      push_idx.has_value()
+          ? ImHashStr(option_label, 0, popup->GetID(*push_idx))
+          : popup->GetID(option_label);
+  activateItem(popup, item_id, step);
 }
 
 } // namespace PropertiesUiTestSupport

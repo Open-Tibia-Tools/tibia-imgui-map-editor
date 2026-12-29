@@ -65,9 +65,6 @@ public:
     void setCanvasHotkeysBlocked(bool blocked) noexcept {
         canvas_hotkeys_blocked_ = blocked;
     }
-    [[nodiscard]] bool areCanvasHotkeysBlocked() const noexcept {
-        return canvas_hotkeys_blocked_;
-    }
     
     // Action callbacks for operations that require Application orchestration
     void setSaveCallback(ActionCallback cb) { on_save_ = std::move(cb); }

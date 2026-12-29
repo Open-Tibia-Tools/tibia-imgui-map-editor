@@ -84,10 +84,6 @@ void BulkSpawnValueDialog::reset() noexcept {
   alternatives_checkbox_label_.clear();
 }
 
-void BulkSpawnValueDialog::setValue(int32_t value) noexcept {
-  value_ = std::clamp(value, options_.min_value, options_.max_value);
-}
-
 void BulkSpawnValueDialog::setSizeTarget(BulkSpawnSizeTarget target) noexcept {
   if (!options_.show_split_target_selector) {
     size_target_ = BulkSpawnSizeTarget::Both;

@@ -34,9 +34,6 @@ public:
   [[nodiscard]] const NewMapPanel::State &getState() const noexcept {
     return state_;
   }
-  [[nodiscard]] NewMapPanel::State &getStateMutable() noexcept {
-    return state_;
-  }
 
   void setOnConfirm(OnConfirmCallback callback) {
     on_confirm_ = std::move(callback);

@@ -39,6 +39,7 @@ using namespace MapEditor::Domain;
 using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
+using PropertiesUiTestSupport::activePopupTitle;
 using PropertiesUiTestSupport::clickScreenPos;
 using PropertiesUiTestSupport::findWindowByLeaf;
 using PropertiesUiTestSupport::findWindowContaining;
@@ -125,9 +126,10 @@ void testLifecycleDeferredSelectionAndCommitOnDeactivate() {
   // Deferred instance_id selection picks non-topmost Sword
   doc.getSelectionService().selectTile(&map, pos_a);
   bt.selectEntityByInstanceId(sword_a_id);
-  require(bt.hasPendingSelection(), "deferred selection queued");
+  require(!bt.getSelectedTarget().isValid(),
+          "deferred selection waits until render");
   renderBt();
-  require(!bt.hasPendingSelection() && bt.getCurrentPosition() == pos_a &&
+  require(bt.getCurrentPosition() == pos_a &&
               bt.getSelectedTarget().kind == PropertyTargetKind::Item &&
               bt.getSelectedTarget().instance_id == sword_a_id,
           "deferred instance_id selection resolves exact non-topmost item");
@@ -183,13 +185,19 @@ void testLifecycleDeferredSelectionAndCommitOnDeactivate() {
           "tile change resets inspector target and reloads buffers");
 
   // Unloading map resets all inspector/selection/pending/validation state
-  bt.selectEntityByInstanceId(coin_b_id);
+  doc.getSelectionService().clear();
+  doc.getSelectionService().selectTile(&map, pos_a);
+  bt.selectEntityByInstanceId(sword_a_id);
   renderBt(false);
   require(!bt.getCurrentPosition().isValid() &&
-              !bt.getSelectedTarget().isValid() && !bt.hasPendingSelection() &&
+              !bt.getSelectedTarget().isValid() &&
               bt.getItemEdit().action_id == 0 &&
               bt.getValidation().issues.empty(),
           "unloading map resets all BrowseTileWindow state cleanly");
+  renderBt(true);
+  require(bt.getCurrentPosition() == pos_a &&
+              bt.getSelectedTarget().instance_id == letter_a_id,
+          "unloading map clears queued deferred selection");
 }
 
 void testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip() {
@@ -252,21 +260,29 @@ void testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip() {
       kHyst{530.0f, 520.0f};
   doc.getSelectionService().selectItem(&map, pos, 2u);
 
+  auto isRenderedWide = [&]() {
+    ImGuiWindow *st = findWindowByLeaf("##BrowseTileStackPane");
+    ImGuiWindow *in = findWindowByLeaf("##BrowseTileInspectorPane");
+    require(st != nullptr && in != nullptr, "BrowseTile panes rendered");
+    return in->Pos.x > st->Pos.x + 1.0f &&
+           std::abs(in->Pos.y - st->Pos.y) <= 1.0f;
+  };
+
   ApplyDocumentLightTheme();
   renderAt(kNarrow);
-  require(!bt.isWideLayout(), "330x620 uses Narrow vertical split");
+  require(!isRenderedWide(), "330x620 uses Narrow vertical split");
   renderAt(kHyst);
-  require(!bt.isWideLayout(), "530x520 from Narrow stays Narrow (hysteresis)");
+  require(!isRenderedWide(), "530x520 from Narrow stays Narrow (hysteresis)");
   renderAt(kWide);
-  require(bt.isWideLayout(), "620x520 switches to Wide horizontal split");
+  require(isRenderedWide(), "620x520 switches to Wide horizontal split");
   renderAt(kHyst);
-  require(bt.isWideLayout(), "530x520 from Wide stays Wide (hysteresis)");
+  require(isRenderedWide(), "530x520 from Wide stays Wide (hysteresis)");
   renderAt(kNarrow);
-  require(!bt.isWideLayout(), "330x620 switches back to Narrow");
+  require(!isRenderedWide(), "330x620 switches back to Narrow");
   renderAt(kWideShort);
-  require(bt.isWideLayout(), "500x300 wide-short dock switches to Wide");
+  require(isRenderedWide(), "500x300 wide-short dock switches to Wide");
   renderAt(kBottomDock);
-  require(bt.isWideLayout(), "680x300 bottom dock uses Wide");
+  require(isRenderedWide(), "680x300 bottom dock uses Wide");
 
   for (const ImVec2 &sz : {kNarrow, kWide}) {
     ApplyDocumentDarkTheme();
@@ -496,7 +512,7 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
   // BrowseTileController surfaces DuplicateUniqueId + Go To Conflict + Save Anyway
   typeIntoField(uid_id, "6000");
   require(bt_confirm.isOpen() && bt_ctrl.hasPendingWarning() &&
-              bt_confirm.getExtraActionLabel() == "Go To Conflict" &&
+              activePopupTitle() == "Duplicate Unique ID" &&
               t_a->getItem(0)->getUniqueId() == 0u,
           "BrowseTileController surfaces DuplicateUniqueId warning");
   jumped_to.reset();

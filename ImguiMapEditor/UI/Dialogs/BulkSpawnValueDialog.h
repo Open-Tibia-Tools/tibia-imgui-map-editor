@@ -65,7 +65,6 @@ public:
     return is_open_ || should_open_;
   }
   [[nodiscard]] int32_t getValue() const noexcept { return value_; }
-  void setValue(int32_t value) noexcept;
 
   [[nodiscard]] Services::Selection::BulkSpawnSizeTarget
   getSizeTarget() const noexcept {
@@ -76,14 +75,7 @@ public:
   [[nodiscard]] bool includeAlternatives() const noexcept {
     return include_alternatives_;
   }
-  void setIncludeAlternatives(bool include) noexcept {
-    include_alternatives_ =
-        options_.alternative_monster_count > 0u && include;
-  }
 
-  [[nodiscard]] bool valuesDiffer() const noexcept {
-    return current_values_differ_;
-  }
   [[nodiscard]] const Options &getOptions() const noexcept { return options_; }
 
 private:

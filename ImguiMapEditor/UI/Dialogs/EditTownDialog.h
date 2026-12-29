@@ -42,7 +42,6 @@ public:
              Core::ICanvasModeService *modeCoordinator = nullptr);
   [[nodiscard]] bool isOpen() const noexcept { return isOpen_; }
   [[nodiscard]] bool isPicking() const noexcept { return isPicking_; }
-  [[nodiscard]] uint32_t getEditId() const noexcept { return editId_; }
   void setEditId(uint32_t id) noexcept;
   [[nodiscard]] static std::optional<uint32_t>
   parseTownId(std::string_view text) noexcept;

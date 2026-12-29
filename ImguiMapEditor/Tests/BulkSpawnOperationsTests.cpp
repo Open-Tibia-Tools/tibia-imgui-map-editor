@@ -14,6 +14,7 @@
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Selection/BulkSpawnOperations.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
@@ -586,42 +587,34 @@ void testBulkSpawnDialogAndControllerLifecycle() {
 
   auto pumpFrame = [&](uint64_t active_id) {
     TestHarness::runImGuiFrame([&] {
-      controller.processFrame({.dialog = &dialog,
-                               .document = &session,
-                               .history = &session,
-                               .active_session_id = active_id,
+      controller.processFrame({.dialog = &dialog, .document = &session,
+                               .history = &session, .active_session_id = active_id,
                                .show_notifications = false});
     });
   };
   auto pumpPopupReady = [&](uint64_t active_id) {
-    // 3 frames: open+focus request -> InputText activate -> shortcut route.
-    for (int i = 0; i < 3; ++i) {
-      pumpFrame(active_id);
-    }
+    for (int i = 0; i < 3; ++i) pumpFrame(active_id);
   };
   auto pressKeyAndPump = [&](ImGuiKey key, uint64_t active_id) {
     ImGui::GetIO().AddKeyEvent(key, true);
     pumpFrame(active_id);
     ImGui::GetIO().AddKeyEvent(key, false);
   };
+  auto typeBulkValue = [&](const char *digits, uint64_t active_id) {
+    ImGuiWindow *popup = PropertiesUiTestSupport::activePopupWindow();
+    require(popup != nullptr, "BulkSpawnValueDialog popup must be open");
+    PropertiesUiTestSupport::setInputTextValue(
+        popup, popup->GetID("##BulkSpawnValue"), digits, [&]() { pumpFrame(active_id); });
+  };
   auto requestSize = [&](int32_t max_radius = 12) {
     return controller.requestChangeSpawnSize({
-        .dialog = &dialog,
-        .map = &map,
-        .selection = &session.getSelectionService(),
-        .session_id = kSessionA,
-        .max_spawn_radius = max_radius,
-        .show_notifications = false,
-    });
+        .dialog = &dialog, .map = &map, .selection = &session.getSelectionService(),
+        .session_id = kSessionA, .max_spawn_radius = max_radius, .show_notifications = false});
   };
   auto requestTimer = [&]() {
     return controller.requestChangeSpawnTimer({
-        .dialog = &dialog,
-        .map = &map,
-        .selection = &session.getSelectionService(),
-        .session_id = kSessionA,
-        .show_notifications = false,
-    });
+        .dialog = &dialog, .map = &map, .selection = &session.getSelectionService(),
+        .session_id = kSessionA, .show_notifications = false});
   };
 
   // Empty selection -> NothingSelected, dialog stays closed.
@@ -643,19 +636,20 @@ void testBulkSpawnDialogAndControllerLifecycle() {
               isAsciiSafe(dialog.getOptions().field_label) &&
               isAsciiSafe(dialog.getOptions().input_tooltip),
           "all dialog labels must be ASCII-safe");
-  require(dialog.valuesDiffer() && dialog.getValue() == 2,
-          "mixed split spawns must report valuesDiffer=true and initial=2");
+  require(dialog.getOptions().values_differ && dialog.getValue() == 2,
+          "mixed split spawns must report values_differ=true and initial=2");
 
   dialog.setSizeTarget(BulkSpawnSizeTarget::NpcOnly);
   require(dialog.getSizeTarget() == BulkSpawnSizeTarget::NpcOnly &&
-              !dialog.valuesDiffer() && dialog.getValue() == 5,
+              !dialog.getOptions().npc_values_differ && dialog.getValue() == 5,
           "NpcOnly target must select single NPC radius=5 without mixed flag");
-  dialog.setValue(99);
-  require(dialog.getValue() == 12, "setValue must clamp to max_spawn_radius");
-  dialog.setValue(3);
-
   pumpPopupReady(kSessionA);
-  require(dialog.isOpen() && controller.hasPending(), "dialog stays open");
+  typeBulkValue("99", kSessionA);
+  require(dialog.isOpen() && controller.hasPending() && dialog.getValue() == 12,
+          "InputInt must clamp to max_spawn_radius");
+  typeBulkValue("3", kSessionA);
+  require(dialog.isOpen() && controller.hasPending() && dialog.getValue() == 3,
+          "InputInt updates value keeping dialog open");
   pressKeyAndPump(ImGuiKey_Enter, kSessionA);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getSpawn()->radius == 2 &&
@@ -668,10 +662,10 @@ void testBulkSpawnDialogAndControllerLifecycle() {
 
   // 2. Cancel path leaves monsters untouched.
   require(requestTimer() == BulkSpawnRequestStatus::OpenedDialog &&
-              !dialog.includeAlternatives() && dialog.valuesDiffer(),
+              !dialog.includeAlternatives() && dialog.getOptions().values_differ,
           "Change Spawn Timer must default include_alternatives=false");
-  dialog.setValue(300);
   pumpPopupReady(kSessionA);
+  typeBulkValue("300", kSessionA);
   pressKeyAndPump(ImGuiKey_Escape, kSessionA);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getCreature()->spawn_time == 60 &&
@@ -682,9 +676,15 @@ void testBulkSpawnDialogAndControllerLifecycle() {
   // 3. SessionID mismatch guard prevents cross-tab mutation on confirm.
   require(requestTimer() == BulkSpawnRequestStatus::OpenedDialog,
           "re-open timer dialog for SessionID mismatch");
-  dialog.setValue(240);
-  dialog.setIncludeAlternatives(true);
   pumpPopupReady(kSessionA);
+  typeBulkValue("240", kSessionA);
+  if (ImGuiWindow *popup = PropertiesUiTestSupport::activePopupWindow()) {
+    PropertiesUiTestSupport::activateItem(
+        popup, popup->GetID("Also update weighted alternatives (1)"),
+        [&]() { pumpFrame(kSessionA); });
+  }
+  require(dialog.getValue() == 240 && dialog.includeAlternatives(),
+          "checkbox toggles includeAlternatives");
   pressKeyAndPump(ImGuiKey_Enter, kSessionB);
   require(!dialog.isOpen() && !controller.hasPending() &&
               map.getTile(p1)->getCreature()->spawn_time == 60 &&

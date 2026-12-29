@@ -294,8 +294,6 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
   h.hotkeys.setSaveCallback([&]() { save_called = true; });
 
   h.hotkeys.setCanvasHotkeysBlocked(true);
-  requireCheck(h.hotkeys.areCanvasHotkeysBlocked(),
-               "areCanvasHotkeysBlocked must return true after setting");
 
   // Delete, Ctrl+Z, Ctrl+S, and Esc must all be completely blocked!
   using Core::KeyCode;
@@ -318,8 +316,6 @@ inline void testHotkeyControllerBlocksCanvasHotkeysWhenBlocked() {
 
   // Unblock and verify all 4 hotkeys actually fire (proves test is non-tautological).
   h.hotkeys.setCanvasHotkeysBlocked(false);
-  requireCheck(!h.hotkeys.areCanvasHotkeysBlocked(),
-               "areCanvasHotkeysBlocked must return false after clearing");
 
   h.hotkeys.processKey(KeyCode::S, KeyMod::Control, true, false);
   requireCheck(save_called, "Unblocked Ctrl+S must invoke save callback");
