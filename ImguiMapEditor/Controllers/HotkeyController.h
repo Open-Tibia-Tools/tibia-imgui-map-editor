@@ -53,16 +53,6 @@ public:
                     bool is_repeat = false);
 
     /**
-     * Forwarding overload for legacy integer key/modifier bridges.
-     */
-    void processKey(int key, int mods, bool editor_active,
-                    bool is_repeat = false) {
-        processKey(static_cast<Core::KeyCode>(key),
-                   Core::modFromMask(static_cast<uint32_t>(mods)),
-                   editor_active, is_repeat);
-    }
-
-    /**
      * Poll Dear ImGui key state after ImGui::NewFrame() and dispatch pressed
      * shortcuts through processKey().
      */

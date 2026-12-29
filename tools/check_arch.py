@@ -74,6 +74,13 @@ FORBIDDEN_LEGACY_INCLUDE_SUFFIXES = (
     "ImGuiNotify.hpp",
 )
 SDL_GPU_ALLOWED_LAYERS = {"Rendering", "Platform", "Tests"}
+SDL_GPU_RAW_RE = re.compile(
+    r"\bSDL_(?:CreateGPU|DestroyGPU|AcquireGPU|WaitAndAcquireGPU|BeginGPU|EndGPU|"
+    r"SubmitGPU|WaitForGPU|ClaimWindowForGPU|ReleaseWindowFromGPU|"
+    r"GetGPUSwapchain|UploadToGPU|BindGPU|PushGPU|DrawGPU|DispatchGPU)\w*"
+    r"|\bSDL_GPU(?:Device|CommandBuffer|RenderPass|CopyPass|Texture|"
+    r"Buffer|Sampler|GraphicsPipeline)\b"
+)
 LEGACY_GL_SYMBOL_RE = re.compile(r"\b(GLuint|SDL_WINDOW_OPENGL|SDL_GL_[A-Za-z0-9_]*)\b")
 
 FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
@@ -214,6 +221,7 @@ def _check_layer_references(
 
 def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, object]:
     forbidden_includes: list[str] = []
+    sdl_gpu_violations: list[str] = []
     rendering_imgui: list[str] = []
     legacy_gl_symbols: list[str] = []
     large_files: dict[str, int] = {}
@@ -253,6 +261,13 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
             legacy_gl_symbols.append(
                 f"{rel}:{line_no} (forbidden legacy GL/SDL_GL symbol '{match.group(1)}')"
             )
+
+        if layer not in SDL_GPU_ALLOWED_LAYERS:
+            for match in SDL_GPU_RAW_RE.finditer(stripped_code):
+                line_no = stripped_code.count("\n", 0, match.start()) + 1
+                sdl_gpu_violations.append(
+                    f"{rel}:{line_no} (raw SDL_GPU symbol '{match.group(0)}' only allowed in Rendering/, Platform/, Tests/)"
+                )
 
         code_only = stripped_code if layer != "Tests" else ""
         if layer != "Tests":
@@ -310,6 +325,13 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
                     )
                     continue
 
+            if layer and layer not in SDL_GPU_ALLOWED_LAYERS:
+                if inc == "SDL.h" or inc == "SDL3/SDL.h" or inc.startswith("SDL3/"):
+                    forbidden_includes.append(
+                        f"{rel} -> {inc} (SDL3 headers only allowed in Rendering/, Platform/, Tests/)"
+                    )
+                    continue
+
             if layer == "Rendering" and (inc == "imgui.h" or inc.endswith("/imgui.h")):
                 rendering_imgui.append(rel)
 
@@ -357,6 +379,7 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
 
     return {
         "forbidden_includes": sorted(set(forbidden_includes)),
+        "sdl_gpu_violations": sorted(set(sdl_gpu_violations)),
         "rendering_imgui": sorted(set(rendering_imgui)),
         "legacy_gl_symbols": sorted(set(legacy_gl_symbols)),
         "large_files": dict(sorted(large_files.items())),
@@ -382,6 +405,7 @@ def main() -> int:
         "rule_size_errors",
         "codegen_errors",
         "forbidden_includes",
+        "sdl_gpu_violations",
         "rendering_imgui",
         "legacy_gl_symbols",
         "missing_cmake",

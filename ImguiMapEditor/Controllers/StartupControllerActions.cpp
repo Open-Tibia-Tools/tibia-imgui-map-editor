@@ -385,7 +385,7 @@ void StartupController::refreshAfterClientConfigChange() {
 void StartupController::handleRemoveRecentMap(const std::filesystem::path &path) {
   auto files = config_.getRecentFiles();
   std::erase_if(files, [&](const std::string &p) {
-    return pathsEqual(std::filesystem::path(p), path);
+    return pathsEqual(Utils::toUtf8Path(p), path);
   });
   config_.set("recent_files", files);
   config_.save();
@@ -411,7 +411,7 @@ void StartupController::handleClearMissingRecentMaps() {
   auto files = config_.getRecentFiles();
   std::erase_if(files, [](const std::string &p) {
     std::error_code ec;
-    return !std::filesystem::exists(std::filesystem::path(p), ec);
+    return !std::filesystem::exists(Utils::toUtf8Path(p), ec);
   });
   config_.set("recent_files", files);
   config_.save();
@@ -435,7 +435,7 @@ void StartupController::handleClearMissingRecentMaps() {
     } else {
       int new_idx = -1;
       for (size_t i = 0; i < files.size(); ++i) {
-        if (pathsEqual(std::filesystem::path(files[i]), selected_map_path_)) {
+        if (pathsEqual(Utils::toUtf8Path(files[i]), selected_map_path_)) {
           new_idx = static_cast<int>(i);
           break;
         }
