@@ -11,9 +11,14 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifndef ZLIB_CONST
+#define ZLIB_CONST
+#endif
+#include <zlib.h>
 
 namespace {
 
@@ -353,6 +358,49 @@ void testSprReaderAndISpriteSource(const fs::path& dir) {
             "Overflow colored write must not occur");
 }
 
+void writeGzipFixtureFile(const fs::path& path, std::span<const uint8_t> data) {
+    struct DeflateGuard {
+        z_stream zs{};
+        bool active = false;
+        ~DeflateGuard() {
+            if (active) {
+                deflateEnd(&zs);
+            }
+        }
+    } guard;
+
+    require(deflateInit2(&guard.zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
+                         16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK,
+            "zlib deflateInit2 failed in DatReaderTests");
+    guard.active = true;
+
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    require(out.is_open(), "Failed to open gzip fixture for writing");
+
+    guard.zs.next_in = data.empty() ? nullptr : reinterpret_cast<const Bytef*>(data.data());
+    guard.zs.avail_in = static_cast<uInt>(data.size());
+
+    std::array<uint8_t, 16384> out_buf{};
+    while (true) {
+        guard.zs.next_out = out_buf.data();
+        guard.zs.avail_out = static_cast<uInt>(out_buf.size());
+        const int ret = deflate(&guard.zs, Z_FINISH);
+        require(ret == Z_OK || ret == Z_STREAM_END || ret == Z_BUF_ERROR,
+                "zlib deflate failed in DatReaderTests");
+        const size_t produced = out_buf.size() - guard.zs.avail_out;
+        if (produced > 0) {
+            out.write(reinterpret_cast<const char*>(out_buf.data()),
+                      static_cast<std::streamsize>(produced));
+            require(out.good(), "Failed writing gzip fixture bytes");
+        }
+        if (ret == Z_STREAM_END) {
+            break;
+        }
+    }
+    out.close();
+    require(!out.fail(), "Failed closing gzip fixture file");
+}
+
 void testGzipCodec(const fs::path& dir) {
     const std::array<uint8_t, 2> gzMagic{0x1F, 0x8B};
     const std::array<uint8_t, 4> otbmMagic{'O', 'T', 'B', 'M'};
@@ -368,7 +416,7 @@ void testGzipCodec(const fs::path& dir) {
 
     const fs::path gzPath = dir / "sample.bin.gz";
     std::string error;
-    require(GzipCodec::compressBufferToFile(gzPath, payload, error), "compressBufferToFile failed: " + error);
+    writeGzipFixtureFile(gzPath, payload);
     require(GzipCodec::isGzipFile(gzPath), "isGzipFile should return true");
 
     std::vector<uint8_t> full;

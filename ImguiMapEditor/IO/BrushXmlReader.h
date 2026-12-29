@@ -54,13 +54,6 @@ public:
   bool loadFile(const std::filesystem::path &path);
 
   /**
-   * Load all XML files from a directory.
-   * @param dir Directory containing brush XML files
-   * @return Number of files loaded successfully
-   */
-  size_t loadDirectory(const std::filesystem::path &dir);
-
-  /**
    * Get count of brushes loaded in last operation.
    */
   size_t getLastLoadCount() const { return lastLoadCount_; }

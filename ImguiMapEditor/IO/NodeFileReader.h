@@ -1,14 +1,15 @@
 #pragma once
 
-#include <filesystem>
-#include <cstring>
-#include <string>
+#include <array>
 #include <cstdint>
-#include <memory>
-#include <stack>
-#include <span>
-#include <vector>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <iterator>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
 #include "Core/Config.h"
 
 namespace MapEditor {
@@ -49,40 +50,38 @@ class BinaryNode {
 public:
     BinaryNode(NodeFileReadHandle* file, BinaryNode* parent);
     ~BinaryNode();
-    
+
     // Non-copyable
     BinaryNode(const BinaryNode&) = delete;
     BinaryNode& operator=(const BinaryNode&) = delete;
-    
+
     // Data reading methods
     bool getU8(uint8_t& value);
     bool getU16(uint16_t& value);
     bool getU32(uint32_t& value);
-    bool getU64(uint64_t& value);
     bool peekU8(uint8_t& value) const;
     bool getString(std::string& str);
-    bool getLongString(std::string& str);
     bool getRAW(uint8_t* ptr, size_t size);
     bool getRAW(std::string& str, size_t size);
     bool skip(size_t size);
-    
+
     /**
      * Get first child node
      * @return Child node or nullptr if no child
      */
     BinaryNode* getChild();
-    
+
     /**
      * Advance to next sibling node
      * @return This node if successful, nullptr if no more siblings
      */
     BinaryNode* advance();
-    
+
     /**
      * Get remaining bytes in this node
      */
-    size_t bytesRemaining() const { 
-        return data_.size() > read_offset_ ? data_.size() - read_offset_ : 0; 
+    size_t bytesRemaining() const {
+        return data_.size() > read_offset_ ? data_.size() - read_offset_ : 0;
     }
 
     // Iterator support for range-based for loops
@@ -139,15 +138,17 @@ private:
         read_offset_ += sizeof(T);
         return true;
     }
-    
+
+    void reset(BinaryNode* parent) noexcept;
+    void detachAndRecycleSelf();
     void load();
-    
+
     std::string data_;
     size_t read_offset_ = 0;
     NodeFileReadHandle* file_;
     BinaryNode* parent_;
-    BinaryNode* child_ = nullptr;
-    
+    std::unique_ptr<BinaryNode> child_;
+
     friend class NodeFileReadHandle;
     friend class DiskNodeFileReadHandle;
     friend class MemoryNodeFileReadHandle;
@@ -161,62 +162,57 @@ class NodeFileReadHandle {
 public:
     NodeFileReadHandle();
     virtual ~NodeFileReadHandle();
-    
+
     // Non-copyable
     NodeFileReadHandle(const NodeFileReadHandle&) = delete;
     NodeFileReadHandle& operator=(const NodeFileReadHandle&) = delete;
-    
+
     /**
      * Get the root node of the file
      * @return Root node or nullptr on error
      */
     virtual BinaryNode* getRootNode() = 0;
-    
+
     /**
      * Get file size
      */
     virtual size_t size() const = 0;
-    
-    /**
-     * Get current read position
-     */
-    virtual size_t tell() const = 0;
-    
+
     /**
      * Check if file is valid
      */
     virtual bool isOk() const { return error_code_ == NodeFileError::None; }
-    
+
     /**
      * Get error code
      */
     NodeFileError getErrorCode() const { return error_code_; }
-    
+
     /**
      * Get error message
      */
     std::string getErrorMessage() const;
 
 protected:
-    static bool isAcceptableIdentifier(const uint8_t header[4],
+    static bool isAcceptableIdentifier(std::span<const uint8_t, 4> header,
                                        const std::vector<std::string>& acceptable_identifiers);
-    BinaryNode* getNode(BinaryNode* parent);
-    BinaryNode* getAndLoadNode(BinaryNode* parent);
-    void freeNode(BinaryNode* node);
+    std::unique_ptr<BinaryNode> acquireNode(BinaryNode* parent);
+    std::unique_ptr<BinaryNode> acquireAndLoadNode(BinaryNode* parent);
+    void recycleNode(std::unique_ptr<BinaryNode> node);
     virtual bool renewCache() = 0;
-    
+
     bool last_was_start_ = false;
     const uint8_t* cache_ = nullptr;
     size_t cache_size_ = Config::Data::FILE_BUFFER_SIZE;
     size_t cache_length_ = 0;
     size_t local_read_index_ = 0;
-    
-    BinaryNode* root_node_ = nullptr;
+
+    std::unique_ptr<BinaryNode> root_node_;
     NodeFileError error_code_ = NodeFileError::None;
-    
-    // Node memory pool for performance
-    std::stack<void*> unused_;
-    
+
+    // Reusable node pool to avoid per-node heap churn
+    std::vector<std::unique_ptr<BinaryNode>> unused_nodes_;
+
     friend class BinaryNode;
 };
 
@@ -234,18 +230,26 @@ public:
     DiskNodeFileReadHandle(const std::filesystem::path& path,
                            const std::vector<std::string>& acceptable_identifiers = {});
     ~DiskNodeFileReadHandle() override;
-    
+
     void close();
     BinaryNode* getRootNode() override;
-    
+
     size_t size() const override { return file_size_; }
-    size_t tell() const override;
     bool isOk() const override;
 
 protected:
+    struct FileCloser {
+        void operator()(std::FILE* fp) const noexcept {
+            if (fp) {
+                std::fclose(fp);
+            }
+        }
+    };
+    using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
+
     bool renewCache() override;
-    
-    FILE* file_ = nullptr;
+
+    ScopedFile file_;
     size_t file_size_ = 0;
     std::vector<uint8_t> disk_cache_;
 };
@@ -267,16 +271,15 @@ public:
         const uint8_t* data, size_t size,
         const std::vector<std::string>& acceptable_identifiers = {});
     ~MemoryNodeFileReadHandle() override;
-    
+
     void assign(std::span<const uint8_t> data,
                 const std::vector<std::string>& acceptable_identifiers = {});
     void assign(const uint8_t* data, size_t size,
                 const std::vector<std::string>& acceptable_identifiers = {});
     void close();
-    
+
     BinaryNode* getRootNode() override;
     size_t size() const override { return cache_size_; }
-    size_t tell() const override { return local_read_index_; }
     bool isOk() const override { return error_code_ == NodeFileError::None && cache_ != nullptr; }
 
 protected:

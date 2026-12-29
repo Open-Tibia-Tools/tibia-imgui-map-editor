@@ -70,11 +70,6 @@ public:
     }
 
     /**
-     * Get version range this reader supports
-     */
-    virtual std::pair<uint32_t, uint32_t> getVersionRange() const = 0;
-
-    /**
      * Get reader name for debugging
      */
     virtual const char* getName() const = 0;

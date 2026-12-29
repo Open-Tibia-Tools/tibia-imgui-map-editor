@@ -230,8 +230,9 @@ void testCatalogAndSpriteStore(const fs::path& assetsDir) {
 
     // Verify CipBmpLzma directly on 24bpp
     std::vector<uint8_t> dec0;
+    CipBmpLzma::DecodeScratch decode_scratch;
     std::string err;
-    require(CipBmpLzma::decodeFile(assetsDir / "sheet0.bmp.lzma", dec0, err), "CipBmpLzma 24bpp failed: " + err);
+    require(CipBmpLzma::decodeFile(assetsDir / "sheet0.bmp.lzma", dec0, decode_scratch, err), "CipBmpLzma 24bpp failed: " + err);
     require(dec0.size() == CipBmpLzma::kSheetRgbaBytes, "CipBmpLzma output size mismatch");
     require(dec0[0] == 0 && dec0[3] == 0 && dec0[4] == 11 && dec0[5] == 22 && dec0[6] == 33 && dec0[7] == 255,
             "CipBmpLzma 24bpp magenta/pixel mismatch");

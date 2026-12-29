@@ -1,6 +1,5 @@
 #include "BinaryReader.h"
 #include "Utils/PathUtf8.h"
-#include <cstring>
 #include <format>
 #include <limits>
 
@@ -18,10 +17,12 @@ BinaryReader::~BinaryReader() {
 BinaryReader::BinaryReader(BinaryReader&& other) noexcept
     : file_(std::move(other.file_))
     , file_size_(other.file_size_)
+    , position_(other.position_)
     , error_(other.error_)
     , error_message_(std::move(other.error_message_))
 {
     other.file_size_ = 0;
+    other.position_ = 0;
     other.error_ = false;
 }
 
@@ -30,9 +31,11 @@ BinaryReader& BinaryReader::operator=(BinaryReader&& other) noexcept {
         close();
         file_ = std::move(other.file_);
         file_size_ = other.file_size_;
+        position_ = other.position_;
         error_ = other.error_;
         error_message_ = std::move(other.error_message_);
         other.file_size_ = 0;
+        other.position_ = 0;
         other.error_ = false;
     }
     return *this;
@@ -40,18 +43,25 @@ BinaryReader& BinaryReader::operator=(BinaryReader&& other) noexcept {
 
 bool BinaryReader::open(const std::filesystem::path& path) {
     close();
-    
+
     file_.open(path, std::ios::binary);
     if (!file_) {
         setError("Failed to open file: " + Utils::fromUtf8Path(path));
         return false;
     }
-    
+
     // Get file size
     file_.seekg(0, std::ios::end);
-    file_size_ = static_cast<size_t>(file_.tellg());
+    const std::streampos end_pos = file_.tellg();
+    if (end_pos < 0) {
+        close();
+        setError("Failed to determine file size: " + Utils::fromUtf8Path(path));
+        return false;
+    }
+    file_size_ = static_cast<size_t>(end_pos);
     file_.seekg(0, std::ios::beg);
-    
+    position_ = 0;
+
     return true;
 }
 
@@ -60,12 +70,17 @@ void BinaryReader::close() {
         file_.close();
     }
     file_size_ = 0;
+    position_ = 0;
     clearError();
 }
 
 uint8_t BinaryReader::readU8() {
     uint8_t value = 0;
     file_.read(reinterpret_cast<char*>(&value), 1);
+    const std::streamsize got = file_.gcount();
+    if (got > 0) {
+        position_ += static_cast<size_t>(got);
+    }
     if (!file_) setError("Failed to read U8");
     return value;
 }
@@ -73,6 +88,10 @@ uint8_t BinaryReader::readU8() {
 uint16_t BinaryReader::readU16() {
     uint16_t value = 0;
     file_.read(reinterpret_cast<char*>(&value), 2);
+    const std::streamsize got = file_.gcount();
+    if (got > 0) {
+        position_ += static_cast<size_t>(got);
+    }
     if (!file_) setError("Failed to read U16");
     return value;
 }
@@ -80,6 +99,10 @@ uint16_t BinaryReader::readU16() {
 uint32_t BinaryReader::readU32() {
     uint32_t value = 0;
     file_.read(reinterpret_cast<char*>(&value), 4);
+    const std::streamsize got = file_.gcount();
+    if (got > 0) {
+        position_ += static_cast<size_t>(got);
+    }
     if (!file_) setError("Failed to read U32");
     return value;
 }
@@ -87,34 +110,16 @@ uint32_t BinaryReader::readU32() {
 uint64_t BinaryReader::readU64() {
     uint64_t value = 0;
     file_.read(reinterpret_cast<char*>(&value), 8);
+    const std::streamsize got = file_.gcount();
+    if (got > 0) {
+        position_ += static_cast<size_t>(got);
+    }
     if (!file_) setError("Failed to read U64");
     return value;
 }
 
-int8_t BinaryReader::readS8() {
-    return static_cast<int8_t>(readU8());
-}
-
 int16_t BinaryReader::readS16() {
     return static_cast<int16_t>(readU16());
-}
-
-int32_t BinaryReader::readS32() {
-    return static_cast<int32_t>(readU32());
-}
-
-float BinaryReader::readFloat() {
-    float value = 0;
-    file_.read(reinterpret_cast<char*>(&value), 4);
-    if (!file_) setError("Failed to read float");
-    return value;
-}
-
-double BinaryReader::readDouble() {
-    double value = 0;
-    file_.read(reinterpret_cast<char*>(&value), 8);
-    if (!file_) setError("Failed to read double");
-    return value;
 }
 
 std::string BinaryReader::readString() {
@@ -125,7 +130,7 @@ std::string BinaryReader::readString() {
 
 std::string BinaryReader::readString(size_t length) {
     if (length == 0) return "";
-    
+
     // Safety check: Don't attempt to allocate more memory than file size
     // This prevents DoS attacks via malicious length fields
     size_t rem = remaining();
@@ -142,6 +147,10 @@ std::string BinaryReader::readString(size_t length) {
 
     std::string result(length, '\0');
     file_.read(result.data(), static_cast<std::streamsize>(length));
+    const std::streamsize got = file_.gcount();
+    if (got > 0) {
+        position_ += static_cast<size_t>(got);
+    }
     if (!file_) {
         setError("Failed to read string");
         return "";
@@ -159,8 +168,12 @@ std::vector<uint8_t> BinaryReader::readBytes(size_t count) {
 
     std::vector<uint8_t> result(count);
     if (count > 0) {
-        file_.read(reinterpret_cast<char*>(result.data()), 
+        file_.read(reinterpret_cast<char*>(result.data()),
                    static_cast<std::streamsize>(count));
+        const std::streamsize got = file_.gcount();
+        if (got > 0) {
+            position_ += static_cast<size_t>(got);
+        }
         if (!file_) {
             setError("Failed to read bytes");
             result.clear();
@@ -172,6 +185,10 @@ std::vector<uint8_t> BinaryReader::readBytes(size_t count) {
 bool BinaryReader::readBytes(uint8_t* buffer, size_t count) {
     if (count == 0) return true;
     file_.read(reinterpret_cast<char*>(buffer), static_cast<std::streamsize>(count));
+    const std::streamsize got = file_.gcount();
+    if (got > 0) {
+        position_ += static_cast<size_t>(got);
+    }
     if (!file_) {
         setError("Failed to read bytes");
         return false;
@@ -179,36 +196,38 @@ bool BinaryReader::readBytes(uint8_t* buffer, size_t count) {
     return true;
 }
 
-size_t BinaryReader::tell() const {
-    // tellg() can return -1 on failure
-    auto pos = file_.tellg();
-    if (pos == -1) return static_cast<size_t>(-1);
-    return static_cast<size_t>(pos);
-}
-
-bool BinaryReader::seek(size_t position) {
-    file_.seekg(static_cast<std::streamoff>(position), std::ios::beg);
-    return file_.good();
+size_t BinaryReader::tell() const noexcept {
+    if (!file_.is_open()) {
+        return static_cast<size_t>(-1);
+    }
+    return position_;
 }
 
 bool BinaryReader::skip(size_t bytes) {
+    if (!file_.is_open()) {
+        return false;
+    }
+    if (bytes > remaining() ||
+        bytes > static_cast<size_t>(std::numeric_limits<std::streamoff>::max())) {
+        file_.setstate(std::ios::eofbit | std::ios::failbit);
+        return false;
+    }
     file_.seekg(static_cast<std::streamoff>(bytes), std::ios::cur);
-    return file_.good();
+    if (!file_.good()) {
+        return false;
+    }
+    position_ += bytes;
+    return true;
 }
 
-bool BinaryReader::seekRelative(int64_t offset) {
-    file_.seekg(static_cast<std::streamoff>(offset), std::ios::cur);
-    return file_.good();
+size_t BinaryReader::remaining() const noexcept {
+    if (!file_.is_open() || position_ >= file_size_) {
+        return 0;
+    }
+    return file_size_ - position_;
 }
 
-size_t BinaryReader::remaining() const {
-    auto pos = tell();
-    // Check for error return from tell() or position past EOF
-    if (pos == static_cast<size_t>(-1) || pos > file_size_) return 0;
-    return file_size_ - pos;
-}
-
-bool BinaryReader::eof() const {
+bool BinaryReader::eof() const noexcept {
     return file_.eof() || remaining() == 0;
 }
 

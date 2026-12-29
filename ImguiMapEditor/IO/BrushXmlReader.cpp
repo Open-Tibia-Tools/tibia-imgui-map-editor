@@ -52,16 +52,6 @@ bool BrushXmlReader::loadFile(const fs::path &path) {
   return true;
 }
 
-size_t BrushXmlReader::loadDirectory(const fs::path &dir) {
-  size_t totalLoaded = 0;
-  for (const auto &xmlFile : XmlUtils::collectXmlFiles(dir, false)) {
-    if (loadFile(xmlFile)) {
-      totalLoaded += lastLoadCount_;
-    }
-  }
-  return totalLoaded;
-}
-
 void BrushXmlReader::parseBrushesRoot(const pugi::xml_node &root,
                                       const fs::path &sourceFile) {
   for (const auto child : root.children()) {

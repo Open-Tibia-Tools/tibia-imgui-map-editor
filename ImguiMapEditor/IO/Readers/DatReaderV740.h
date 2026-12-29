@@ -5,10 +5,6 @@ namespace IO {
 
 class DatReaderV740 : public DatReaderBase {
 public:
-    std::pair<uint32_t, uint32_t> getVersionRange() const override {
-        return {740, 754};
-    }
-    
     const char* getName() const override {
         return "DAT V740 (7.40-7.54)";
     }

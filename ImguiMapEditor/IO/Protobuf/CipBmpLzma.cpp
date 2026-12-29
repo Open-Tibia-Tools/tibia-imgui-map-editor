@@ -8,7 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <format>
-#include <fstream>
+#include <memory>
+#include <system_error>
 
 namespace MapEditor::IO {
 namespace {
@@ -31,6 +32,15 @@ struct LzmaStreamGuard {
     LzmaStreamGuard& operator=(const LzmaStreamGuard&) = delete;
     ~LzmaStreamGuard() { lzma_end(&stream); }
 };
+
+struct FileCloser {
+    void operator()(std::FILE* fp) const noexcept {
+        if (fp) {
+            std::fclose(fp);
+        }
+    }
+};
+using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
 
 [[nodiscard]] uint16_t readLeU16(const uint8_t* ptr) noexcept {
     return static_cast<uint16_t>(ptr[0]) | (static_cast<uint16_t>(ptr[1]) << 8u);
@@ -156,11 +166,11 @@ struct ChannelMaskExtractor {
                                      std::string& error) {
     LzmaStreamGuard guard;
     lzma_options_lzma mutable_options = options;
-    const lzma_filter filters[2]{
+    const std::array<lzma_filter, 2> filters{
         lzma_filter{LZMA_FILTER_LZMA1, &mutable_options},
         lzma_filter{LZMA_VLI_UNKNOWN, nullptr},
     };
-    const lzma_ret init_ret = lzma_raw_decoder(&guard.stream, filters);
+    const lzma_ret init_ret = lzma_raw_decoder(&guard.stream, filters.data());
     if (init_ret != LZMA_OK) {
         error = std::format("Failed to initialize LZMA raw decoder (code {})", static_cast<int>(init_ret));
         return false;
@@ -379,6 +389,7 @@ void convertBmpRow32Bitfields(const uint8_t* src,
 
 bool CipBmpLzma::decode(std::span<const uint8_t> compressed,
                         std::vector<uint8_t>& out_rgba,
+                        DecodeScratch& scratch,
                         std::string& error) {
     error.clear();
     out_rgba.clear();
@@ -394,12 +405,11 @@ bool CipBmpLzma::decode(std::span<const uint8_t> compressed,
         return false;
     }
 
-    thread_local std::vector<uint8_t> bmp;
-    if (!decompressLzmaRaw(compressed.subspan(stream_offset), options, bmp, error)) {
+    if (!decompressLzmaRaw(compressed.subspan(stream_offset), options, scratch.decompressed_bmp, error)) {
         return false;
     }
 
-    if (!decodeBmpToRgba(bmp, out_rgba, error)) {
+    if (!decodeBmpToRgba(scratch.decompressed_bmp, out_rgba, error)) {
         out_rgba.clear();
         return false;
     }
@@ -408,47 +418,52 @@ bool CipBmpLzma::decode(std::span<const uint8_t> compressed,
 
 bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
                             std::vector<uint8_t>& out_rgba,
+                            DecodeScratch& scratch,
                             std::string& error) {
     error.clear();
     out_rgba.clear();
 
     const std::string path_utf8 = Utils::fromUtf8Path(path);
+    std::FILE* raw_file = nullptr;
 #ifdef _WIN32
-    FILE* file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"rb") != 0) file = nullptr;
+    if (_wfopen_s(&raw_file, path.c_str(), L"rb") != 0) {
+        raw_file = nullptr;
+    }
 #else
-    FILE* file = std::fopen(path.c_str(), "rb");
+    raw_file = std::fopen(path.c_str(), "rb");
 #endif
+    ScopedFile file(raw_file);
     if (!file) {
         error = std::format("Failed to open Protobuf sprite sheet '{}'", path_utf8);
         return false;
     }
 
-    std::fseek(file, 0, SEEK_END);
-    const long size = std::ftell(file);
-    if (size <= 0) {
-        std::fclose(file);
+    std::error_code ec;
+    const uintmax_t size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        error = std::format("Failed to stat Protobuf sprite sheet '{}': {}", path_utf8, ec.message());
+        return false;
+    }
+    if (size == 0u) {
         error = std::format("Protobuf sprite sheet '{}' is empty", path_utf8);
         return false;
     }
-    if (static_cast<uint64_t>(size) > kMaxCompressedFileBytes) {
-        std::fclose(file);
+    if (size > kMaxCompressedFileBytes) {
         error = std::format("Protobuf sprite sheet '{}' exceeds {} byte limit",
                             path_utf8, kMaxCompressedFileBytes);
         return false;
     }
 
-    std::fseek(file, 0, SEEK_SET);
-    thread_local std::vector<uint8_t> buffer;
-    buffer.resize(static_cast<size_t>(size));
-    const size_t got = std::fread(buffer.data(), 1u, buffer.size(), file);
-    std::fclose(file);
-    if (got != buffer.size()) {
+    scratch.compressed_file.resize(static_cast<size_t>(size));
+    const size_t got = std::fread(scratch.compressed_file.data(), 1u,
+                                  scratch.compressed_file.size(), file.get());
+    file.reset();
+    if (got != scratch.compressed_file.size()) {
         error = std::format("Failed to read Protobuf sprite sheet '{}'", path_utf8);
         return false;
     }
 
-    return decode(buffer, out_rgba, error);
+    return decode(scratch.compressed_file, out_rgba, scratch, error);
 }
 
 } // namespace MapEditor::IO

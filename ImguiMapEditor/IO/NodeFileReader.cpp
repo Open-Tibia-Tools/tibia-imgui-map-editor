@@ -1,7 +1,8 @@
 #include "NodeFileReader.h"
 #include <spdlog/spdlog.h>
-#include <cstring>
+#include <array>
 #include <cassert>
+#include <cstring>
 #include <new>
 
 namespace MapEditor {
@@ -9,7 +10,7 @@ namespace IO {
 
 namespace {
 
-int seekFile64(FILE* fp, int64_t offset, int origin) noexcept {
+int seekFile64(std::FILE* fp, int64_t offset, int origin) noexcept {
 #ifdef _WIN32
     return _fseeki64(fp, offset, origin);
 #else
@@ -17,7 +18,7 @@ int seekFile64(FILE* fp, int64_t offset, int origin) noexcept {
 #endif
 }
 
-int64_t tellFile64(FILE* fp) noexcept {
+int64_t tellFile64(std::FILE* fp) noexcept {
 #ifdef _WIN32
     return _ftelli64(fp);
 #else
@@ -37,26 +38,39 @@ BinaryNode::BinaryNode(NodeFileReadHandle* file, BinaryNode* parent)
 }
 
 BinaryNode::~BinaryNode() {
-    // We cannot call file_->freeNode(child_) here recursively because
-    // it would cause stack overflow for deep trees.
-    // The cleanup logic is now handled iteratively in NodeFileReadHandle::freeNode.
-    // However, if a BinaryNode is destroyed manually (outside freeNode),
-    // we must ensure child is freed.
-    // But BinaryNode is designed to be managed by NodeFileReadHandle.
-    // So we rely on freeNode.
+    // Iteratively destroy any remaining child chain to avoid stack overflow on deep trees.
+    std::unique_ptr<BinaryNode> current = std::move(child_);
+    while (current) {
+        std::unique_ptr<BinaryNode> next = std::move(current->child_);
+        current = std::move(next);
+    }
+}
 
-    // Safety fallback: if we are destroyed and still have a child,
-    // we must free it. But we can't be sure if we are in recursive context.
-    // Ideally, freeNode clears child_ before calling destructor.
-    if (child_) {
-        file_->freeNode(child_);
+void BinaryNode::reset(BinaryNode* parent) noexcept {
+    data_.clear();
+    read_offset_ = 0;
+    parent_ = parent;
+    child_.reset();
+}
+
+void BinaryNode::detachAndRecycleSelf() {
+    NodeFileReadHandle* const owner = file_;
+    std::unique_ptr<BinaryNode> self;
+    if (parent_) {
+        if (parent_->child_.get() == this) {
+            self = std::move(parent_->child_);
+        }
+    } else if (owner->root_node_.get() == this) {
+        self = std::move(owner->root_node_);
+    }
+    if (self) {
+        owner->recycleNode(std::move(self));
     }
 }
 
 bool BinaryNode::getU8(uint8_t& value) { return getType(value); }
 bool BinaryNode::getU16(uint16_t& value) { return getType(value); }
 bool BinaryNode::getU32(uint32_t& value) { return getType(value); }
-bool BinaryNode::getU64(uint64_t& value) { return getType(value); }
 
 bool BinaryNode::peekU8(uint8_t& value) const {
     if (read_offset_ >= data_.size()) {
@@ -104,79 +118,63 @@ bool BinaryNode::getString(std::string& str) {
     return getRAW(str, len);
 }
 
-bool BinaryNode::getLongString(std::string& str) {
-    uint32_t len;
-    if (!getU32(len)) {
-        return false;
-    }
-    return getRAW(str, len);
-}
-
 BinaryNode* BinaryNode::getChild() {
     assert(file_);
     assert(child_ == nullptr);
-    
+
     if (file_->last_was_start_) {
-        child_ = file_->getAndLoadNode(this);
-        return child_;
+        child_ = file_->acquireAndLoadNode(this);
+        return child_.get();
     }
     return nullptr;
 }
 
 BinaryNode* BinaryNode::advance() {
     assert(file_);
-    
+
     // Safety check: if error occurred, detach and stop
     if (file_->error_code_ != NodeFileError::None) {
-        if (parent_) {
-            parent_->child_ = nullptr;
-        } else if (file_->root_node_ == this) {
-            file_->root_node_ = nullptr;
-        }
-        file_->freeNode(this);
+        detachAndRecycleSelf();
         return nullptr;
     }
-    
+
     // Ensure we've processed all children first
     if (child_ == nullptr) {
         getChild();
     }
-    
+
     // Skip through remaining child tree
     while (child_) {
         child_->getChild();
-        // [UB FIX] Must update child_ with result!
-        // child_->advance() frees the node if it returns nullptr (end of siblings).
-        // Ignoring the return value leaves child_ pointing to a freed/pooled object (zombie).
-        child_ = child_->advance();
+        if (child_->advance() == nullptr) {
+            if (child_) {
+                file_->recycleNode(std::move(child_));
+            }
+            break;
+        }
     }
-    
+
     if (file_->last_was_start_) {
         // The next thing is a child node, not a sibling
         return nullptr;
     }
-    
+
     // Last was NODE_END (0xFF)
     // Read next byte to see if there's another sibling
     const uint8_t*& cache = file_->cache_;
     size_t& cache_length = file_->cache_length_;
     size_t& local_read_index = file_->local_read_index_;
-    
+
     if (local_read_index >= cache_length) {
         if (!file_->renewCache()) {
-            if (parent_) {
-                parent_->child_ = nullptr;
-            } else if (file_->root_node_ == this) {
-                file_->root_node_ = nullptr;
-            }
-            file_->freeNode(this);
+            detachAndRecycleSelf();
             return nullptr;
         }
     }
-    
+
     uint8_t op = cache[local_read_index];
     ++local_read_index;
-    
+
     if (op == static_cast<uint8_t>(NodeMarker::Start)) {
         // Another sibling follows - reuse this node
         read_offset_ = 0;
@@ -185,30 +183,26 @@ BinaryNode* BinaryNode::advance() {
         return this;
     } else if (op == static_cast<uint8_t>(NodeMarker::End)) {
         // End of siblings - return to parent level
-        if (parent_) {
-            parent_->child_ = nullptr;
-        } else if (file_->root_node_ == this) {
-            file_->root_node_ = nullptr;
-        }
         file_->last_was_start_ = false;
-        file_->freeNode(this);
+        detachAndRecycleSelf();
         return nullptr;
     } else {
         file_->error_code_ = NodeFileError::SyntaxError;
+        detachAndRecycleSelf();
         return nullptr;
     }
 }
 
 void BinaryNode::load() {
     assert(file_);
-    
+
     // Pre-reserve to reduce reallocations (average node ~100-200 bytes)
     data_.reserve(256);
-    
+
     const uint8_t*& cache = file_->cache_;
     size_t& cache_length = file_->cache_length_;
     size_t& local_read_index = file_->local_read_index_;
-    
+
     while (true) {
         if (local_read_index >= cache_length) {
             if (!file_->renewCache()) {
@@ -216,19 +210,19 @@ void BinaryNode::load() {
                 return;
             }
         }
-        
+
         uint8_t op = cache[local_read_index];
         ++local_read_index;
-        
+
         switch (op) {
             case static_cast<uint8_t>(NodeMarker::Start):
                 file_->last_was_start_ = true;
                 return;
-                
+
             case static_cast<uint8_t>(NodeMarker::End):
                 file_->last_was_start_ = false;
                 return;
-                
+
             case static_cast<uint8_t>(NodeMarker::Escape):
                 if (local_read_index >= cache_length) {
                     if (!file_->renewCache()) {
@@ -239,11 +233,11 @@ void BinaryNode::load() {
                 op = cache[local_read_index];
                 ++local_read_index;
                 break;
-                
+
             default:
                 break;
         }
-        
+
         data_.push_back(static_cast<char>(op));
     }
 }
@@ -252,14 +246,11 @@ void BinaryNode::load() {
 // NodeFileReadHandle Implementation
 //=============================================================================
 
-NodeFileReadHandle::NodeFileReadHandle() {
-}
+NodeFileReadHandle::NodeFileReadHandle() = default;
 
 NodeFileReadHandle::~NodeFileReadHandle() {
-    while (!unused_.empty()) {
-        std::free(unused_.top());
-        unused_.pop();
-    }
+    recycleNode(std::move(root_node_));
+    unused_nodes_.clear();
 }
 
 std::string NodeFileReadHandle::getErrorMessage() const {
@@ -278,7 +269,7 @@ std::string NodeFileReadHandle::getErrorMessage() const {
 }
 
 bool NodeFileReadHandle::isAcceptableIdentifier(
-    const uint8_t header[4],
+    std::span<const uint8_t, 4> header,
     const std::vector<std::string>& acceptable_identifiers) {
     // Four zero bytes (0x00000000) are always accepted as the legacy wildcard magic.
     // Note: callers passing a C-string literal "\0\0\0\0" construct an empty std::string;
@@ -290,54 +281,45 @@ bool NodeFileReadHandle::isAcceptableIdentifier(
         return true;
     }
     for (const auto& valid_id : acceptable_identifiers) {
-        if (valid_id.size() == 4 && std::memcmp(header, valid_id.data(), 4) == 0) {
+        if (valid_id.size() == 4 && std::memcmp(header.data(), valid_id.data(), 4) == 0) {
             return true;
         }
     }
     return false;
 }
 
-BinaryNode* NodeFileReadHandle::getNode(BinaryNode* parent) {
-    void* mem;
-    if (unused_.empty()) {
-        mem = std::malloc(sizeof(BinaryNode));
-        if (mem == nullptr) {
-            error_code_ = NodeFileError::OutOfMemory;
-            return nullptr;
-        }
-    } else {
-        mem = unused_.top();
-        unused_.pop();
+std::unique_ptr<BinaryNode> NodeFileReadHandle::acquireNode(BinaryNode* parent) {
+    if (!unused_nodes_.empty()) {
+        std::unique_ptr<BinaryNode> node = std::move(unused_nodes_.back());
+        unused_nodes_.pop_back();
+        node->reset(parent);
+        return node;
     }
-    return new (mem) BinaryNode(this, parent);
+    try {
+        return std::make_unique<BinaryNode>(this, parent);
+    } catch (const std::bad_alloc&) {
+        error_code_ = NodeFileError::OutOfMemory;
+        return nullptr;
+    }
 }
 
-BinaryNode* NodeFileReadHandle::getAndLoadNode(BinaryNode* parent) {
-    BinaryNode* node = getNode(parent);
+std::unique_ptr<BinaryNode> NodeFileReadHandle::acquireAndLoadNode(BinaryNode* parent) {
+    std::unique_ptr<BinaryNode> node = acquireNode(parent);
     if (node != nullptr) {
         node->load();
     }
     return node;
 }
 
-void NodeFileReadHandle::freeNode(BinaryNode* node) {
-    // Implement iterative destruction to prevent stack overflow
-    // on deep trees (O(1) stack space instead of O(N)).
+void NodeFileReadHandle::recycleNode(std::unique_ptr<BinaryNode> node) {
+    // Iterative recycling prevents stack overflow on deep trees (O(1) stack space).
     while (node) {
-        // Save child pointer before destruction
-        BinaryNode* child = node->child_;
-
-        // Detach child so destructor doesn't try to free it recursively
-        node->child_ = nullptr;
-
-        // Call destructor to clean up resources (std::string data_, etc.)
-        node->~BinaryNode();
-
-        // Return memory to the pool
-        unused_.push(node);
-
-        // Continue with child
-        node = child;
+        std::unique_ptr<BinaryNode> child = std::move(node->child_);
+        node->data_.clear();
+        node->read_offset_ = 0;
+        node->parent_ = nullptr;
+        unused_nodes_.push_back(std::move(node));
+        node = std::move(child);
     }
 }
 
@@ -348,51 +330,47 @@ void NodeFileReadHandle::freeNode(BinaryNode* node) {
 DiskNodeFileReadHandle::DiskNodeFileReadHandle(
     const std::filesystem::path& path,
     const std::vector<std::string>& acceptable_identifiers) {
-    
+
+    std::FILE* raw_file = nullptr;
     #ifdef _WIN32
-    if (_wfopen_s(&file_, path.c_str(), L"rb") != 0) {
-        file_ = nullptr;
+    if (_wfopen_s(&raw_file, path.c_str(), L"rb") != 0) {
+        raw_file = nullptr;
     }
     #else
-    file_ = std::fopen(path.c_str(), "rb");
+    raw_file = std::fopen(path.c_str(), "rb");
     #endif
 
-    if (!file_ || std::ferror(file_)) {
+    ScopedFile opened(raw_file);
+    if (!opened || std::ferror(opened.get())) {
         error_code_ = NodeFileError::CouldNotOpen;
         return;
     }
-    
+
     // Read identifier (first 4 bytes)
-    uint8_t identifier[4]{};
-    if (std::fread(identifier, 1, 4, file_) != 4) {
-        std::fclose(file_);
-        file_ = nullptr;
+    std::array<uint8_t, 4> identifier{};
+    if (std::fread(identifier.data(), 1, identifier.size(), opened.get()) != identifier.size()) {
         error_code_ = NodeFileError::SyntaxError;
         return;
     }
 
     if (!isAcceptableIdentifier(identifier, acceptable_identifiers)) {
-        std::fclose(file_);
-        file_ = nullptr;
         error_code_ = NodeFileError::InvalidIdentifier;
         return;
     }
 
     // Get file size using 64-bit positioning to support files > 2 GiB
-    if (seekFile64(file_, 0, SEEK_END) != 0) {
-        std::fclose(file_);
-        file_ = nullptr;
+    if (seekFile64(opened.get(), 0, SEEK_END) != 0) {
         error_code_ = NodeFileError::ReadError;
         return;
     }
-    const int64_t end_pos = tellFile64(file_);
-    if (end_pos < 0 || seekFile64(file_, 4, SEEK_SET) != 0) {
-        std::fclose(file_);
-        file_ = nullptr;
+    const int64_t end_pos = tellFile64(opened.get());
+    if (end_pos < 0 || seekFile64(opened.get(), 4, SEEK_SET) != 0) {
         error_code_ = NodeFileError::ReadError;
         return;
     }
+
     file_size_ = static_cast<size_t>(end_pos);
+    file_ = std::move(opened);
 }
 
 DiskNodeFileReadHandle::~DiskNodeFileReadHandle() {
@@ -400,30 +378,17 @@ DiskNodeFileReadHandle::~DiskNodeFileReadHandle() {
 }
 
 void DiskNodeFileReadHandle::close() {
-    freeNode(root_node_);
-    root_node_ = nullptr;
+    recycleNode(std::move(root_node_));
     file_size_ = 0;
-    
-    if (file_) {
-        std::fclose(file_);
-        file_ = nullptr;
-    }
-    
+    file_.reset();
+
     disk_cache_.clear();
     disk_cache_.shrink_to_fit();
     cache_ = nullptr;
 }
 
-size_t DiskNodeFileReadHandle::tell() const {
-    if (file_) {
-        const int64_t pos = tellFile64(file_);
-        return pos > 0 ? static_cast<size_t>(pos) : 0u;
-    }
-    return 0;
-}
-
 bool DiskNodeFileReadHandle::isOk() const {
-    return file_ != nullptr && error_code_ == NodeFileError::None && !std::ferror(file_);
+    return file_ != nullptr && error_code_ == NodeFileError::None && !std::ferror(file_.get());
 }
 
 bool DiskNodeFileReadHandle::renewCache() {
@@ -436,13 +401,13 @@ bool DiskNodeFileReadHandle::renewCache() {
         }
         cache_ = disk_cache_.data();
     }
-    
-    cache_length_ = std::fread(disk_cache_.data(), 1, disk_cache_.size(), file_);
-    
-    if (cache_length_ == 0 || std::ferror(file_)) {
+
+    cache_length_ = std::fread(disk_cache_.data(), 1, disk_cache_.size(), file_.get());
+
+    if (cache_length_ == 0 || std::ferror(file_.get())) {
         return false;
     }
-    
+
     local_read_index_ = 0;
     return true;
 }
@@ -455,19 +420,18 @@ BinaryNode* DiskNodeFileReadHandle::getRootNode() {
     }
 
     uint8_t first = 0;
-    if (std::fread(&first, 1, 1, file_) != 1) {
-        error_code_ = std::feof(file_) ? NodeFileError::PrematureEnd : NodeFileError::ReadError;
+    if (std::fread(&first, 1, 1, file_.get()) != 1) {
+        error_code_ = std::feof(file_.get()) ? NodeFileError::PrematureEnd : NodeFileError::ReadError;
         return nullptr;
     }
 
     if (first == static_cast<uint8_t>(NodeMarker::Start)) {
-        root_node_ = getAndLoadNode(nullptr);
+        root_node_ = acquireAndLoadNode(nullptr);
         if (error_code_ != NodeFileError::None) {
-            freeNode(root_node_);
-            root_node_ = nullptr;
+            recycleNode(std::move(root_node_));
             return nullptr;
         }
-        return root_node_;
+        return root_node_.get();
     } else {
         error_code_ = NodeFileError::SyntaxError;
         return nullptr;

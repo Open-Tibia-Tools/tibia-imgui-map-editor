@@ -255,9 +255,6 @@ void testItemDefinitionMetadataAndResolver(const fs::path &dir) {
   // 1) DatReaderBase: WRITABLE vs WRITABLE_ONCE
   {
     struct TestDatReader final : DatReaderBase {
-      std::pair<uint32_t, uint32_t> getVersionRange() const override {
-        return {1098u, 1098u};
-      }
       const char *getName() const override { return "TestDatReader"; }
     };
 

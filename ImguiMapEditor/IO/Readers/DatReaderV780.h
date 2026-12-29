@@ -10,10 +10,6 @@ namespace IO {
  */
 class DatReaderV780 : public DatReaderBase {
 public:
-    std::pair<uint32_t, uint32_t> getVersionRange() const override {
-        return {780, 854};
-    }
-    
     const char* getName() const override {
         return "DatReaderV780 (Tibia 7.80-8.54)";
     }
