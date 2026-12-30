@@ -1258,12 +1258,12 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
               win5->DockNode->VisibleWindow == win5,
           "Programmatic switch to MapSession5 after an unapplied user focus must not be suppressed by a stale token");
 
-  // Secondary popup guard: an already-open non-modal popup must survive a
-  // programmatic tab switch via can_focus_window.
-  bool menu_popup_survived_programmatic_switch = false;
-  tabs.setActiveTab(3);
+  // Non-modal popup guard: open and render MenuPopup on Frame K so
+  // g.OpenPopupStack holds a non-null popup.Window (with input_blocked=false),
+  // then perform a programmatic tab switch to tab 3 on Frame K+1 and verify
+  // MenuPopup survives AND the visible tab switches to MapSession8.
+  bool popup_opened_frame_k = false;
   TestHarness::runImGuiFrame([&]() {
-    ImGui::OpenPopup("MenuPopup");
     auto *active = tabs.getActiveSession();
     (void)main_window.renderEditor(active ? active->getMap() : nullptr, nullptr,
                                    nullptr, "Ready");
@@ -1271,15 +1271,41 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
       ImGui::TextUnformatted("Palette");
     }
     ImGui::End();
+    ImGui::OpenPopup("MenuPopup");
     if (ImGui::BeginPopup("MenuPopup")) {
-      menu_popup_survived_programmatic_switch = true;
+      popup_opened_frame_k = true;
       ImGui::TextUnformatted("Menu item");
-      ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
   });
-  require(menu_popup_survived_programmatic_switch,
-          "Programmatic tab switch must NOT close an already-open MenuPopup");
+  require(popup_opened_frame_k,
+          "MenuPopup must open with a live popup window on Frame K");
+
+  tabs.setActiveTab(3);
+  for (int f = 0; f < 2; ++f) {
+    bool menu_popup_survived = false;
+    TestHarness::runImGuiFrame([&]() {
+      auto *active = tabs.getActiveSession();
+      (void)main_window.renderEditor(active ? active->getMap() : nullptr,
+                                     nullptr, nullptr, "Ready");
+      if (ImGui::Begin("LeftSidebar")) {
+        ImGui::TextUnformatted("Palette");
+      }
+      ImGui::End();
+      if (ImGui::BeginPopup("MenuPopup")) {
+        menu_popup_survived = true;
+        ImGui::TextUnformatted("Menu item");
+        if (f == 1) {
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      }
+    });
+    require(menu_popup_survived,
+            "Programmatic tab switch with input_blocked=false must NOT close an already-open MenuPopup");
+  }
+  require(win8->DockNode != nullptr && win8->DockNode->VisibleWindow == win8,
+          "Programmatic tab switch behind non-modal MenuPopup must still select MapSession8 tab");
 
   // Corrupted split imgui.ini lacking CentralNode=1 AND with MapSession1
   // poisoned to LeftSidebar's DockId (0x00000007): MainWindow must promote the
