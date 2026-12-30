@@ -71,7 +71,8 @@ public:
    * Shows the compatibility popup when incompatible and returns false.
    */
   [[nodiscard]] bool probeSecondMap(const std::filesystem::path &path,
-                                    const Context &ctx);
+                                    const Context &ctx,
+                                    std::string *out_error = nullptr);
 
   /**
    * Applies any recorded pending profile for a newly-created empty map loaded

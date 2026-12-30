@@ -22,7 +22,8 @@ class ClientListPanel {
 public:
     void requestScrollToSelected() { scroll_to_selected_ = true; }
     ClientListActions render(Services::ClientConfig::IClientConfigEditorModel& model,
-                             float panel_width);
+                             float panel_width,
+                             bool file_dialog_available = true);
 
 private:
     bool scroll_to_selected_ = false;

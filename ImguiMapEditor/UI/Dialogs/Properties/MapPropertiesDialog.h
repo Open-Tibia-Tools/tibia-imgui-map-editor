@@ -6,6 +6,7 @@
 #include "Services/Properties/MapPropertyService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Panels/MapPropertiesPanel.h"
+#include "UI/Utils/UIUtils.h"
 #include <optional>
 
 namespace MapEditor {
@@ -24,6 +25,7 @@ public:
     Applied,
     Confirmed,
     SaveConvertedCopy,
+    CloseRequested,
     Cancelled
   };
 
@@ -44,6 +46,7 @@ public:
     client_version_ = nullptr;
     detected_fluid_mapping_ = std::nullopt;
     lock_workspace_intent_ = false;
+    escape_guard_.reset();
   }
 
   void syncCommittedState(
@@ -64,10 +67,15 @@ public:
     lock_workspace_intent_ = lock_workspace_intent;
   }
 
-  [[nodiscard]] Result render();
+  [[nodiscard]] Result render(bool modal_popup_open = false);
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
   [[nodiscard]] bool isSupported() const noexcept { return is_supported_; }
+  [[nodiscard]] const char *windowTitle() const noexcept {
+    return (is_supported_ && hasPendingChanges())
+               ? "Map Properties*###MapPropertiesDialog"
+               : "Map Properties###MapPropertiesDialog";
+  }
   [[nodiscard]] bool isIdSpaceChanged() const noexcept {
     return Domain::familyUsesClientIds(baseline_edit_.server_family) !=
            Domain::familyUsesClientIds(edit_.server_family);
@@ -111,6 +119,7 @@ private:
   std::optional<Domain::FluidMapping> detected_fluid_mapping_ = std::nullopt;
   bool lock_workspace_intent_ = false;
   MapPropertiesPanel panel_{};
+  Utils::DialogEscapeGuard escape_guard_{};
 };
 
 } // namespace UI

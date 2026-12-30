@@ -2,7 +2,10 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
+#include "Core/Feedback/FeedbackHelpers.h"
+#include "Core/Jobs/ITimeSlicedTask.h"
 #include "Services/Replace/BrushAutoMatcher.h"
+#include "Services/Replace/ReplaceApplyService.h"
 #include "Services/Replace/ReplaceRuleIdResolver.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/StoragePaths.h"
@@ -32,6 +35,39 @@ toPlanTargetBinding(const ReplaceSessionBinding &b) noexcept {
   };
 }
 
+[[nodiscard]] Core::UserFeedback::Severity
+toFeedbackSeverity(ApplyNoticeLevel level) noexcept {
+  using Core::UserFeedback::Severity;
+  if (level == ApplyNoticeLevel::Success) return Severity::Success;
+  if (level == ApplyNoticeLevel::Warning) return Severity::Warning;
+  if (level == ApplyNoticeLevel::Error) return Severity::Error;
+  return Severity::Info;
+}
+
+void postStatusOrLog(Core::UserFeedback::IFeedbackSink *sink,
+                     Core::UserFeedback::Severity severity,
+                     std::string message) {
+  Core::UserFeedback::postStatusOrLog(
+      sink, severity, "Replace", std::move(message), true,
+      Core::UserFeedback::StatusNotice::kDefaultTtl,
+      severity == Core::UserFeedback::Severity::Warning ||
+          severity == Core::UserFeedback::Severity::Error);
+}
+
+void postAlertOrLog(Core::UserFeedback::IFeedbackSink *sink, std::string title,
+                    std::string summary) {
+  Core::UserFeedback::postAlertOrLog(
+      sink, Core::UserFeedback::Severity::Error, "Replace", std::move(title),
+      std::move(summary));
+}
+
+void setBannerAndStatus(ReplaceSessionState &s,
+                        Core::UserFeedback::IFeedbackSink *sink,
+                        Core::UserFeedback::Severity sev, std::string msg) {
+  s.setBanner(sev, msg);
+  postStatusOrLog(sink, sev, std::move(msg));
+}
+
 } // namespace
 
 ReplaceController::ReplaceController(
@@ -50,12 +86,14 @@ ReplaceController::ReplaceController(
               : storage_paths.getVisualSimilarityCacheDir()),
       enable_visual_disk_cache_(enable_visual_disk_cache) {
   if (const auto res = rules_store_.load(); !res.ok) {
-    spdlog::warn("[ReplaceController] Failed to load replace rules: {}",
-                 res.error);
+    initial_rules_load_error_ =
+        "Failed to load saved replace rules: " + res.error;
+    spdlog::warn("[ReplaceController] {}", initial_rules_load_error_);
   }
 }
 
 ReplaceController::~ReplaceController() {
+  async_owner_.cancelPending();
   plan_coordinator_.cancelActivePlan();
   visual_similarity_.stopBackgroundIndexing();
 }
@@ -106,6 +144,11 @@ void ReplaceController::open(SessionID session_id, bool selection_only) {
   s.dry_run_dirty = true;
   s.dry_run_dirty_since = std::chrono::steady_clock::now();
   s.preview_cache_key.valid = false;
+  if (!initial_rules_load_error_.empty()) {
+    setBannerAndStatus(s, feedback_sink_, Core::UserFeedback::Severity::Warning,
+                       std::move(initial_rules_load_error_));
+    initial_rules_load_error_.clear();
+  }
 }
 
 void ReplaceController::openForSelectedItems(SessionID session_id) {
@@ -170,7 +213,7 @@ void ReplaceController::processFrame(std::chrono::microseconds plan_budget) {
     }
     return;
   }
-  processActiveSessionFrame(*active_session_id_, it->second);
+  processActiveSessionFrame(*active_session_id_, it->second, plan_budget);
 }
 
 void ReplaceController::stepActivePlan(std::chrono::microseconds budget) {
@@ -190,8 +233,14 @@ void ReplaceController::stepActivePlan(std::chrono::microseconds budget) {
       });
 
   if (outcome.kind == PlanStepOutcome::Kind::NoMatches) {
-    spdlog::info(
-        "No items matching the rules were found in the selected scope.");
+    const std::string msg =
+        "No items matching the rules were found in the selected scope.";
+    if (auto it = sessions_.find(outcome.session_id); it != sessions_.end()) {
+      setBannerAndStatus(it->second, feedback_sink_,
+                         Core::UserFeedback::Severity::Info, msg);
+    } else {
+      postStatusOrLog(feedback_sink_, Core::UserFeedback::Severity::Info, msg);
+    }
   } else if (outcome.kind == PlanStepOutcome::Kind::ReadyForConfirm &&
              on_confirm_execute_requested_) {
     on_confirm_execute_requested_(outcome.session_id,
@@ -200,8 +249,9 @@ void ReplaceController::stepActivePlan(std::chrono::microseconds budget) {
   }
 }
 
-void ReplaceController::processActiveSessionFrame(SessionID session_id,
-                                                  SessionState &s) {
+void ReplaceController::processActiveSessionFrame(
+    SessionID session_id, SessionState &s,
+    std::chrono::microseconds telemetry_budget) {
   const ReplaceSessionBinding b = resolveBinding(session_id);
   if (!b.isValid()) {
     return;
@@ -222,6 +272,11 @@ void ReplaceController::processActiveSessionFrame(SessionID session_id,
     plan_coordinator_.syncStaticDiagnostics(s, target, /*force=*/false);
   }
 
+  if (plan_coordinator_.isTelemetryRunningFor(session_id)) {
+    (void)plan_coordinator_.stepDryRunTelemetry(session_id, s, target,
+                                                telemetry_budget);
+  }
+
   ViewportRegion vp;
   if (((s.scope == ReplaceScope::Viewport) || s.live_preview_enabled) &&
       b.build_viewport_region) {
@@ -240,19 +295,23 @@ bool ReplaceController::requestExecute(SessionID session_id) {
   SessionState &s = getOrCreateSession(session_id);
 
   if (s.rule_model.getRuleCount() == 0u) {
-    spdlog::info("No replacement rules defined.");
+    setBannerAndStatus(s, feedback_sink_, Core::UserFeedback::Severity::Info,
+                       "No replacement rules defined.");
     return false;
   }
   if (!s.hasCompleteRule()) {
-    spdlog::warn("All replacement rules are incomplete.");
+    setBannerAndStatus(s, feedback_sink_, Core::UserFeedback::Severity::Warning,
+                       "All replacement rules are incomplete.");
     return false;
   }
   if (s.scope == ReplaceScope::Selection &&
       (!b.selection || b.selection->isEmpty())) {
-    spdlog::info("No items are selected on the map.");
+    setBannerAndStatus(s, feedback_sink_, Core::UserFeedback::Severity::Info,
+                       "No items are selected on the map.");
     return false;
   }
 
+  s.clearBanner();
   plan_coordinator_.startPlanForSession(session_id, s, toPlanTargetBinding(b),
                                         b.build_viewport_region);
   return true;
@@ -260,6 +319,40 @@ bool ReplaceController::requestExecute(SessionID session_id) {
 
 void ReplaceController::cancelActivePlan() {
   plan_coordinator_.cancelActivePlan();
+}
+
+void ReplaceController::finalizeApplyResult(SessionID session_id,
+                                            const ReplaceApplyResult &res,
+                                            bool cancelled,
+                                            bool alert_already_posted) {
+  auto it = sessions_.find(session_id);
+  if (it == sessions_.end()) {
+    return;
+  }
+  SessionState &s = it->second;
+  if (cancelled) {
+    s.invalidateCaches({.dirty_items = true});
+    setBannerAndStatus(s, feedback_sink_, Core::UserFeedback::Severity::Info,
+                       "Replace cancelled; all changes were rolled back.");
+    return;
+  }
+  if (res.status == ReplaceApplyStatus::Ok) {
+    const ReplaceSessionBinding b = resolveBinding(session_id);
+    if (b.notify_tiles_mutated && !res.mutated_positions.empty()) {
+      b.notify_tiles_mutated(res.mutated_positions);
+    }
+    s.invalidateCaches({.dirty_items = true});
+  }
+  const ApplyNotice notice = ReplacePlanCoordinator::formatApplyNotice(res);
+  const auto severity = toFeedbackSeverity(notice.level);
+  s.setBanner(severity, notice.message);
+  if (notice.level == ApplyNoticeLevel::Error) {
+    if (!alert_already_posted) {
+      postAlertOrLog(feedback_sink_, "Replace Failed", notice.message);
+    }
+  } else {
+    postStatusOrLog(feedback_sink_, severity, notice.message);
+  }
 }
 
 ReplaceApplyResult ReplaceController::confirmPendingExecute() {
@@ -271,43 +364,77 @@ ReplaceApplyResult ReplaceController::confirmPendingExecute() {
   const ReplaceSessionBinding b = resolveBinding(*pending_sid);
   if (!b.isValid()) {
     plan_coordinator_.dismissPendingExecute();
-    spdlog::warn(
+    postStatusOrLog(
+        feedback_sink_, Core::UserFeedback::Severity::Warning,
         "Cannot apply replacement: active map session is no longer available.");
     return {.status = ReplaceApplyStatus::InvalidContext,
             .error = "Invalid session binding."};
   }
 
   SessionState &s = getOrCreateSession(*pending_sid);
+  if (operation_runner_ &&
+      plan_coordinator_.getPendingPlanTileCount() >
+          ReplaceApplyService::kTimeSlicedTileThreshold) {
+    if (operation_runner_->isRunning()) {
+      const std::string msg =
+          "Cannot replace items while another operation is in progress.";
+      setBannerAndStatus(s, feedback_sink_,
+                         Core::UserFeedback::Severity::Warning, msg);
+      return {.status = ReplaceApplyStatus::InvalidContext, .error = msg};
+    }
+    const SessionID sid = *pending_sid;
+    auto shared_res = std::make_shared<ReplaceApplyResult>();
+    auto task = plan_coordinator_.createPendingApplyTask(
+        sid, toPlanTargetBinding(b), s.post_borderize, shared_res,
+        [this, sid](std::span<const Domain::Position> restored) {
+          if (const auto live = resolveBinding(sid);
+              live.notify_tiles_visual_rollback && !restored.empty()) {
+            live.notify_tiles_visual_rollback(restored);
+          }
+        });
+    if (!task) {
+      return {.status = ReplaceApplyStatus::EmptyPlan};
+    }
+    const bool started = operation_runner_->startTimeSlicedTask({
+        .task = std::move(task),
+        .title = "Replacing Items",
+        .initial_stage = "Replacing items...",
+        .cancellable = (b.history != nullptr),
+        .lock_session_id = sid,
+        .owner_token = async_owner_.token(),
+        .feedback_sink = feedback_sink_,
+        .feedback_source = "Replace",
+        .on_complete =
+            [this, sid, shared_res](Core::UserFeedback::JobState final_state,
+                                    const std::string &,
+                                    const std::vector<std::string> &) {
+              finalizeApplyResult(
+                  sid, *shared_res,
+                  final_state == Core::UserFeedback::JobState::Cancelled,
+                  /*alert_already_posted=*/feedback_sink_ != nullptr);
+            },
+    });
+    if (!started) {
+      const std::string msg =
+          "Cannot replace items while another operation is in progress.";
+      setBannerAndStatus(s, feedback_sink_,
+                         Core::UserFeedback::Severity::Warning, msg);
+      return {.status = ReplaceApplyStatus::InvalidContext, .error = msg};
+    }
+    return {.status = ReplaceApplyStatus::Ok};
+  }
+
   const ReplaceApplyResult res = plan_coordinator_.applyPendingPlan(
       toPlanTargetBinding(b), s.post_borderize);
-
-  if (res.status == ReplaceApplyStatus::Ok) {
-    if (b.notify_tiles_mutated && !res.mutated_positions.empty()) {
-      b.notify_tiles_mutated(res.mutated_positions);
-    }
-    s.invalidateCaches({.dirty_items = true});
-  }
-
-  const ApplyNotice notice = ReplacePlanCoordinator::formatApplyNotice(res);
-  switch (notice.level) {
-  case ApplyNoticeLevel::Info:
-  case ApplyNoticeLevel::Success:
-    spdlog::info("{}", notice.message);
-    break;
-  case ApplyNoticeLevel::Warning:
-    spdlog::warn("{}", notice.message);
-    break;
-  case ApplyNoticeLevel::Error:
-    spdlog::error("{}", notice.message);
-    break;
-  }
+  finalizeApplyResult(*pending_sid, res, /*cancelled=*/false,
+                      /*alert_already_posted=*/false);
   return res;
 }
 
 // === Rule Mutations & Brush Matching ===
 
 bool ReplaceController::applyBrushWeights(SessionID session_id, size_t row) {
-  const SessionState &s = getOrCreateSession(session_id);
+  SessionState &s = getOrCreateSession(session_id);
   const RuleGroup *rule = s.rule_model.getRule(row);
   if (!rule || rule->targets.empty()) {
     return false;
@@ -316,7 +443,8 @@ bool ReplaceController::applyBrushWeights(SessionID session_id, size_t row) {
   const auto weights =
       s.extractBrushWeightsForRow(row, b.item_store, b.brush_registry);
   if (!weights) {
-    spdlog::info("Targets do not share a single weighted brush bucket.");
+    setBannerAndStatus(s, feedback_sink_, Core::UserFeedback::Severity::Info,
+                       "Targets do not share a single weighted brush bucket.");
     return false;
   }
   return setTargetProbabilities(session_id, row, *weights);
@@ -365,7 +493,8 @@ void ReplaceController::setOklabTuningParams(SessionID session_id,
   }
 }
 
-void ReplaceController::triggerManualDryRunCount(SessionID session_id) {
+void ReplaceController::triggerManualDryRunCount(
+    SessionID session_id, std::chrono::microseconds initial_budget) {
   SessionState &s = getOrCreateSession(session_id);
   const ReplaceSessionBinding b = resolveBinding(session_id);
   if (!b.isValid()) {
@@ -374,6 +503,11 @@ void ReplaceController::triggerManualDryRunCount(SessionID session_id) {
   ViewportRegion vp;
   if (s.scope == ReplaceScope::Viewport && b.build_viewport_region) {
     vp = b.build_viewport_region();
+  }
+  if (s.scope == ReplaceScope::AllMap) {
+    plan_coordinator_.startDryRunTelemetry(
+        session_id, s, toPlanTargetBinding(b), vp, initial_budget);
+    return;
   }
   plan_coordinator_.refreshDryRunTelemetry(s, toPlanTargetBinding(b), vp);
 }
@@ -412,7 +546,9 @@ AutoMatchReport ReplaceController::runAutoMatch(
   }
   const Brushes::IBrush *brush = b.brush_registry->getBrushById(target_brush_id);
   if (!brush) {
-    spdlog::warn("Selected brush is no longer available.");
+    setBannerAndStatus(getOrCreateSession(session_id), feedback_sink_,
+                       Core::UserFeedback::Severity::Warning,
+                       "Selected brush is no longer available.");
     return {};
   }
   return runAutoMatch(session_id, *brush, options_override);
@@ -434,10 +570,16 @@ IO::AtomicWriteResult ReplaceController::saveRuleSetAs(SessionID session_id,
       name, ReplaceRuleIdResolver::encodeForPersistence(
                 s.rule_model.getRules(), b.item_store, b.has_otb));
   if (!res.ok) {
-    spdlog::error("{}", res.error);
+    const std::string err =
+        res.error.empty() ? "Failed to save rule set." : res.error;
+    s.setBanner(Core::UserFeedback::Severity::Error, err);
+    postAlertOrLog(feedback_sink_, "Failed to Save Rule Set", err);
     return res;
   }
   s.markSavedRuleSet(name);
+  s.clearBanner();
+  postStatusOrLog(feedback_sink_, Core::UserFeedback::Severity::Success,
+                  std::format("Saved replace rule set '{}'.", name));
   return res;
 }
 
@@ -445,6 +587,10 @@ bool ReplaceController::loadRuleSet(SessionID session_id,
                                     std::string_view name) {
   const PersistedRuleSet *rs = rules_store_.findRuleSet(name);
   if (!rs) {
+    setBannerAndStatus(
+        getOrCreateSession(session_id), feedback_sink_,
+        Core::UserFeedback::Severity::Warning,
+        std::format("Saved rule set '{}' was not found.", name));
     return false;
   }
   SessionState &s = getOrCreateSession(session_id);
@@ -454,9 +600,13 @@ bool ReplaceController::loadRuleSet(SessionID session_id,
   s.applyLoadedRuleSet(rs->name, std::move(resolved.rules));
   markRulesChangedInternal(session_id, s, b, false);
   if (resolved.unresolved_items > 0u) {
-    spdlog::warn(
-        "Loaded '{}' (skipped {} item(s) not found in current client).",
-        rs->name, resolved.unresolved_items);
+    setBannerAndStatus(
+        s, feedback_sink_, Core::UserFeedback::Severity::Warning,
+        std::format(
+            "Loaded '{}' (skipped {} item(s) not found in current client).",
+            rs->name, resolved.unresolved_items));
+  } else {
+    s.clearBanner();
   }
   return true;
 }
@@ -466,12 +616,21 @@ ReplaceController::renameRuleSet(std::string_view old_name,
                                  std::string_view new_name) {
   const auto res = rules_store_.renameRuleSet(old_name, new_name);
   if (!res.ok) {
-    spdlog::error("{}", res.error);
+    const std::string err =
+        res.error.empty() ? "Failed to rename rule set." : res.error;
+    if (active_session_id_) {
+      getOrCreateSession(*active_session_id_)
+          .setBanner(Core::UserFeedback::Severity::Error, err);
+    }
+    postAlertOrLog(feedback_sink_, "Failed to Rename Rule Set", err);
     return res;
   }
   for (auto &[_, s] : sessions_) {
     s.onRuleSetRenamed(old_name, new_name);
   }
+  postStatusOrLog(feedback_sink_, Core::UserFeedback::Severity::Success,
+                  std::format("Renamed rule set '{}' to '{}'.", old_name,
+                              new_name));
   return res;
 }
 
@@ -479,13 +638,33 @@ IO::AtomicWriteResult
 ReplaceController::deleteRuleSet(std::string_view name) {
   const auto res = rules_store_.deleteRuleSet(name);
   if (!res.ok) {
-    spdlog::error("{}", res.error);
+    const std::string err =
+        res.error.empty() ? "Failed to delete rule set." : res.error;
+    if (active_session_id_) {
+      getOrCreateSession(*active_session_id_)
+          .setBanner(Core::UserFeedback::Severity::Error, err);
+    }
+    postAlertOrLog(feedback_sink_, "Failed to Delete Rule Set", err);
     return res;
   }
   for (auto &[_, s] : sessions_) {
     s.onRuleSetDeleted(name);
   }
+  postStatusOrLog(feedback_sink_, Core::UserFeedback::Severity::Success,
+                  std::format("Deleted replace rule set '{}'.", name));
   return res;
+}
+
+void ReplaceController::resetRulesToEmpty(SessionID session_id) {
+  auto it = sessions_.find(session_id);
+  if (it == sessions_.end()) {
+    return;
+  }
+  SessionState &s = it->second;
+  const ReplaceSessionBinding b = resolveBinding(session_id);
+  s.applyLoadedRuleSet({}, {});
+  s.clearBanner();
+  markRulesChangedInternal(session_id, s, b, /*mark_dirty=*/false);
 }
 
 // === Lifecycle Hooks ===

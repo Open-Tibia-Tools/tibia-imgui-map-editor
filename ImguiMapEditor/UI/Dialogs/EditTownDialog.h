@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UI/Utils/UIUtils.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -64,12 +65,15 @@ private:
                              EditTownResult &result);
   void renderFormFields(const Domain::ChunkedMap &map,
                         Brushes::BrushController *brushController,
-                        Core::ICanvasModeService *modeCoordinator);
+                        Core::ICanvasModeService *modeCoordinator,
+                        bool justOpened);
   [[nodiscard]] bool renderValidationStatus(const Domain::ChunkedMap &map,
-                                            bool &outIdChanged) const;
+                                            bool &outIdChanged,
+                                            std::string &outDisabledReason) const;
   void renderFooterButtons(Domain::ChunkedMap *map,
                            Domain::History::HistoryManager *history,
                            bool canSave, bool idChanged,
+                           std::string_view disabledReason, bool justOpened,
                            EditTownResult &result);
 
   bool shouldOpen_ = false;
@@ -87,8 +91,8 @@ private:
   int editY_ = 0;
   int editZ_ = 7;
   uint64_t pickGeneration_ = 0;
-  std::string pendingCloseTitle_;
-  std::string pendingCloseIdWarningTitle_;
+  Utils::DialogEscapeGuard escape_guard_{};
+  Utils::DialogEscapeGuard id_warning_escape_guard_{};
 };
 
 } // namespace UI

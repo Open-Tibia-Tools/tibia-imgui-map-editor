@@ -138,10 +138,11 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
                                               : ImVec2(340.0f, 220.0f))));
   ImGui::SetNextWindowSizeConstraints(min_size, ImVec2(FLT_MAX, FLT_MAX));
 
-  std::array<char, 128> title_buf{};
+  has_unsaved_changes_ = ctx.has_unsaved_changes;
   const std::string_view base_title = resolveWindowTitle(ctx);
   const std::string_view win_title = MapEditor::Utils::formatToStack(
-      title_buf, "{}###EntityPropertiesWindow", base_title);
+      title_buf_, "{}{}###EntityPropertiesWindow", base_title,
+      ctx.has_unsaved_changes ? "*" : "");
 
   bool open_flag = is_open_;
   bool multiline_text_active = false;
@@ -168,23 +169,27 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
 
     ImGui::Separator();
     ImGui::Spacing();
-    renderFooter(action);
+    renderFooter(action, ctx.has_unsaved_changes);
 
     // Keyboard shortcuts when window is focused and no modal/popup is active
     const bool any_popup_open =
         ctx.modal_popup_open ||
         ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-    if (!action.commit_requested && !action.cancel_requested &&
-        !any_popup_open &&
-        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
-      const bool enter_pressed = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-                                 ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
-      if (!ctx.teleport_picking_active && !ctx.suppress_escape_close &&
-          !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    const bool esc_close = escape_guard_.consumeEscapeIfSafe(
+        ctx.modal_popup_open || ctx.teleport_picking_active ||
+        ctx.suppress_escape_close);
+    if (!action.commit_requested && !action.cancel_requested) {
+      if (esc_close) {
         action.cancel_requested = true;
-      } else if (enter_pressed &&
-                 (!multiline_text_active || ImGui::GetIO().KeyCtrl)) {
-        action.commit_requested = true;
+      } else if (!any_popup_open &&
+                 ImGui::IsWindowFocused(
+                     ImGuiFocusedFlags_RootAndChildWindows)) {
+        const bool enter_pressed = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+                                   ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
+        if (enter_pressed &&
+            (!multiline_text_active || ImGui::GetIO().KeyCtrl)) {
+          action.commit_requested = true;
+        }
       }
     }
   }
@@ -457,10 +462,12 @@ void EntityPropertiesWindow::renderContainerStackColumn(
   ImGui::EndChild();
 }
 
-void EntityPropertiesWindow::renderFooter(WindowAction &action) {
+void EntityPropertiesWindow::renderFooter(WindowAction &action,
+                                          bool has_unsaved_changes) {
   const auto footer = Utils::renderOkCancelFooter({
       .ok_tooltip = "Save property changes (Enter)",
-      .cancel_tooltip = "Discard changes (Esc)",
+      .cancel_tooltip =
+          has_unsaved_changes ? "Discard changes (Esc)" : "Close (Esc)",
   });
   action.commit_requested |= footer.ok_clicked;
   action.cancel_requested |= footer.cancel_clicked;

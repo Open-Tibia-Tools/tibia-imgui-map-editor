@@ -1,5 +1,6 @@
 #pragma once
 #include "Domain/MapFormatProfile.h"
+#include "UI/Utils/UIUtils.h"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -63,6 +64,8 @@ public:
 
 private:
   bool is_open_ = false;
+  bool should_focus_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
   Result result_ = Result::None;
   MapCompatibilityResult compat_info_;
   std::filesystem::path map_path_;

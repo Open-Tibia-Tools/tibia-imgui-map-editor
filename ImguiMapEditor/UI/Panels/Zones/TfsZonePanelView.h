@@ -1,7 +1,7 @@
 #pragma once
 
+#include "Core/ScopedOwnerToken.h"
 #include "IZonePanelView.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Widgets/EntityListToolbar.h"
 #include <array>
 #include <cstdint>
@@ -47,6 +47,7 @@ public:
 private:
   void selectZoneId(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                     uint16_t zoneId, bool activateBrush);
+  void executeClearZone(const ZonePanelContext &ctx, uint16_t delId);
   void renderZoneRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                      uint16_t zid, bool headerMatched,
                      const std::vector<Domain::CachedZoneCluster> &clusters,
@@ -65,8 +66,7 @@ private:
   int selectedClusterIndex_ = -1;
   bool expandAllPending_ = false;
   bool collapseAllPending_ = false;
-  uint16_t pendingClearZoneId_ = 0;
-  ConfirmationDialog clearConfirm_;
+  Core::ScopedOwner feedbackOwner_;
 };
 
 } // namespace MapEditor::UI

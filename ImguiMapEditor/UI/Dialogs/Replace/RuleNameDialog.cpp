@@ -19,8 +19,9 @@ namespace MapEditor::UI::Dialogs {
 namespace {
 
 namespace SC = SemanticColors;
-constexpr ImGuiWindowFlags kPopupFlags =
-    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize;
+constexpr ImGuiWindowFlags kPopupFlags = Utils::kWorkDialogWindowFlags |
+                                         ImGuiWindowFlags_AlwaysAutoResize |
+                                         ImGuiWindowFlags_NoResize;
 constexpr float kMinModalWidth = 380.0f;
 constexpr float kMaxModalWidth = 520.0f;
 constexpr float kMaxModalHeight = 340.0f;
@@ -62,9 +63,7 @@ void RuleNameDialog::openSaveAs(std::string_view initial_name) {
   initial_name_.assign(MapEditor::Utils::trimAsciiWhitespace(initial_name));
   copyIntoBuffer(initial_name, input_buf_.data(), input_buf_.size());
   active_popup_title_ = "Save Rule Set As###RuleNameDialog";
-  if (pending_close_title_ == active_popup_title_) {
-    pending_close_title_.clear();
-  }
+  escape_guard_.reset();
   should_open_ = true;
   focus_input_ = true;
   user_edited_ = false;
@@ -77,9 +76,7 @@ void RuleNameDialog::openRename(std::string_view existing_name) {
   initial_name_.assign(MapEditor::Utils::trimAsciiWhitespace(existing_name));
   copyIntoBuffer(existing_name, input_buf_.data(), input_buf_.size());
   active_popup_title_ = "Rename Rule Set###RuleNameDialog";
-  if (pending_close_title_ == active_popup_title_) {
-    pending_close_title_.clear();
-  }
+  escape_guard_.reset();
   should_open_ = true;
   focus_input_ = true;
   user_edited_ = false;
@@ -87,9 +84,6 @@ void RuleNameDialog::openRename(std::string_view existing_name) {
 }
 
 void RuleNameDialog::reset() noexcept {
-  if (is_open_ && !active_popup_title_.empty()) {
-    pending_close_title_ = active_popup_title_;
-  }
   should_open_ = false;
   is_open_ = false;
   focus_input_ = false;
@@ -99,6 +93,7 @@ void RuleNameDialog::reset() noexcept {
   initial_name_.clear();
   input_buf_[0] = '\0';
   active_popup_title_.clear();
+  escape_guard_.reset();
 }
 
 Services::Replace::RuleSetNameValidation
@@ -116,8 +111,6 @@ RuleNameDialog::validateCurrent(const NameValidator &validator) const {
 }
 
 RuleNameDialog::Result RuleNameDialog::render(const NameValidator &validator) {
-  Utils::drainPendingPopupModalClose(pending_close_title_, kPopupFlags);
-
   if (!should_open_ && !is_open_) {
     return {};
   }
@@ -126,21 +119,23 @@ RuleNameDialog::Result RuleNameDialog::render(const NameValidator &validator) {
   result.mode = mode_;
   result.old_name = old_name_;
 
+  const bool just_opened = should_open_;
   if (should_open_) {
-    ImGui::OpenPopup(active_popup_title_.c_str());
     should_open_ = false;
     is_open_ = true;
   }
 
-  const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSizeConstraints(ImVec2(kMinModalWidth, 0.0f),
-                                      ImVec2(kMaxModalWidth, kMaxModalHeight));
+  const float dpi = std::max(1.0f, ImGui::GetStyle().FontScaleDpi);
+  Utils::prepareCenteredDialogWindow(ImVec2(0.0f, 0.0f), just_opened,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints(
+      ImVec2(kMinModalWidth * dpi, 0.0f),
+      ImVec2(kMaxModalWidth * dpi, kMaxModalHeight * dpi));
 
-  if (ImGui::BeginPopupModal(active_popup_title_.c_str(), nullptr, kPopupFlags)) {
+  if (ImGui::Begin(active_popup_title_.c_str(), nullptr, kPopupFlags)) {
     const ImGuiStyle &style = ImGui::GetStyle();
     const float max_wrap_w =
-        std::max(320.0f, kMaxModalWidth - style.WindowPadding.x * 2.0f);
+        std::max(320.0f * dpi, kMaxModalWidth * dpi - style.WindowPadding.x * 2.0f);
 
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + max_wrap_w);
     if (mode_ == Mode::SaveAs) {
@@ -217,73 +212,62 @@ RuleNameDialog::Result RuleNameDialog::render(const NameValidator &validator) {
     ImGui::Spacing();
 
     // Pattern A right-aligned equal-width cluster: [Save]/[Rename] [Cancel]
-    const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-    const float frame_h = ImGui::GetFrameHeight();
     const char *confirm_label =
         (mode_ == Mode::SaveAs) ? (ICON_FA_FLOPPY_DISK " Save")
                                 : (ICON_FA_PEN " Rename");
-    constexpr const char *kCancelLabel = ICON_FA_XMARK " Cancel";
-    const float btn_w = std::max(
-        104.0f, std::max(ImGui::CalcTextSize(confirm_label).x,
-                         ImGui::CalcTextSize(kCancelLabel).x) +
-                    pad_x);
-    const float gap = style.ItemSpacing.x;
-    const float total_w = btn_w * 2.0f + gap;
-    const float start_x =
-        std::max(0.0f, ImGui::GetContentRegionAvail().x - total_w);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
+    const std::string_view disabled_tip =
+        defer_initial_save_as_error && !trimmed.empty()
+            ? std::string_view("Enter a new name to save a copy")
+            : (validation.error.empty()
+                   ? std::string_view("Enter a valid rule set name")
+                   : std::string_view(validation.error));
+    const std::array<Utils::ModalButtonSpec, 2> footer_buttons{{
+        {
+            .label = confirm_label,
+            .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+            .disabled = !validation.ok,
+            .enabled_tooltip = (mode_ == Mode::SaveAs)
+                                   ? "Save rule set (Enter)"
+                                   : "Rename rule set (Enter)",
+            .disabled_tooltip = disabled_tip,
+        },
+        {
+            .label = ICON_FA_XMARK " Cancel",
+            .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+            .enabled_tooltip = "Cancel (Esc)",
+        },
+    }};
 
     const auto commit = [&]() {
       result.status = Status::Confirmed;
       result.new_name.assign(trimmed);
-      ImGui::CloseCurrentPopup();
       is_open_ = false;
+      escape_guard_.reset();
     };
 
-    ImGui::BeginDisabled(!validation.ok);
-    ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO, 0.08f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO, 0.08f));
-    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-    if (ImGui::Button(confirm_label, ImVec2(btn_w, frame_h)) && validation.ok) {
+    const int clicked =
+        Utils::renderPatternAFooter(footer_buttons, nullptr, 104.0f);
+    if (clicked == 0 && validation.ok) {
       commit();
-    }
-    ImGui::PopStyleColor(4);
-    ImGui::EndDisabled();
-    if (!validation.ok) {
-      const char *disabled_tip =
-          defer_initial_save_as_error && !trimmed.empty()
-              ? "Enter a new name to save a copy"
-              : (validation.error.empty() ? "Enter a valid rule set name"
-                                          : validation.error.c_str());
-      Utils::SetTooltipOnHover(disabled_tip,
-                               ImGuiHoveredFlags_AllowWhenDisabled);
-    }
-
-    ImGui::SameLine(0.0f, gap);
-
-    if (ImGui::Button(kCancelLabel, ImVec2(btn_w, frame_h))) {
+    } else if (clicked == 1) {
       result.status = Status::Cancelled;
-      ImGui::CloseCurrentPopup();
       is_open_ = false;
+      escape_guard_.reset();
     }
-    Utils::SetTooltipOnHover("Cancel (Esc)");
 
-    if (submitted && validation.ok && result.status == Status::None) {
+    const bool popup_blocking =
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    const bool esc_cancel = escape_guard_.consumeEscapeIfSafe();
+    if (!ImGui::IsWindowAppearing() && !popup_blocking && submitted &&
+        validation.ok && result.status == Status::None) {
       commit();
-    } else if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-               ImGui::IsKeyPressed(ImGuiKey_Escape) &&
-               result.status == Status::None) {
+    } else if (esc_cancel && result.status == Status::None) {
       result.status = Status::Cancelled;
-      ImGui::CloseCurrentPopup();
       is_open_ = false;
+      escape_guard_.reset();
     }
-
-    ImGui::EndPopup();
-  } else if (is_open_) {
-    is_open_ = false;
-    result.status = Status::Cancelled;
   }
+  ImGui::End();
 
   return result;
 }

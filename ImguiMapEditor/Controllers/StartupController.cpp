@@ -1,11 +1,16 @@
 #include "StartupController.h"
 #include "Domain/NewMapConfig.h"
 #include "Domain/OtbmVersion.h"
+#include "Services/Map/MapBackupService.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <format>
 #include <spdlog/spdlog.h>
+#include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace MapEditor {
 namespace AppLogic {
@@ -148,6 +153,12 @@ void StartupController::clearSelectionState() {
   dialog_.setClientNotConfigured(false);
   dialog_.setLoadEnabled(false);
   dialog_.setStatusMessage("");
+  dialog_.clearLoadError();
+}
+
+void StartupController::reportLoadError(std::string_view message) {
+  dialog_.setLoadError(std::string(message));
+  dialog_.setStatusMessage(std::string(message));
 }
 
 void StartupController::handleMapSelection(const std::filesystem::path &path,
@@ -159,6 +170,7 @@ void StartupController::handleMapSelection(const std::filesystem::path &path,
   dialog_.setManualClientOverride(false);
   dialog_.setIgnoreSignatures(false);
   dialog_.setStatusMessage("");
+  dialog_.clearLoadError();
 
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
@@ -239,12 +251,14 @@ void StartupController::handleClientSelection(uint32_t index) {
   matched_client_index_ = index;
   dialog_.setManualClientOverride(true);
   dialog_.setIgnoreSignatures(false);
+  dialog_.clearLoadError();
   evaluateClientCompatibility(selected_version);
 }
 
 void StartupController::handleAutoMatchClient() {
   dialog_.setManualClientOverride(false);
   dialog_.setIgnoreSignatures(false);
+  dialog_.clearLoadError();
   if (!selected_map_path_.empty()) {
     handleClientAutoMatch(selected_map_path_);
   }
@@ -253,7 +267,18 @@ void StartupController::handleAutoMatchClient() {
 void StartupController::handleBrowseMap() {
   spdlog::info("Opening file dialog for map selection");
   if (!file_dialog_service_) {
-    spdlog::warn("File dialog service not configured");
+    const std::string msg = "File dialog service is unavailable.";
+    dialog_.setLoadError(msg);
+    if (feedback_sink_) {
+      feedback_sink_->postAlert({
+          .severity = Core::UserFeedback::Severity::Error,
+          .title = "File Dialog Error",
+          .summary = msg,
+          .source = "Startup",
+      });
+    } else {
+      spdlog::warn("File dialog service not configured");
+    }
     return;
   }
 
@@ -262,7 +287,26 @@ void StartupController::handleBrowseMap() {
   file_dialog_service_->showOpenFileDialog(
       opts, file_dialog_owner_.token(),
       [this](const Core::FileDialogResult &res) {
-        if (!res.isSelected() || !state_manager_.isInStartupState()) {
+        if (!state_manager_.isInStartupState()) {
+          return;
+        }
+        if (res.outcome == Core::FileDialogOutcome::Error) {
+          const std::string err =
+              res.error.empty() ? "Failed to open file dialog." : res.error;
+          dialog_.setLoadError(err);
+          if (feedback_sink_) {
+            feedback_sink_->postAlert({
+                .severity = Core::UserFeedback::Severity::Error,
+                .title = "Browse Map Failed",
+                .summary = err,
+                .source = "Startup",
+            });
+          } else {
+            spdlog::error("Browse map dialog failed: {}", err);
+          }
+          return;
+        }
+        if (!res.isSelected()) {
           return;
         }
         const std::filesystem::path &path = res.firstPath();
@@ -278,14 +322,44 @@ void StartupController::handleBrowseMap() {
 void StartupController::handleBrowseSecMap() {
   spdlog::info("Opening folder dialog for .sec map selection");
   if (!file_dialog_service_) {
-    spdlog::warn("File dialog service not configured");
+    const std::string msg = "File dialog service is unavailable.";
+    dialog_.setLoadError(msg);
+    if (feedback_sink_) {
+      feedback_sink_->postAlert({
+          .severity = Core::UserFeedback::Severity::Error,
+          .title = "File Dialog Error",
+          .summary = msg,
+          .source = "Startup",
+      });
+    } else {
+      spdlog::warn("File dialog service not configured");
+    }
     return;
   }
 
   file_dialog_service_->showOpenFolderDialog(
       {}, file_dialog_owner_.token(),
       [this](const Core::FileDialogResult &res) {
-        if (!res.isSelected() || !state_manager_.isInStartupState()) {
+        if (!state_manager_.isInStartupState()) {
+          return;
+        }
+        if (res.outcome == Core::FileDialogOutcome::Error) {
+          const std::string err =
+              res.error.empty() ? "Failed to open folder dialog." : res.error;
+          dialog_.setLoadError(err);
+          if (feedback_sink_) {
+            feedback_sink_->postAlert({
+                .severity = Core::UserFeedback::Severity::Error,
+                .title = "Browse SEC Folder Failed",
+                .summary = err,
+                .source = "Startup",
+            });
+          } else {
+            spdlog::error("Browse SEC folder dialog failed: {}", err);
+          }
+          return;
+        }
+        if (!res.isSelected()) {
           return;
         }
         const std::filesystem::path &path = res.firstPath();
@@ -293,20 +367,38 @@ void StartupController::handleBrowseSecMap() {
             Presentation::StartupDashboardService::probeSecMapFolder(path);
 
         if (probe.status ==
-            Presentation::SecFolderProbeResult::Status::Unreadable) {
-          spdlog::error("Failed to read SEC folder: {}", probe.error_message);
-          dialog_.setSelectedMapInfo(probe.map_info);
-        } else if (probe.status ==
-                   Presentation::SecFolderProbeResult::Status::Valid) {
+            Presentation::SecFolderProbeResult::Status::Valid) {
+          dialog_.clearLoadError();
+          dialog_.setStatusMessage("");
           config_.addRecentFile(Utils::fromUtf8Path(path));
           refreshRecentMapsCache();
 
           selectSECMapFolder(path);
           recent_locations_.addRecentMap(path, matched_client_index_);
         } else {
-          spdlog::warn("Selected folder does not contain .sec files: {}",
-                       Utils::fromUtf8Path(path));
+          // Clear stale selection & footer state so prior map's status never
+          // leaks onto an invalid or unreadable SEC folder.
+          selected_map_path_.clear();
+          matched_client_index_ = 0;
+          dialog_.setSelectedIndex(-1);
+          dialog_.setSelectedMapMissing(false);
           dialog_.setSelectedMapInfo(probe.map_info);
+          dialog_.setClientInfo({});
+          dialog_.setManualClientOverride(false);
+          dialog_.setIgnoreSignatures(false);
+          dialog_.setSignatureMismatch(false, "");
+          dialog_.setClientNotConfigured(false);
+          dialog_.setLoadEnabled(false);
+          dialog_.setStatusMessage(probe.map_info.description);
+          dialog_.setLoadError(probe.map_info.description);
+
+          if (probe.status ==
+              Presentation::SecFolderProbeResult::Status::Unreadable) {
+            spdlog::error("Failed to read SEC folder: {}", probe.error_message);
+          } else {
+            spdlog::warn("Selected folder does not contain .sec files: {}",
+                         Utils::fromUtf8Path(path));
+          }
         }
       });
 }
@@ -364,19 +456,41 @@ void StartupController::handleNewMapConfirmed(
       opts, file_dialog_owner_.token(),
       [this, map_config, selected_client_index = config.selected_client_index](
           const Core::FileDialogResult &res) {
-        if (!res.isSelected() || !state_manager_.isInStartupState()) {
+        if (!state_manager_.isInStartupState()) {
+          return;
+        }
+        if (res.outcome == Core::FileDialogOutcome::Error) {
+          const std::string err =
+              res.error.empty() ? "Failed to open save dialog." : res.error;
+          dialog_.setLoadError(err);
+          if (feedback_sink_) {
+            feedback_sink_->postAlert({
+                .severity = Core::UserFeedback::Severity::Error,
+                .title = "Save Dialog Failed",
+                .summary = err,
+                .source = "Startup",
+            });
+          } else {
+            spdlog::error("New map save dialog failed: {}", err);
+          }
+          return;
+        }
+        if (!res.isSelected()) {
           return;
         }
         const std::filesystem::path &save_path = res.firstPath();
         if (map_ops_.createAndSaveNewMap(map_config, save_path)) {
           refreshRecentMapsCache();
-          handleMapSelection(save_path,
-                             static_cast<int>(selected_client_index));
+          handleMapSelection(save_path, 0);
+          if (selected_client_index != 0u) {
+            handleClientSelection(selected_client_index);
+          }
         }
       });
 }
 
 void StartupController::handleLoadMap() {
+  dialog_.clearLoadError();
   spdlog::info("Loading map: {} (ignore_signatures={})",
                Utils::fromUtf8Path(selected_map_path_),
                dialog_.isIgnoreSignatures());
@@ -456,15 +570,22 @@ void StartupController::handleOpenRecentFolder(
   const std::filesystem::path dir =
       std::filesystem::is_directory(path, ec) ? path : path.parent_path();
   if (dir.empty() || !std::filesystem::exists(dir, ec)) {
-    spdlog::warn("Containing folder does not exist: {}",
-                 Utils::fromUtf8Path(dir));
+    const std::string msg =
+        "Containing folder does not exist: " + Utils::fromUtf8Path(dir);
+    dialog_.setLoadError(msg);
+    spdlog::warn("{}", msg);
     return;
   }
   if (!system_launcher_) {
     spdlog::warn("System launcher not configured");
     return;
   }
-  (void)system_launcher_->openDirectory(dir);
+  if (!system_launcher_->openDirectory(dir)) {
+    const std::string msg =
+        "Could not open folder in file manager: " + Utils::fromUtf8Path(dir);
+    dialog_.setLoadError(msg);
+    spdlog::warn("{}", msg);
+  }
 }
 
 void StartupController::handlePreferences() {
@@ -477,9 +598,151 @@ void StartupController::handlePreferences() {
   }
 }
 
+void StartupController::checkCrashRecovery(
+    const std::filesystem::path &user_config_dir_override) {
+  if (!feedback_sink_) {
+    return;
+  }
+  const std::filesystem::path config_dir =
+      user_config_dir_override.empty()
+          ? registry_.getStoragePaths().getUserConfigDir()
+          : user_config_dir_override;
+  if (config_dir.empty()) {
+    return;
+  }
+
+  const auto records = Services::MapBackupService::scanCrashMarkers(config_dir);
+  for (const auto &record : records) {
+    const std::string target_name =
+        record.target_otbm.empty()
+            ? std::string("an open map")
+            : Utils::fromUtf8Path(record.target_otbm.filename());
+    std::vector<std::string> details;
+    details.reserve(record.backup_paths.size());
+    for (const auto &bp : record.backup_paths) {
+      details.push_back(Utils::fromUtf8Path(bp));
+    }
+
+    const auto tok = feedback_owner_.token();
+    Core::UserFeedback::ChoiceRequest req;
+    req.severity = Core::UserFeedback::Severity::Warning;
+    req.title = "Editor Crashed";
+    req.message = std::format(
+        "The editor did not finish saving \"{}\". Backup files were found on "
+        "disk.\n\nWould you like to recover the previous map files?",
+        target_name);
+    req.details = std::move(details);
+    req.source = "CrashRecovery";
+    req.owner_token = tok;
+    req.options.push_back(Core::UserFeedback::ChoiceOption{
+        .label = "Recover Map",
+        .icon = ICON_FA_ROTATE_LEFT,
+        .emphasis = Core::UserFeedback::ButtonEmphasis::PrimaryAccent,
+        .on_selected =
+            [this, record, target_name, tok]() {
+              if (!tok.isAlive()) {
+                return;
+              }
+              const auto res =
+                  Services::MapBackupService::recoverFromBackups(record);
+              if (res.success) {
+                std::string del_err;
+                const bool marker_deleted =
+                    Services::MapBackupService::deleteCrashMarker(
+                        record.marker_path, &del_err);
+                refreshRecentMapsCache();
+                if (feedback_sink_) {
+                  feedback_sink_->postStatus({
+                      .severity = Core::UserFeedback::Severity::Success,
+                      .summary = std::format(
+                          "Recovered {} backup file(s) for {}.",
+                          res.restored_count, target_name),
+                      .source = "CrashRecovery",
+                      .record_in_log = true,
+                  });
+                  if (!marker_deleted) {
+                    feedback_sink_->postAlert({
+                        .severity = Core::UserFeedback::Severity::Warning,
+                        .priority = Core::UserFeedback::ModalPriority::Front,
+                        .title = "Crash Marker Cleanup Failed",
+                        .summary =
+                            del_err.empty()
+                                ? "Recovered map files, but failed to delete the crash recovery marker."
+                                : del_err,
+                        .source = "CrashRecovery",
+                    });
+                  }
+                }
+                return;
+              }
+              std::vector<std::string> failed_details;
+              failed_details.reserve(res.failed_paths.size());
+              for (const auto &fp : res.failed_paths) {
+                failed_details.push_back(Utils::fromUtf8Path(fp));
+              }
+              if (feedback_sink_) {
+                feedback_sink_->postAlert({
+                    .severity = Core::UserFeedback::Severity::Error,
+                    .priority = Core::UserFeedback::ModalPriority::Front,
+                    .title = "Map Recovery Failed",
+                    .summary = res.error.empty()
+                                   ? "Failed to restore one or more backup files."
+                                   : res.error,
+                    .details = std::move(failed_details),
+                    .source = "CrashRecovery",
+                });
+              }
+            },
+    });
+    req.options.push_back(Core::UserFeedback::ChoiceOption{
+        .label = "Ignore",
+        .icon = ICON_FA_XMARK,
+        .emphasis = Core::UserFeedback::ButtonEmphasis::SubtleDismiss,
+        .on_selected =
+            [this, record, tok]() {
+              if (!tok.isAlive()) {
+                return;
+              }
+              std::string del_err;
+              if (!Services::MapBackupService::deleteCrashMarker(
+                      record.marker_path, &del_err)) {
+                if (feedback_sink_) {
+                  feedback_sink_->postAlert({
+                      .severity = Core::UserFeedback::Severity::Error,
+                      .priority = Core::UserFeedback::ModalPriority::Front,
+                      .title = "Failed to Dismiss Crash Marker",
+                      .summary = del_err.empty()
+                                     ? "Failed to delete crash recovery marker file."
+                                     : del_err,
+                      .source = "CrashRecovery",
+                  });
+                }
+                return;
+              }
+              if (feedback_sink_) {
+                feedback_sink_->postStatus({
+                    .severity = Core::UserFeedback::Severity::Info,
+                    .summary = "Ignored crash recovery backup files.",
+                    .source = "CrashRecovery",
+                });
+              }
+            },
+    });
+    // Pressing Esc dismisses without deleting the marker so backups are never
+    // silently discarded without an explicit user choice.
+    req.on_escape = []() {};
+
+    feedback_sink_->requestChoice(std::move(req));
+  }
+}
+
 void StartupController::requestExit() {
   spdlog::info("Exit requested");
-  exit_requested_ = true;
+  if (on_exit_) {
+    on_exit_();
+  } else {
+    spdlog::warn("Exit callback not set");
+  }
 }
 
 } // namespace AppLogic

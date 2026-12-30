@@ -1,5 +1,4 @@
 #pragma once
-#include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
@@ -10,7 +9,9 @@
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/FeedbackLogDrawer.h"
+#include "UI/Dialogs/FeedbackModalHost.h"
+#include "UI/Dialogs/ProgressModal.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Dialogs/Replace/OklabTuningDialog.h"
 #include "UI/Dialogs/Replace/ReplaceDialog.h"
@@ -38,7 +39,6 @@ namespace MapEditor {
  */
 struct DialogContainer {
     // File menu dialogs
-    UI::UnsavedChangesModal unsaved_changes;
     UI::ExportMinimapDialog export_minimap;
     UI::ImportMapDialog import_map;
     UI::ImportMonstersDialog import_monsters;
@@ -49,25 +49,24 @@ struct DialogContainer {
     UI::MapPropertiesDialog map_properties;
     UI::EntityPropertiesWindow entity_properties;
     UI::BrowseFieldDialog browse_field;
-    UI::ConfirmationDialog properties_confirm;
-    UI::ConfirmationDialog browse_tile_confirm;
     UI::SetOutfitDialog set_outfit;
-    UI::ConfirmationDialog cleanup_confirm;
     UI::SpawnValidatorDialog spawn_validator_dialog;
 
     // Search dialogs
     UI::Dialogs::FindItemDialog find_item;
-    UI::ConfirmationDialog search_clear_confirm;
 
     // Replace Tool dialogs (value members, unique popup IDs)
     UI::Dialogs::ReplaceDialog replace_dialog;
     UI::Dialogs::OklabTuningDialog oklab_tuning_dialog;
     UI::Dialogs::RuleNameDialog rule_name_dialog;
-    UI::ConfirmationDialog replace_confirm;
-    UI::UnsavedChangesModal replace_unsaved_rules{"###ReplaceUnsavedRulesModal"};
 
     // Selection dialogs
     UI::BulkSpawnValueDialog bulk_spawn_value;
+
+    // Declarative user feedback modal host, progress modal & session log drawer
+    UI::FeedbackModalHost feedback_modal_host;
+    UI::FeedbackLogDrawer feedback_log_drawer;
+    UI::ProgressModal progress_modal;
 
     // Dialog controllers
     Presentation::ClientConfigurationController client_config_controller;

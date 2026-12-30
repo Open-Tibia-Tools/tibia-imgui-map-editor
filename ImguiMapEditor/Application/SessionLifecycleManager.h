@@ -55,6 +55,11 @@ public:
   bool extractDeferredSessions(MapTabManager &tab_manager);
 
   /**
+   * Discard any queued deferred tab close indices (used during full shutdown).
+   */
+  void clearPendingIndices() noexcept { pending_close_tab_indices_.clear(); }
+
+  /**
    * Check if there are any sessions waiting to be destroyed.
    */
   bool hasPendingDestruction() const;

@@ -66,6 +66,8 @@ public:
 
   [[nodiscard]] bool hasSprite(uint32_t sprite_id) const;
   void evictSprite(uint32_t sprite_id);
+  [[nodiscard]] std::vector<uint32_t>
+  evictSpritesInRange(uint32_t min_id, uint32_t max_id_exclusive);
 
   [[nodiscard]] size_t getLayerCount() const;
   [[nodiscard]] size_t getAllocatedLayerCount() const {

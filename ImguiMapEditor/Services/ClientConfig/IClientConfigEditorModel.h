@@ -13,6 +13,22 @@
 
 namespace MapEditor::Services::ClientConfig {
 
+enum class ClientConfigErrorContext : uint8_t {
+    Save = 0,
+    Import = 1,
+    Export = 2,
+};
+
+[[nodiscard]] constexpr std::string_view clientConfigErrorTitle(
+    ClientConfigErrorContext ctx) noexcept {
+    switch (ctx) {
+    case ClientConfigErrorContext::Import: return "Cannot Import Configuration";
+    case ClientConfigErrorContext::Export: return "Cannot Export Configuration";
+    case ClientConfigErrorContext::Save:
+    default: return "Cannot Save Configuration";
+    }
+}
+
 /**
  * Narrow, cohesive UI-facing contract for the Client Configuration dialog views.
  * Lives in Services/ so UI/Dialogs/ClientConfiguration/* never depends on Presentation/.
@@ -29,6 +45,9 @@ public:
     // === Read-Only Queries & Status ===
     [[nodiscard]] virtual ClientConfigEditorStatus status() const = 0;
     [[nodiscard]] virtual const std::string& validationError() const = 0;
+    [[nodiscard]] virtual ClientConfigErrorContext validationErrorContext() const noexcept {
+        return ClientConfigErrorContext::Save;
+    }
     [[nodiscard]] virtual const std::vector<Domain::ClientTemplate>& templates() const = 0;
     [[nodiscard]] virtual const std::vector<uint32_t>& filteredVersions() const = 0;
     [[nodiscard]] virtual const ClientConfigDraft* getDraft(uint32_t index) const = 0;
@@ -64,7 +83,7 @@ public:
     virtual void requestReloadActiveClient() = 0;
     [[nodiscard]] virtual bool exportActiveProfile(const std::filesystem::path& path,
                                                    bool strip_local_paths,
-                                                   std::string* out_error = nullptr) const = 0;
+                                                   std::string* out_error = nullptr) = 0;
     [[nodiscard]] virtual bool importProfile(const std::filesystem::path& path,
                                              std::string* out_error = nullptr) = 0;
 

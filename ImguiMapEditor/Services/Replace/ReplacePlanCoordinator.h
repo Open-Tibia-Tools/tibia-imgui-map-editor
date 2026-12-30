@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Jobs/ITimeSlicedTask.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/ReplacePlanService.h"
@@ -11,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -111,9 +113,22 @@ public:
     return pending_plan_ ? std::optional<uint64_t>(pending_plan_->session_id)
                          : std::nullopt;
   }
+  [[nodiscard]] size_t getPendingPlanTileCount() const noexcept {
+    return pending_plan_ ? pending_plan_->plan.tile_ops.size() : 0u;
+  }
+  [[nodiscard]] std::optional<Domain::Replace::ReplacePlan>
+  takePendingPlanFor(uint64_t session_id);
 
   [[nodiscard]] Domain::Replace::ReplaceApplyResult
   applyPendingPlan(const PlanTargetBinding &binding, bool post_borderize);
+
+  [[nodiscard]] std::unique_ptr<Core::Jobs::ITimeSlicedTask>
+  createPendingApplyTask(
+      uint64_t session_id, const PlanTargetBinding &binding,
+      bool post_borderize,
+      std::shared_ptr<Domain::Replace::ReplaceApplyResult> out_result,
+      std::function<void(std::span<const Domain::Position>)>
+          on_rollback_positions);
 
   void syncStaticDiagnostics(ReplaceSessionState &state,
                              const PlanTargetBinding &binding,
@@ -121,6 +136,27 @@ public:
   void refreshDryRunTelemetry(ReplaceSessionState &state,
                               const PlanTargetBinding &binding,
                               const Domain::Replace::ViewportRegion &viewport);
+  void startDryRunTelemetry(
+      uint64_t session_id, ReplaceSessionState &state,
+      const PlanTargetBinding &binding,
+      const Domain::Replace::ViewportRegion &viewport,
+      std::chrono::microseconds initial_budget = std::chrono::milliseconds(12));
+  bool stepDryRunTelemetry(
+      uint64_t session_id, ReplaceSessionState &state,
+      const PlanTargetBinding &binding,
+      std::chrono::microseconds budget = std::chrono::milliseconds(12));
+  void cancelActiveTelemetry() noexcept;
+  void cancelTelemetryForSession(uint64_t session_id) noexcept;
+  [[nodiscard]] bool isTelemetryRunning() const noexcept {
+    return telemetry_planner_.isActive();
+  }
+  [[nodiscard]] bool isTelemetryRunningFor(uint64_t session_id) const noexcept {
+    return telemetry_planner_.isActive() && active_telemetry_session_id_ &&
+           *active_telemetry_session_id_ == session_id;
+  }
+  [[nodiscard]] ReplacePlanProgress getTelemetryProgress() const noexcept {
+    return telemetry_planner_.getProgress();
+  }
   void updatePreviewSnapshot(ReplaceSessionState &state,
                              const PlanTargetBinding &binding,
                              const Domain::Replace::ViewportRegion &viewport);
@@ -153,7 +189,7 @@ public:
   formatConfirmMessage(const Domain::Replace::ReplacePlan &plan,
                        bool post_borderize);
   [[nodiscard]] static std::string
-  formatApplySuccessToast(const Domain::Replace::ReplaceApplyResult &result);
+  formatApplySuccessStatus(const Domain::Replace::ReplaceApplyResult &result);
   [[nodiscard]] static ApplyNotice
   formatApplyNotice(const Domain::Replace::ReplaceApplyResult &result);
   [[nodiscard]] static std::string
@@ -179,6 +215,12 @@ private:
   const Domain::ChunkedMap *active_plan_map_ = nullptr;
   bool active_plan_first_frame_ = true;
   std::optional<PendingPlan> pending_plan_;
+
+  std::optional<uint64_t> active_telemetry_session_id_;
+  const Domain::ChunkedMap *active_telemetry_map_ = nullptr;
+  const Domain::ItemDefinitionStore *active_telemetry_item_store_ = nullptr;
+  uint64_t active_telemetry_catalog_epoch_ = 0ULL;
+  TelemetryCacheKey active_telemetry_key_{};
 };
 
 } // namespace Replace

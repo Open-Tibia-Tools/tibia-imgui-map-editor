@@ -15,6 +15,10 @@ namespace Brushes {
 class BrushRegistry;
 } // namespace Brushes
 
+namespace Core::UserFeedback {
+class IFeedbackSink;
+} // namespace Core::UserFeedback
+
 namespace Domain {
 class ChunkedMap;
 class ItemDefinitionStore;
@@ -38,6 +42,7 @@ struct ContainerActionContext {
   const Brushes::BrushRegistry *brushes = nullptr;
   Services::Properties::ItemValidationOptions validation_options{};
   bool show_notifications = true;
+  Core::UserFeedback::IFeedbackSink *feedback = nullptr;
 };
 
 struct ContainerActionOutcome {

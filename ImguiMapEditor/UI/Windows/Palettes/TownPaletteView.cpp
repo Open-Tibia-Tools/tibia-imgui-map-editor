@@ -2,20 +2,22 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/TownTempleBrush.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapBrushSessionState.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/PaletteEntityCard.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
+#include "UI/Widgets/PickModeBanner.h"
 #include "Utils/AsciiStringUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
 #include <format>
 #include <imgui.h>
-#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,9 +60,8 @@ void TownPaletteView::onActivated(const HardcodedPaletteContext &ctx) {
 
 void TownPaletteView::onMapSessionChanged() {
   selectedTownId_ = 0;
-  pendingDeleteTownId_ = 0;
   editDialog_.reset(lastBrushController_, lastModeCoordinator_);
-  deleteConfirm_.reset();
+  feedbackOwner_.cancelPending();
 }
 
 void TownPaletteView::saveMapSessionState(
@@ -99,28 +100,78 @@ void TownPaletteView::activateSetTemple(const HardcodedPaletteContext &ctx,
     tb->setTownId(town->id, town->name);
     ctx.modeCoordinator->activateBrush(
         tb, Core::BrushActivationReason::TownTemplePick);
-    spdlog::info(
-        "Click a ground tile to set temple for '{}' (Esc/Right-click to cancel).",
-        town->name);
   }
 }
 
 void TownPaletteView::requestDeleteTown(const HardcodedPaletteContext &ctx,
                                         uint32_t townId) {
-  if (!ctx.map) {
+  if (!ctx.map || !ctx.feedbackSink) {
     return;
   }
   const auto *town = ctx.map->getTown(townId);
   if (!town) {
     return;
   }
-  pendingDeleteTownId_ = townId;
+  feedbackOwner_.cancelPending();
   const size_t houseCount = ctx.map->countHousesForTown(townId);
   std::string msg = std::format("Delete town '{}' (#{})?", town->name, town->id);
   if (houseCount > 0) {
     msg += std::format("\n{} house(s) will be reassigned to No Town.", houseCount);
   }
-  deleteConfirm_.show("Delete Town", msg, ICON_FA_TRASH " Delete", true);
+
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedbackSink,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = Core::UserFeedback::Severity::Warning,
+          .title = "Delete Town",
+          .message = std::move(msg),
+          .source = "TownPalette",
+          .owner_token = feedbackOwner_.token(),
+          .confirm_label = "Delete",
+          .confirm_icon = ICON_FA_TRASH,
+          .confirm_emphasis =
+              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+          .on_confirm =
+              [this, ctx, townId]() { executeDeleteTown(ctx, townId); },
+          .cancel_icon = ICON_FA_XMARK,
+      });
+}
+
+void TownPaletteView::executeDeleteTown(const HardcodedPaletteContext &ctx,
+                                        uint32_t delId) {
+  if (!ctx.map || delId == 0 || ctx.map->getTown(delId) == nullptr) {
+    return;
+  }
+  if (ctx.history) {
+    ctx.history->beginOperation("Delete town",
+                                Domain::History::ActionType::Delete);
+    ctx.history->recordTownBefore(ctx.map, delId);
+    for (uint32_t hid : ctx.map->getHouseIdsForTown(delId)) {
+      ctx.history->recordHouseBefore(ctx.map, hid);
+    }
+  }
+  ctx.map->detachHousesFromTown(delId);
+  ctx.map->removeTown(delId);
+  if (ctx.history) {
+    ctx.history->endOperation(ctx.map);
+  }
+  if (ctx.brushController) {
+    if (auto *tb = ctx.brushController->getTownTempleBrush();
+        tb && !tb->isPickMode() && tb->getTownId() == delId) {
+      const bool wasSelected =
+          (ctx.brushController->getSelectedBrush() == tb);
+      tb->setTownId(0);
+      if (wasSelected && ctx.modeCoordinator) {
+        ctx.modeCoordinator->forgetSelectedBrush();
+      }
+    }
+  }
+  if (selectedTownId_ == delId) {
+    selectedTownId_ = 0;
+  }
+  if (ctx.onMapModified) {
+    ctx.onMapModified();
+  }
 }
 
 void TownPaletteView::renderControls(const HardcodedPaletteContext & /*ctx*/,
@@ -295,9 +346,9 @@ void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     editDialog_.openCreate(*ctx.map);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Add a new town");
-  }
+  Utils::SetTooltipOnHover(
+      hasMap ? "Add a new town" : "Load a map to add a town",
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasTown);
@@ -305,18 +356,21 @@ void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     editDialog_.openEdit(*ctx.map, selectedTownId_);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Edit selected town");
-  }
+  Utils::SetTooltipOnHover(
+      hasTown ? "Edit selected town"
+              : (hasMap ? "Select a town to edit" : "Load a map to edit towns"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::BeginDisabled(!hasTown);
   if (ImGui::Button(ICON_FA_CIRCLE_MINUS " Remove", ImVec2(btnW, 0))) {
     requestDeleteTown(ctx, selectedTownId_);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Delete selected town");
-  }
+  Utils::SetTooltipOnHover(
+      hasTown ? "Delete selected town"
+              : (hasMap ? "Select a town to remove"
+                        : "Load a map to remove towns"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   const bool activeSet = isSetTempleActiveFor(ctx.brushController, selectedTownId_);
@@ -330,7 +384,9 @@ void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
                           SemanticColors::AccentButtonText(accent));
     pushed = 3;
   }
-  ImGui::BeginDisabled(!hasTown || !ctx.brushController || !ctx.modeCoordinator);
+  const bool canSetTemple =
+      hasTown && ctx.brushController != nullptr && ctx.modeCoordinator != nullptr;
+  ImGui::BeginDisabled(!canSetTemple);
   if (ImGui::Button(ICON_FA_LOCATION_CROSSHAIRS " Set Temple", ImVec2(btnW, 0))) {
     activateSetTemple(ctx, selectedTownId_);
   }
@@ -338,9 +394,13 @@ void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
   if (pushed > 0) {
     ImGui::PopStyleColor(pushed);
   }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Click a ground tile on the map to set temple position");
-  }
+  Utils::SetTooltipOnHover(
+      canSetTemple
+          ? "Click a ground tile on the map to set temple position"
+          : (!hasMap ? "Load a map first"
+                     : (!hasTown ? "Select a town to set its temple position"
+                                 : "Brush controller unavailable")),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 }
 
 void TownPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
@@ -359,39 +419,32 @@ void TownPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
     }
   }
 
-  if (deleteConfirm_.render() == ConfirmationDialog::Result::Confirmed &&
-      ctx.map && pendingDeleteTownId_ != 0) {
-    const uint32_t delId = pendingDeleteTownId_;
-    pendingDeleteTownId_ = 0;
-    if (ctx.history) {
-      ctx.history->beginOperation("Delete town",
-                                  Domain::History::ActionType::Delete);
-      ctx.history->recordTownBefore(ctx.map, delId);
-      for (uint32_t hid : ctx.map->getHouseIdsForTown(delId)) {
-        ctx.history->recordHouseBefore(ctx.map, hid);
-      }
-    }
-    ctx.map->detachHousesFromTown(delId);
-    ctx.map->removeTown(delId);
-    if (ctx.history) {
-      ctx.history->endOperation(ctx.map);
-    }
-    if (ctx.brushController) {
-      if (auto *tb = ctx.brushController->getTownTempleBrush();
-          tb && !tb->isPickMode() && tb->getTownId() == delId) {
-        const bool wasSelected =
-            (ctx.brushController->getSelectedBrush() == tb);
-        tb->setTownId(0);
-        if (wasSelected && ctx.modeCoordinator) {
-          ctx.modeCoordinator->forgetSelectedBrush();
+  if (!editDialog_.isPicking() && ctx.brushController) {
+    if (auto *tb = ctx.brushController->getTownTempleBrush();
+        tb && !tb->isPickMode() && ctx.brushController->isCurrentBrush(tb) &&
+        tb->getTownId() != 0) {
+      const uint32_t tid = tb->getTownId();
+      const auto *town = ctx.map ? ctx.map->getTown(tid) : nullptr;
+      const std::string prompt =
+          (town && !town->name.empty())
+              ? std::format("Set Temple for '{}': Click any ground tile "
+                            "(Right-click or Esc to cancel)",
+                            town->name)
+              : std::format("Set Temple for Town #{}: Click any ground tile "
+                            "(Right-click or Esc to cancel)",
+                            tid);
+      if (Widgets::renderPickModeBanner(Widgets::PickModeBannerOptions{
+              .window_id = "##TownTemplePickBanner",
+              .prompt = prompt,
+              .modal_popup_open = false,
+              .handle_escape_key = true,
+          })) {
+        if (ctx.modeCoordinator) {
+          (void)ctx.modeCoordinator->cancelTownTempleMode();
+        } else {
+          tb->setTownId(0);
         }
       }
-    }
-    if (selectedTownId_ == delId) {
-      selectedTownId_ = 0;
-    }
-    if (ctx.onMapModified) {
-      ctx.onMapModified();
     }
   }
 }

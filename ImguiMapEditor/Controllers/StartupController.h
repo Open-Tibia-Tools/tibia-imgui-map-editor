@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Core/IAppStateQuery.h"
 #include "Core/IFileDialogService.h"
 #include "Core/IStartupMapOperations.h"
@@ -63,13 +64,19 @@ public:
   void selectClientForSwitch(uint32_t client_index);
 
   /**
+   * Scan per-PID crash recovery markers and prompt user via IFeedbackSink
+   * ("Editor Crashed": [Recover Map] [Ignore]). Never deletes markers on scan.
+   */
+  void checkCrashRecovery(
+      const std::filesystem::path &user_config_dir_override = {});
+
+  /**
    * Request application exit.
    */
   void requestExit();
-  bool shouldExit() const { return exit_requested_; }
 
   /**
-   * Set callbacks for opening global dialogs.
+   * Set callbacks for opening global dialogs and routed exit.
    * Must be set by Application after construction.
    */
   void setPreferencesCallback(std::function<void()> callback) {
@@ -77,6 +84,9 @@ public:
   }
   void setClientConfigCallback(std::function<void()> callback) {
     on_open_client_config_ = std::move(callback);
+  }
+  void setExitCallback(std::function<void()> callback) {
+    on_exit_ = std::move(callback);
   }
   void setDetectedFluidMappingProvider(
       std::function<std::optional<Domain::FluidMapping>()> provider) {
@@ -88,6 +98,14 @@ public:
   void setSystemLauncher(Core::ISystemLauncher *launcher) noexcept {
     system_launcher_ = launcher;
   }
+  void setFeedbackSink(Core::UserFeedback::IFeedbackSink *sink) noexcept {
+    feedback_sink_ = sink;
+  }
+  void cancelPendingDialogs() noexcept {
+    file_dialog_owner_.cancelPending();
+    feedback_owner_.cancelPending();
+  }
+  void reportLoadError(std::string_view message);
 
   [[nodiscard]] static UI::SelectedMapInfo
   buildSelectedMapInfo(const std::filesystem::path &path,
@@ -134,16 +152,18 @@ private:
   Presentation::StartupDashboardService dashboard_service_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ISystemLauncher *system_launcher_ = nullptr;
+  Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::UserFeedback::ScopedFeedbackOwner feedback_owner_;
 
   // === State ===
   std::filesystem::path selected_map_path_;
   uint32_t matched_client_index_ = 0;
-  bool exit_requested_ = false;
 
   // === Callbacks ===
   std::function<void()> on_open_preferences_;
   std::function<void()> on_open_client_config_;
+  std::function<void()> on_exit_;
   std::function<std::optional<Domain::FluidMapping>()>
       detected_fluid_mapping_provider_;
 };

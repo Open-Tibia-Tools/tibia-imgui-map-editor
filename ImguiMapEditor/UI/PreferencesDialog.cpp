@@ -4,6 +4,7 @@
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <imgui.h>
 
@@ -16,50 +17,80 @@ PreferencesDialog::~PreferencesDialog() = default;
 
 void PreferencesDialog::show() {
   should_open_ = true;
+  is_open_ = true;
+  escape_guard_.reset();
   secondary_client_tab_.refreshPresets();
 }
 
 PreferencesDialog::Result PreferencesDialog::render() {
-  Result result = Result::None;
+  if (!is_open_ && !should_open_) {
+    return Result::None;
+  }
 
+  Result result = Result::None;
+  const bool focus_on_open = should_open_;
   if (should_open_) {
-    ImGui::OpenPopup("Preferences###PreferencesDialog");
     should_open_ = false;
     is_open_ = true;
     secondary_client_tab_.onDialogOpened();
   }
 
-  const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(640, 500), ImGuiCond_Appearing);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(540, 420),
+  // Capture BEFORE rendering tabs/sub-windows so closing HotkeyEditorModal via
+  // Esc can never fall through and double-close PreferencesDialog.
+  const bool editor_was_open = hotkeys_tab_.isEditorModalOpen();
+
+  const ImGuiViewport *vp = ImGui::GetMainViewport();
+  const float dpi = std::max(1.0f, ImGui::GetStyle().FontScaleDpi);
+  const float init_w = std::min(680.0f * dpi, vp->WorkSize.x * 0.92f);
+  const float init_h = std::min(520.0f * dpi, vp->WorkSize.y * 0.90f);
+  Utils::prepareCenteredDialogWindow(ImVec2(init_w, init_h),
+                                     focus_on_open && !editor_was_open,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(540.0f, 420.0f),
                                       ImVec2(FLT_MAX, FLT_MAX));
 
-  if (ImGui::BeginPopupModal("Preferences###PreferencesDialog", &is_open_, 0)) {
+  bool keep_open = true;
+  bool opened_client_config = false;
+  bool close_clicked = false;
+  bool esc_close = false;
+
+  if (ImGui::Begin("Preferences###PreferencesDialog", &keep_open,
+                   Utils::kWorkDialogWindowFlags)) {
     secondary_client_tab_.onDialogOpened();
     const ImGuiStyle &style = ImGui::GetStyle();
-    bool opened_client_config = false;
 
+    ImGui::BeginDisabled(editor_was_open);
     renderHeaderBar(opened_client_config);
 
     const float footer_height =
         ImGui::GetFrameHeightWithSpacing() + style.ItemSpacing.y * 2.0f;
     renderTabBar(footer_height);
 
-    const bool close_clicked = renderFooter();
-    if (close_clicked || opened_client_config || shouldCloseOnEscape()) {
-      closeModal(result);
-    }
+    close_clicked = renderFooter();
+    ImGui::EndDisabled();
 
-    ImGui::EndPopup();
+    const bool editor_blocking =
+        editor_was_open || hotkeys_tab_.isEditorModalOpen();
+    esc_close = escape_guard_.consumeEscapeIfSafe(editor_blocking);
+  }
+  ImGui::End();
 
-    if (opened_client_config && on_open_client_config_) {
-      on_open_client_config_();
-    }
-  } else if (is_open_) {
-    secondary_client_tab_.onDialogClosed();
-    is_open_ = false;
-    result = Result::Closed;
+  // Render HotkeyEditorModal as a sibling non-docking window outside
+  // BeginDisabled so it remains fully interactive while Preferences is dimmed.
+  hotkeys_tab_.renderEditorModal();
+
+  const bool editor_still_blocking =
+      editor_was_open || hotkeys_tab_.isEditorModalOpen();
+  const bool titlebar_x_close =
+      !keep_open && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+  if (!editor_still_blocking &&
+      (close_clicked || opened_client_config || esc_close ||
+       titlebar_x_close)) {
+    closeModal(result);
+  }
+
+  if (opened_client_config && on_open_client_config_) {
+    on_open_client_config_();
   }
 
   return result;
@@ -81,11 +112,10 @@ void PreferencesDialog::renderHeaderBar(bool &opened_client_config) const {
     opened_client_config = true;
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover(
-      on_open_client_config_
-          ? "Open Client Configuration to add, edit, or test client profiles"
-          : "Client Configuration is unavailable",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetActionTooltip(
+      static_cast<bool>(on_open_client_config_),
+      "Open Client Configuration to add, edit, or test client profiles",
+      "Client Configuration is unavailable");
   ImGui::Separator();
   ImGui::Spacing();
 }
@@ -119,7 +149,7 @@ void PreferencesDialog::renderTabBar(float footer_height) {
         std::max(100.0f, ImGui::GetContentRegionAvail().y - footer_height);
     if (ImGui::BeginChild("##PrefsHotkeysBody", ImVec2(0, body_h),
                           ImGuiChildFlags_None)) {
-      hotkeys_tab_.render();
+      hotkeys_tab_.render(/*render_editor_inline=*/false);
     }
     ImGui::EndChild();
     ImGui::EndTabItem();
@@ -142,24 +172,22 @@ void PreferencesDialog::renderTabBar(float footer_height) {
 bool PreferencesDialog::renderFooter() const {
   ImGui::Separator();
   ImGui::Spacing();
-  constexpr float kButtonWidth = 110.0f;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, (ImGui::GetContentRegionAvail().x - kButtonWidth) * 0.5f));
-  return ImGui::Button(ICON_FA_CHECK " Close", ImVec2(kButtonWidth, 0));
-}
-
-bool PreferencesDialog::shouldCloseOnEscape() const {
-  return ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-         !ImGui::IsAnyItemActive() && !hotkeys_tab_.isEditorModalOpen() &&
-         ImGui::IsKeyPressed(ImGuiKey_Escape);
+  const std::array<Utils::ModalButtonSpec, 1> buttons{{
+      {
+          .label = ICON_FA_XMARK " Close",
+          .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+          .enabled_tooltip = "Close Preferences (Esc)",
+      },
+  }};
+  return Utils::renderPatternAFooter(buttons, nullptr, 110.0f) == 0;
 }
 
 void PreferencesDialog::closeModal(Result &result) {
   secondary_client_tab_.onDialogClosed();
   result = Result::Closed;
-  ImGui::CloseCurrentPopup();
   is_open_ = false;
+  should_open_ = false;
+  escape_guard_.reset();
 }
 
 } // namespace MapEditor::UI

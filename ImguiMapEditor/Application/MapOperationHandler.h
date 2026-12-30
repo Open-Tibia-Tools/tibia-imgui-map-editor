@@ -1,6 +1,8 @@
 #pragma once
 #include "Application/MapLoadingService.h"
 #include "Application/MapTabManager.h"
+#include "Core/Feedback/IFeedbackSink.h"
+#include "Core/Feedback/IOperationRunner.h"
 #include "Core/IFileDialogService.h"
 #include "Core/IStartupMapOperations.h"
 #include "Domain/ChunkedMap.h"
@@ -8,7 +10,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
-#include "Services/ViewSettings.h"
 #include "UI/Dialogs/MapCompatibilityPopup.h"
 #include <cstdint>
 #include <filesystem>
@@ -23,8 +24,10 @@ namespace IO {
 class ZoneCodecRegistry;
 }
 namespace Services {
+struct AppSettings;
 class ClientDataService;
 class SpriteManager;
+class StoragePaths;
 class TilesetService;
 } // namespace Services
 namespace Brushes {
@@ -57,16 +60,13 @@ public:
 
   using SessionID = EditorSession::SessionID;
 
-  // Log severity levels for operation feedback
-  enum class NotificationType { Success, Error, Info, Warning };
-
   MapOperationHandler(Services::ConfigService &config,
                       Services::ClientVersionRegistry &versions,
                       Services::RecentLocationsService &recent_locations,
-                      Services::ViewSettings &view_settings,
                       AppLogic::MapTabManager &tab_manager,
                       Brushes::BrushRegistry &brush_registry,
-                      Services::TilesetService &tileset_service);
+                      Services::TilesetService &tileset_service,
+                      Core::UserFeedback::IOperationRunner &operation_runner);
 
   // Destructor must be declared here and defined in .cpp due to
   // forward-declared unique_ptr members
@@ -75,14 +75,15 @@ public:
   // Modern map operations (direct, no dialog state)
   void handleOpenMap();   // Opens file browser
   void handleSaveMap();   // Saves active map
-  bool handleSaveSession(SessionID session_id);
   void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
   void handleSaveAsMap(); // Save as dialog
   void handleSaveAllMaps();
   void saveAllModifiedAsync(std::function<void(bool)> cb);
-  void handleSaveConvertedCopy(const Domain::MapFormatProfile &target_profile,
-                               uint32_t items_major, uint32_t items_minor,
-                               bool remap_fluid_subtypes = false);
+  void handleSaveConvertedCopy(
+      SessionID session_id, const Domain::MapFormatProfile &target_profile,
+      uint32_t items_major, uint32_t items_minor,
+      bool remap_fluid_subtypes = false,
+      std::function<void(bool accepted)> on_dialog_resolved = nullptr);
   void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index,
                            bool ignore_signatures = false,
                            bool skip_compat_check = false) override;
@@ -125,6 +126,14 @@ public:
   void setMapLoadedCallback(MapLoadedCallback callback) {
     on_map_loaded_ = std::move(callback);
   }
+  void setStartupLoadErrorCallback(std::function<void(std::string_view)> cb) {
+    on_startup_load_error_ = std::move(cb);
+  }
+  void setFeedbackSink(Core::UserFeedback::IFeedbackSink *sink) noexcept;
+  void setAppSettings(const Services::AppSettings *app_settings) noexcept;
+  void setStoragePaths(Services::StoragePaths storage_paths) noexcept;
+  void setIsTabMutationFrozenCallback(std::function<bool()> cb);
+  void cancelPendingDialogs() noexcept;
   [[nodiscard]] static std::string
   formatMissingClientReason(const Domain::ClientVersion *cv, uint32_t index,
                             const std::filesystem::path &data_root);
@@ -135,9 +144,6 @@ public:
     return pending_map_path_;
   }
   uint32_t getCurrentVersion() const { return current_client_index_; }
-
-  // State accessor
-  bool isLoading() const { return is_loading_; }
 
   // Dependencies needed by Application after load
   void setExistingResources(Services::ClientDataService *client_data,
@@ -166,20 +172,32 @@ public:
   bool hasPendingMapLoad() const { return deferred_load_pending_; }
 
 private:
+  [[nodiscard]] bool tryFocusAlreadyOpenMap(const std::filesystem::path &path);
   void loadMapFromPath(const std::filesystem::path &path, uint32_t index,
                        bool ignore_signatures = false);
+  void finalizeLoadedOtbm(const std::filesystem::path &path,
+                          uint32_t resolved_client_index,
+                          MapLoadingResult result,
+                          size_t missing_creatures_before);
+  void finalizeLoadedSec(const std::filesystem::path &sec_folder,
+                         uint32_t resolved_client_index,
+                         MapLoadingResult result);
+  void finalizeCreatedNewMap(const Domain::NewMapConfig &config,
+                             uint32_t resolved_client_index,
+                             MapLoadingResult result);
   void transferNewResources(MapLoadingResult result);
-  void notify(NotificationType type, const std::string &message);
+  void reportLoadError(std::string title, std::string message);
 
   // Dependencies (not owned)
   Services::ConfigService &config_;
   Services::ClientVersionRegistry &versions_;
   Services::RecentLocationsService &recent_locations_;
+  AppLogic::MapTabManager &tab_manager_;
+  Core::UserFeedback::IOperationRunner &operation_runner_;
 
   // State (declared before owned collaborators that borrow references to it)
   std::filesystem::path pending_map_path_;
   uint32_t current_client_index_ = 0;
-  bool is_loading_ = false;
 
   // Existing resources (not owned, for reuse check)
   Services::ClientDataService *existing_client_data_ = nullptr;
@@ -192,8 +210,9 @@ private:
   uint32_t deferred_load_index_ = 0;
   bool deferred_load_ignore_signatures_ = false;
 
-  // Owned collaborators (loading_service_ declared first so save_coordinator_
-  // and compatibility_ can safely borrow references to it until destroyed)
+  // Owned collaborators (loading_service_ declared first so
+  // save_coordinator_ and compatibility_ can safely borrow references until
+  // destroyed)
   std::unique_ptr<MapLoadingService> loading_service_;
   std::unique_ptr<MapConversionHandler> conversion_handler_;
   std::unique_ptr<MapSaveCoordinator> save_coordinator_;
@@ -201,8 +220,12 @@ private:
 
   // Callbacks & open-dialog ownership
   MapLoadedCallback on_map_loaded_;
+  std::function<void(std::string_view)> on_startup_load_error_;
+  std::function<bool()> is_tab_mutation_frozen_;
+  Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::ScopedOwner async_owner_;
 };
 
 } // namespace AppLogic

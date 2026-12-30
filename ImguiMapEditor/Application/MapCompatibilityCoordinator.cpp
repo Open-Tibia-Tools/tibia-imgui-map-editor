@@ -10,7 +10,6 @@
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <cstddef>
 #include <format>
@@ -36,16 +35,7 @@ std::string joinCommaSeparated(const std::vector<std::string> &items) {
 }
 
 std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
-  std::error_code ec;
-  auto norm = std::filesystem::weakly_canonical(path, ec);
-  if (ec || norm.empty()) {
-    norm = path.lexically_normal();
-  }
-  std::string key = Utils::fromUtf8Path(norm);
-#ifdef _WIN32
-  key = Utils::toLowerAscii(key);
-#endif
-  return key;
+  return Utils::pathComparisonKey(path);
 }
 
 } // namespace
@@ -264,13 +254,21 @@ UI::MapCompatibilityResult MapCompatibilityCoordinator::checkCompatibility(
 }
 
 bool MapCompatibilityCoordinator::probeSecondMap(
-    const std::filesystem::path &path, const Context &ctx) {
+    const std::filesystem::path &path, const Context &ctx,
+    std::string *out_error) {
   const std::string path_utf8 = Utils::fromUtf8Path(path);
   spdlog::info("Opening second map: {}", path_utf8);
 
   auto header_result = IO::OtbmReader::readHeader(path);
   if (!header_result.success) {
-    spdlog::error("Failed to read map: {}", header_result.error);
+    const std::string err =
+        header_result.error.empty()
+            ? ("Failed to read map header: " + path_utf8)
+            : header_result.error;
+    if (out_error) {
+      *out_error = err;
+    }
+    spdlog::error("Failed to read map: {}", err);
     return false;
   }
 

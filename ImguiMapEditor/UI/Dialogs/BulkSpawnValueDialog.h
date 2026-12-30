@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Services/Selection/BulkSpawnOperations.h"
+#include "UI/Utils/UIUtils.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -95,7 +96,7 @@ private:
       Services::Selection::BulkSpawnSizeTarget::Both;
   bool include_alternatives_ = false;
   std::string alternatives_checkbox_label_;
-  std::string pending_close_title_;
+  Utils::DialogEscapeGuard escape_guard_{};
 };
 
 } // namespace MapEditor::UI

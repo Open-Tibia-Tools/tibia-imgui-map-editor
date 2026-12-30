@@ -83,6 +83,9 @@ public:
   void markSyncedAfterCommit(const Services::Properties::PropertyTarget &target,
                              const Context &ctx);
 
+  [[nodiscard]] bool hasUncommittedEdit(
+      const Services::Properties::PropertyTarget &target) const noexcept;
+
   [[nodiscard]] InspectorAction
   render(const Services::Properties::PropertyTarget &target,
          const Context &ctx);

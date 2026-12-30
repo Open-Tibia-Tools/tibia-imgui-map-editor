@@ -54,18 +54,27 @@ void renderMetadataSection(const Services::Properties::MapMetadataSummary &meta,
   renderColumnPairLabels("Map Name", "Client Version", half_w + sp, label_col);
   ImGui::SetNextItemWidth(half_w);
   ImGui::InputText("##mapname", &map_name, ImGuiInputTextFlags_ReadOnly);
+  Utils::SetActionTooltip(
+      false, {},
+      "Map name is derived from the file name (use Save As to rename).");
   ImGui::SameLine(0.0f, sp);
   ImGui::SetNextItemWidth(-FLT_MIN);
   ImGui::InputText("##clientver", &client_ver, ImGuiInputTextFlags_ReadOnly);
+  Utils::SetActionTooltip(
+      false, {}, "Client version is determined by the active client profile.");
 
   renderColumnPairLabels("Width (X)", "Height (Y)", kDimW + sp, label_col);
   int map_w = static_cast<int>(meta.map_width);
   int map_h = static_cast<int>(meta.map_height);
   ImGui::SetNextItemWidth(kDimW);
   ImGui::InputInt("##w", &map_w, 0, 0, ImGuiInputTextFlags_ReadOnly);
+  Utils::SetActionTooltip(false, {},
+                          "Map dimensions are read-only after creation.");
   ImGui::SameLine(0.0f, sp);
   ImGui::SetNextItemWidth(kDimW);
   ImGui::InputInt("##h", &map_h, 0, 0, ImGuiInputTextFlags_ReadOnly);
+  Utils::SetActionTooltip(false, {},
+                          "Map dimensions are read-only after creation.");
   ImGui::EndDisabled();
 }
 
@@ -184,8 +193,7 @@ bool renderSidecarSection(Services::Properties::MapPropertyEdit &edit,
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::InputText(r.id, r.value)) changed = true;
     ImGui::EndDisabled();
-    Utils::SetTooltipOnHover(r.enabled ? r.active_tip : r.disabled_tip,
-                             ImGuiHoveredFlags_AllowWhenDisabled);
+    Utils::SetActionTooltip(r.enabled, r.active_tip, r.disabled_tip);
   }
   return changed;
 }

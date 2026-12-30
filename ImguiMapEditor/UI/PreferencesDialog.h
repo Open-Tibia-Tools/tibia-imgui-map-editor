@@ -6,11 +6,18 @@
 #include "UI/Preferences/PreferencesEditorTab.h"
 #include "UI/Preferences/PreferencesHotkeysTab.h"
 #include "UI/Preferences/PreferencesSecondaryClientTab.h"
+#include "UI/Utils/UIUtils.h"
 #include <filesystem>
 #include <functional>
+#include <string>
 #include <utility>
 
 namespace MapEditor {
+
+namespace Core::UserFeedback {
+class IDirtyDraftGuard;
+class IFeedbackSink;
+}
 
 namespace Domain {
 struct SelectionSettings;
@@ -45,9 +52,16 @@ public:
 
   // === Secondary Client Callbacks ===
 
-  using LoadSecondaryCallback = PreferencesSecondaryClientTab::LoadCallback;
+  using LoadSecondaryCallback =
+      PreferencesSecondaryClientTab::LoadSecondaryCallback;
   void setLoadSecondaryCallback(LoadSecondaryCallback callback) {
-    secondary_client_tab_.setLoadCallback(std::move(callback));
+    secondary_client_tab_.setLoadSecondaryCallback(std::move(callback));
+  }
+  void setSecondaryLoadError(std::string message) {
+    secondary_client_tab_.setLoadError(std::move(message));
+  }
+  void clearSecondaryLoadError() noexcept {
+    secondary_client_tab_.clearLoadError();
   }
 
   using UnloadSecondaryCallback = PreferencesSecondaryClientTab::UnloadCallback;
@@ -96,9 +110,23 @@ public:
     secondary_client_tab_.setFileDialogService(service);
   }
 
+  void setFeedbackSink(Core::UserFeedback::IFeedbackSink *feedback) noexcept {
+    hotkeys_tab_.setFeedbackSink(feedback);
+  }
+
+  [[nodiscard]] Core::UserFeedback::IDirtyDraftGuard *
+  getHotkeyDirtyDraftGuard() noexcept {
+    return hotkeys_tab_.getDirtyDraftGuard();
+  }
+
   using ApplySettingsCallback = std::function<void()>;
   void setApplySettingsCallback(ApplySettingsCallback callback) {
     on_apply_settings_ = std::move(callback);
+    secondary_client_tab_.setSettingsChangedCallback([this]() {
+      if (on_apply_settings_) {
+        on_apply_settings_();
+      }
+    });
   }
 
   using ClientConfigCallback = std::function<void()>;
@@ -110,11 +138,11 @@ private:
   void renderHeaderBar(bool &opened_client_config) const;
   void renderTabBar(float footer_height);
   [[nodiscard]] bool renderFooter() const;
-  [[nodiscard]] bool shouldCloseOnEscape() const;
   void closeModal(Result &result);
 
   bool is_open_ = false;
   bool should_open_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
 
   // Editor tab dependencies (non-owning)
   Services::BrushSettingsService *brush_settings_ = nullptr;

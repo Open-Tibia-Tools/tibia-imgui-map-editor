@@ -1,47 +1,23 @@
 #include "Application.h"
 
+#include <chrono>
 #include <memory>
 #include <spdlog/spdlog.h>
-#include <utility>
 
-// Application Components
+#include "Application/AppWiringContext.h"
+#include "Application/CallbackMediator.h"
 #include "Application/MapOperationHandler.h"
+#include "Application/PersistenceManager.h"
 #include "Application/PropertiesWiring.h"
-#include "Application/SessionLifecycleManager.h"
-#include "Application/SessionWiringService.h"
 #include "Application/UIFactory.h"
-#include "Brushes/BrushController.h"
-#include "Controllers/HotkeyController.h"
-#include "Controllers/MapInputController.h"
 #include "Controllers/ReplaceController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
-
-// Domain & Rendering
-#include "Domain/ChunkedMap.h"
+#include "Presentation/MainWindow.h"
 #include "Rendering/Core/GpuDevice.h"
-#include "Rendering/Map/MapRenderer.h"
-#include "Rendering/Sprites/SpriteManager.h"
-
-// Services
-#include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
 
-// Presentation & UI Components (complete types needed for UIComponentContainer destruction)
-#include "Presentation/MainWindow.h"
-#include "Presentation/MenuBar.h"
-#include "UI/Core/SlotChrome.h"
-#include "UI/Core/Theme.h"
-#include "UI/Core/Typography.h"
-#include "UI/Dialogs/Startup/StartupDialog.h"
-#include "UI/Map/MapPanel.h"
-#include "UI/Panels/BrushSettingsPanel.h"
-#include "UI/Panels/SearchResultsPanel.h"
-#include "UI/Ribbon/RibbonController.h"
-#include "UI/Utils/IconTextureCache.h"
-#include "UI/Utils/ImGuiTexture.h"
-#include "UI/Windows/MinimapWindow.h"
 namespace MapEditor {
 
 Application::Application() = default;
@@ -51,72 +27,16 @@ Application::~Application() { shutdown(); }
 bool Application::initialize() {
   spdlog::info("Initializing Tibia Map Editor...");
 
-  if (!initializePlatform())
+  if (!initializePlatform()) {
     return false;
-
-  initializeLifecycleManagers();
-  initializeUIComponents();
-  wireCallbacks();
-
-  // === Final Wiring ===
-  dialogs_.preferences.setFileDialogService(&platform_manager_.getFileDialogService());
-  dialogs_.export_minimap.setFileDialogService(&platform_manager_.getFileDialogService());
-  dialogs_.import_map.setFileDialogService(&platform_manager_.getFileDialogService());
-  dialogs_.import_monsters.setFileDialogService(&platform_manager_.getFileDialogService());
-  dialogs_.client_config.setFileDialogService(&platform_manager_.getFileDialogService());
-  dialogs_.preferences.setHotkeyRegistry(&settings_registry_->getHotkeyRegistry());
-  dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
-  dialogs_.preferences.setVersionRegistry(&settings_registry_->getVersionRegistry());
-  dialogs_.preferences.setAppSettings(&settings_registry_->getAppSettings());
-  dialogs_.preferences.setViewSettings(&settings_registry_->getViewSettings());
-  dialogs_.preferences.setSelectionSettings(&settings_registry_->getSelectionSettings());
-  dialogs_.preferences.setThemePtr(&settings_registry_->getAppSettings().theme);
-  dialogs_.preferences.setClientConfigCallback([this]() { openClientConfiguration(); });
-  dialogs_.preferences.setApplySettingsCallback([this]() {
-    const auto &app_settings = settings_registry_->getAppSettings();
-    platform_manager_.getImGuiBackend().setTheme(app_settings.theme);
-    UI::setActiveSlotStyle(app_settings.slotStyle);
-    if (brush_system_) brush_system_->saveSettings();
-    if (version_manager_.hasSecondaryClient()) {
-      version_manager_.getSecondaryClient()->saveSettingsToConfig(
-          settings_registry_->getConfig());
-    }
-    settings_registry_->save();
-  });
-  dialogs_.client_config_controller.init(
-      &settings_registry_->getVersionRegistry(),
-      [this]() {
-        if (ui_.startup_controller) {
-          ui_.startup_controller->refreshAfterClientConfigChange();
-        }
-      },
-      [this](uint32_t target_client_index) {
-        bool preflight_ok = false;
-        if (createVersionCoordinator().initiateSwitchToClient(
-                target_client_index, &preflight_ok)) {
-          armPendingVersionSwitchModal();
-        }
-        if (preflight_ok) {
-          dialogs_.client_config_controller.close();
-        }
-      });
-  if (version_manager_.hasSecondaryClient()) {
-    version_manager_.getSecondaryClient()->loadSettingsFromConfig(
-        settings_registry_->getConfig());
-  }
-  if (brush_system_) {
-    dialogs_.import_monsters_controller.setDefinitionImportServices(
-        &brush_system_->getRegistry(), &brush_system_->getTilesetService(),
-        [this]() {
-          if (ui_.palette_window_manager) {
-            ui_.palette_window_manager->refreshAfterCatalogMutation();
-          }
-        });
   }
 
-  // === State Handlers ===
-  state_manager_.setStartupUpdater([this]() { onUpdateStartup(); });
-  state_manager_.setEditorUpdater([this]() { onUpdateEditor(); });
+  initializeServices();
+  initializeWorkspace();
+  wireCollaborators();
+  if (ui_.startup_controller) {
+    ui_.startup_controller->checkCrashRecovery();
+  }
 
   spdlog::info("Initialization complete");
   return true;
@@ -127,304 +47,223 @@ bool Application::initializePlatform() {
       platform_manager_.getStoragePaths();
   settings_registry_ =
       std::make_unique<Services::SettingsRegistry>(storage_paths);
-
-  static_assert(Services::AppSettings::DEFAULT_UI_FONT_SIZE == UI::Typography::DEFAULT_BASE_SIZE &&
-                Services::AppSettings::MIN_UI_FONT_SIZE == UI::Typography::MIN_BASE_SIZE &&
-                Services::AppSettings::MAX_UI_FONT_SIZE == UI::Typography::MAX_BASE_SIZE,
-                "AppSettings UI font size bounds must match UI::Typography.");
-
-  if (!settings_registry_->load()) return false;
+  if (!settings_registry_->load()) {
+    return false;
+  }
 
   if (const auto shaders_dir = storage_paths.findBundledShadersDir();
       !shaders_dir.empty()) {
-    shader_directory_ = shaders_dir;
     rendering_manager_.setShaderDirectory(shaders_dir);
   } else {
-    spdlog::warn("Bundled shaders directory not found; using default shader directory");
+    spdlog::warn(
+        "Bundled shaders directory not found; using default shader directory");
   }
 
-  if (!platform_manager_.initializeWindow(settings_registry_->getConfig())) return false;
+  if (!platform_manager_.initializeWindow(settings_registry_->getConfig())) {
+    return false;
+  }
   if (!rendering_manager_.initializeGpu(
           platform_manager_.getWindow().getNativeHandle())) {
     platform_manager_.shutdownWindow();
     return false;
   }
   auto *gpu_device = rendering_manager_.getGpuDevice();
-  const auto &app_settings = settings_registry_->getAppSettings();
-  imgui_context_data_.slot_style = app_settings.slotStyle;
-  imgui_context_data_.typography_base_size =
-      UI::Typography::clampBaseSize(app_settings.getUiFontSize());
-
-  Platform::ImGuiBackendConfig imgui_config{
-      .reference_font_size = UI::Typography::DEFAULT_BASE_SIZE,
-      .on_context_created =
-          [this]() {
-            if (!UI::attachImGuiContextData(&imgui_context_data_)) {
-              spdlog::warn(
-                  "Failed to attach ImGuiContextData (foreign ImGuiIO::UserData active)");
-            }
-          },
-      .on_context_destroying =
-          [this]() { (void)UI::detachImGuiContextData(&imgui_context_data_); },
-      .apply_theme = [](ThemeType t) { ApplyTheme(t); },
-      .get_base_font_size = []() { return UI::Typography::getBaseSize(); },
-      .set_bold_font = [](ImFont *font) { UI::Typography::setBoldFont(font); },
-      .set_sampler_callbacks =
-          [](Platform::ImGuiDrawCallback set_nearest,
-             Platform::ImGuiDrawCallback reset_render_state) {
-            UI::SetSamplerCallbacks(UI::SamplerCallbacks{
-                .set_nearest = set_nearest,
-                .reset_render_state = reset_render_state,
-            });
-          },
-  };
-
   if (!gpu_device ||
       !platform_manager_.initializeImGui(
           *gpu_device, settings_registry_->getConfig(),
-          std::move(imgui_config))) {
+          settings_registry_->getAppSettings())) {
     rendering_manager_.shutdownGpu();
     platform_manager_.shutdownWindow();
     return false;
   }
 
-  // Apply theme and typography AFTER ImGui context exists.
-  const ThemeType theme = app_settings.theme;
-  ApplyTheme(theme);
-  platform_manager_.getImGuiBackend().setTheme(theme);
-  UI::Typography::setBaseSize(app_settings.getUiFontSize());
-
   return true;
 }
 
-void Application::initializeLifecycleManagers() {
-  session_lifecycle_ = std::make_unique<AppLogic::SessionLifecycleManager>();
-  rendering_manager_.setTechnicalItemRegistry(&settings_registry_->getTechnicalItems());
-
-  session_wiring_ =
-      std::make_unique<SessionWiringService>(SessionWiringService::Context{
-          &version_manager_, &rendering_manager_, &tab_manager_,
-          &settings_registry_->getViewSettings()});
-}
-
-void Application::initializeUIComponents() {
+void Application::initializeServices() {
+  rendering_manager_.setTechnicalItemRegistry(
+      &settings_registry_->getTechnicalItems());
   brush_system_ = std::make_unique<Brushes::BrushSystem>();
-
-  // Wire persistence: load custom brushes from AppData
   brush_system_->setConfigService(&settings_registry_->getConfig());
-
   mode_coordinator_ = std::make_unique<AppLogic::CanvasModeCoordinator>(
       brush_system_->getController(),
-      AppLogic::CanvasModeCoordinator::SessionModeCallbacks{
-          .isPasting =
-              [this]() {
-                const auto *s = tab_manager_.getActiveSession();
-                return s && s->isPasting();
-              },
-          .cancelPaste =
-              [this]() {
-                if (auto *s = tab_manager_.getActiveSession()) {
-                  s->cancelPaste();
-                }
-              },
-          .hasSelection =
-              [this]() {
-                const auto *s = tab_manager_.getActiveSession();
-                return s && !s->getSelectionService().isEmpty();
-              },
-          .clearSelection =
-              [this]() {
-                if (auto *s = tab_manager_.getActiveSession()) {
-                  s->clearSelection();
-                }
-              },
-      });
+      AppLogic::CanvasModeCoordinator::makeTabSessionCallbacks(tab_manager_));
+}
 
-  UIFactoryContext ctx{
-      .view_settings = settings_registry_->getViewSettings(),
-      .selection_settings = settings_registry_->getSelectionSettings(),
-      .hotkey_registry = settings_registry_->getHotkeyRegistry(),
-      .app_settings = settings_registry_->getAppSettings(),
-      .config = settings_registry_->getConfig(),
-      .version_registry = settings_registry_->getVersionRegistry(),
-      .recent_locations = settings_registry_->getRecentLocations(),
+void Application::initializeWorkspace() {
+  ui_ = UIFactory::create(UIFactoryContext{
+      .settings_registry = *settings_registry_,
       .tab_manager = tab_manager_,
       .mode_coordinator = *mode_coordinator_,
       .state_manager = state_manager_,
       .brush_system = *brush_system_,
-      .brush_controller = brush_system_->getController(),
-      .brush_registry = brush_system_->getRegistry(),
-      .tileset_service = brush_system_->getTilesetService(),
-      .technical_items = &settings_registry_->getTechnicalItems(),
+      .operation_coordinator = operation_coordinator_,
       .rendering_manager = &rendering_manager_,
-      .file_dialog_service = &platform_manager_.getFileDialogService(),
-      .system_launcher = &platform_manager_.getSystemLauncher(),
-      .storage_paths = platform_manager_.getStoragePaths()};
+      .platform_manager = &platform_manager_,
+      .feedback_sink = &feedback_service_,
+  });
 
-  ui_ = UIFactory::create(ctx);
+  session_wiring_ =
+      std::make_unique<SessionWiringService>(SessionWiringService::Context{
+          .version_manager = &version_manager_,
+          .rendering_manager = &rendering_manager_,
+          .tab_manager = &tab_manager_,
+          .view_settings = &settings_registry_->getViewSettings(),
+          .settings_registry = settings_registry_.get(),
+          .state_manager = &state_manager_,
+          .brush_system = brush_system_.get(),
+          .ui = &ui_,
+          .dialogs = &dialogs_,
+          .search_mediator = &search_mediator_,
+          .replace_mediator = &replace_mediator_,
+      });
+
+  close_flow_ = std::make_unique<AppLogic::CloseFlowCoordinator>(
+      AppLogic::CloseFlowCoordinator::Dependencies{
+          .tab_manager = &tab_manager_,
+          .session_lifecycle = &session_lifecycle_,
+          .state_manager = &state_manager_,
+          .version_registry = &settings_registry_->getVersionRegistry(),
+          .app_settings = &settings_registry_->getAppSettings(),
+          .feedback_sink = &feedback_service_,
+          .hooks =
+              AppLogic::CloseFlowCoordinator::ActionHooks{
+                  .quit_application = [this]() { quit(); },
+                  .is_operation_blocking =
+                      [this]() { return operation_coordinator_.isBlockingUi(); },
+              },
+      });
 }
 
-void Application::wireCallbacks() {
-  // Wire preferences callback to open PreferencesDialog
-  // Controller is now created in initializeUIComponents
-  if (ui_.startup_controller) {
-    ui_.startup_controller->setPreferencesCallback(
-        [this]() { dialogs_.preferences.show(); });
-    ui_.startup_controller->setClientConfigCallback(
-        [this]() { openClientConfiguration(); });
-  }
-
-  // Build context and wire all callbacks via mediator
-  CallbackMediator::Context ctx{
-      // Core managers
+AppWiringContext Application::makeWiringContext() noexcept {
+  return AppWiringContext{
       .state_manager = &state_manager_,
       .version_manager = &version_manager_,
       .tab_manager = &tab_manager_,
-      // Services
-      .app_settings = &settings_registry_->getAppSettings(),
-      .clipboard = ui_.clipboard_service.get(),
-      .config = &settings_registry_->getConfig(),
       .settings_registry = settings_registry_.get(),
-      .versions = &settings_registry_->getVersionRegistry(),
-      .recent = &settings_registry_->getRecentLocations(),
-      .view_settings = &settings_registry_->getViewSettings(),
-      .technical_items = &settings_registry_->getTechnicalItems(),
-      .selection_settings = &settings_registry_->getSelectionSettings(),
       .brush_system = brush_system_.get(),
-      // Rendering
-      .rendering_manager = &rendering_manager_,
-      // UI Components
-      .map_panel = ui_.map_panel.get(),
-      .minimap = ui_.minimap_window.get(),
-      .ingame_box = ui_.ingame_box_window.get(),
-      .browse_tile = ui_.browse_tile_window.get(),
-      .palette_window_manager = ui_.palette_window_manager.get(),
-      .main_window = ui_.main_window.get(),
-      .menu_bar = ui_.menu_bar.get(),
-      .file_panel = ui_.file_panel_ptr,
-      // Controllers
-      .hotkey = ui_.hotkey_controller.get(),
-      .input_controller = ui_.input_controller.get(),
-      .search_controller = ui_.search_controller.get(),
-      .map_operations = ui_.map_operations.get(),
-      .brush_controller = &brush_system_->getController(),
       .mode_coordinator = mode_coordinator_.get(),
-      .workspace_controller = ui_.workspace_controller.get(),
-      // Search UI
-      .search_results_panel = ui_.search_results_panel.get(),
-      .find_item_dialog = &dialogs_.find_item,
-      .search_clear_confirm = &dialogs_.search_clear_confirm,
-      .search_clear_controller = &dialogs_.search_clear_controller,
-      // Replace Tool mediator
-      .replace_mediator = &replace_mediator_,
-      // Dialogs (via container)
+      .rendering_manager = &rendering_manager_,
+      .platform_manager = &platform_manager_,
+      .feedback_service = &feedback_service_,
+      .ui = &ui_,
       .dialogs = &dialogs_,
-      .unsaved_modal = &dialogs_.unsaved_changes,
-      .export_minimap = &dialogs_.export_minimap,
-      .import_map = &dialogs_.import_map,
-      .import_monsters = &dialogs_.import_monsters,
-      .preferences = &dialogs_.preferences,
-      .map_properties = &dialogs_.map_properties,
-      .map_properties_controller = &dialogs_.map_properties_controller,
-      .set_outfit = &dialogs_.set_outfit,
-      .cleanup_confirm = &dialogs_.cleanup_confirm,
-      .spawn_validator = &dialogs_.spawn_validator_dialog,
-      .bulk_spawn_dialog = &dialogs_.bulk_spawn_value,
-      .bulk_spawn_controller = &dialogs_.bulk_spawn_controller,
-      // Callbacks back to Application
-      .quit_callback = [this]() { quit(); },
-      .change_version_callback =
-          [this]() {
-            if (createVersionCoordinator().initiateSwitch()) {
-              armPendingVersionSwitchModal();
-            }
-          },
-      .open_client_config_callback = [this]() { openClientConfiguration(); },
-      .request_close_tab = [this](int index) { requestCloseTab(index); },
-      .trigger_invalid_items_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::InvalidItems, &dialogs_.cleanup_confirm); },
-      .trigger_house_items_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::HouseItems, &dialogs_.cleanup_confirm); },
-      .trigger_invalid_zones_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::InvalidZones, &dialogs_.cleanup_confirm); },
-      .trigger_invalid_houses_cleanup = [this]() { dialogs_.cleanup_controller.clearInvalidHouses(&dialogs_.cleanup_confirm); },
-      .trigger_borderize_map = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::BorderizeMap, &dialogs_.cleanup_confirm); },
-      .trigger_randomize_map = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::RandomizeMap, &dialogs_.cleanup_confirm); },
-      // MapOperationHandler callbacks
-      .on_map_loaded =
-          [this](auto map, auto client_data, auto sprite_manager,
-                 const auto &center) {
-            onMapLoaded(std::move(map), std::move(client_data),
-                        std::move(sprite_manager), center);
-          }};
-
-  // Wire session-destroy callback to cancel active search, pending
-  // properties/bulk/clear/replace controllers, and evict minimap cache
-  if (session_lifecycle_) {
-    session_lifecycle_->setSessionDestroyCallback(
-        [mm = ui_.minimap_window.get(), sc = ui_.search_controller.get(),
-         dialogs = &dialogs_, rm = &replace_mediator_](
-            const AppLogic::EditorSession &session) {
-          PropertiesWiring::cancelForSession(dialogs, session.getID());
-          if (sc) sc->onSessionDestroyed(session.getID());
-          if (rm) rm->onSessionDestroyed(session.getID());
-          if (auto *map = session.getMap(); map && mm) mm->forgetMap(map);
-        });
-  }
-
-  callback_mediator_.wireAll(ctx);
-  replace_mediator_.wire(buildReplaceMediatorContext());
+      .session_lifecycle = &session_lifecycle_,
+      .session_wiring = session_wiring_.get(),
+      .close_flow = close_flow_.get(),
+      .operation_coordinator = &operation_coordinator_,
+      .search_mediator = &search_mediator_,
+      .replace_mediator = &replace_mediator_,
+  };
 }
 
-void Application::onMapLoaded(
-    std::unique_ptr<Domain::ChunkedMap> map,
-    std::unique_ptr<Services::ClientDataService> client_data,
-    std::unique_ptr<Services::SpriteManager> sprite_manager,
-    const Domain::Position &camera_center) {
-  const bool loaded_new_client = (client_data != nullptr);
-  if (loaded_new_client) {
-    SearchMediator::onClientUnloaded(buildSearchMediatorContext());
-    replace_mediator_.onClientUnloaded();
-  }
+void Application::wireCollaborators() {
+  CallbackMediator::wireAll(makeWiringContext());
+}
 
-  // Delegate resource wiring to SessionWiringService
-  auto *session = session_wiring_->wireResources(
-      std::move(map), std::move(client_data), std::move(sprite_manager),
-      ui_.map_operations->getPendingMapPath(), ui_.map_operations.get());
-  if (session) {
-    session->setSelectionSettings(&settings_registry_->getSelectionSettings());
-    session->setViewSettings(&settings_registry_->getViewSettings());
-    session->setBrushSystem(brush_system_.get());
-  }
+int Application::run() {
+  spdlog::info("Entering main loop");
 
-  if ((loaded_new_client || !version_manager_.hasLoadedClientSnapshot()) &&
-      ui_.map_operations && settings_registry_) {
-    const uint32_t loaded_index = ui_.map_operations->getCurrentVersion();
-    if (const auto *cv =
-            settings_registry_->getVersionRegistry().getVersion(loaded_index)) {
-      version_manager_.setLoadedClientSnapshot(loaded_index, *cv);
+  while (!should_quit_ && !platform_manager_.isWindowDestroyed()) {
+    if (!platform_manager_.update()) {
+      continue;
+    }
+    if (close_flow_) {
+      const bool quit_req = platform_manager_.getWindow().consumeQuitRequest();
+      const bool win_close_req =
+          platform_manager_.getWindow().consumeWindowCloseRequest();
+      if (quit_req) {
+        close_flow_->requestExit();
+      } else if (win_close_req) {
+        close_flow_->requestWindowClose();
+      }
+    }
+
+    update();
+    render();
+    if (!operation_coordinator_.isBlockingUi()) {
+      processDeferredActions();
+
+      if (ui_.map_operations && ui_.map_operations->hasPendingMapLoad() &&
+          !(close_flow_ && close_flow_->isTabMutationFrozen())) {
+        ui_.map_operations->processPendingMapLoad();
+      }
     }
   }
 
-  // Delegate UI synchronization to WorkspaceController
-  if (ui_.workspace_controller) {
-    // Get registries from TilesetService owned by BrushSystem
-    auto &tileset_service = brush_system_->getTilesetService();
-    ui_.workspace_controller->bindSession(
-        session, version_manager_.getClientData(),
-        version_manager_.getSpriteManager(),
-        &settings_registry_->getViewSettings(),
-        &tileset_service.getTilesetRegistry(),
-        &tileset_service.getPaletteRegistry(), &camera_center);
+  return 0;
+}
+
+void Application::update() {
+  feedback_service_.tick(std::chrono::steady_clock::now());
+  operation_coordinator_.tick();
+  version_manager_.update(&feedback_service_);
+
+  if (!operation_coordinator_.isBlockingUi()) {
+    platform_manager_.getFileDialogService().drainMainThreadCallbacks();
+    if (!operation_coordinator_.isBlockingUi()) {
+      if (ui_.search_controller) ui_.search_controller->processFrame();
+      if (ui_.replace_controller) ui_.replace_controller->processFrame();
+      dialogs_.map_parity_validator_controller.processFrame();
+      dialogs_.spawn_validator_dialog.processFrame();
+      dialogs_.client_config_controller.processAsync();
+      if (state_manager_.isInState(AppStateManager::State::Startup) &&
+          ui_.startup_controller) {
+        ui_.startup_controller->update();
+      }
+    }
   }
-  if (ui_.palette_window_manager) {
-    ui_.palette_window_manager->refreshAfterCatalogMutation();
-  }
-  if (loaded_new_client) {
-    replace_mediator_.onClientLoaded();
+  platform_manager_.syncWindowTitle(state_manager_.current(),
+                                    tab_manager_.getActiveSession());
+}
+
+void Application::render() {
+  render_orchestrator_.render(makeWiringContext());
+}
+
+void Application::processDeferredActions() {
+  if (ui_.main_window) {
+    if (const auto pending_tab = ui_.main_window->consumePendingActiveTab();
+        pending_tab.has_value() &&
+        !(close_flow_ && close_flow_->isTabMutationFrozen())) {
+      tab_manager_.setActiveTab(*pending_tab);
+    }
   }
 
-  state_manager_.transition(AppStateManager::State::Editor);
+  if (close_flow_) {
+    close_flow_->processDeferredCommit();
+  }
+
+  session_lifecycle_.processDeferredActions(
+      tab_manager_, rendering_manager_, ui_.workspace_controller.get(),
+      state_manager_, [this]() {
+        if (session_wiring_) {
+          session_wiring_->deactivateWorkspace();
+        }
+      });
 }
 
 void Application::shutdown() {
+  if (shutdown_complete_) {
+    return;
+  }
+  shutdown_complete_ = true;
+
+  operation_coordinator_.shutdown();
+  if (close_flow_) {
+    close_flow_->cancel();
+  }
+  dialogs_.client_config_controller.close();
+  dialogs_.client_config.cancelPendingFileDialogs();
+  dialogs_.feedback_modal_host.cancelPendingDialogs();
+  dialogs_.export_minimap_controller.cancelPending();
+  dialogs_.import_controller.cancelPending();
+  dialogs_.import_monsters_controller.cancelPending();
+  dialogs_.cleanup_controller.cancelPending();
+  dialogs_.map_parity_validator_controller.stopScan();
+  feedback_service_.cancelAllPendingModals();
+  ui_.cancelPendingFileDialogs();
+
   if (rendering_manager_.isGpuInitialized()) {
     if (auto *gpu_device = rendering_manager_.getGpuDevice();
         gpu_device && gpu_device->isValid()) {
@@ -432,25 +271,42 @@ void Application::shutdown() {
     }
   }
 
-  SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+  search_mediator_.onClientUnloaded();
   replace_mediator_.onClientUnloaded();
-  if (ui_.palette_window_manager) ui_.palette_window_manager->saveState();
 
   if (settings_registry_) {
-    if (brush_system_) brush_system_->saveSettings();
-    persistence_manager_.saveApplicationState(
-        *settings_registry_, platform_manager_, version_manager_);
+    PersistenceManager::saveApplicationState(
+        *settings_registry_, platform_manager_, version_manager_,
+        brush_system_.get(), ui_.palette_window_manager.get());
   }
 
+  if (ui_.workspace_controller) {
+    ui_.workspace_controller->unbindSession();
+  }
+  PropertiesWiring::cancelAll(&dialogs_);
+
+  // Disconnect tab/session callbacks before extracting and draining sessions.
+  tab_manager_.setTabChangedCallback({});
+  tab_manager_.setSessionModifiedCallback({});
+  tab_manager_.setSessionTilesMutatedCallback({});
+  tab_manager_.setSessionFormatProfileChangedCallback({});
+  tab_manager_.setSessionMapBoundsChangedCallback({});
+
+  session_lifecycle_.clearPendingIndices();
+  session_lifecycle_.queueSessionsForDestruction(
+      tab_manager_.extractAllSessions());
+  session_lifecycle_.destroyPendingSessions(rendering_manager_);
+  tab_manager_.setClientData(nullptr);
+
   render_orchestrator_.shutdown();
-  if (ui_.icon_texture_cache) ui_.icon_texture_cache->clear();
-  if (ui_.map_panel) ui_.map_panel->releaseGpuResources();
-  if (ui_.minimap_window) ui_.minimap_window->releaseGpuResources();
-  if (ui_.ingame_box_window) ui_.ingame_box_window->releaseGpuResources();
+  ui_.releaseGpuResources();
   rendering_manager_.release();
+  if (brush_system_) {
+    brush_system_->getController().setZoneToolRegistry(nullptr);
+    brush_system_->getRegistry().setClientDataService(nullptr);
+    brush_system_->getTilesetService().setClientDataService(nullptr);
+  }
   version_manager_.releaseAll();
-  session_lifecycle_.reset();
-  (void)tab_manager_.extractAllSessions();
 
   platform_manager_.shutdownImGui();
   rendering_manager_.shutdownGpu();
@@ -458,260 +314,6 @@ void Application::shutdown() {
   spdlog::info("Application shutdown complete");
 }
 
-Coordination::VersionSwitchCoordinator Application::createVersionCoordinator() {
-  return Coordination::VersionSwitchCoordinator({
-      .version_manager = version_manager_,
-      .tab_manager = tab_manager_,
-      .session_lifecycle = *session_lifecycle_,
-      .rendering_manager = rendering_manager_,
-      .map_operations = *ui_.map_operations,
-      .workspace_controller = *ui_.workspace_controller,
-      .state_manager = state_manager_,
-      .preferences = dialogs_.preferences,
-      .unsaved_changes = dialogs_.unsaved_changes,
-      .version_registry =
-          settings_registry_ ? &settings_registry_->getVersionRegistry()
-                             : nullptr,
-      .startup_controller = ui_.startup_controller.get(),
-      .pending_switch_execution = &pending_version_switch_,
-  });
-}
-
-void Application::armPendingVersionSwitchModal() {
-  dialogs_.unsaved_changes.setSaveCallback([this]() {
-    if (ui_.map_operations) {
-      ui_.map_operations->saveAllModifiedAsync([this](bool saved) {
-        if (saved) {
-          pending_version_switch_ = true;
-        } else {
-          version_manager_.clearPendingSwitchTarget();
-        }
-      });
-    }
-  });
-  dialogs_.unsaved_changes.setDiscardCallback([this]() {
-    pending_version_switch_ = true;
-  });
-}
-
-void Application::openClientConfiguration() {
-  if (state_manager_.isInState(AppStateManager::State::Editor) &&
-      version_manager_.hasLoadedClientSnapshot()) {
-    dialogs_.client_config_controller.open(
-        version_manager_.getLoadedClientIndex(),
-        version_manager_.getLoadedClientSnapshot());
-  } else {
-    dialogs_.client_config_controller.open(0, nullptr);
-  }
-}
-
-int Application::run() {
-  spdlog::info("Entering main loop");
-
-  while (!should_quit_ && !platform_manager_.shouldClose()) {
-    // Process events and check for display errors
-    if (!platform_manager_.update()) {
-      continue; // Skip frame if display is unavailable
-    }
-
-    update();
-    render();
-
-    // Process deferred actions (session destruction) AFTER render completes
-    processDeferredActions();
-
-    // Process deferred map loads (requested via popup during render phase)
-    if (ui_.map_operations && ui_.map_operations->hasPendingMapLoad()) {
-      ui_.map_operations->processPendingMapLoad();
-    }
-  }
-
-  return 0;
-}
-
-void Application::processDeferredActions() {
-  if (pending_version_switch_) {
-    pending_version_switch_ = false;
-    createVersionCoordinator().performSwitch();
-  }
-
-  if (!session_lifecycle_)
-    return;
-
-  session_lifecycle_->processDeferredActions(
-      tab_manager_, rendering_manager_, ui_.workspace_controller.get(),
-      state_manager_, [this]() {
-        // Cancel any active searches, properties controllers, and replace tool before releasing client
-        SearchMediator::onClientUnloaded(buildSearchMediatorContext());
-        PropertiesWiring::cancelAll(&dialogs_);
-        replace_mediator_.onClientUnloaded();
-        // Release rendering resources
-        rendering_manager_.release();
-        // Clear client data ownership
-        version_manager_.releaseAll();
-        // Clear MapOperationHandler cached pointers
-        if (ui_.map_operations) {
-          ui_.map_operations->setExistingResources(nullptr, nullptr);
-        }
-        // Clear secondary client provider in preferences
-        dialogs_.preferences.setSecondaryClientProvider(nullptr);
-        // Refresh Startup caches before showing Startup state
-        if (ui_.startup_controller) {
-          ui_.startup_controller->refreshCaches();
-        }
-      });
-}
-
-void Application::requestCloseTab(int index) {
-  if (session_lifecycle_) {
-    session_lifecycle_->requestCloseTab(index);
-  }
-}
-
 void Application::quit() { should_quit_ = true; }
-
-SearchMediator::Context Application::buildSearchMediatorContext() noexcept {
-  return SearchMediator::Context{
-      .tab_manager = &tab_manager_,
-      .version_manager = &version_manager_,
-      .app_settings =
-          settings_registry_ ? &settings_registry_->getAppSettings() : nullptr,
-      .settings_registry = settings_registry_.get(),
-      .brush_system = brush_system_.get(),
-      .mode_coordinator = mode_coordinator_.get(),
-      .map_panel = ui_.map_panel.get(),
-      .palette_window_manager = ui_.palette_window_manager.get(),
-      .dialogs = &dialogs_,
-      .menu_bar = ui_.menu_bar.get(),
-      .hotkey = ui_.hotkey_controller.get(),
-      .workspace_controller = ui_.workspace_controller.get(),
-      .search_controller = ui_.search_controller.get(),
-      .search_results_panel = ui_.search_results_panel.get(),
-      .find_item_dialog = &dialogs_.find_item,
-      .search_clear_confirm = &dialogs_.search_clear_confirm,
-      .search_clear_controller = &dialogs_.search_clear_controller,
-  };
-}
-
-ReplaceMediator::Context Application::buildReplaceMediatorContext() noexcept {
-  return ReplaceMediator::Context{
-      .tab_manager = &tab_manager_,
-      .version_manager = &version_manager_,
-      .app_settings =
-          settings_registry_ ? &settings_registry_->getAppSettings() : nullptr,
-      .settings_registry = settings_registry_.get(),
-      .view_settings =
-          settings_registry_ ? &settings_registry_->getViewSettings() : nullptr,
-      .technical_items = settings_registry_
-                             ? &settings_registry_->getTechnicalItems()
-                             : nullptr,
-      .brush_system = brush_system_.get(),
-      .map_panel = ui_.map_panel.get(),
-      .menu_bar = ui_.menu_bar.get(),
-      .edit_panel = ui_.edit_panel_ptr,
-      .hotkey = ui_.hotkey_controller.get(),
-      .workspace_controller = ui_.workspace_controller.get(),
-      .replace_controller = ui_.replace_controller.get(),
-      .replace_dialog = &dialogs_.replace_dialog,
-      .oklab_tuning_dialog = &dialogs_.oklab_tuning_dialog,
-      .rule_name_dialog = &dialogs_.rule_name_dialog,
-      .replace_confirm = &dialogs_.replace_confirm,
-      .replace_unsaved_rules = &dialogs_.replace_unsaved_rules,
-  };
-}
-
-void Application::update() {
-  platform_manager_.getFileDialogService().drainMainThreadCallbacks();
-  version_manager_.update();
-  if (ui_.search_controller) {
-    ui_.search_controller->processFrame();
-  }
-  if (ui_.replace_controller) {
-    ui_.replace_controller->processFrame();
-  }
-  dialogs_.client_config_controller.processAsync();
-  state_manager_.update();
-}
-
-void Application::render() {
-  const SearchMediator::Context search_ctx = buildSearchMediatorContext();
-
-  // Build render context with all dependencies
-  RenderOrchestrator::Context ctx{
-      // Platform
-      .imgui_backend = &platform_manager_.getImGuiBackend(),
-      .window = &platform_manager_.getWindow(),
-      .storage_paths = platform_manager_.getStoragePaths(),
-      // State
-      .state_manager = &state_manager_,
-      .tab_manager = &tab_manager_,
-      .version_manager = &version_manager_,
-      // Services
-      .app_settings = &settings_registry_->getAppSettings(),
-      .clipboard = ui_.clipboard_service.get(),
-      .config = &settings_registry_->getConfig(),
-      .settings_registry = settings_registry_.get(),
-      .view_settings = &settings_registry_->getViewSettings(),
-      .technical_items = &settings_registry_->getTechnicalItems(),
-      .mode_coordinator = mode_coordinator_.get(),
-      // Rendering
-      .rendering_manager = &rendering_manager_,
-      // UI Components
-      .map_panel = ui_.map_panel.get(),
-      .minimap = ui_.minimap_window.get(),
-      .ingame_box = ui_.ingame_box_window.get(),
-      .browse_tile = ui_.browse_tile_window.get(),
-      .ribbon = ui_.ribbon_controller.get(),
-      .file_panel = ui_.file_panel_ptr,
-      .main_window = ui_.main_window.get(),
-      .palette_window_manager = ui_.palette_window_manager.get(),
-      .startup_dialog = ui_.startup_dialog.get(),
-      .startup_controller = ui_.startup_controller.get(),
-      // Dialogs
-      .dialogs = &dialogs_,
-      // Brush system (for preview rendering and map-wide borderize/randomize)
-      .brush_system = brush_system_.get(),
-      .brush_controller = &brush_system_->getController(),
-      .brush_settings_panel = ui_.brush_settings_panel.get(),
-      // Search components (Editor-only render gate)
-      .hotkey_controller = ui_.hotkey_controller.get(),
-      .search_controller = ui_.search_controller.get(),
-      .search_results_panel = ui_.search_results_panel.get(),
-      .search_context = &search_ctx,
-      // Replace Tool mediator (Editor-only render gate + modal pass)
-      .replace_mediator = &replace_mediator_,
-      // Map operations (for compatibility popup)
-      .map_operations = ui_.map_operations.get(),
-      // Host callbacks (zero-allocation function pointers)
-      .host_context = this,
-      .on_perform_version_switch =
-          [](void *self) {
-            static_cast<Application *>(self)->pending_version_switch_ = true;
-          },
-      .on_open_client_config =
-          [](void *self) {
-            static_cast<Application *>(self)->openClientConfiguration();
-          }};
-
-  render_orchestrator_.render(ctx);
-}
-
-void Application::onUpdateStartup() {
-  // Startup controller handles all startup dialog interaction
-  if (ui_.startup_controller) {
-    ui_.startup_controller->update();
-
-    // Check for exit request from startup dialog
-    if (ui_.startup_controller->shouldExit()) {
-      quit();
-    }
-  }
-}
-
-void Application::onUpdateEditor() {
-  // NOTE: MapCompatibilityPopup is rendered in
-  // RenderOrchestrator::renderDialogs() ImGui rendering must happen during
-  // render phase (between newFrame and Render)
-}
 
 } // namespace MapEditor

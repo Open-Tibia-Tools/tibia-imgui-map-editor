@@ -1,9 +1,15 @@
 #pragma once
 
+#include "Core/Jobs/ITimeSlicedTask.h"
+#include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <span>
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
@@ -34,6 +40,13 @@ struct ReplaceApplyContext {
   Domain::Replace::ReplaceApplyOptions options{};
 };
 
+struct ReplaceApplyTaskRequest {
+  ReplaceApplyContext context{};
+  Domain::Replace::ReplacePlan plan{};
+  std::shared_ptr<Domain::Replace::ReplaceApplyResult> result;
+  std::function<void(std::span<const Domain::Position>)> on_rollback_positions;
+};
+
 /**
  * Pure headless transactional applier for a `ReplacePlan`.
  *
@@ -45,6 +58,8 @@ struct ReplaceApplyContext {
  */
 class ReplaceApplyService {
 public:
+  static constexpr size_t kTimeSlicedTileThreshold = 2000u;
+
   struct TileApplyOutcome {
     uint64_t replaced_count = 0;
     uint64_t added_count = 0;
@@ -69,6 +84,14 @@ public:
   [[nodiscard]] static Domain::Replace::ReplaceApplyResult
   apply(const ReplaceApplyContext &ctx,
         const Domain::Replace::ReplacePlan &plan);
+
+  /**
+   * Chunk-sliced Track B task for large replacement plans (> 2,000 tiles).
+   * Wraps execution in one HistoryManager operation; cancel() invokes
+   * HistoryManager::rollbackOperation() and restores SelectionService state.
+   */
+  [[nodiscard]] static std::unique_ptr<Core::Jobs::ITimeSlicedTask>
+  createApplyTask(ReplaceApplyTaskRequest request);
 };
 
 } // namespace MapEditor::Services::Replace

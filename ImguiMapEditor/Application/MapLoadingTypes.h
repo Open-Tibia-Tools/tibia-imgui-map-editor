@@ -22,6 +22,7 @@ namespace AppLogic {
  */
 struct MapLoadingResult {
   bool success = false;
+  bool rejected_by_validator = false;
   std::string error;
   std::vector<std::string> warnings;
   Domain::Position camera_center{0, 0, 7};

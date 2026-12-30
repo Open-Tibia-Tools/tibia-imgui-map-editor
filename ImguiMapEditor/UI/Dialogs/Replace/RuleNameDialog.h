@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Services/Replace/ReplaceRulesStore.h"
+#include "UI/Utils/UIUtils.h"
 
 #include <array>
 #include <cstdint>
@@ -66,7 +67,7 @@ private:
   std::string initial_name_;
   std::array<char, 128> input_buf_{};
   std::string active_popup_title_;
-  std::string pending_close_title_;
+  Utils::DialogEscapeGuard escape_guard_{};
 };
 
 } // namespace MapEditor::UI::Dialogs

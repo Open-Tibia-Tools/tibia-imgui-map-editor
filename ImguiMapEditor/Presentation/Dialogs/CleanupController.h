@@ -1,10 +1,15 @@
 #pragma once
+
+#include "Core/Feedback/IFeedbackSink.h"
+#include "Core/Feedback/IOperationRunner.h"
 #include "Core/ISessionTabProvider.h"
+#include "Core/ScopedOwnerToken.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapCleanupService.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
-#include <spdlog/spdlog.h>
+
+#include <cstdint>
+#include <functional>
 
 namespace MapEditor::Brushes {
 class BrushSystem;
@@ -13,8 +18,9 @@ class BrushSystem;
 namespace MapEditor::Presentation {
 
 /**
- * Handles cleanup confirmation dialog result processing.
- * Manages pending cleanup state and executes cleanup services.
+ * Coordinates cleanup and whole-map brush confirmations via
+ * Core::UserFeedback::IFeedbackSink::requestChoice and executes confirmed
+ * bulk map tasks via IOperationRunner::startTimeSlicedTask.
  */
 class CleanupController {
 public:
@@ -31,33 +37,32 @@ public:
   struct Context {
     Core::ISessionTabProvider *tab_manager = nullptr;
     Services::ClientDataService *client_data = nullptr;
+    std::function<Services::ClientDataService *()> resolve_client_data;
     Rendering::RenderingManager *rendering_manager = nullptr;
-    UI::ConfirmationDialog *dialog = nullptr;
     Brushes::BrushSystem *brush_system = nullptr;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
+    Core::UserFeedback::IOperationRunner *operation_runner = nullptr;
   };
 
-  /**
-   * Request a cleanup operation.
-   * Configures the pending state and shows the confirmation dialog with
-   * appropriate text.
-   */
-  void requestCleanup(CleanupType type, UI::ConfirmationDialog *dialog);
-
-  /**
-   * Request cleanup of invalid house references (orphan tile house IDs, stale
-   * exit IDs, and stale House::tiles entries).
-   */
-  void clearInvalidHouses(UI::ConfirmationDialog *dialog) {
-    requestCleanup(CleanupType::InvalidHouses, dialog);
+  void setOperationRunner(
+      Core::UserFeedback::IOperationRunner *runner) noexcept {
+    operation_runner_ = runner;
   }
 
+  void cancelPending() noexcept { owner_.cancelPending(); }
+
   /**
-   * Process dialog result and execute cleanup if confirmed.
+   * Request a cleanup operation by posting a session-scoped ChoiceRequest on
+   * ctx.feedback. Executes the cleanup task when the user confirms.
    */
-  void processResult(const Context &ctx);
+  void requestCleanup(CleanupType type, const Context &ctx);
 
 private:
-  CleanupType pending_ = CleanupType::None;
+  void executeCleanup(CleanupType type, uint64_t session_id,
+                      const Context &ctx);
+
+  Core::UserFeedback::IOperationRunner *operation_runner_ = nullptr;
+  Core::ScopedOwner owner_;
 };
 
 } // namespace MapEditor::Presentation

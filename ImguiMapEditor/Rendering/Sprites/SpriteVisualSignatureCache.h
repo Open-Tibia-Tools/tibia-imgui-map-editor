@@ -35,6 +35,7 @@ public:
   void store(uint32_t sprite_id, const SpriteVisualSignature &sig);
 
   void clear() noexcept { cache_.clear(); }
+  void evictRange(uint32_t min_id, uint32_t max_id_exclusive);
 
   [[nodiscard]] size_t size() const noexcept { return cache_.size(); }
 

@@ -19,7 +19,8 @@ namespace {
 void renderListHeaderBar(Services::ClientConfig::IClientConfigEditorModel& model,
                          const Services::ClientConfig::ClientConfigEditorStatus& st,
                          ClientListActions& actions,
-                         bool& scroll_to_selected) {
+                         bool& scroll_to_selected,
+                         bool file_dialog_available) {
     const float frame_h = ImGui::GetFrameHeight();
     const float icon_btn_w = frame_h;
     const uint32_t sel_idx = st.selected_index;
@@ -49,8 +50,10 @@ void renderListHeaderBar(Services::ClientConfig::IClientConfigEditorModel& model
 
     ImGui::SameLine();
     if (renderIconButton(ICON_FA_FILE_IMPORT "##import_client",
-                         "Import client profile (.toml)...",
-                         true,
+                         file_dialog_available
+                             ? "Import client profile (.toml)..."
+                             : "File dialog service is unavailable",
+                         file_dialog_available,
                          nullptr,
                          icon_btn_w)) {
         actions.request_import = true;
@@ -145,13 +148,14 @@ void renderProfileRowTooltip(const Services::ClientConfig::ClientConfigDraft& dr
 } // namespace
 
 ClientListActions ClientListPanel::render(Services::ClientConfig::IClientConfigEditorModel& model,
-                                          float panel_width) {
+                                          float panel_width,
+                                          bool file_dialog_available) {
     ClientListActions actions;
     const auto st = model.status();
 
     ImGui::BeginChild("##client_list_pane", ImVec2(panel_width, 0.0f), ImGuiChildFlags_Borders);
 
-    renderListHeaderBar(model, st, actions, scroll_to_selected_);
+    renderListHeaderBar(model, st, actions, scroll_to_selected_, file_dialog_available);
     ImGui::Separator();
 
     const size_t total = model.status().total_draft_count;
@@ -261,7 +265,8 @@ ClientListActions ClientListPanel::render(Services::ClientConfig::IClientConfigE
                     ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::WarningText());
                 }
 
-                const std::string selectable_id = std::format("{}###row_{}", label, idx);
+                const std::string selectable_id =
+                    std::format("{}###row_{}", Utils::escapeImGuiLabel(label), idx);
                 if (ImGui::Selectable(selectable_id.c_str(), selected,
                                       ImGuiSelectableFlags_SpanAllColumns |
                                           ImGuiSelectableFlags_AllowOverlap,

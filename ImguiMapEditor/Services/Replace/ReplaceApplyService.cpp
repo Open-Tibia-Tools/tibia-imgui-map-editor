@@ -8,6 +8,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include "Domain/Selection/SelectionSnapshot.h"
 #include "Domain/Tile.h"
 #include "Domain/ItemFactory.h"
 #include "Services/Replace/ReplaceTileHelpers.h"
@@ -16,7 +17,9 @@
 #include "Utils/PositionUtils.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -383,6 +386,250 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
   }
 }
 
+bool validateApplyPreconditions(const ReplaceApplyContext &ctx,
+                                const ReplacePlan &plan,
+                                ReplaceApplyResult &result) {
+  if (ctx.map == nullptr || ctx.item_store == nullptr) {
+    result.status = ReplaceApplyStatus::InvalidContext;
+    result.error = "ReplaceApplyService requires valid map and item_store.";
+    return false;
+  }
+  if (static_cast<uint64_t>(ctx.map->getRevision()) != plan.map_revision) {
+    result.status = ReplaceApplyStatus::StalePlan;
+    result.error =
+        "Map revision changed since the replacement plan was computed.";
+    return false;
+  }
+  if (ctx.expected_map_mutation_epoch.has_value() &&
+      *ctx.expected_map_mutation_epoch != plan.map_mutation_epoch) {
+    result.status = ReplaceApplyStatus::StalePlan;
+    result.error =
+        "Map mutation epoch changed since the replacement plan was computed.";
+    return false;
+  }
+  return true;
+}
+
+void applyOptionalPostBorderize(const ReplaceApplyContext &ctx,
+                                ReplaceApplyResult &result) {
+  if (!ctx.options.post_borderize || ctx.brush_registry == nullptr) {
+    return;
+  }
+  if (result.mutated_positions.size() > ctx.options.max_post_borderize_tiles) {
+    result.post_borderize_skipped_limit = true;
+    return;
+  }
+
+  std::unordered_map<Position, TileSelectionSnapshot> pre_border_sel;
+  if (ctx.selection != nullptr && !ctx.selection->isEmpty()) {
+    for (const Position &pos :
+         Utils::expandNeighborhoodInBounds(*ctx.map, result.mutated_positions)) {
+      if (ctx.selection->hasSelectionAt(pos)) {
+        if (const Tile *t = ctx.map->getTile(pos)) {
+          pre_border_sel.emplace(pos,
+                                 captureTileSelection(*ctx.selection, pos, *t));
+        }
+      }
+    }
+  }
+
+  std::vector<Position> borderized;
+  Services::Selection::SelectionActions::borderizeTiles(
+      *ctx.map, *ctx.brush_registry, result.mutated_positions, &borderized,
+      Services::Selection::BorderizeOptions{
+          .expand_neighbors = true,
+          .align_structures = true,
+          .borderize_ground = true,
+      },
+      nullptr, ctx.history);
+
+  if (ctx.selection != nullptr && !pre_border_sel.empty()) {
+    for (const Position &pos : borderized) {
+      if (const auto it = pre_border_sel.find(pos);
+          it != pre_border_sel.end()) {
+        reconcileTileSelection(*ctx.selection, pos, ctx.map->getTile(pos),
+                               it->second);
+      }
+    }
+  }
+  if (!borderized.empty()) {
+    result.mutated_positions.insert(result.mutated_positions.end(),
+                                    borderized.begin(), borderized.end());
+    result.mutated_positions =
+        Utils::dedupeAndSortPositions(std::move(result.mutated_positions));
+    result.affected_tiles = result.mutated_positions.size();
+  }
+  result.post_borderize_applied = true;
+}
+
+class ReplaceApplyTask final : public Core::Jobs::ITimeSlicedTask {
+public:
+  static constexpr size_t kTilesPerSliceBatch = 64u;
+
+  explicit ReplaceApplyTask(ReplaceApplyTaskRequest req)
+      : req_(std::move(req)) {}
+
+  [[nodiscard]] std::string title() const override { return "Replacing Items"; }
+  [[nodiscard]] bool isCancellable() const noexcept override {
+    return req_.context.history != nullptr;
+  }
+
+  bool begin(Core::UserFeedback::IProgressReporter &reporter) override {
+    if (!validateApplyPreconditions(req_.context, req_.plan, result_)) {
+      error_ = result_.error;
+      if (req_.result) {
+        *req_.result = result_;
+      }
+      return false;
+    }
+    if (req_.plan.tile_ops.empty()) {
+      result_.status = ReplaceApplyStatus::EmptyPlan;
+      empty_plan_ = true;
+      reporter.report(1.0f, "No tiles to replace.");
+      return true;
+    }
+
+    if (req_.context.selection != nullptr) {
+      selection_before_ = req_.context.selection->createSnapshot();
+    }
+    if (req_.context.history != nullptr) {
+      req_.context.history->beginOperation(
+          "Replace Items", Domain::History::ActionType::Other,
+          req_.context.selection);
+      req_.context.history->reserveTiles(req_.plan.tile_ops.size());
+      history_op_active_ = true;
+    }
+    result_.mutated_positions.reserve(req_.plan.tile_ops.size());
+    cursor_ = 0u;
+    post_borderize_pending_ = req_.context.options.post_borderize &&
+                              req_.context.brush_registry != nullptr;
+    reporter.report(0.0f, "Replacing items...",
+                    std::format("0 / {} tiles", req_.plan.tile_ops.size()));
+    return true;
+  }
+
+  Core::Jobs::TaskStepStatus
+  step(Duration budget,
+       Core::UserFeedback::IProgressReporter &reporter) override {
+    if (reporter.isCancelled()) {
+      return Core::Jobs::TaskStepStatus::Cancelled;
+    }
+    if (empty_plan_) {
+      return Core::Jobs::TaskStepStatus::Completed;
+    }
+
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + budget;
+    const size_t total = req_.plan.tile_ops.size();
+
+    if (cursor_ < total) {
+      std::optional<Services::Selection::SelectionService::BatchScope> batch;
+      if (req_.context.selection != nullptr) {
+        batch.emplace(*req_.context.selection);
+      }
+
+      while (cursor_ < total) {
+        if (reporter.isCancelled()) {
+          return Core::Jobs::TaskStepStatus::Cancelled;
+        }
+        const size_t batch_end = std::min(total, cursor_ + kTilesPerSliceBatch);
+        for (; cursor_ < batch_end; ++cursor_) {
+          const PlannedTileOps &entry = req_.plan.tile_ops[cursor_];
+          if (entry.ops.empty()) {
+            continue;
+          }
+          if (Tile *tile = req_.context.map->getTile(entry.pos)) {
+            applyTileOps(req_.context, entry, *tile, result_);
+          }
+        }
+        const float raw = static_cast<float>(cursor_) / static_cast<float>(total);
+        const float frac = post_borderize_pending_ ? (raw * 0.85f) : raw;
+        reporter.report(frac, "Replacing items...",
+                        std::format("{} / {} tiles", cursor_, total));
+        if (budget <= Duration::zero() || Clock::now() >= deadline) {
+          break;
+        }
+      }
+
+      if (cursor_ < total) {
+        return Core::Jobs::TaskStepStatus::Running;
+      }
+      if (post_borderize_pending_ && !result_.mutated_positions.empty()) {
+        reporter.report(0.90f, "Re-aligning borders...");
+        return Core::Jobs::TaskStepStatus::Running;
+      }
+    }
+
+    if (post_borderize_pending_ && !result_.mutated_positions.empty()) {
+      post_borderize_pending_ = false;
+      std::optional<Services::Selection::SelectionService::BatchScope> batch;
+      if (req_.context.selection != nullptr) {
+        batch.emplace(*req_.context.selection);
+      }
+      applyOptionalPostBorderize(req_.context, result_);
+    }
+
+    reporter.report(1.0f, "Finalizing replacement...");
+    return Core::Jobs::TaskStepStatus::Completed;
+  }
+
+  void commit() override {
+    if (result_.mutated_positions.empty()) {
+      if (history_op_active_ && req_.context.history != nullptr) {
+        req_.context.history->cancelOperation();
+      }
+      result_.status = ReplaceApplyStatus::EmptyPlan;
+    } else {
+      req_.context.map->markChanged();
+      if (history_op_active_ && req_.context.history != nullptr) {
+        req_.context.history->endOperation(req_.context.map,
+                                           req_.context.selection);
+      }
+      result_.status = ReplaceApplyStatus::Ok;
+    }
+    history_op_active_ = false;
+    if (req_.result) {
+      *req_.result = result_;
+    }
+  }
+
+  void cancel() override {
+    if (history_op_active_ && req_.context.history != nullptr) {
+      std::vector<Position> restored;
+      req_.context.history->rollbackOperation(
+          req_.context.map, req_.context.item_store, &restored);
+      if (selection_before_.has_value() && req_.context.selection != nullptr) {
+        req_.context.selection->restoreSnapshot(*selection_before_);
+      }
+      if (req_.on_rollback_positions && !restored.empty()) {
+        req_.on_rollback_positions(restored);
+      }
+    }
+    history_op_active_ = false;
+    result_.mutated_positions.clear();
+    result_.affected_tiles = 0u;
+    result_.replaced_count = 0u;
+    result_.added_count = 0u;
+    result_.removed_count = 0u;
+    result_.status = ReplaceApplyStatus::EmptyPlan;
+    if (req_.result) {
+      *req_.result = result_;
+    }
+  }
+
+  [[nodiscard]] std::string error() const override { return error_; }
+
+private:
+  ReplaceApplyTaskRequest req_;
+  ReplaceApplyResult result_{};
+  std::optional<Domain::Selection::SelectionSnapshot> selection_before_;
+  size_t cursor_ = 0u;
+  bool empty_plan_ = false;
+  bool history_op_active_ = false;
+  bool post_borderize_pending_ = false;
+  std::string error_;
+};
+
 } // namespace
 
 ReplaceApplyService::TileApplyOutcome
@@ -414,22 +661,7 @@ ReplaceApplyService::applyPlannedOpsToTile(
 ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
                                               const ReplacePlan &plan) {
   ReplaceApplyResult result;
-  if (ctx.map == nullptr || ctx.item_store == nullptr) {
-    result.status = ReplaceApplyStatus::InvalidContext;
-    result.error = "ReplaceApplyService requires valid map and item_store.";
-    return result;
-  }
-  if (static_cast<uint64_t>(ctx.map->getRevision()) != plan.map_revision) {
-    result.status = ReplaceApplyStatus::StalePlan;
-    result.error =
-        "Map revision changed since the replacement plan was computed.";
-    return result;
-  }
-  if (ctx.expected_map_mutation_epoch.has_value() &&
-      *ctx.expected_map_mutation_epoch != plan.map_mutation_epoch) {
-    result.status = ReplaceApplyStatus::StalePlan;
-    result.error =
-        "Map mutation epoch changed since the replacement plan was computed.";
+  if (!validateApplyPreconditions(ctx, plan, result)) {
     return result;
   }
   if (plan.tile_ops.empty()) {
@@ -468,54 +700,7 @@ ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
     return result;
   }
 
-  // Opt-in post_borderize inside the same single HistoryManager operation.
-  if (ctx.options.post_borderize && ctx.brush_registry != nullptr) {
-    if (result.mutated_positions.size() <=
-        ctx.options.max_post_borderize_tiles) {
-      std::unordered_map<Position, TileSelectionSnapshot> pre_border_sel;
-      if (ctx.selection != nullptr && !ctx.selection->isEmpty()) {
-        for (const Position &pos : Utils::expandNeighborhoodInBounds(
-                 *ctx.map, result.mutated_positions)) {
-          if (ctx.selection->hasSelectionAt(pos)) {
-            if (const Tile *t = ctx.map->getTile(pos)) {
-              pre_border_sel.emplace(
-                  pos, captureTileSelection(*ctx.selection, pos, *t));
-            }
-          }
-        }
-      }
-
-      std::vector<Position> borderized;
-      Services::Selection::SelectionActions::borderizeTiles(
-          *ctx.map, *ctx.brush_registry, result.mutated_positions, &borderized,
-          Services::Selection::BorderizeOptions{
-              .expand_neighbors = true,
-              .align_structures = true,
-              .borderize_ground = true,
-          },
-          nullptr, ctx.history);
-
-      if (ctx.selection != nullptr && !pre_border_sel.empty()) {
-        for (const Position &pos : borderized) {
-          if (const auto it = pre_border_sel.find(pos);
-              it != pre_border_sel.end()) {
-            reconcileTileSelection(*ctx.selection, pos, ctx.map->getTile(pos),
-                                   it->second);
-          }
-        }
-      }
-      if (!borderized.empty()) {
-        result.mutated_positions.insert(result.mutated_positions.end(),
-                                        borderized.begin(), borderized.end());
-        result.mutated_positions =
-            Utils::dedupeAndSortPositions(std::move(result.mutated_positions));
-        result.affected_tiles = result.mutated_positions.size();
-      }
-      result.post_borderize_applied = true;
-    } else {
-      result.post_borderize_skipped_limit = true;
-    }
-  }
+  applyOptionalPostBorderize(ctx, result);
 
   sel_batch.reset();
   ctx.map->markChanged();
@@ -524,6 +709,11 @@ ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
   }
   result.status = ReplaceApplyStatus::Ok;
   return result;
+}
+
+std::unique_ptr<Core::Jobs::ITimeSlicedTask>
+ReplaceApplyService::createApplyTask(ReplaceApplyTaskRequest request) {
+  return std::make_unique<ReplaceApplyTask>(std::move(request));
 }
 
 } // namespace MapEditor::Services::Replace

@@ -1,7 +1,15 @@
 #pragma once
 
+namespace MapEditor::Brushes {
+class BrushSystem;
+}
+
 namespace MapEditor::Services {
 class SettingsRegistry;
+}
+
+namespace MapEditor::UI {
+class PaletteWindowManager;
 }
 
 namespace MapEditor {
@@ -10,23 +18,29 @@ class PlatformManager;
 class ClientVersionManager;
 
 /**
- * Manages the persistence of application state during shutdown.
- * Coordinates saving of window state, secondary client settings, and general registry settings.
+ * Stateless coordinator for persisting user preferences and full application
+ * state on shutdown.
  */
 class PersistenceManager {
 public:
-  PersistenceManager() = default;
+  /**
+   * Persist preferences changed at runtime (brush settings, secondary client
+   * config, and general settings registry).
+   */
+  static void savePreferences(Services::SettingsRegistry &settings,
+                              Brushes::BrushSystem *brush_system,
+                              const ClientVersionManager *version_manager);
 
   /**
-   * Save all application state and settings.
-   *
-   * @param settings The settings registry containing configuration.
-   * @param platform The platform manager handling window state.
-   * @param version_manager The client version manager handling secondary clients.
+   * Persist full application state during shutdown (palette window layout,
+   * window geometry, brush settings, secondary client, and settings registry).
    */
-  void saveApplicationState(Services::SettingsRegistry& settings,
-                            const PlatformManager& platform,
-                            const ClientVersionManager& version_manager) const;
+  static void
+  saveApplicationState(Services::SettingsRegistry &settings,
+                       const PlatformManager &platform,
+                       const ClientVersionManager &version_manager,
+                       Brushes::BrushSystem *brush_system = nullptr,
+                       UI::PaletteWindowManager *palette_window_manager = nullptr);
 };
 
 } // namespace MapEditor

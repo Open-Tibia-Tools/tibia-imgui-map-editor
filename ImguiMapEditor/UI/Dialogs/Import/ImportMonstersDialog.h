@@ -2,6 +2,7 @@
 
 #include "Core/IFileDialogService.h"
 #include "IO/OtCreatureXmlReader.h"
+#include "UI/Utils/UIUtils.h"
 #include <filesystem>
 #include <string>
 
@@ -37,7 +38,16 @@ public:
   };
 
   void show();
+  void close();
   Result render();
+
+  void setOptions(const ImportOptions &options);
+  void setSourcePath(const std::filesystem::path &path);
+  void setInlineError(std::string error);
+  void clearInlineError() noexcept { inline_error_.clear(); }
+  [[nodiscard]] const std::string &getInlineError() const noexcept {
+    return inline_error_;
+  }
 
   [[nodiscard]] const ImportOptions &getOptions() const { return options_; }
   [[nodiscard]] bool isOpen() const { return is_open_; }
@@ -53,10 +63,12 @@ private:
 
   bool is_open_ = false;
   bool should_open_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
   ImportOptions options_;
   std::string path_buffer_;
   std::string last_checked_path_;
   std::string last_classified_path_;
+  std::string inline_error_;
   bool source_file_exists_ = false;
   IO::CreatureXmlFileKind detected_kind_ = IO::CreatureXmlFileKind::Unknown;
   Core::IFileDialogService *file_dialog_service_ = nullptr;

@@ -5,6 +5,7 @@
 #include "UI/Dialogs/Replace/RuleBuilderWidget.h"
 #include "UI/Dialogs/Replace/SavedRulesPanel.h"
 #include "UI/Dialogs/Replace/SmartSuggestionsPanel.h"
+#include "UI/Utils/UIUtils.h"
 
 #include <array>
 
@@ -17,6 +18,15 @@ namespace MapEditor::UI::Dialogs {
  */
 class ReplaceDialog {
 public:
+  static constexpr const char *kWindowTitleClean =
+      "Advanced Replace Tool###ReplaceDialog";
+  static constexpr const char *kWindowTitleDirty =
+      "Advanced Replace Tool*###ReplaceDialog";
+  [[nodiscard]] static constexpr const char *
+  windowTitle(bool rules_dirty) noexcept {
+    return rules_dirty ? kWindowTitleDirty : kWindowTitleClean;
+  }
+
   ReplaceDialog() = default;
   ~ReplaceDialog() = default;
 
@@ -70,6 +80,7 @@ private:
   bool focus_requested_ = false;
   bool size_initialized_ = false;
   bool last_hold_before_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
 
   ReplaceDialogViewSettings fallback_settings_{};
   ReplaceLibraryPanel library_panel_;

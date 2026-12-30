@@ -1,8 +1,8 @@
 #include "ExportMinimapDialog.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/UIUtils.h"
 #include "Utils/PathUtf8.h"
-#include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <format>
 #include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
 #include <system_error>
 
 namespace MapEditor::UI {
@@ -27,9 +28,8 @@ constexpr std::array<const char *, 6> kImageSizeLabels = {
 void ExportMinimapDialog::show(const std::string &default_dir,
                                const std::string &default_base,
                                int16_t /*current_floor*/) {
-  Utils::copyTruncate(output_dir_buf_, default_dir);
-  Utils::copyTruncate(base_name_buf_,
-                      default_base.empty() ? "minimap" : default_base);
+  output_dir_.assign(MapEditor::Utils::stripSurroundingQuotes(default_dir));
+  base_name_ = default_base.empty() ? std::string("minimap") : default_base;
   options_.floors.fill(true);
   options_.show_all_floors = false;
   options_.shade_adjacent_floors = false;
@@ -42,15 +42,19 @@ void ExportMinimapDialog::show(const std::string &default_dir,
   output_dir_exists_ = false;
   status_msg_.clear();
   status_is_error_ = false;
+  is_open_ = true;
   should_open_ = true;
   should_close_ = false;
+  escape_guard_.reset();
   updateValidation();
 }
 
 void ExportMinimapDialog::close() {
   file_dialog_owner_.cancelPending();
   is_open_ = false;
-  should_close_ = true;
+  should_open_ = false;
+  should_close_ = false;
+  escape_guard_.reset();
 }
 
 void ExportMinimapDialog::setStatus(const std::string &msg, bool is_error) {
@@ -59,30 +63,30 @@ void ExportMinimapDialog::setStatus(const std::string &msg, bool is_error) {
 }
 
 void ExportMinimapDialog::updateValidation() {
-  const std::string dir_str(output_dir_buf_.data());
-  if (dir_str != last_checked_dir_) {
-    last_checked_dir_ = dir_str;
-    if (dir_str.empty()) {
+  const std::string_view dir_sv =
+      MapEditor::Utils::stripSurroundingQuotes(output_dir_);
+  if (dir_sv != last_checked_dir_) {
+    last_checked_dir_.assign(dir_sv);
+    if (dir_sv.empty()) {
       output_dir_exists_ = false;
     } else {
       std::error_code ec;
-      const auto dir_path = Utils::toUtf8Path(dir_str);
+      const auto dir_path = MapEditor::Utils::toUtf8Path(dir_sv);
       output_dir_exists_ =
           std::filesystem::exists(dir_path, ec) &&
           std::filesystem::is_directory(dir_path, ec) && !ec;
     }
   }
 
-  if (output_dir_buf_[0] == '\0') {
+  if (dir_sv.empty()) {
     validation_error_ = "Type or select an output folder.";
     return;
   }
-  if (base_name_buf_[0] == '\0') {
+  if (base_name_.empty()) {
     validation_error_ = "Type a name for the file.";
     return;
   }
-  const std::string name_str(base_name_buf_.data());
-  if (name_str.find_first_of("<>:\"/\\|?*") != std::string::npos) {
+  if (MapEditor::Utils::hasOsIllegalFilenameChar(base_name_)) {
     validation_error_ = "File name contains invalid characters.";
     return;
   }
@@ -111,35 +115,45 @@ void ExportMinimapDialog::renderLeftColumn() {
     ImGui::TextUnformatted("Output Folder");
     ImGui::SetNextItemWidth(std::max(
         80.0f, ImGui::GetContentRegionAvail().x - frame_h - style.ItemSpacing.x));
-    if (ImGui::InputText("##OutputDir", output_dir_buf_.data(),
-                         output_dir_buf_.size())) {
+    if (ImGui::InputText("##OutputDir", &output_dir_)) {
       status_msg_.clear();
     }
     ImGui::SameLine();
+    const bool browse_enabled = (file_dialog_service_ != nullptr);
+    ImGui::BeginDisabled(!browse_enabled);
     if (ImGui::Button(ICON_FA_FOLDER_OPEN "##BrowseExportDir",
                       ImVec2(frame_h, frame_h)) &&
-        file_dialog_service_) {
+        browse_enabled) {
       Core::OpenFolderDialogOptions opts;
-      if (output_dir_buf_[0] != '\0') {
-        opts.default_directory =
-            MapEditor::Utils::toUtf8Path(output_dir_buf_.data());
+      const std::string_view cleaned_dir =
+          MapEditor::Utils::stripSurroundingQuotes(output_dir_);
+      if (!cleaned_dir.empty()) {
+        opts.default_directory = MapEditor::Utils::toUtf8Path(cleaned_dir);
       }
       file_dialog_service_->showOpenFolderDialog(
           opts, file_dialog_owner_.token(),
           [this](const Core::FileDialogResult &res) {
-            if (!res.isSelected() || !is_open_) {
+            if (!is_open_) {
               return;
             }
-            MapEditor::Utils::copyTruncate(
-                output_dir_buf_,
-                MapEditor::Utils::fromUtf8Path(res.firstPath()));
+            if (res.outcome == Core::FileDialogOutcome::Error) {
+              setStatus(res.error.empty() ? "Failed to open folder dialog."
+                                          : res.error,
+                        true);
+              return;
+            }
+            if (!res.isSelected()) {
+              return;
+            }
+            output_dir_ = MapEditor::Utils::fromUtf8Path(res.firstPath());
             last_checked_dir_.clear();
             status_msg_.clear();
+            status_is_error_ = false;
           });
     }
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Select output folder...");
-    }
+    ImGui::EndDisabled();
+    Utils::SetActionTooltip(browse_enabled, "Select output folder...",
+                            "File dialog service is unavailable");
   }
   ImGui::EndChild();
 
@@ -151,8 +165,7 @@ void ExportMinimapDialog::renderLeftColumn() {
                             ImGuiChildFlags_AutoResizeY)) {
     ImGui::TextUnformatted("File Name");
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputText("##BaseName", base_name_buf_.data(),
-                         base_name_buf_.size())) {
+    if (ImGui::InputText("##BaseName", &base_name_)) {
       status_msg_.clear();
     }
   }
@@ -183,6 +196,10 @@ void ExportMinimapDialog::renderLeftColumn() {
         ImGui::Checkbox("Apply shade to adjacent floors",
                         &options_.shade_adjacent_floors);
         ImGui::EndDisabled();
+        Utils::SetActionTooltip(
+            options_.show_all_floors,
+            "Shade lower floors beneath the current floor during export",
+            "Enable 'Enable show all floors during export' first");
       }
       ImGui::EndChild();
     };
@@ -259,37 +276,35 @@ void ExportMinimapDialog::renderAreaColumn(float body_h) {
 
 ExportMinimapDialog::Result
 ExportMinimapDialog::render(const Domain::ChunkedMap *map) {
-  Result result = Result::None;
-
-  if (should_open_) {
-    ImGui::OpenPopup(ICON_FA_FILE_EXPORT " Export Minimap###ExportMinimapDialog");
+  if (should_close_) {
+    file_dialog_owner_.cancelPending();
+    should_close_ = false;
     should_open_ = false;
-    is_open_ = true;
+    is_open_ = false;
+    escape_guard_.reset();
+    return Result::None;
+  }
+  if (!is_open_ && !should_open_) {
+    return Result::None;
   }
 
-  const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(660.0f, 430.0f), ImGuiCond_Appearing);
+  Result result = Result::None;
+  const bool focus_on_open = should_open_;
+  should_open_ = false;
+  is_open_ = true;
+
+  Utils::prepareCenteredDialogWindow(ImVec2(660.0f, 430.0f), focus_on_open,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
   ImGui::SetNextWindowSizeConstraints(ImVec2(600.0f, 410.0f),
                                       ImVec2(FLT_MAX, FLT_MAX));
 
-  const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse |
-                                 ImGuiWindowFlags_NoScrollbar |
-                                 ImGuiWindowFlags_NoScrollWithMouse;
-  if (ImGui::BeginPopupModal(
-          ICON_FA_FILE_EXPORT " Export Minimap###ExportMinimapDialog", &is_open_,
-          flags)) {
-    if (should_close_) {
-      file_dialog_owner_.cancelPending();
-      should_close_ = false;
-      is_open_ = false;
-      ImGui::CloseCurrentPopup();
-      ImGui::EndPopup();
-      return Result::None;
-    }
-
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_NoScrollbar |
+                                      ImGuiWindowFlags_NoScrollWithMouse;
+  bool keep_open = true;
+  if (ImGui::Begin(ICON_FA_FILE_EXPORT " Export Minimap###ExportMinimapDialog",
+                   &keep_open, kFlags)) {
     const ImGuiStyle &style = ImGui::GetStyle();
-    const float frame_h = ImGui::GetFrameHeight();
 
     updateValidation();
 
@@ -333,51 +348,46 @@ ExportMinimapDialog::render(const Domain::ChunkedMap *map) {
     ImGui::Separator();
     ImGui::Spacing();
 
-    const char *export_lbl = ICON_FA_CHECK " Export";
-    const char *cancel_lbl = ICON_FA_XMARK " Cancel";
-    const float pad = style.FramePadding.x * 2.0f + 16.0f;
-    const float btn_w = std::max({96.0f, ImGui::CalcTextSize(export_lbl).x + pad,
-                                  ImGui::CalcTextSize(cancel_lbl).x + pad});
-    const float total_w = btn_w * 2.0f + style.ItemSpacing.x;
-    ImGui::SetCursorPosX(
-        ImGui::GetCursorPosX() +
-        std::max(0.0f, ImGui::GetContentRegionAvail().x - total_w));
-
     const bool can_export = (map != nullptr) && validation_error_.empty();
-    ImGui::BeginDisabled(!can_export);
-    ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-    if (ImGui::Button(export_lbl, ImVec2(btn_w, frame_h))) {
-      options_.output_dir = output_dir_buf_.data();
-      options_.base_name = base_name_buf_.data();
+    const std::string_view export_disabled_tip =
+        !validation_error_.empty() ? std::string_view(validation_error_)
+                                   : std::string_view("No active map loaded.");
+    const std::array<Utils::ModalButtonSpec, 2> footer_buttons{{
+        {
+            .label = ICON_FA_CHECK " Export",
+            .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+            .disabled = !can_export,
+            .enabled_tooltip = "Export minimap with current settings",
+            .disabled_tooltip = export_disabled_tip,
+        },
+        {
+            .label = ICON_FA_XMARK " Cancel",
+            .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+            .enabled_tooltip = "Cancel minimap export (Esc)",
+        },
+    }};
+    const int clicked = Utils::renderPatternAFooter(footer_buttons, nullptr, 96.0f);
+    const bool esc_cancel = escape_guard_.consumeEscapeIfSafe();
+    if (clicked == 0) {
+      options_.output_dir = MapEditor::Utils::toUtf8Path(
+          MapEditor::Utils::stripSurroundingQuotes(output_dir_));
+      options_.base_name = base_name_;
       options_.chunk_size = kImageSizes[image_size_idx_];
       result = Result::Export;
-    }
-    ImGui::PopStyleColor(4);
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
-        !can_export) {
-      ImGui::SetTooltip("%s", !validation_error_.empty()
-                                  ? validation_error_.c_str()
-                                  : "No active map loaded.");
-    }
-
-    ImGui::SameLine();
-    if (ImGui::Button(cancel_lbl, ImVec2(btn_w, frame_h)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-         !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+    } else if (clicked == 1 || esc_cancel) {
       file_dialog_owner_.cancelPending();
       result = Result::Cancelled;
       is_open_ = false;
-      ImGui::CloseCurrentPopup();
+      escape_guard_.reset();
     }
+  }
+  ImGui::End();
 
-    ImGui::EndPopup();
-  } else if (is_open_) {
+  if (result == Result::None && is_open_ && !keep_open &&
+      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
     file_dialog_owner_.cancelPending();
     is_open_ = false;
+    escape_guard_.reset();
     result = Result::Cancelled;
   }
 

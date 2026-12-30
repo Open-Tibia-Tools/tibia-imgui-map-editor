@@ -38,7 +38,10 @@ struct AppSettings;
 
 namespace Core {
 class ICanvasModeService;
+namespace UserFeedback {
+class IFeedbackSink;
 }
+} // namespace Core
 
 namespace Brushes {
 class BrushController;
@@ -75,6 +78,7 @@ public:
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *techItems);
   void setZonePanelRegistry(ZonePanelRegistry *zonePanels);
+  void setFeedbackSink(Core::UserFeedback::IFeedbackSink *feedbackSink);
   void setMapSession(Domain::ChunkedMap *map,
                      Domain::History::HistoryManager *history);
   void saveMapSessionState(Domain::MapBrushSessionState &out) const;
@@ -131,6 +135,7 @@ private:
   Brushes::BrushRegistry *brushRegistry_ = nullptr;
   const Services::TechnicalItemRegistry *technicalItems_ = nullptr;
   ZonePanelRegistry *zonePanelRegistry_ = nullptr;
+  Core::UserFeedback::IFeedbackSink *feedbackSink_ = nullptr;
   Services::AppSettings *appSettings_ = nullptr;
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *history_ = nullptr;

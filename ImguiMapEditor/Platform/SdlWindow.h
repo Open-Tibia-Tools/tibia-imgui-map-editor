@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <string_view>
+
 struct SDL_Window;
 
 namespace MapEditor::Platform {
@@ -21,7 +24,12 @@ public:
     void shutdown();
 
     void pollEvents();
-    [[nodiscard]] bool shouldClose() const;
+    [[nodiscard]] bool consumeWindowCloseRequest() noexcept;
+    [[nodiscard]] bool consumeQuitRequest() noexcept;
+    [[nodiscard]] bool consumeCloseRequest() noexcept;
+    [[nodiscard]] bool isWindowDestroyed() const noexcept { return window_ == nullptr; }
+    void setTitle(std::string_view title);
+    [[nodiscard]] const std::string& getTitle() const noexcept { return cached_title_; }
 
     void getSize(int& width, int& height) const;
     [[nodiscard]] float getDisplayScale() const;
@@ -37,7 +45,9 @@ private:
 
     SDL_Window* window_ = nullptr;
     bool sdl_video_initialized_ = false;
-    bool should_close_ = false;
+    bool window_close_requested_ = false;
+    bool quit_requested_ = false;
+    std::string cached_title_;
 };
 
 } // namespace MapEditor::Platform

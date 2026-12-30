@@ -1,6 +1,7 @@
 #include "Presentation/Dialogs/TileStackActionDispatcher.h"
 
 #include "Brushes/BrushController.h"
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
@@ -239,7 +240,15 @@ Result dispatch(const TileStackAction &action, const Context &ctx) {
                     .applied;
     }
     if (!applied && ctx.show_notifications && ctx.notify_noop_actions) {
-      spdlog::info("Selected item cannot be rotated.");
+      if (ctx.feedback) {
+        ctx.feedback->postStatus({
+            .severity = Core::UserFeedback::Severity::Info,
+            .summary = "Selected item cannot be rotated.",
+            .source = "Properties",
+        });
+      } else {
+        spdlog::info("Selected item cannot be rotated.");
+      }
     }
     return {.handled = applied, .mutated = applied};
   }
@@ -257,7 +266,15 @@ Result dispatch(const TileStackAction &action, const Context &ctx) {
                                            ctx.mutable_brushes, store)
             .applied;
     if (!applied && ctx.show_notifications && ctx.notify_noop_actions) {
-      spdlog::info("Selected item is not a switchable door.");
+      if (ctx.feedback) {
+        ctx.feedback->postStatus({
+            .severity = Core::UserFeedback::Severity::Info,
+            .summary = "Selected item is not a switchable door.",
+            .source = "Properties",
+        });
+      } else {
+        spdlog::info("Selected item is not a switchable door.");
+      }
     }
     return {.handled = applied, .mutated = applied};
   }

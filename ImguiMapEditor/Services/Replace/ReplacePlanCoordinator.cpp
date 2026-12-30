@@ -113,6 +113,7 @@ void ReplacePlanCoordinator::cancelRunningPlanOnly() noexcept {
 void ReplacePlanCoordinator::cancelActivePlan() noexcept {
   cancelRunningPlanOnly();
   pending_plan_.reset();
+  cancelActiveTelemetry();
 }
 
 void ReplacePlanCoordinator::cancelForSession(uint64_t session_id) noexcept {
@@ -122,6 +123,7 @@ void ReplacePlanCoordinator::cancelForSession(uint64_t session_id) noexcept {
   if (pending_plan_ && pending_plan_->session_id == session_id) {
     pending_plan_.reset();
   }
+  cancelTelemetryForSession(session_id);
 }
 
 void ReplacePlanCoordinator::cancelIfDifferentSession(
@@ -132,6 +134,20 @@ void ReplacePlanCoordinator::cancelIfDifferentSession(
   if (pending_plan_ && pending_plan_->session_id != session_id) {
     pending_plan_.reset();
   }
+  if (active_telemetry_session_id_ &&
+      *active_telemetry_session_id_ != session_id) {
+    cancelActiveTelemetry();
+  }
+}
+
+std::optional<ReplacePlan>
+ReplacePlanCoordinator::takePendingPlanFor(uint64_t session_id) {
+  if (!pending_plan_ || pending_plan_->session_id != session_id) {
+    return std::nullopt;
+  }
+  ReplacePlan plan = std::move(pending_plan_->plan);
+  pending_plan_.reset();
+  return plan;
 }
 
 ReplaceApplyResult ReplacePlanCoordinator::applyPendingPlan(
@@ -153,6 +169,33 @@ ReplaceApplyResult ReplacePlanCoordinator::applyPendingPlan(
           .options = {.post_borderize = post_borderize},
       },
       pending.plan);
+}
+
+std::unique_ptr<Core::Jobs::ITimeSlicedTask>
+ReplacePlanCoordinator::createPendingApplyTask(
+    uint64_t session_id, const PlanTargetBinding &binding, bool post_borderize,
+    std::shared_ptr<ReplaceApplyResult> out_result,
+    std::function<void(std::span<const Domain::Position>)>
+        on_rollback_positions) {
+  auto plan = takePendingPlanFor(session_id);
+  if (!plan) {
+    return nullptr;
+  }
+  return ReplaceApplyService::createApplyTask({
+      .context =
+          {
+              .map = binding.map,
+              .item_store = binding.item_store,
+              .history = binding.history,
+              .selection = binding.selection,
+              .brush_registry = binding.brush_registry,
+              .expected_map_mutation_epoch = binding.map_mutation_epoch,
+              .options = {.post_borderize = post_borderize},
+          },
+      .plan = std::move(*plan),
+      .result = std::move(out_result),
+      .on_rollback_positions = std::move(on_rollback_positions),
+  });
 }
 
 void ReplacePlanCoordinator::syncStaticDiagnostics(
@@ -181,6 +224,7 @@ void ReplacePlanCoordinator::syncStaticDiagnostics(
 void ReplacePlanCoordinator::refreshDryRunTelemetry(
     ReplaceSessionState &state, const PlanTargetBinding &binding,
     const ViewportRegion &viewport) {
+  cancelActiveTelemetry();
   auto telemetry = RuleModel::computeRowDiagnostics(state.rule_model.getRules(),
                                                     binding.item_store);
   const ReplacePlan dry_plan = telemetry_planner_.planAll({
@@ -215,6 +259,114 @@ void ReplacePlanCoordinator::refreshDryRunTelemetry(
       static_cast<uint64_t>(binding.map->getRevision()),
       binding.map_mutation_epoch, viewport);
   state.pending_telemetry_key = state.telemetry_cache_key;
+}
+
+void ReplacePlanCoordinator::startDryRunTelemetry(
+    uint64_t session_id, ReplaceSessionState &state,
+    const PlanTargetBinding &binding, const ViewportRegion &viewport,
+    std::chrono::microseconds initial_budget) {
+  cancelActiveTelemetry();
+  if (!binding.isValid()) {
+    return;
+  }
+
+  state.row_telemetry = RuleModel::computeRowDiagnostics(
+      state.rule_model.getRules(), binding.item_store);
+  state.diag_item_store = binding.item_store;
+  state.diag_catalog_epoch = binding.catalog_epoch;
+
+  const TelemetryCacheKey key = state.makeTelemetryKey(
+      static_cast<uint64_t>(binding.map->getRevision()),
+      binding.map_mutation_epoch, viewport);
+
+  telemetry_planner_.start({
+      .map = binding.map,
+      .item_store = binding.item_store,
+      .selection = binding.selection,
+      .map_mutation_epoch = binding.map_mutation_epoch,
+      .request =
+          {
+              .groups = state.rule_model.getRules(),
+              .scope = state.scope,
+              .viewport = (state.scope == ReplaceScope::Viewport)
+                              ? viewport
+                              : ViewportRegion{},
+              .selection_mode = SelectionTargetMode::SelectedEntities,
+              .seed = 1ULL,
+              .use_position_hash_rng = true,
+          },
+  });
+  active_telemetry_session_id_ = session_id;
+  active_telemetry_map_ = binding.map;
+  active_telemetry_item_store_ = binding.item_store;
+  active_telemetry_catalog_epoch_ = binding.catalog_epoch;
+  active_telemetry_key_ = key;
+
+  (void)stepDryRunTelemetry(session_id, state, binding, initial_budget);
+}
+
+bool ReplacePlanCoordinator::stepDryRunTelemetry(
+    uint64_t session_id, ReplaceSessionState &state,
+    const PlanTargetBinding &binding, std::chrono::microseconds budget) {
+  if (!telemetry_planner_.isActive() || !active_telemetry_session_id_ ||
+      *active_telemetry_session_id_ != session_id) {
+    return false;
+  }
+  if (!binding.isValid() || binding.map != active_telemetry_map_ ||
+      binding.item_store != active_telemetry_item_store_ ||
+      binding.catalog_epoch != active_telemetry_catalog_epoch_ ||
+      static_cast<uint64_t>(binding.map->getRevision()) !=
+          active_telemetry_key_.map_revision ||
+      binding.map_mutation_epoch != active_telemetry_key_.map_mutation_epoch ||
+      state.rule_model.getRevision() != active_telemetry_key_.rules_revision ||
+      state.scope != active_telemetry_key_.scope) {
+    cancelActiveTelemetry();
+    return false;
+  }
+
+  if (!telemetry_planner_.step(budget)) {
+    return false;
+  }
+
+  const ReplacePlan dry_plan = telemetry_planner_.takePlan();
+  auto telemetry = RuleModel::computeRowDiagnostics(state.rule_model.getRules(),
+                                                    binding.item_store);
+  const size_t count =
+      std::min(telemetry.size(), dry_plan.per_row_stats.size());
+  for (size_t i = 0u; i < count; ++i) {
+    telemetry[i].potential_hits = dry_plan.per_row_stats[i].potential_hits;
+    telemetry[i].hits_known = true;
+  }
+  state.row_telemetry = std::move(telemetry);
+  state.diag_item_store = binding.item_store;
+  state.diag_catalog_epoch = binding.catalog_epoch;
+  state.dry_run_dirty = false;
+  state.telemetry_cache_key = active_telemetry_key_;
+  state.pending_telemetry_key = active_telemetry_key_;
+
+  active_telemetry_session_id_.reset();
+  active_telemetry_map_ = nullptr;
+  active_telemetry_item_store_ = nullptr;
+  active_telemetry_catalog_epoch_ = 0ULL;
+  active_telemetry_key_ = {};
+  return true;
+}
+
+void ReplacePlanCoordinator::cancelActiveTelemetry() noexcept {
+  telemetry_planner_.cancel();
+  active_telemetry_session_id_.reset();
+  active_telemetry_map_ = nullptr;
+  active_telemetry_item_store_ = nullptr;
+  active_telemetry_catalog_epoch_ = 0ULL;
+  active_telemetry_key_ = {};
+}
+
+void ReplacePlanCoordinator::cancelTelemetryForSession(
+    uint64_t session_id) noexcept {
+  if (active_telemetry_session_id_ &&
+      *active_telemetry_session_id_ == session_id) {
+    cancelActiveTelemetry();
+  }
 }
 
 void ReplacePlanCoordinator::updatePreviewSnapshot(
@@ -264,6 +416,7 @@ void ReplacePlanCoordinator::updateLiveArtifacts(
       }
     }
     if (state.scope != ReplaceScope::AllMap && state.dry_run_dirty &&
+        !isTelemetryRunning() &&
         (now - state.dry_run_dirty_since >= dry_run_debounce)) {
       refreshDryRunTelemetry(state, binding, viewport);
     }
@@ -305,7 +458,7 @@ std::string ReplacePlanCoordinator::formatConfirmMessage(
   return msg;
 }
 
-std::string ReplacePlanCoordinator::formatApplySuccessToast(
+std::string ReplacePlanCoordinator::formatApplySuccessStatus(
     const ReplaceApplyResult &result) {
   std::string msg =
       (result.added_count == 0u && result.removed_count == 0u)
@@ -348,7 +501,7 @@ ApplyNotice ReplacePlanCoordinator::formatApplyNotice(
   }
   return {
       ApplyNoticeLevel::Success,
-      formatApplySuccessToast(result),
+      formatApplySuccessStatus(result),
   };
 }
 

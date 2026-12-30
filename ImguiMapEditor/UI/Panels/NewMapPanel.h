@@ -61,7 +61,8 @@ private:
   resolveSelectedTemplate(const State &state) const noexcept;
   bool renderClientVersionCombo(State &state);
   bool renderServerFamilyCombo(State &state, const Domain::ClientVersion *cv,
-                               const Domain::ClientTemplate *tpl);
+                               const Domain::ClientTemplate *tpl,
+                               bool has_version);
   bool renderSizeRow(State &state, bool has_version);
 
   Services::ClientVersionRegistry *registry_ = nullptr;

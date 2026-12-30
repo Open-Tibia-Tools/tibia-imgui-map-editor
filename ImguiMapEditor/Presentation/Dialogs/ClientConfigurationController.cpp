@@ -1,7 +1,9 @@
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 
+#include <format>
 #include <utility>
 
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/StoragePaths.h"
 
@@ -37,6 +39,7 @@ void ClientConfigurationController::open(uint32_t active_client_index,
                                          const Domain::ClientVersion* loaded_snapshot) {
     is_open_ = true;
     validation_error_.clear();
+    validation_error_context_ = Services::ClientConfig::ClientConfigErrorContext::Save;
     cancelAllAsyncJobs();
 
     active_loaded_index_ = active_client_index;
@@ -69,6 +72,12 @@ void ClientConfigurationController::open(uint32_t active_client_index,
 void ClientConfigurationController::close() {
     is_open_ = false;
     cancelAllAsyncJobs();
+}
+
+void ClientConfigurationController::clearLoadedClientContext() noexcept {
+    active_loaded_index_ = 0;
+    loaded_snapshot_.reset();
+    reload_required_ = false;
 }
 
 void ClientConfigurationController::processAsync() {
@@ -265,6 +274,7 @@ bool ClientConfigurationController::deleteClient(uint32_t index) {
 
 bool ClientConfigurationController::saveAll() {
     validation_error_.clear();
+    validation_error_context_ = Services::ClientConfig::ClientConfigErrorContext::Save;
     if (!registry_) {
         validation_error_ = "Client registry is unavailable.";
         return false;
@@ -288,6 +298,7 @@ bool ClientConfigurationController::saveAll() {
 void ClientConfigurationController::discardChanges() {
     cancelAllAsyncJobs();
     validation_error_.clear();
+    validation_error_context_ = Services::ClientConfig::ClientConfigErrorContext::Save;
     draft_store_.cloneFromRegistry(registry_);
 
     if (selected_client_index_ != 0u && !draft_store_.contains(selected_client_index_)) {
@@ -306,12 +317,21 @@ void ClientConfigurationController::discardChanges() {
 
 bool ClientConfigurationController::exportActiveProfile(const std::filesystem::path& path,
                                                         bool strip_local_paths,
-                                                        std::string* out_error) const {
-    return draft_store_.exportProfile(selected_client_index_, path, strip_local_paths, out_error);
+                                                        std::string* out_error) {
+    validation_error_context_ = Services::ClientConfig::ClientConfigErrorContext::Export;
+    std::string err;
+    if (!draft_store_.exportProfile(selected_client_index_, path, strip_local_paths, &err)) {
+        validation_error_ = err;
+        if (out_error) *out_error = validation_error_;
+        return false;
+    }
+    validation_error_.clear();
+    return true;
 }
 
 bool ClientConfigurationController::importProfile(const std::filesystem::path& path,
                                                   std::string* out_error) {
+    validation_error_context_ = Services::ClientConfig::ClientConfigErrorContext::Import;
     std::string err;
     const auto new_index = draft_store_.importProfile(path, err);
     if (!new_index.has_value()) {
@@ -319,8 +339,56 @@ bool ClientConfigurationController::importProfile(const std::filesystem::path& p
         if (out_error) *out_error = validation_error_;
         return false;
     }
+    validation_error_.clear();
     selectClient(*new_index);
     return true;
+}
+
+// === Core::UserFeedback::IDirtyDraftGuard ===
+
+std::optional<Core::UserFeedback::DirtyDraftInfo>
+ClientConfigurationController::inspectDirtyDraft(
+    std::optional<uint64_t> /*session_id_filter*/) const {
+    if (!is_open_ || !draft_store_.hasDirty()) {
+        return std::nullopt;
+    }
+    const size_t dirty_count = draft_store_.dirtyDraftCount();
+    return Core::UserFeedback::DirtyDraftInfo{
+        .display_name = "Client Configuration",
+        .detail_line = dirty_count > 0u
+            ? std::format("{} unsaved client profile change(s).", dirty_count)
+            : std::string("Unsaved client configuration changes."),
+        .save_label = "Save",
+    };
+}
+
+void ClientConfigurationController::saveDirtyDraft(
+    std::optional<uint64_t> /*session_id_filter*/,
+    std::function<void(bool saved)> on_done) {
+    const bool ok = saveAll();
+    if (ok) {
+        close();
+    } else if (feedback_sink_) {
+        const std::string err = validation_error_.empty()
+            ? std::string("Failed to save Client Configuration due to validation errors.")
+            : validation_error_;
+        feedback_sink_->postAlert({
+            .severity = Core::UserFeedback::Severity::Error,
+            .priority = Core::UserFeedback::ModalPriority::Front,
+            .title = "Client Configuration Validation Error",
+            .summary = err,
+            .source = "ClientConfig",
+        });
+    }
+    if (on_done) {
+        on_done(ok);
+    }
+}
+
+void ClientConfigurationController::discardDirtyDraft(
+    std::optional<uint64_t> /*session_id_filter*/) {
+    discardChanges();
+    close();
 }
 
 // === Private Helpers ===

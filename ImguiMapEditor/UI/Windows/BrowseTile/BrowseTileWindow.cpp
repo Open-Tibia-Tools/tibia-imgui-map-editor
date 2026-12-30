@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <utility>
 
 namespace MapEditor::UI {
@@ -45,6 +46,10 @@ BrowseTileWindow::BrowseTileWindow() = default;
 BrowseTileWindow::~BrowseTileWindow() = default;
 
 void BrowseTileWindow::resetInspectorState() noexcept {
+  if (inspector_had_active_input_ && ImGui::GetCurrentContext() != nullptr) {
+    ImGui::ClearActiveID();
+  }
+  inspector_had_active_input_ = false;
   current_pos_ = {-1, -1, -1};
   selected_target_ = {};
   pending_select_instance_id_ = 0u;
@@ -57,6 +62,90 @@ void BrowseTileWindow::reset() noexcept {
   resetInspectorState();
   last_session_id_ = 0u;
   last_map_key_ = 0u;
+}
+
+BrowseTileWindow::FrameAction
+BrowseTileWindow::buildFlushAction() const noexcept {
+  FrameAction act{};
+  if (!selected_target_.isValid() ||
+      !inspector_.hasUncommittedEdit(selected_target_)) {
+    return act;
+  }
+  switch (selected_target_.kind) {
+  case PropertyTargetKind::Item:
+    act.inspector_action.commit_item = true;
+    break;
+  case PropertyTargetKind::Creature:
+    act.inspector_action.commit_creature = true;
+    break;
+  case PropertyTargetKind::Spawn:
+    act.inspector_action.commit_spawn = true;
+    break;
+  case PropertyTargetKind::None:
+  default:
+    break;
+  }
+  return act;
+}
+
+bool BrowseTileWindow::flushPendingEdit(
+    const std::function<void(const FrameAction &)> &on_action) {
+  const FrameAction act = buildFlushAction();
+  if (inspector_had_active_input_) {
+    if (ImGui::GetCurrentContext() != nullptr) {
+      ImGui::ClearActiveID();
+    }
+    inspector_had_active_input_ = false;
+  }
+  if (!act.hasAction() || !on_action) {
+    return false;
+  }
+  on_action(act);
+  return true;
+}
+
+bool BrowseTileWindow::willSelectionSwitch(
+    const RenderContext &ctx) const noexcept {
+  if (!selected_target_.isValid() || !current_pos_.isValid()) {
+    return false;
+  }
+  if (!ctx.selection || !ctx.map || ctx.selection->getUniqueTileCount() != 1u) {
+    return true;
+  }
+  const auto first_pos = ctx.selection->getFirstPosition();
+  if (!first_pos.has_value() || *first_pos != current_pos_) {
+    return true;
+  }
+  if (ctx.selection->getRevision() != last_selection_revision_) {
+    return true;
+  }
+  return pending_select_instance_id_ != 0u &&
+         pending_select_instance_id_ != selected_target_.instance_id;
+}
+
+void BrowseTileWindow::flushPendingEditForCurrentTarget(
+    const RenderContext &ctx,
+    const std::function<void(FrameAction &&)> &emit_action) {
+  if (!selected_target_.isValid()) {
+    return;
+  }
+  const bool has_edit = inspector_.hasUncommittedEdit(selected_target_);
+  if (inspector_had_active_input_) {
+    if (ImGui::GetCurrentContext() != nullptr) {
+      ImGui::ClearActiveID();
+    }
+    inspector_had_active_input_ = false;
+  }
+  if (!has_edit || !ctx.has_session || !ctx.map ||
+      !PropertyPlanner::isTargetAlive(*ctx.map, selected_target_)) {
+    return;
+  }
+  const uint64_t saved_sel_rev = last_selection_revision_;
+  FrameAction flush_act = buildFlushAction();
+  if (flush_act.hasAction()) {
+    emit_action(std::move(flush_act));
+    last_selection_revision_ = saved_sel_rev;
+  }
 }
 
 void BrowseTileWindow::absorbSelectionRevision(
@@ -197,7 +286,8 @@ BrowseTileWindow::refetchLiveTileForInspector(const RenderContext &ctx) {
 
 void BrowseTileWindow::handleLocalStackSelection(
     const RenderContext &ctx, const Domain::Tile *tile,
-    const Properties::TileStackAction &action) {
+    const Properties::TileStackAction &action,
+    const std::function<void(FrameAction &&)> &emit_action) {
   if (!tile) return;
   PropertyTarget next{};
   if (action.kind == Properties::TileStackActionKind::SelectItem) {
@@ -223,6 +313,9 @@ void BrowseTileWindow::handleLocalStackSelection(
     }
   }
   if (next.isValid()) {
+    if (next != selected_target_) {
+      flushPendingEditForCurrentTarget(ctx, emit_action);
+    }
     selected_target_ = next;
     inspector_.sync(selected_target_, buildInspectorContext(ctx, tile), true);
   }
@@ -307,7 +400,7 @@ void BrowseTileWindow::renderStackPane(
         if (act.kind == TileStackActionKind::SelectItem ||
             act.kind == TileStackActionKind::SelectCreature ||
             act.kind == TileStackActionKind::SelectSpawn) {
-          handleLocalStackSelection(ctx, live_tile, act);
+          handleLocalStackSelection(ctx, live_tile, act, emit_action);
         } else {
           emit_action(FrameAction{.stack_action = act});
         }
@@ -351,6 +444,9 @@ void BrowseTileWindow::renderInspectorPane(
           insp_act.hasAction()) {
         emit_action(FrameAction{.inspector_action = std::move(insp_act)});
       }
+      inspector_had_active_input_ =
+          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+          ImGui::IsAnyItemActive();
     }
     ImGui::EndChild();
   }
@@ -383,7 +479,19 @@ BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
     Typography::ScopedFont body_f(Typography::Role::Body);
     visible_ = *vis_ptr;
 
+    auto emitAction = [&](FrameAction &&act) {
+      if (!act.hasAction()) return;
+      if (ctx.on_action) {
+        ctx.on_action(act);
+      } else if (!returned_action.hasAction()) {
+        returned_action = std::move(act);
+      }
+    };
+
     const uintptr_t map_key = reinterpret_cast<uintptr_t>(ctx.map);
+    const bool same_map_session =
+        ctx.map != nullptr && last_map_key_ == map_key &&
+        ctx.session_id == last_session_id_;
     if (!ctx.map) {
       if (last_map_key_ != 0u || current_pos_.isValid() ||
           selected_target_.isValid() || pending_select_instance_id_ != 0u) {
@@ -391,15 +499,16 @@ BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
       }
       last_map_key_ = 0u;
       last_session_id_ = 0u;
-    } else if (last_map_key_ != 0u &&
-               (map_key != last_map_key_ ||
-                ctx.session_id != last_session_id_)) {
+    } else if (last_map_key_ != 0u && !same_map_session) {
       resetInspectorState();
       last_map_key_ = map_key;
       last_session_id_ = ctx.session_id;
     } else {
       last_map_key_ = map_key;
       last_session_id_ = ctx.session_id;
+      if (willSelectionSwitch(ctx)) {
+        flushPendingEditForCurrentTarget(ctx, emitAction);
+      }
     }
 
     const Domain::Tile *tile = refreshFromSelection(ctx);
@@ -411,14 +520,6 @@ BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
       ImGui::SetCursorPosY(std::max(8.0f, (avail.y - sz.y) * 0.5f));
       ImGui::TextColored(SC::MutedText(), "%s", empty_msg);
     } else {
-      auto emitAction = [&](FrameAction &&act) {
-        if (!act.hasAction()) return;
-        if (ctx.on_action) {
-          ctx.on_action(act);
-        } else if (!returned_action.hasAction()) {
-          returned_action = std::move(act);
-        }
-      };
 
       const float frame_h = ImGui::GetFrameHeight();
       const float hdr_h = std::max(30.0f, frame_h + 7.0f);

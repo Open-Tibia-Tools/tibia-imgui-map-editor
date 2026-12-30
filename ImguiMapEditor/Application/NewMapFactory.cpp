@@ -119,8 +119,6 @@ MapLoadingResult NewMapFactory::createForClientIndex(
 
   auto map =
       buildConfiguredMap(config, client_ver, version_info, client_data.get());
-  MapClientDataSynchronizer::optimizeItemSprites(client_data.get(),
-                                                 sprite_manager.get(), true);
 
   // Transfer ownership of resources to result
   // NOTE: Renderer is NOT transferred - caller uses
@@ -151,8 +149,7 @@ MapLoadingResult NewMapFactory::createWithExistingClientData(
 
   auto map = buildConfiguredMap(config, client_ver, version_info,
                                 existing_client_data);
-  MapClientDataSynchronizer::optimizeItemSprites(
-      existing_client_data, existing_sprite_manager, false);
+  (void)existing_sprite_manager;
 
   result.map = std::move(map);
   result.success = true;

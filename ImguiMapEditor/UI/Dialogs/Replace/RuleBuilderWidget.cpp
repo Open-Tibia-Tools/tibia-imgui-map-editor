@@ -254,34 +254,44 @@ void RuleBuilderWidget::renderToolbar(const ReplaceDialogRenderContext &ctx,
       },
       false, false, SC::INFO, btn_sz);
   ImGui::SameLine(0.0f, kGap + 6.0f);
+  const bool can_count = has_rules && !ctx.is_planning;
   if (Utils::RenderSquareIconButton(
           "rule_dry_run_count", ICON_FA_MAGNIFYING_GLASS,
-          "Count matches in current scope (dry-run scan)", false,
-          !has_rules || ctx.is_planning, SC::INFO, btn_sz)) {
+          can_count ? "Count matches in current scope (dry-run scan)"
+                    : (ctx.is_planning
+                           ? "Dry-run scan is already in progress"
+                           : "Add at least one rule to count matches"),
+          false, !can_count, SC::INFO, btn_sz)) {
     actions_out.push_back(TriggerManualDryRunCountAction{});
   }
   ImGui::SameLine(0.0f, kGap + 6.0f);
-  if (Utils::RenderSquareIconButton("rule_undo", ICON_FA_ROTATE_LEFT,
-                                    "Undo rule edit (Ctrl+Z)", false, !can_undo,
-                                    SC::INFO, btn_sz)) {
+  if (Utils::RenderSquareIconButton(
+          "rule_undo", ICON_FA_ROTATE_LEFT,
+          can_undo ? "Undo rule edit (Ctrl+Z)" : "Nothing to undo", false,
+          !can_undo, SC::INFO, btn_sz)) {
     actions_out.push_back(RuleUndoAction{});
   }
   ImGui::SameLine(0.0f, kGap);
-  if (Utils::RenderSquareIconButton("rule_redo", ICON_FA_ROTATE_RIGHT,
-                                    "Redo rule edit (Ctrl+Y / Ctrl+Shift+Z)",
-                                    false, !can_redo, SC::INFO, btn_sz)) {
+  if (Utils::RenderSquareIconButton(
+          "rule_redo", ICON_FA_ROTATE_RIGHT,
+          can_redo ? "Redo rule edit (Ctrl+Y / Ctrl+Shift+Z)"
+                   : "Nothing to redo",
+          false, !can_redo, SC::INFO, btn_sz)) {
     actions_out.push_back(RuleRedoAction{});
   }
   ImGui::SameLine(0.0f, kGap);
-  if (Utils::RenderSquareIconButton("rule_save", ICON_FA_FLOPPY_DISK,
-                                    "Save active rule set (Ctrl+S)", false,
-                                    !has_rules, SC::INFO, btn_sz)) {
+  if (Utils::RenderSquareIconButton(
+          "rule_save", ICON_FA_FLOPPY_DISK,
+          has_rules ? "Save active rule set (Ctrl+S)"
+                    : "Add at least one rule before saving",
+          false, !has_rules, SC::INFO, btn_sz)) {
     actions_out.push_back(SaveActiveRuleSetAction{});
   }
   ImGui::SameLine(0.0f, kGap);
-  if (Utils::RenderSquareIconButton("rule_clear_all", ICON_FA_BROOM,
-                                    "Clear all rules", false, !has_rules,
-                                    SC::DANGER, btn_sz)) {
+  if (Utils::RenderSquareIconButton(
+          "rule_clear_all", ICON_FA_BROOM,
+          has_rules ? "Clear all rules" : "No rules to clear", false,
+          !has_rules, SC::DANGER, btn_sz)) {
     actions_out.push_back(ClearAllRulesRequestedAction{});
   }
 }
@@ -403,8 +413,10 @@ void RuleBuilderWidget::renderRowHeader(size_t row, const RuleGroup &group,
   const ImVec2 sliders_pos = ImGui::GetCursorScreenPos();
   if (Utils::RenderSquareIconButton(
           "row_chances", ICON_FA_SLIDERS,
-          can_edit_chances ? "Edit target chance budget"
-                           : "Add targets to edit chances",
+          can_edit_chances
+              ? "Edit target chance budget"
+              : (group.remove ? "Chances are unused in Remove mode"
+                              : "Add targets to edit chances"),
           false, !can_edit_chances, SC::INFO, frame_h)) {
     interactive_clicked_out = true;
     chance_editor_.openPopover(

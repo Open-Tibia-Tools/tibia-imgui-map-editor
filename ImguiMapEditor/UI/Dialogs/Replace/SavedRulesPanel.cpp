@@ -4,6 +4,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Dialogs/Replace/ReplaceGridSlotVisuals.h"
 #include "UI/Utils/ToolbarButtons.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
@@ -64,15 +65,19 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
   const float frame_h = ImGui::GetFrameHeight();
   constexpr float kGap = 2.0f;
 
-  if (Utils::RenderSquareIconButton("save_rules", ICON_FA_FLOPPY_DISK,
-                                    "Save active rule set (Ctrl+S)", false,
-                                    !has_rules, SC::INFO, frame_h)) {
+  if (Utils::RenderSquareIconButton(
+          "save_rules", ICON_FA_FLOPPY_DISK,
+          has_rules ? "Save active rule set (Ctrl+S)"
+                    : "Add at least one rule before saving",
+          false, !has_rules, SC::INFO, frame_h)) {
     actions_out.push_back(SaveActiveRuleSetAction{});
   }
   ImGui::SameLine(0.0f, kGap);
-  if (Utils::RenderSquareIconButton("save_rules_as", ICON_FA_FILE_CIRCLE_PLUS,
-                                    "Save as new rule set (Ctrl+Shift+S)", false,
-                                    !has_rules, SC::INFO, frame_h)) {
+  if (Utils::RenderSquareIconButton(
+          "save_rules_as", ICON_FA_FILE_CIRCLE_PLUS,
+          has_rules ? "Save as new rule set (Ctrl+Shift+S)"
+                    : "Add at least one rule before saving",
+          false, !has_rules, SC::INFO, frame_h)) {
     actions_out.push_back(OpenSaveAsDialogAction{});
   }
   ImGui::SameLine(0.0f, kGap);
@@ -156,6 +161,9 @@ void SavedRulesPanel::render(const ReplaceDialogRenderContext &ctx,
                               can_load)) {
             actions_out.push_back(LoadRuleSetAction{name});
           }
+          Utils::SetActionTooltip(
+              can_load, "Load this saved rule set",
+              "This rule set is already active with no unsaved changes");
           ImGui::Separator();
           if (ImGui::MenuItem(ICON_FA_PEN " Rename")) {
             actions_out.push_back(OpenRenameDialogAction{name});

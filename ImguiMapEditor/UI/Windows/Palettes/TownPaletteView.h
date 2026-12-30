@@ -1,6 +1,6 @@
 #pragma once
 
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "Core/ScopedOwnerToken.h"
 #include "UI/Dialogs/EditTownDialog.h"
 #include "UI/Widgets/EntityListToolbar.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
@@ -13,7 +13,7 @@ namespace MapEditor::UI {
 /**
  * Hardcoded "Town" palette replacing legacy EditTownsDialog, matching RME Redux
  * layout with 2x2 footer ([+ Add][Edit] / [- Remove][Set Temple]), single-town
- * EditTownDialog, TownTempleBrush integration, and Delete ConfirmationDialog.
+ * EditTownDialog, TownTempleBrush integration, and IFeedbackSink confirmation.
  */
 class TownPaletteView final : public IHardcodedPalette {
 public:
@@ -48,17 +48,17 @@ public:
 
 private:
   void requestDeleteTown(const HardcodedPaletteContext &ctx, uint32_t townId);
+  void executeDeleteTown(const HardcodedPaletteContext &ctx, uint32_t delId);
   void activateSetTemple(const HardcodedPaletteContext &ctx, uint32_t townId);
 
   std::array<char, 128> filterBuffer_{};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   uint32_t selectedTownId_ = 0;
-  uint32_t pendingDeleteTownId_ = 0;
   Brushes::BrushController *lastBrushController_ = nullptr;
   Core::ICanvasModeService *lastModeCoordinator_ = nullptr;
 
   EditTownDialog editDialog_;
-  ConfirmationDialog deleteConfirm_;
+  Core::ScopedOwner feedbackOwner_;
 };
 
 } // namespace MapEditor::UI

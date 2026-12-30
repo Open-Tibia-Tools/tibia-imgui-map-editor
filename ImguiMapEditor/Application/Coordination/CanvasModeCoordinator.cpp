@@ -1,7 +1,10 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
 
+#include "Application/EditorSession.h"
+#include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/Core/IBrush.h"
+#include "Services/Selection/SelectionService.h"
 #include <utility>
 
 namespace MapEditor::AppLogic {
@@ -22,6 +25,34 @@ void applySelectionPolicy(
 }
 
 } // namespace
+
+CanvasModeCoordinator::SessionModeCallbacks
+CanvasModeCoordinator::makeTabSessionCallbacks(MapTabManager &tab_manager) {
+  return SessionModeCallbacks{
+      .isPasting =
+          [&tab_manager]() {
+            const auto *session = tab_manager.getActiveSession();
+            return session && session->isPasting();
+          },
+      .cancelPaste =
+          [&tab_manager]() {
+            if (auto *session = tab_manager.getActiveSession()) {
+              session->cancelPaste();
+            }
+          },
+      .hasSelection =
+          [&tab_manager]() {
+            const auto *session = tab_manager.getActiveSession();
+            return session && !session->getSelectionService().isEmpty();
+          },
+      .clearSelection =
+          [&tab_manager]() {
+            if (auto *session = tab_manager.getActiveSession()) {
+              session->clearSelection();
+            }
+          },
+  };
+}
 
 CanvasModeCoordinator::CanvasModeCoordinator(
     Brushes::BrushController &brushController,

@@ -119,6 +119,7 @@ bool BrowseFieldController::handleStackAction(
           .on_context_action = ctx.on_context_action,
           .show_notifications = ctx.show_notifications,
           .notify_noop_actions = true,
+          .feedback = ctx.feedback,
       });
 
   if (res.mutated && res.updated_target.has_value() && ctx.dialog) {

@@ -1,5 +1,6 @@
 #include "Presentation/Dialogs/ContainerSessionActions.h"
 
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
@@ -10,7 +11,6 @@
 #include "Services/Properties/PropertyPlanner.h"
 #include <algorithm>
 #include <format>
-#include <spdlog/spdlog.h>
 #include <unordered_set>
 
 namespace MapEditor::Presentation::ContainerSessionActions {
@@ -325,8 +325,11 @@ ContainerActionOutcome applyGridAction(
       return outcome;
     }
     const size_t copied = session.copyContents(panel_path);
-    if (ctx.show_notifications && copied > 0u) {
-      spdlog::info("Copied {} item(s) from container.", copied);
+    if (copied > 0u) {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Info, "Container",
+          std::format("Copied {} item(s) from container.", copied),
+          ctx.show_notifications);
     }
     break;
   }
@@ -340,19 +343,26 @@ ContainerActionOutcome applyGridAction(
         session.pasteContents(panel_path, store, &rejected_non_pickupable);
     if (pasted > 0u) {
       outcome.mutated_working_tree = true;
-      if (ctx.show_notifications) {
-        if (rejected_non_pickupable > 0u) {
-          spdlog::warn("Only pickupable items can be placed inside a container.");
-        } else {
-          spdlog::info("Pasted {} item(s) into container.", pasted);
-        }
-      }
-    } else if (ctx.show_notifications) {
       if (rejected_non_pickupable > 0u) {
-        spdlog::warn("Only pickupable items can be placed inside a container.");
+        Core::UserFeedback::postStatusOrLog(
+            ctx.feedback, Core::UserFeedback::Severity::Warning, "Container",
+            "Only pickupable items can be placed inside a container.",
+            ctx.show_notifications);
       } else {
-        spdlog::warn("Container is full.");
+        Core::UserFeedback::postStatusOrLog(
+            ctx.feedback, Core::UserFeedback::Severity::Info, "Container",
+            std::format("Pasted {} item(s) into container.", pasted),
+            ctx.show_notifications);
       }
+    } else if (rejected_non_pickupable > 0u) {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Warning, "Container",
+          "Only pickupable items can be placed inside a container.",
+          ctx.show_notifications);
+    } else {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Warning, "Container",
+          "Container is full.", ctx.show_notifications);
     }
     break;
   }
@@ -422,8 +432,10 @@ ContainerActionOutcome applyGridAction(
                          store)) {
       outcome.mutated_working_tree = true;
       outcome.selection_changed = true;
-    } else if (ctx.show_notifications) {
-      spdlog::warn("Cannot move item into that container slot.");
+    } else {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Warning, "Container",
+          "Cannot move item into that container slot.", ctx.show_notifications);
     }
     break;
   }
@@ -445,8 +457,10 @@ ContainerActionOutcome applyGridAction(
                          dst_container_path, append_idx, store)) {
       outcome.mutated_working_tree = true;
       outcome.selection_changed = true;
-    } else if (ctx.show_notifications) {
-      spdlog::warn("Cannot move item into that container.");
+    } else {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Warning, "Container",
+          "Cannot move item into that container.", ctx.show_notifications);
     }
     break;
   }

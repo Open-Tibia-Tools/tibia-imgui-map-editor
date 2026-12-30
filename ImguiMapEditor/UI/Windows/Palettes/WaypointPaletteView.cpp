@@ -3,12 +3,14 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/WaypointBrush.h"
 #include "Core/BrushId.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapBrushSessionState.h"
 #include "Domain/Tile.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/PaletteEntityCard.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
@@ -63,17 +65,12 @@ void WaypointPaletteView::restoreMapSessionState(
 }
 
 void WaypointPaletteView::onMapSessionChanged() {
-  if (nameModalOpen_) {
-    pendingCloseNameModalTitle_ = nameModalIsRename_
-                                      ? "Rename Waypoint###WpNameModal"
-                                      : "Add Waypoint###WpNameModal";
-  }
   selectedName_.clear();
-  pendingDeleteName_.clear();
   renameSourceName_.clear();
   nameModalOpen_ = false;
   shouldOpenNameModal_ = false;
-  deleteConfirm_.reset();
+  name_modal_escape_guard_.reset();
+  feedbackOwner_.cancelPending();
   if (lastBrushController_) {
     if (auto *wb = lastBrushController_->getWaypointBrush()) {
       wb->setWaypointName("");
@@ -109,16 +106,71 @@ void WaypointPaletteView::selectWaypoint(const HardcodedPaletteContext &ctx,
 
 void WaypointPaletteView::requestDeleteWaypoint(
     const HardcodedPaletteContext &ctx, const std::string &name) {
-  if (!ctx.map) return;
+  if (!ctx.map || !ctx.feedbackSink) return;
   const auto *wp = ctx.map->getWaypointByName(name);
   if (!wp) return;
-  pendingDeleteName_ = wp->name;
-  std::string msg = std::format("Delete waypoint '{}'?", wp->name);
+  feedbackOwner_.cancelPending();
+  const std::string delName = wp->name;
+  std::string msg = std::format("Delete waypoint '{}'?", delName);
   if (isPlaced(wp->position)) {
     msg += std::format("\nPosition: [{}, {}, {}]", wp->position.x,
                        wp->position.y, wp->position.z);
   }
-  deleteConfirm_.show("Delete Waypoint", msg, ICON_FA_TRASH " Delete", true);
+
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedbackSink,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = Core::UserFeedback::Severity::Warning,
+          .title = "Delete Waypoint",
+          .message = std::move(msg),
+          .source = "WaypointPalette",
+          .owner_token = feedbackOwner_.token(),
+          .confirm_label = "Delete",
+          .confirm_icon = ICON_FA_TRASH,
+          .confirm_emphasis =
+              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+          .on_confirm =
+              [this, ctx, delName]() { executeDeleteWaypoint(ctx, delName); },
+          .cancel_icon = ICON_FA_XMARK,
+      });
+}
+
+void WaypointPaletteView::executeDeleteWaypoint(
+    const HardcodedPaletteContext &ctx, const std::string &delName) {
+  if (!ctx.map || delName.empty()) return;
+  const auto *wp = ctx.map->getWaypointByName(delName);
+  if (!wp) return;
+  const Domain::Position wpPos = wp->position;
+  if (ctx.history) {
+    ctx.history->beginOperation("Delete waypoint",
+                                Domain::History::ActionType::Delete);
+    ctx.history->recordWaypointBefore(ctx.map, delName);
+    if (isPlaced(wpPos)) {
+      ctx.history->recordTileBefore(wpPos, ctx.map->getTile(wpPos));
+    }
+  }
+  if (isPlaced(wpPos)) {
+    if (auto *tile = ctx.map->getTile(wpPos)) {
+      tile->setWaypointBrushId(Core::InvalidBrushId);
+    }
+  }
+  ctx.map->removeWaypointByName(delName);
+  if (ctx.history) ctx.history->endOperation(ctx.map);
+  if (MapEditor::Utils::equalsIgnoreCaseAscii(selectedName_, delName)) {
+    selectedName_.clear();
+  }
+  if (ctx.brushController) {
+    if (auto *wb = ctx.brushController->getWaypointBrush();
+        wb && MapEditor::Utils::equalsIgnoreCaseAscii(wb->getWaypointName(),
+                                                      delName)) {
+      wb->setWaypointName("");
+      if (ctx.brushController->getSelectedBrush() == wb &&
+          ctx.modeCoordinator) {
+        ctx.modeCoordinator->forgetSelectedBrush();
+      }
+    }
+  }
+  if (ctx.onMapModified) ctx.onMapModified();
 }
 
 void WaypointPaletteView::renderControls(
@@ -286,9 +338,10 @@ void WaypointPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     openAddWaypointModal();
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Add a new waypoint (unplaced until painted on map)");
-  }
+  Utils::SetTooltipOnHover(
+      hasMap ? "Add a new waypoint (unplaced until painted on map)"
+             : "Load a map to add a waypoint",
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasSel);
@@ -299,9 +352,11 @@ void WaypointPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     shouldOpenNameModal_ = true;
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Rename selected waypoint");
-  }
+  Utils::SetTooltipOnHover(
+      hasSel ? "Rename selected waypoint"
+             : (hasMap ? "Select a waypoint to rename"
+                       : "Load a map to rename waypoints"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasSel);
@@ -309,179 +364,147 @@ void WaypointPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     requestDeleteWaypoint(ctx, selectedName_);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Delete selected waypoint");
-  }
+  Utils::SetTooltipOnHover(
+      hasSel ? "Delete selected waypoint"
+             : (hasMap ? "Select a waypoint to remove"
+                       : "Load a map to remove waypoints"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 }
 
 void WaypointPaletteView::renderNameModal(const HardcodedPaletteContext &ctx) {
   const char *popupId = nameModalIsRename_ ? "Rename Waypoint###WpNameModal"
                                            : "Add Waypoint###WpNameModal";
-  if (shouldOpenNameModal_) pendingCloseNameModalTitle_.clear();
-  Utils::drainPendingPopupModalClose(pendingCloseNameModalTitle_);
+  const bool justOpened = shouldOpenNameModal_;
   if (shouldOpenNameModal_) {
-    ImGui::OpenPopup(popupId);
     shouldOpenNameModal_ = false;
     nameModalOpen_ = true;
+    name_modal_escape_guard_.reset();
   }
   if (!nameModalOpen_) return;
 
-  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  if (ImGui::BeginPopupModal(popupId, nullptr,
-                             ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoResize)) {
-    ImGui::TextUnformatted("Waypoint name:");
-    ImGui::SetNextItemWidth(260.0f);
-    if (ImGui::IsWindowAppearing()) {
-      ImGui::SetKeyboardFocusHere();
-    }
-    ImGui::InputText("##wp_name_input", nameBuf_.data(), nameBuf_.size());
+  const float dpi = std::max(1.0f, ImGui::GetStyle().FontScaleDpi);
+  Utils::prepareCenteredDialogWindow(ImVec2(0.0f, 0.0f), justOpened,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoResize;
+  if (ImGui::Begin(popupId, nullptr, kFlags)) {
+    {
+      Typography::ScopedFont body_font(Typography::Role::Body);
+      ImGui::TextUnformatted("Waypoint name:");
+      ImGui::SetNextItemWidth(260.0f * dpi);
+      if (justOpened || ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+      }
+      ImGui::InputText("##wp_name_input", nameBuf_.data(), nameBuf_.size());
 
-    const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data()));
-    bool duplicate = false;
-    if (ctx.map && !trimmed.empty()) {
-      if (const auto *existing = ctx.map->getWaypointByName(trimmed)) {
-        if (!nameModalIsRename_ || existing->name != renameSourceName_) {
-          duplicate =
-              (MapEditor::Utils::equalsIgnoreCaseAscii(existing->name, trimmed) &&
-               (!nameModalIsRename_ ||
-                !MapEditor::Utils::equalsIgnoreCaseAscii(existing->name,
-                                                         renameSourceName_)));
+      const std::string trimmed(
+          MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data()));
+      bool duplicate = false;
+      if (ctx.map && !trimmed.empty()) {
+        if (const auto *existing = ctx.map->getWaypointByName(trimmed)) {
+          if (!nameModalIsRename_ || existing->name != renameSourceName_) {
+            duplicate =
+                (MapEditor::Utils::equalsIgnoreCaseAscii(existing->name,
+                                                         trimmed) &&
+                 (!nameModalIsRename_ ||
+                  !MapEditor::Utils::equalsIgnoreCaseAscii(existing->name,
+                                                           renameSourceName_)));
+          }
         }
       }
-    }
-    const bool valid = (ctx.map != nullptr) && !trimmed.empty() && !duplicate;
-    if (duplicate) {
-      ImGui::TextColored(SemanticColors::DangerText(),
-                         ICON_FA_TRIANGLE_EXCLAMATION
-                         " Waypoint name already exists.");
-    }
+      const bool valid = (ctx.map != nullptr) && !trimmed.empty() && !duplicate;
+      if (duplicate) {
+        ImGui::TextColored(SemanticColors::DangerText(),
+                           ICON_FA_TRIANGLE_EXCLAMATION
+                           " Waypoint name already exists.");
+      }
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
 
-    const char *okLbl = nameModalIsRename_ ? ICON_FA_CHECK " Rename"
-                                           : ICON_FA_PLUS " Create";
-    const char *cancelLbl = ICON_FA_XMARK " Cancel";
-    const ImGuiStyle &style = ImGui::GetStyle();
-    const float btnW = std::max(
-        92.0f, std::max(ImGui::CalcTextSize(okLbl).x,
-                        ImGui::CalcTextSize(cancelLbl).x) +
-                   style.FramePadding.x * 2.0f + 16.0f);
-    const float totalW = btnW * 2.0f + style.ItemSpacing.x;
-    ImGui::SetCursorPosX(
-        ImGui::GetCursorPosX() +
-        std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+      const char *okLbl = nameModalIsRename_ ? ICON_FA_CHECK " Rename"
+                                             : ICON_FA_PLUS " Create";
+      const char *cancelLbl = ICON_FA_XMARK " Cancel";
+      const float btnW = Utils::computeClusterButtonWidth({okLbl, cancelLbl});
+      const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
+      Utils::alignRightCluster(2u, btnW);
 
-    const ImVec4 accent = SemanticColors::INFO;
-    ImGui::BeginDisabled(!valid);
-    ImGui::PushStyleColor(ImGuiCol_Button, accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
-    const bool pressedOk = ImGui::Button(okLbl, ImVec2(btnW, 0));
-    ImGui::PopStyleColor(4);
-    ImGui::EndDisabled();
+      const bool pressedOk = Utils::renderAccentButton(
+          okLbl, SemanticColors::INFO, btnSize, !valid);
+      const char *okTip =
+          valid ? (nameModalIsRename_ ? "Rename waypoint (Enter)"
+                                      : "Create waypoint (Enter)")
+                : (!ctx.map ? "Load a map first"
+                            : (duplicate ? "A waypoint with this name already exists"
+                                         : "Enter a waypoint name"));
+      Utils::SetTooltipOnHover(okTip, ImGuiHoveredFlags_AllowWhenDisabled);
 
-    const bool pressedEnter =
-        valid && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
-    if (pressedOk || pressedEnter) {
-      if (nameModalIsRename_) {
-        if (trimmed != renameSourceName_) {
+      const bool pressedEnter =
+          valid && !justOpened && !ImGui::IsWindowAppearing() &&
+          !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+          (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+           ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+      if (pressedOk || pressedEnter) {
+        if (nameModalIsRename_) {
+          if (trimmed != renameSourceName_) {
+            if (ctx.history) {
+              ctx.history->beginOperation(
+                  "Rename waypoint", Domain::History::ActionType::Properties);
+              ctx.history->recordWaypointBefore(ctx.map, renameSourceName_);
+              ctx.history->recordWaypointBefore(ctx.map, trimmed);
+            }
+            if (ctx.map->renameWaypoint(renameSourceName_, trimmed)) {
+              if (ctx.history) ctx.history->endOperation(ctx.map);
+              selectedName_ = trimmed;
+              if (ctx.brushController) {
+                if (auto *wb = ctx.brushController->getWaypointBrush();
+                    wb && MapEditor::Utils::equalsIgnoreCaseAscii(
+                              wb->getWaypointName(), renameSourceName_)) {
+                  wb->setWaypointName(trimmed);
+                }
+              }
+              if (ctx.onMapModified) ctx.onMapModified();
+            } else if (ctx.history) {
+              ctx.history->cancelOperation();
+            }
+          }
+        } else {
           if (ctx.history) {
-            ctx.history->beginOperation("Rename waypoint",
+            ctx.history->beginOperation("Add waypoint",
                                         Domain::History::ActionType::Properties);
-            ctx.history->recordWaypointBefore(ctx.map, renameSourceName_);
             ctx.history->recordWaypointBefore(ctx.map, trimmed);
           }
-          if (ctx.map->renameWaypoint(renameSourceName_, trimmed)) {
+          if (ctx.map->upsertWaypoint(trimmed, Domain::Position{0, 0, 0})) {
             if (ctx.history) ctx.history->endOperation(ctx.map);
-            selectedName_ = trimmed;
-            if (ctx.brushController) {
-              if (auto *wb = ctx.brushController->getWaypointBrush();
-                  wb && MapEditor::Utils::equalsIgnoreCaseAscii(
-                            wb->getWaypointName(), renameSourceName_)) {
-                wb->setWaypointName(trimmed);
-              }
-            }
+            selectWaypoint(ctx, trimmed, true);
             if (ctx.onMapModified) ctx.onMapModified();
           } else if (ctx.history) {
             ctx.history->cancelOperation();
           }
         }
-      } else {
-        if (ctx.history) {
-          ctx.history->beginOperation("Add waypoint",
-                                      Domain::History::ActionType::Properties);
-          ctx.history->recordWaypointBefore(ctx.map, trimmed);
-        }
-        if (ctx.map->upsertWaypoint(trimmed, Domain::Position{0, 0, 0})) {
-          if (ctx.history) ctx.history->endOperation(ctx.map);
-          selectWaypoint(ctx, trimmed, true);
-          if (ctx.onMapModified) ctx.onMapModified();
-        } else if (ctx.history) {
-          ctx.history->cancelOperation();
-        }
+        nameModalOpen_ = false;
+        name_modal_escape_guard_.reset();
       }
-      ImGui::CloseCurrentPopup();
-      nameModalOpen_ = false;
-    }
 
-    ImGui::SameLine();
-    if (ImGui::Button(cancelLbl, ImVec2(btnW, 0)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-         ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-      ImGui::CloseCurrentPopup();
-      nameModalOpen_ = false;
+      ImGui::SameLine();
+      const bool escCancel = name_modal_escape_guard_.consumeEscapeIfSafe();
+      if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) || escCancel) {
+        nameModalOpen_ = false;
+        name_modal_escape_guard_.reset();
+      }
+      Utils::SetTooltipOnHover("Cancel (Esc)");
     }
-    ImGui::EndPopup();
-  } else {
-    nameModalOpen_ = false;
   }
+  ImGui::End();
 }
 
 void WaypointPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
   if (ctx.brushController) lastBrushController_ = ctx.brushController;
   if (ctx.modeCoordinator) lastModeCoordinator_ = ctx.modeCoordinator;
   renderNameModal(ctx);
-
-  if (deleteConfirm_.render() == ConfirmationDialog::Result::Confirmed &&
-      ctx.map && !pendingDeleteName_.empty()) {
-    const std::string delName = pendingDeleteName_;
-    pendingDeleteName_.clear();
-    const auto *wp = ctx.map->getWaypointByName(delName);
-    const Domain::Position wpPos = wp ? wp->position : Domain::Position{};
-    if (ctx.history) {
-      ctx.history->beginOperation("Delete waypoint",
-                                  Domain::History::ActionType::Delete);
-      ctx.history->recordWaypointBefore(ctx.map, delName);
-      if (isPlaced(wpPos)) ctx.history->recordTileBefore(wpPos, ctx.map->getTile(wpPos));
-    }
-    if (isPlaced(wpPos)) {
-      if (auto *tile = ctx.map->getTile(wpPos)) tile->setWaypointBrushId(Core::InvalidBrushId);
-    }
-    ctx.map->removeWaypointByName(delName);
-    if (ctx.history) ctx.history->endOperation(ctx.map);
-    if (MapEditor::Utils::equalsIgnoreCaseAscii(selectedName_, delName)) {
-      selectedName_.clear();
-    }
-    if (ctx.brushController) {
-      if (auto *wb = ctx.brushController->getWaypointBrush();
-          wb && MapEditor::Utils::equalsIgnoreCaseAscii(wb->getWaypointName(),
-                                                        delName)) {
-        wb->setWaypointName("");
-        if (ctx.brushController->getSelectedBrush() == wb &&
-            ctx.modeCoordinator) {
-          ctx.modeCoordinator->forgetSelectedBrush();
-        }
-      }
-    }
-    if (ctx.onMapModified) ctx.onMapModified();
-  }
 }
 
 } // namespace MapEditor::UI

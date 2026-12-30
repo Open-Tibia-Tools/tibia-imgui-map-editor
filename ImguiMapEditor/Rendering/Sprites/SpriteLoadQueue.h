@@ -55,10 +55,12 @@ public:
       std::function<std::optional<IO::DecodedSprite>(uint32_t)>;
 
   /**
-   * Create load queue with specified thread count.
+   * Create load queue with specified thread count and optional loader callback.
+   * Passing the loader to the constructor avoids any race with worker startup.
    * @param thread_count Number of worker threads (default: 4)
+   * @param loader Optional initial sprite loader callback
    */
-  explicit SpriteLoadQueue(size_t thread_count = 4);
+  explicit SpriteLoadQueue(size_t thread_count = 4, SpriteLoader loader = {});
   ~SpriteLoadQueue();
 
   // Non-copyable
@@ -93,8 +95,20 @@ public:
    */
   void clearPending();
 
+  /**
+   * Remove queued/completed requests in [min_id, max_id_exclusive) and bump the
+   * generation counter without discarding in-flight requests outside the range.
+   * Returns the new generation tag so callers can reject stale in-flight
+   * completions for the cancelled range.
+   */
+  [[nodiscard]] uint64_t cancelRangeAndBumpGeneration(
+      uint32_t min_id, uint32_t max_id_exclusive);
+
   [[nodiscard]] uint64_t getGeneration() const noexcept {
     return generation_.load(std::memory_order_acquire);
+  }
+  [[nodiscard]] uint64_t getClearGeneration() const noexcept {
+    return clear_generation_.load(std::memory_order_acquire);
   }
 
   /**
@@ -129,6 +143,7 @@ private:
   // Worker threads
   std::vector<std::thread> workers_;
   std::atomic<uint64_t> generation_{1};
+  std::atomic<uint64_t> clear_generation_{1};
   std::atomic<bool> shutdown_{false};
 };
 

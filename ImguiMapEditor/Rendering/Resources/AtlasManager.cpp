@@ -179,6 +179,24 @@ void AtlasManager::evictSprite(uint32_t sprite_id) {
   sprite_regions_.erase(sprite_id);
 }
 
+std::vector<uint32_t>
+AtlasManager::evictSpritesInRange(uint32_t min_id, uint32_t max_id_exclusive) {
+  std::vector<uint32_t> evicted;
+  if (min_id >= max_id_exclusive) {
+    return evicted;
+  }
+  sprite_regions_.forEach([&](uint32_t id, AtlasRegion * /*region*/) {
+    if (id >= min_id && id < max_id_exclusive && id != WHITE_PIXEL_ID &&
+        id != INVALID_PLACEHOLDER_ID) {
+      evicted.push_back(id);
+    }
+  });
+  for (uint32_t id : evicted) {
+    evictSprite(id);
+  }
+  return evicted;
+}
+
 size_t AtlasManager::getLayerCount() const {
   return static_cast<size_t>(atlas_.getLayerCount());
 }

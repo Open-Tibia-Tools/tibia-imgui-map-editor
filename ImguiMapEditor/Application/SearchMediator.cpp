@@ -5,6 +5,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <span>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <type_traits>
@@ -16,11 +17,13 @@
 #include "Application/DialogContainer.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
+#include "Application/UIComponentContainer.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/WorkspaceController.h"
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -33,6 +36,7 @@
 #include "Presentation/MenuBar.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
@@ -52,8 +56,24 @@ using Domain::Search::SearchScope;
 
 constexpr uint16_t kMaxContainerBfsDepth = 64u;
 
-void saveSettingsIfDirty(const SearchMediator::Context &ctx) {
-  if (ctx.find_item_dialog && ctx.find_item_dialog->consumeSettingsDirty() &&
+void postSearchStatus(Core::UserFeedback::IFeedbackSink *sink,
+                      Core::UserFeedback::Severity severity,
+                      std::string summary) {
+  if (sink) {
+    sink->postStatus({
+        .severity = severity,
+        .summary = std::move(summary),
+        .source = "Search",
+    });
+  } else if (severity == Core::UserFeedback::Severity::Warning) {
+    spdlog::warn("{}", summary);
+  } else {
+    spdlog::info("{}", summary);
+  }
+}
+
+void saveSettingsIfDirty(const AppWiringContext &ctx) {
+  if (ctx.dialogs && ctx.dialogs->find_item.consumeSettingsDirty() &&
       ctx.settings_registry) {
     ctx.settings_registry->save();
   }
@@ -123,7 +143,7 @@ findLiveItemOnTile(Domain::Tile *tile, uint64_t entity_instance_id) {
 }
 
 void openPropertiesForSearchResult(
-    const SearchMediator::Context &ctx,
+    const AppWiringContext &ctx,
     const UI::Panels::OpenPropertiesAction &action) {
   if (!ctx.tab_manager || !ctx.dialogs) {
     return;
@@ -132,7 +152,9 @@ void openPropertiesForSearchResult(
   auto *session = ctx.tab_manager->getActiveSession();
   Domain::ChunkedMap *map = session ? session->getMap() : nullptr;
   if (!session || !map || action.entity_instance_id == 0u) {
-    spdlog::warn("Target no longer exists on tile - refresh search results");
+    postSearchStatus(
+        ctx.feedback_service, Core::UserFeedback::Severity::Warning,
+        "Target no longer exists on tile - refresh search results.");
     return;
   }
 
@@ -140,7 +162,9 @@ void openPropertiesForSearchResult(
       Services::Properties::PropertyTargetResolver::resolveByInstanceId(
           *map, action.position, action.entity_instance_id);
   if (!target.isValid()) {
-    spdlog::warn("Target no longer exists on tile - refresh search results");
+    postSearchStatus(
+        ctx.feedback_service, Core::UserFeedback::Severity::Warning,
+        "Target no longer exists on tile - refresh search results.");
     return;
   }
 
@@ -152,7 +176,6 @@ void openPropertiesForSearchResult(
           target,
           Presentation::EntityPropertiesController::OpenContext{
               .window = &ctx.dialogs->entity_properties,
-              .confirm_dialog = &ctx.dialogs->properties_confirm,
               .find_item_dialog = &ctx.dialogs->find_item,
               .map = map,
               .client_data = cd,
@@ -161,13 +184,18 @@ void openPropertiesForSearchResult(
               .session_id = session->getID(),
               .map_mutation_epoch = session->getMapMutationEpoch(),
               .show_notifications = true,
+              .document = session,
+              .history = session,
+              .feedback = ctx.feedback_service,
           })) {
-    spdlog::warn("Target no longer exists on tile - refresh search results");
+    postSearchStatus(
+        ctx.feedback_service, Core::UserFeedback::Severity::Warning,
+        "Target no longer exists on tile - refresh search results.");
   }
 }
 
 void selectMultipleTilesFromSearch(
-    const SearchMediator::Context &ctx,
+    const AppWiringContext &ctx,
     const UI::Panels::SelectMultipleTilesAction &act) {
   if (!ctx.tab_manager) {
     return;
@@ -192,15 +220,16 @@ void selectMultipleTilesFromSearch(
   }
 
   const size_t selected_tiles = selection.getUniqueTileCount();
-  spdlog::info("Selected {} {}", selected_tiles,
-               selected_tiles == 1 ? "tile" : "tiles");
+  postSearchStatus(
+      ctx.feedback_service, Core::UserFeedback::Severity::Info,
+      std::format("Selected {} {}.", selected_tiles,
+                  selected_tiles == 1 ? "tile" : "tiles"));
 }
 
 void clearSingleItemFromSearch(
-    const SearchMediator::Context &ctx,
+    const AppWiringContext &ctx,
     const UI::Panels::ClearItemPropertiesAction &act) {
-  if (!ctx.tab_manager || !ctx.search_clear_controller ||
-      !ctx.search_clear_confirm) {
+  if (!ctx.tab_manager || !ctx.dialogs || !ctx.feedback_service) {
     return;
   }
   auto *session = ctx.tab_manager->getActiveSession();
@@ -209,28 +238,42 @@ void clearSingleItemFromSearch(
     return;
   }
 
-  const auto status = ctx.search_clear_controller->requestClear(
+  const auto sid = session->getID();
+  const auto status = ctx.dialogs->search_clear_controller.requestClear(
       Presentation::SearchClearConfirmController::RequestContext{
-          .dialog = ctx.search_clear_confirm,
+          .feedback = ctx.feedback_service,
           .map = map,
-          .session_id = session->getID(),
+          .history = &session->getHistoryManager(),
+          .session_id = sid,
           .targets = {{act.position, act.entity_instance_id}},
           .scope_label = act.item_name,
           .operation_label = "Clear Item Properties",
           .is_single_item = true,
+          .on_mutated =
+              [tabs = ctx.tab_manager, sid](
+                  std::span<const Domain::Position> mutated, size_t) {
+                if (tabs && !mutated.empty()) {
+                  if (auto *live = tabs->findSessionById(sid)) {
+                    live->notifyTilesMutated(mutated);
+                  }
+                }
+              },
+          .show_notifications = true,
       });
   if (status == Presentation::ClearRequestStatus::NothingClearable) {
-    spdlog::info("Item has no clearable properties");
+    postSearchStatus(ctx.feedback_service, Core::UserFeedback::Severity::Info,
+                     "Item has no clearable properties.");
   } else if (status == Presentation::ClearRequestStatus::TargetsMissing) {
-    spdlog::warn("Target no longer exists on tile - refresh search results");
+    postSearchStatus(
+        ctx.feedback_service, Core::UserFeedback::Severity::Warning,
+        "Target no longer exists on tile - refresh search results.");
   }
 }
 
 void clearGroupItemsFromSearch(
-    const SearchMediator::Context &ctx,
+    const AppWiringContext &ctx,
     const UI::Panels::ClearGroupPropertiesAction &act) {
-  if (!ctx.tab_manager || !ctx.search_clear_controller ||
-      !ctx.search_clear_confirm) {
+  if (!ctx.tab_manager || !ctx.dialogs || !ctx.feedback_service) {
     return;
   }
   auto *session = ctx.tab_manager->getActiveSession();
@@ -239,82 +282,100 @@ void clearGroupItemsFromSearch(
     return;
   }
 
+  const auto sid = session->getID();
   const std::string op_label =
       act.is_multi_selection ? std::string("Clear Selected Item Properties")
                              : std::string("Clear Group Item Properties");
-  const auto status = ctx.search_clear_controller->requestClear(
+  const auto status = ctx.dialogs->search_clear_controller.requestClear(
       Presentation::SearchClearConfirmController::RequestContext{
-          .dialog = ctx.search_clear_confirm,
+          .feedback = ctx.feedback_service,
           .map = map,
-          .session_id = session->getID(),
+          .history = &session->getHistoryManager(),
+          .session_id = sid,
           .targets = act.targets,
           .scope_label = act.group_title,
           .operation_label = op_label,
           .is_single_item = false,
+          .on_mutated =
+              [tabs = ctx.tab_manager, sid](
+                  std::span<const Domain::Position> mutated, size_t) {
+                if (tabs && !mutated.empty()) {
+                  if (auto *live = tabs->findSessionById(sid)) {
+                    live->notifyTilesMutated(mutated);
+                  }
+                }
+              },
+          .show_notifications = true,
       });
   if (status == Presentation::ClearRequestStatus::NothingClearable) {
-    spdlog::info("{}", act.is_multi_selection
-                           ? "No clearable item properties found in selection"
-                           : "No clearable item properties found in group");
+    postSearchStatus(ctx.feedback_service, Core::UserFeedback::Severity::Info,
+                     act.is_multi_selection
+                         ? "No clearable item properties found in selection."
+                         : "No clearable item properties found in group.");
   } else if (status == Presentation::ClearRequestStatus::TargetsMissing) {
-    spdlog::warn("Targets no longer exist on map - refresh search results");
+    postSearchStatus(
+        ctx.feedback_service, Core::UserFeedback::Severity::Warning,
+        "Targets no longer exist on map - refresh search results.");
   }
 }
 
 } // namespace
 
-void SearchMediator::wire(const Context &ctx) {
-  if (ctx.search_controller) {
-    ctx.search_controller->setSessionResolver(
-        [tab_manager = ctx.tab_manager](
+void SearchMediator::wire(const AppWiringContext &ctx) {
+  ctx_ = ctx;
+  auto *ui = ctx_.ui;
+  auto *search_controller = ui ? ui->search_controller.get() : nullptr;
+  auto *results_panel = ui ? ui->search_results_panel.get() : nullptr;
+
+  if (search_controller) {
+    search_controller->setSessionResolver(
+        [tab_manager = ctx_.tab_manager](
             Controllers::SessionID sid) -> Controllers::SearchSessionBinding {
           if (!tab_manager) {
             return {};
           }
-          const int count = tab_manager->getTabCount();
-          for (int i = 0; i < count; ++i) {
-            auto *session = tab_manager->getSession(i);
-            if (session && session->getID() == sid) {
-              return Controllers::SearchSessionBinding{
-                  .map = session->getMap(),
-                  .search_state = &session->getSearchState(),
-                  .selection = &session->getSelectionService(),
-                  .mutation_epoch = session->getMapMutationEpoch(),
-              };
-            }
+          auto *session = tab_manager->findSessionById(sid);
+          if (!session) {
+            return {};
           }
-          return {};
+          return Controllers::SearchSessionBinding{
+              .map = session->getMap(),
+              .search_state = &session->getSearchState(),
+              .selection = &session->getSelectionService(),
+              .mutation_epoch = session->getMapMutationEpoch(),
+          };
         });
 
-    ctx.search_controller->setOnSearchStarted(
-        [panel = ctx.search_results_panel](Controllers::SessionID /*sid*/) {
-          if (panel) {
-            panel->open();
-            panel->requestFocus();
+    search_controller->setOnSearchStarted(
+        [results_panel](Controllers::SessionID /*sid*/) {
+          if (results_panel) {
+            results_panel->open();
+            results_panel->requestFocus();
           }
         });
 
-    ctx.search_controller->setOnSearchCompleted(
-        [panel = ctx.search_results_panel](Controllers::SessionID /*sid*/,
-                                           size_t /*total_matches*/) {
-          if (panel) {
-            panel->invalidateProjection();
+    search_controller->setOnSearchCompleted(
+        [results_panel](Controllers::SessionID /*sid*/,
+                        size_t /*total_matches*/) {
+          if (results_panel) {
+            results_panel->invalidateProjection();
           }
         });
   }
 
-  if (ctx.menu_bar) {
-    ctx.menu_bar->setFindItemCallback(
-        [ctx](SearchScope scope, FindItemDefaultAction default_action) {
-          openFindItemDialog(ctx, scope, default_action);
+  if (ui && ui->menu_bar) {
+    ui->menu_bar->setFindItemCallback(
+        [this](SearchScope scope, FindItemDefaultAction default_action) {
+          openFindItemDialog(scope, default_action);
         });
 
-    ctx.menu_bar->setSearchCategoryCallback(
-        [ctx](SearchCategory category, SearchScope scope) {
-          if (!ctx.search_controller || !ctx.tab_manager) {
+    ui->menu_bar->setSearchCategoryCallback(
+        [this](SearchCategory category, SearchScope scope) {
+          auto *sc = ctx_.ui ? ctx_.ui->search_controller.get() : nullptr;
+          if (!sc || !ctx_.tab_manager) {
             return;
           }
-          auto *session = ctx.tab_manager->getActiveSession();
+          auto *session = ctx_.tab_manager->getActiveSession();
           if (!session || !session->getMap()) {
             return;
           }
@@ -322,115 +383,111 @@ void SearchMediator::wire(const Context &ctx) {
               session->getSelectionService().isEmpty()) {
             return;
           }
-          ctx.search_controller->startCategorySearch(session->getID(), category,
-                                                     scope);
+          sc->startCategorySearch(session->getID(), category, scope);
         });
 
-    ctx.menu_bar->setShowSearchResultsCallback(
-        [panel = ctx.search_results_panel]() {
-          if (panel) {
-            panel->open();
-            panel->requestFocus();
-          }
-        });
-  }
-
-  if (ctx.hotkey) {
-    ctx.hotkey->setFindItemCallback([ctx]() {
-      openFindItemDialog(ctx, SearchScope::Map,
-                         FindItemDefaultAction::SearchMap);
-    });
-    ctx.hotkey->setJumpToItemCallback([ctx]() {
-      openFindItemDialog(ctx, SearchScope::Map,
-                         FindItemDefaultAction::SelectItem);
+    ui->menu_bar->setShowSearchResultsCallback([results_panel]() {
+      if (results_panel) {
+        results_panel->open();
+        results_panel->requestFocus();
+      }
     });
   }
 
-  if (ctx.workspace_controller) {
-    ctx.workspace_controller->setSearchSessionBoundCallback(
-        [ctx](const Core::IEditorSessionView *session,
-              Services::ClientDataService *client_data) {
-          onSessionBound(ctx, session, client_data);
+  if (ui && ui->hotkey_controller) {
+    ui->hotkey_controller->setFindItemCallback([this]() {
+      openFindItemDialog(SearchScope::Map, FindItemDefaultAction::SearchMap);
+    });
+    ui->hotkey_controller->setJumpToItemCallback([this]() {
+      openFindItemDialog(SearchScope::Map, FindItemDefaultAction::SelectItem);
+    });
+  }
+
+  if (ui && ui->workspace_controller) {
+    ui->workspace_controller->setSearchSessionBoundCallback(
+        [this](const Core::IEditorSessionView *session,
+               Services::ClientDataService *client_data) {
+          onSessionBound(session, client_data);
         });
-    ctx.workspace_controller->setSearchSessionUnboundCallback(
-        [ctx]() { onClientUnloaded(ctx); });
+    ui->workspace_controller->setSearchSessionUnboundCallback(
+        [this]() { onClientUnloaded(); });
   }
 }
 
-void SearchMediator::onTabChanged(const Context &ctx,
-                                  const AppLogic::EditorSession *session) {
-  if (ctx.search_clear_controller) {
-    ctx.search_clear_controller->cancel(ctx.search_clear_confirm);
+void SearchMediator::onTabChanged(const AppLogic::EditorSession *session) {
+  if (ctx_.dialogs) {
+    ctx_.dialogs->search_clear_controller.cancel();
   }
-  if (ctx.search_controller) {
+  if (ctx_.ui && ctx_.ui->search_controller) {
     if (session) {
-      ctx.search_controller->setActiveSession(session->getID());
+      ctx_.ui->search_controller->setActiveSession(session->getID());
     } else {
-      ctx.search_controller->clearActiveSession();
+      ctx_.ui->search_controller->clearActiveSession();
     }
   }
-  if (ctx.search_results_panel) {
-    ctx.search_results_panel->invalidateProjection();
+  if (ctx_.ui && ctx_.ui->search_results_panel) {
+    ctx_.ui->search_results_panel->invalidateProjection();
   }
 }
 
-void SearchMediator::onSessionBound(const Context &ctx,
-                                    const Core::IEditorSessionView *session,
+void SearchMediator::onSessionBound(const Core::IEditorSessionView *session,
                                     Services::ClientDataService *client_data) {
-  if (ctx.search_controller) {
+  if (ctx_.ui && ctx_.ui->search_controller) {
     const Brushes::BrushRegistry *registry =
-        ctx.brush_system ? &ctx.brush_system->getRegistry() : nullptr;
-    ctx.search_controller->setClientContext(client_data, registry);
+        ctx_.brush_system ? &ctx_.brush_system->getRegistry() : nullptr;
+    ctx_.ui->search_controller->setClientContext(client_data, registry);
     if (session) {
-      ctx.search_controller->setActiveSession(session->getID());
+      ctx_.ui->search_controller->setActiveSession(session->getID());
     } else {
-      ctx.search_controller->clearActiveSession();
+      ctx_.ui->search_controller->clearActiveSession();
     }
   }
-  if (ctx.search_results_panel) {
-    ctx.search_results_panel->invalidateProjection();
+  if (ctx_.ui && ctx_.ui->search_results_panel) {
+    ctx_.ui->search_results_panel->invalidateProjection();
   }
 }
 
-void SearchMediator::onClientUnloaded(const Context &ctx) {
-  if (ctx.search_clear_controller) {
-    ctx.search_clear_controller->cancel(ctx.search_clear_confirm);
+void SearchMediator::onClientUnloaded() {
+  if (ctx_.dialogs) {
+    ctx_.dialogs->search_clear_controller.cancel();
   }
-  if (ctx.tab_manager) {
-    const int count = ctx.tab_manager->getTabCount();
+  if (ctx_.tab_manager) {
+    const int count = ctx_.tab_manager->getTabCount();
     for (int i = 0; i < count; ++i) {
-      if (auto *session = ctx.tab_manager->getSession(i)) {
+      if (auto *session = ctx_.tab_manager->getSession(i)) {
         session->getSearchState().dismissCanvasPulse();
       }
     }
-    if (auto *active = ctx.tab_manager->getActiveSession()) {
+    if (auto *active = ctx_.tab_manager->getActiveSession()) {
       active->getSearchState().dismissCanvasPulse();
     }
   }
-  if (ctx.search_controller) {
-    ctx.search_controller->onClientDataUnloaded();
+  if (ctx_.ui && ctx_.ui->search_controller) {
+    ctx_.ui->search_controller->onClientDataUnloaded();
   }
-  if (ctx.find_item_dialog) {
-    ctx.find_item_dialog->close(ctx.app_settings);
-    saveSettingsIfDirty(ctx);
+  if (ctx_.dialogs) {
+    auto *app_settings = ctx_.settings_registry
+                             ? &ctx_.settings_registry->getAppSettings()
+                             : nullptr;
+    ctx_.dialogs->find_item.close(app_settings);
+    saveSettingsIfDirty(ctx_);
   }
-  if (ctx.search_results_panel) {
-    ctx.search_results_panel->invalidateProjection();
+  if (ctx_.ui && ctx_.ui->search_results_panel) {
+    ctx_.ui->search_results_panel->invalidateProjection();
   }
 }
 
-void SearchMediator::openFindItemDialog(const Context &ctx, SearchScope scope,
+void SearchMediator::openFindItemDialog(SearchScope scope,
                                         FindItemDefaultAction default_action) {
-  if (!ctx.find_item_dialog || !ctx.tab_manager || !ctx.version_manager ||
-      !ctx.version_manager->hasClientData()) {
+  if (!ctx_.dialogs || !ctx_.tab_manager || !ctx_.version_manager ||
+      !ctx_.version_manager->hasClientData()) {
     return;
   }
-  if (ctx.dialogs &&
-      ctx.dialogs->entity_properties_controller.ownsFindItemPicker()) {
+  if (ctx_.dialogs->entity_properties_controller.ownsFindItemPicker()) {
     return;
   }
 
-  auto *session = ctx.tab_manager->getActiveSession();
+  auto *session = ctx_.tab_manager->getActiveSession();
   if (!session || !session->getMap()) {
     return;
   }
@@ -458,16 +515,20 @@ void SearchMediator::openFindItemDialog(const Context &ctx, SearchScope scope,
     opts.include_creatures = true;
   }
 
-  ctx.find_item_dialog->open(opts, ctx.app_settings);
+  auto *app_settings = ctx_.settings_registry
+                           ? &ctx_.settings_registry->getAppSettings()
+                           : nullptr;
+  ctx_.dialogs->find_item.open(opts, app_settings);
 }
 
 void SearchMediator::handleFindItemResult(
-    const Context &ctx, UI::Dialogs::FindItemDialogResult &&result) {
-  auto getActiveSessionId = [&ctx]() -> std::optional<Controllers::SessionID> {
-    if (!ctx.tab_manager) {
+    UI::Dialogs::FindItemDialogResult &&result) {
+  auto *sc = ctx_.ui ? ctx_.ui->search_controller.get() : nullptr;
+  auto getActiveSessionId = [this]() -> std::optional<Controllers::SessionID> {
+    if (!ctx_.tab_manager) {
       return std::nullopt;
     }
-    auto *session = ctx.tab_manager->getActiveSession();
+    auto *session = ctx_.tab_manager->getActiveSession();
     if (!session || !session->getMap()) {
       return std::nullopt;
     }
@@ -482,42 +543,39 @@ void SearchMediator::handleFindItemResult(
           return;
         } else if constexpr (std::is_same_v<T, UI::Dialogs::SearchMapAction>) {
           const auto sid = getActiveSessionId();
-          if (!sid || !ctx.search_controller) {
+          if (!sid || !sc) {
             return;
           }
           if (action.is_creature) {
-            ctx.search_controller->startCreatureSearch(
-                *sid, std::move(action.creature_name), action.scope);
+            sc->startCreatureSearch(*sid, std::move(action.creature_name),
+                                    action.scope);
           } else {
-            ctx.search_controller->startItemSearch(*sid, action.server_id,
-                                                   action.scope);
+            sc->startItemSearch(*sid, action.server_id, action.scope);
           }
         } else if constexpr (std::is_same_v<
                                  T, UI::Dialogs::SearchFilteredAction>) {
           const auto sid = getActiveSessionId();
-          if (!sid || !ctx.search_controller) {
+          if (!sid || !sc) {
             return;
           }
-          ctx.search_controller->startQuery(*sid,
-                                            std::move(action.search_query));
+          sc->startQuery(*sid, std::move(action.search_query));
         } else if constexpr (std::is_same_v<T,
                                             UI::Dialogs::ConfirmItemAction>) {
           const auto sid = getActiveSessionId();
-          if (!sid || !ctx.search_controller) {
+          if (!sid || !sc) {
             return;
           }
           if (action.is_creature) {
-            ctx.search_controller->startCreatureSearch(
-                *sid, std::move(action.creature_name), action.scope);
+            sc->startCreatureSearch(*sid, std::move(action.creature_name),
+                                    action.scope);
           } else {
-            ctx.search_controller->startItemSearch(*sid, action.server_id,
-                                                   action.scope);
+            sc->startItemSearch(*sid, action.server_id, action.scope);
           }
         } else if constexpr (std::is_same_v<T, UI::Dialogs::SelectItemAction>) {
           if (action.is_creature) {
-            selectItemInPalette(ctx, action.creature_name, action.is_npc);
+            selectItemInPalette(action.creature_name, action.is_npc);
           } else {
-            selectItemInPalette(ctx, action.server_id, false);
+            selectItemInPalette(action.server_id, false);
           }
         }
       },
@@ -525,44 +583,47 @@ void SearchMediator::handleFindItemResult(
 }
 
 void SearchMediator::handleSearchResultsAction(
-    const Context &ctx, const UI::Panels::SearchResultsPanelAction &action) {
+    const UI::Panels::SearchResultsPanelAction &action) {
+  auto *map_panel = ctx_.ui ? ctx_.ui->map_panel.get() : nullptr;
+  auto *sc = ctx_.ui ? ctx_.ui->search_controller.get() : nullptr;
   std::visit(
       [&](const auto &act) {
         using T = std::decay_t<decltype(act)>;
         if constexpr (std::is_same_v<T, std::monostate>) {
           return;
         } else if constexpr (std::is_same_v<T, UI::Panels::JumpToEntryAction>) {
-          if (ctx.map_panel) {
-            ctx.map_panel->centerOnTile(act.position);
+          if (map_panel) {
+            map_panel->centerOnTile(act.position);
           }
-          if (ctx.tab_manager) {
-            if (auto *session = ctx.tab_manager->getActiveSession()) {
+          if (ctx_.tab_manager) {
+            if (auto *session = ctx_.tab_manager->getActiveSession()) {
               if (isSearchTargetLiveOnMap(session->getMap(), act)) {
                 session->getSearchState().armCanvasPulse(
                     act.position, act.entity_instance_id, act.item_id, act.kind);
               } else {
                 session->getSearchState().dismissCanvasPulse();
-                spdlog::warn(
-                    "Target was moved or removed - click Refresh to rescan");
+                postSearchStatus(
+                    ctx_.feedback_service, Core::UserFeedback::Severity::Warning,
+                    "Target was moved or removed - click Refresh to rescan.");
               }
             }
           }
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::JumpToPositionAction>) {
-          if (ctx.map_panel) {
-            ctx.map_panel->centerOnTile(act.position);
+          if (map_panel) {
+            map_panel->centerOnTile(act.position);
           }
-          if (ctx.tab_manager) {
-            if (auto *session = ctx.tab_manager->getActiveSession()) {
+          if (ctx_.tab_manager) {
+            if (auto *session = ctx_.tab_manager->getActiveSession()) {
               session->getSearchState().dismissCanvasPulse();
             }
           }
         } else if constexpr (std::is_same_v<T, UI::Panels::SelectTileAction>) {
-          if (ctx.map_panel) {
-            ctx.map_panel->centerOnTile(act.position);
+          if (map_panel) {
+            map_panel->centerOnTile(act.position);
           }
-          if (ctx.tab_manager) {
-            if (auto *session = ctx.tab_manager->getActiveSession();
+          if (ctx_.tab_manager) {
+            if (auto *session = ctx_.tab_manager->getActiveSession();
                 session && session->getMap()) {
               session->getSearchState().dismissCanvasPulse();
               auto &selection = session->getSelectionService();
@@ -574,58 +635,62 @@ void SearchMediator::handleSearchResultsAction(
           }
         } else if constexpr (std::is_same_v<
                                  T, UI::Panels::SelectMultipleTilesAction>) {
-          selectMultipleTilesFromSearch(ctx, act);
+          selectMultipleTilesFromSearch(ctx_, act);
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::CopyPositionAction>) {
-          spdlog::info("Copied position: {}, {}, {}", act.position.x,
-                       act.position.y, act.position.z);
+          postSearchStatus(ctx_.feedback_service,
+                           Core::UserFeedback::Severity::Info,
+                           std::format("Copied position: {}, {}, {}",
+                                       act.position.x, act.position.y,
+                                       act.position.z));
         } else if constexpr (std::is_same_v<
                                  T, UI::Panels::CopyBatchPositionsAction>) {
-          spdlog::info("Copied {} {} to clipboard", act.count,
-                       act.count == 1 ? "position" : "positions");
+          postSearchStatus(
+              ctx_.feedback_service, Core::UserFeedback::Severity::Info,
+              std::format("Copied {} {} to clipboard.", act.count,
+                          act.count == 1 ? "position" : "positions"));
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::OpenPropertiesAction>) {
-          openPropertiesForSearchResult(ctx, act);
+          openPropertiesForSearchResult(ctx_, act);
         } else if constexpr (std::is_same_v<
                                  T, UI::Panels::SelectInPaletteAction>) {
-          selectItemInPalette(ctx, act.key, act.is_npc);
+          selectItemInPalette(act.key, act.is_npc);
         } else if constexpr (std::is_same_v<
                                  T, UI::Panels::ClearItemPropertiesAction>) {
-          clearSingleItemFromSearch(ctx, act);
+          clearSingleItemFromSearch(ctx_, act);
         } else if constexpr (std::is_same_v<
                                  T, UI::Panels::ClearGroupPropertiesAction>) {
-          clearGroupItemsFromSearch(ctx, act);
+          clearGroupItemsFromSearch(ctx_, act);
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::RefreshSearchAction>) {
-          if (ctx.tab_manager && ctx.search_controller) {
-            if (auto *session = ctx.tab_manager->getActiveSession()) {
-              ctx.search_controller->refreshCurrentSearch(session->getID());
+          if (ctx_.tab_manager && sc) {
+            if (auto *session = ctx_.tab_manager->getActiveSession()) {
+              sc->refreshCurrentSearch(session->getID());
             }
           }
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::CancelSearchAction>) {
-          if (ctx.tab_manager && ctx.search_controller) {
-            if (auto *session = ctx.tab_manager->getActiveSession()) {
-              ctx.search_controller->cancelActiveSearch(session->getID());
+          if (ctx_.tab_manager && sc) {
+            if (auto *session = ctx_.tab_manager->getActiveSession()) {
+              sc->cancelActiveSearch(session->getID());
             }
           }
         } else if constexpr (std::is_same_v<T,
                                             UI::Panels::OpenFindItemAction>) {
-          openFindItemDialog(ctx, SearchScope::Map,
+          openFindItemDialog(SearchScope::Map,
                              FindItemDefaultAction::SearchMap);
         }
       },
       action);
 }
 
-void SearchMediator::selectItemInPalette(const Context &ctx,
-                                         const FindItemSelectionKey &key,
+void SearchMediator::selectItemInPalette(const FindItemSelectionKey &key,
                                          bool is_npc) {
-  if (!ctx.brush_system || !ctx.mode_coordinator) {
+  if (!ctx_.brush_system || !ctx_.mode_coordinator) {
     return;
   }
 
-  Brushes::BrushRegistry &registry = ctx.brush_system->getRegistry();
+  Brushes::BrushRegistry &registry = ctx_.brush_system->getRegistry();
   Brushes::IBrush *brush = nullptr;
 
   if (const auto *server_id = std::get_if<uint32_t>(&key)) {
@@ -641,8 +706,8 @@ void SearchMediator::selectItemInPalette(const Context &ctx,
       }
       if (!brush) {
         const Services::ClientDataService *cd =
-            ctx.version_manager ? ctx.version_manager->getClientData()
-                                : nullptr;
+            ctx_.version_manager ? ctx_.version_manager->getClientData()
+                                 : nullptr;
         const Domain::CreatureType *ct =
             cd ? cd->getCreatureType(*creature_name, is_npc) : nullptr;
         if (!ct && cd) {
@@ -663,10 +728,10 @@ void SearchMediator::selectItemInPalette(const Context &ctx,
     return;
   }
 
-  ctx.mode_coordinator->activateBrush(brush,
-                                      Core::BrushActivationReason::UserPick);
-  if (ctx.palette_window_manager) {
-    ctx.palette_window_manager->jumpToBrush("", "", brush);
+  ctx_.mode_coordinator->activateBrush(brush,
+                                       Core::BrushActivationReason::UserPick);
+  if (ctx_.ui && ctx_.ui->palette_window_manager) {
+    ctx_.ui->palette_window_manager->jumpToBrush("", "", brush);
   }
 }
 

@@ -10,17 +10,18 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/PickModeBanner.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <format>
 #include <imgui.h>
 #include <limits>
 #include <span>
-#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 
@@ -91,8 +92,8 @@ void EditTownDialog::openCreate(const Domain::ChunkedMap &map) {
   editY_ = std::clamp(std::max(1, static_cast<int>(map.getHeight()) / 2), 1, maxY);
   editZ_ = Config::Map::GROUND_LAYER;
   ++pickGeneration_;
-  pendingCloseTitle_.clear();
   isPicking_ = false;
+  escape_guard_.reset();
   shouldOpen_ = true;
 }
 
@@ -109,8 +110,8 @@ void EditTownDialog::openEdit(const Domain::ChunkedMap &map, uint32_t townId) {
   editY_ = town->temple_position.y;
   editZ_ = town->temple_position.z;
   ++pickGeneration_;
-  pendingCloseTitle_.clear();
   isPicking_ = false;
+  escape_guard_.reset();
   shouldOpen_ = true;
 }
 
@@ -145,19 +146,12 @@ void EditTownDialog::startPickFromMap(
         });
     modeCoordinator->activateBrush(tb,
                                    Core::BrushActivationReason::TownTemplePick);
-    spdlog::info(
-        "Click a ground tile on the map to pick temple position (Esc/Right-click to cancel).");
   }
 }
 
 void EditTownDialog::reset(Brushes::BrushController *brushController,
                            Core::ICanvasModeService *modeCoordinator) {
   ++pickGeneration_;
-  if (idWarningOpen_) {
-    pendingCloseIdWarningTitle_ = kIdWarnPopupTitle;
-  } else if (isOpen_) {
-    pendingCloseTitle_ = isCreateMode_ ? kPopupCreateTitle : kPopupEditTitle;
-  }
   if (brushController) {
     if (auto *tb = brushController->getTownTempleBrush()) {
       const bool wasActive = brushController->isCurrentBrush(tb);
@@ -176,6 +170,8 @@ void EditTownDialog::reset(Brushes::BrushController *brushController,
   shouldOpenIdWarning_ = false;
   idWarningOpen_ = false;
   originalId_ = 0;
+  escape_guard_.reset();
+  id_warning_escape_guard_.reset();
 }
 
 void EditTownDialog::commitSave(Domain::ChunkedMap *map,
@@ -246,19 +242,21 @@ void EditTownDialog::commitSave(Domain::ChunkedMap *map,
 void EditTownDialog::renderIdChangeWarning(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
     EditTownResult &result) {
+  const bool justOpened = shouldOpenIdWarning_;
   if (shouldOpenIdWarning_) {
-    ImGui::OpenPopup(kIdWarnPopupTitle);
     shouldOpenIdWarning_ = false;
     idWarningOpen_ = true;
+    id_warning_escape_guard_.reset();
   }
   if (!idWarningOpen_) {
     return;
   }
-  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  if (ImGui::BeginPopupModal(kIdWarnPopupTitle, nullptr,
-                             ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoResize)) {
+  Utils::prepareCenteredDialogWindow(ImVec2(0.0f, 0.0f), justOpened,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoResize;
+  if (ImGui::Begin(kIdWarnPopupTitle, nullptr, kFlags)) {
     {
       Typography::ScopedFont body_font(Typography::Role::Body);
       const size_t houseCount = map ? map->countHousesForTown(originalId_) : 0;
@@ -274,47 +272,51 @@ void EditTownDialog::renderIdChangeWarning(
       ImGui::Separator();
       ImGui::Spacing();
 
-      const char *updLbl = "Update Houses";
-      const char *keepLbl = "Keep Old IDs";
-      const char *cancelLbl = ICON_FA_XMARK " Cancel";
-      const float btnW = Utils::computeClusterButtonWidth(
-          {updLbl, keepLbl, cancelLbl}, 110.0f, 12.0f);
-      const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
-      Utils::alignRightCluster(3u, btnW);
-
-      if (Utils::renderAccentButton(updLbl, SemanticColors::INFO, btnSize)) {
+      const std::array<Utils::ModalButtonSpec, 3> buttons{{
+          {
+              .label = "Update Houses",
+              .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+              .enabled_tooltip =
+                  "Save town and update assigned houses to the new town ID",
+          },
+          {
+              .label = "Keep Old IDs",
+              .emphasis = Utils::ModalButtonEmphasis::SecondaryNeutral,
+              .enabled_tooltip =
+                  "Save town without changing existing house town IDs",
+          },
+          {
+              .label = ICON_FA_XMARK " Cancel",
+              .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+              .enabled_tooltip = "Return to Edit Town dialog (Esc)",
+          },
+      }};
+      const int clicked = Utils::renderPatternAFooter(buttons, nullptr, 110.0f);
+      const bool escCancelWarn = id_warning_escape_guard_.consumeEscapeIfSafe();
+      if (clicked == 0) {
         commitSave(map, history, true, result);
         idWarningOpen_ = false;
         isOpen_ = false;
-        ImGui::CloseCurrentPopup();
-      }
-
-      ImGui::SameLine();
-      if (Utils::renderNeutralButton(keepLbl, btnSize)) {
+        id_warning_escape_guard_.reset();
+      } else if (clicked == 1) {
         commitSave(map, history, false, result);
         idWarningOpen_ = false;
         isOpen_ = false;
-        ImGui::CloseCurrentPopup();
-      }
-
-      ImGui::SameLine();
-      if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) ||
-          (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-           ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+        id_warning_escape_guard_.reset();
+      } else if (clicked == 2 || escCancelWarn) {
         idWarningOpen_ = false;
-        shouldOpen_ = true; // Re-open edit modal
-        ImGui::CloseCurrentPopup();
+        id_warning_escape_guard_.reset();
+        escape_guard_.reset();
+        shouldOpen_ = true; // Re-open edit dialog
       }
     }
-    ImGui::EndPopup();
-  } else {
-    idWarningOpen_ = false;
   }
+  ImGui::End();
 }
 
 void EditTownDialog::renderFormFields(
     const Domain::ChunkedMap &map, Brushes::BrushController *brushController,
-    Core::ICanvasModeService *modeCoordinator) {
+    Core::ICanvasModeService *modeCoordinator, bool justOpened) {
   constexpr float kFieldWidth = 240.0f;
   if (!ImGui::BeginTable("##edit_town_tbl", 2,
                          ImGuiTableFlags_SizingFixedFit)) {
@@ -331,7 +333,7 @@ void EditTownDialog::renderFormFields(
   ImGui::TextUnformatted("Name:");
   ImGui::TableNextColumn();
   ImGui::SetNextItemWidth(kFieldWidth);
-  if (ImGui::IsWindowAppearing()) {
+  if (justOpened || ImGui::IsWindowAppearing()) {
     ImGui::SetKeyboardFocusHere();
   }
   ImGui::InputText("##town_name", nameBuf_.data(), nameBuf_.size());
@@ -378,23 +380,26 @@ void EditTownDialog::renderFormFields(
   ImGui::TableNextRow();
   ImGui::TableNextColumn();
   ImGui::TableNextColumn();
-  ImGui::BeginDisabled(!brushController || !modeCoordinator);
+  const bool canPick = (brushController != nullptr && modeCoordinator != nullptr);
+  ImGui::BeginDisabled(!canPick);
   if (ImGui::Button(ICON_FA_CROSSHAIRS " Pick from Map",
                     ImVec2(kFieldWidth, 0))) {
-    ImGui::CloseCurrentPopup();
     startPickFromMap(brushController, modeCoordinator);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip(
-        "Hide this dialog and click a ground tile to set temple coordinates");
-  }
+  Utils::SetTooltipOnHover(
+      canPick
+          ? "Hide this dialog and click a ground tile to set temple coordinates"
+          : "Map brush controller is unavailable for map picking",
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::EndTable();
 }
 
-bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
-                                            bool &outIdChanged) const {
+bool EditTownDialog::renderValidationStatus(
+    const Domain::ChunkedMap &map, bool &outIdChanged,
+    std::string &outDisabledReason) const {
+  outDisabledReason.clear();
   const std::string_view trimmedName = MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data());
   const int maxX =
       map.getWidth() > 0 ? static_cast<int>(map.getWidth()) : 65535;
@@ -411,18 +416,25 @@ bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
        editZ_ < Config::Map::MIN_FLOOR || editZ_ > Config::Map::MAX_FLOOR);
 
   if (trimmedName.empty()) {
+    outDisabledReason = "Enter a town name";
     ImGui::TextColored(SemanticColors::DangerText(),
                        ICON_FA_TRIANGLE_EXCLAMATION " Town name is required.");
   } else if (idOutOfRange) {
+    outDisabledReason = "Enter a valid positive Town ID";
     ImGui::TextColored(SemanticColors::DangerText(),
                        ICON_FA_TRIANGLE_EXCLAMATION
                        " Town ID must be a positive number.");
   } else if (idTaken) {
+    outDisabledReason = std::format("Town ID {} is already in use", newId);
     ImGui::TextColored(SemanticColors::DangerText(),
                        ICON_FA_TRIANGLE_EXCLAMATION
                        " Town ID %u is already in use.",
                        newId);
   } else if (posOutOfRange) {
+    outDisabledReason = std::format(
+        "Temple XYZ must be within [1..{}, 1..{}, {}..{}]", maxX, maxY,
+        static_cast<int>(Config::Map::MIN_FLOOR),
+        static_cast<int>(Config::Map::MAX_FLOOR));
     ImGui::TextColored(
         SemanticColors::DangerText(),
         ICON_FA_TRIANGLE_EXCLAMATION
@@ -436,7 +448,8 @@ bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
 
 void EditTownDialog::renderFooterButtons(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
-    bool canSave, bool idChanged, EditTownResult &result) {
+    bool canSave, bool idChanged, std::string_view disabledReason,
+    bool justOpened, EditTownResult &result) {
   ImGui::Spacing();
   ImGui::Separator();
   ImGui::Spacing();
@@ -450,30 +463,39 @@ void EditTownDialog::renderFooterButtons(
 
   const bool pressedSave = Utils::renderAccentButton(
       saveLbl, SemanticColors::INFO, btnSize, !canSave);
+  Utils::SetTooltipOnHover(
+      canSave ? (isCreateMode_ ? std::string_view("Create town (Enter)")
+                               : std::string_view("Save town changes (Enter)"))
+              : (disabledReason.empty()
+                     ? std::string_view("Fix validation errors before saving")
+                     : disabledReason),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   const bool pressedEnter =
-      canSave && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-      (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+      canSave && !justOpened && !ImGui::IsWindowAppearing() &&
+      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+      ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+      (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
   if (pressedSave || pressedEnter) {
     if (idChanged && map->countHousesForTown(originalId_) > 0) {
       shouldOpenIdWarning_ = true;
       isOpen_ = false;
-      ImGui::CloseCurrentPopup();
+      escape_guard_.reset();
     } else {
       commitSave(map, history, false, result);
-      ImGui::CloseCurrentPopup();
       isOpen_ = false;
+      escape_guard_.reset();
     }
   }
 
   ImGui::SameLine();
-  if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) ||
-      (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-       ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-    ImGui::CloseCurrentPopup();
+  const bool escCancel = escape_guard_.consumeEscapeIfSafe();
+  if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) || escCancel) {
     isOpen_ = false;
+    escape_guard_.reset();
   }
+  Utils::SetTooltipOnHover("Discard changes (Esc)");
 }
 
 EditTownResult EditTownDialog::render(
@@ -481,17 +503,44 @@ EditTownResult EditTownDialog::render(
     Brushes::BrushController *brushController,
     Core::ICanvasModeService *modeCoordinator) {
   EditTownResult result;
-  Utils::drainPendingPopupModalClose(pendingCloseIdWarningTitle_);
-  Utils::drainPendingPopupModalClose(pendingCloseTitle_);
   if (idWarningOpen_ || shouldOpenIdWarning_) {
     renderIdChangeWarning(map, history, result);
     return result;
   }
   if (isPicking_) {
+    const std::string_view townName =
+        MapEditor::Utils::trimAsciiWhitespace(nameBuf_.data());
+    const std::string prompt =
+        townName.empty()
+            ? std::string("Pick Temple Position: Click any ground tile "
+                          "(Right-click or Esc to cancel)")
+            : std::format(
+                  "Pick Temple Position for '{}': Click any ground tile "
+                  "(Right-click or Esc to cancel)",
+                  townName);
+    if (Widgets::renderPickModeBanner(Widgets::PickModeBannerOptions{
+            .window_id = "##TownTemplePickBanner",
+            .prompt = prompt,
+            .modal_popup_open =
+                ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId),
+            .handle_escape_key = true,
+        })) {
+      if (modeCoordinator) {
+        (void)modeCoordinator->cancelTownTempleMode();
+      } else if (brushController) {
+        if (auto *tb = brushController->getTownTempleBrush()) {
+          tb->cancelPendingPick();
+        }
+      }
+      if (isPicking_) {
+        isPicking_ = false;
+        shouldOpen_ = true;
+      }
+    }
     return result;
   }
+  const bool justOpened = shouldOpen_;
   if (shouldOpen_) {
-    ImGui::OpenPopup(isCreateMode_ ? kPopupCreateTitle : kPopupEditTitle);
     shouldOpen_ = false;
     isOpen_ = true;
   }
@@ -500,30 +549,31 @@ EditTownResult EditTownDialog::render(
   }
 
   const char *title = isCreateMode_ ? kPopupCreateTitle : kPopupEditTitle;
-  const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  if (ImGui::BeginPopupModal(title, nullptr,
-                             ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoResize)) {
+  Utils::prepareCenteredDialogWindow(ImVec2(0.0f, 0.0f), justOpened,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoResize;
+  if (ImGui::Begin(title, nullptr, kFlags)) {
     if (!map || (!isCreateMode_ && !map->getTown(originalId_))) {
-      ImGui::CloseCurrentPopup();
       isOpen_ = false;
-      ImGui::EndPopup();
+      escape_guard_.reset();
+      ImGui::End();
       return result;
     }
 
     {
       Typography::ScopedFont body_font(Typography::Role::Body);
-      renderFormFields(*map, brushController, modeCoordinator);
+      renderFormFields(*map, brushController, modeCoordinator, justOpened);
       bool idChanged = false;
-      const bool canSave = renderValidationStatus(*map, idChanged);
-      renderFooterButtons(map, history, canSave, idChanged, result);
+      std::string disabledReason;
+      const bool canSave =
+          renderValidationStatus(*map, idChanged, disabledReason);
+      renderFooterButtons(map, history, canSave, idChanged, disabledReason,
+                          justOpened, result);
     }
-
-    ImGui::EndPopup();
-  } else if (!isPicking_ && !shouldOpenIdWarning_) {
-    isOpen_ = false;
   }
+  ImGui::End();
 
   return result;
 }

@@ -4,15 +4,16 @@
 #include "Core/ISessionTabProvider.h"
 #include "Domain/SelectionSettings.h"
 #include "Rendering/Frame/RenderingManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClipboardService.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
-#include <array>
 #include <cmath>
 #include <format>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
+#include <string>
 
 namespace MapEditor::Presentation {
 
@@ -78,11 +79,10 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
                               Rendering::MapRenderer *map_renderer,
                               const Rendering::AnimationTicks *anim_ticks,
                               UI::MapContextAction &out_context_action) {
-  std::array<char, 128> window_name_buf{};
-  const auto name_res = std::format_to_n(
-      window_name_buf.data(), window_name_buf.size() - 1, "{}###MapSession{}",
-      session.getDisplayName(), session.getID());
-  *name_res.out = '\0';
+  const std::string escaped_name =
+      UI::Utils::escapeImGuiLabel(session.getDisplayName());
+  const std::string window_name =
+      std::format("{}###MapSession{}", escaped_name, session.getID());
 
   bool is_open = true;
   const ImGuiWindowFlags window_flags =
@@ -100,41 +100,61 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
     pushed_colors = 3;
   }
 
-  if (ImGui::Begin(window_name_buf.data(), &is_open, window_flags)) {
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+  const bool tabs_frozen = tab_mutations_frozen_ || input_blocked_;
+  const bool session_locked =
+      locked_session_id_.has_value() && session.getID() == *locked_session_id_;
+
+  if (is_active && focus_active_tab_requested_) {
+    ImGui::SetNextWindowFocus();
+    focus_active_tab_requested_ = false;
+  }
+
+  if (ImGui::Begin(window_name.c_str(), tabs_frozen ? nullptr : &is_open,
+                   window_flags)) {
+    if (!tabs_frozen &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
         tab_manager_->getActiveTabIndex() != tab_index) {
-      tab_manager_->setActiveTab(tab_index);
+      pending_active_tab_index_ = tab_index;
     }
 
     if (tab_manager_->getActiveTabIndex() == tab_index) {
-      renderLightingToolbar();
-
-      if (rendering_manager && map_renderer) {
-        if (auto *state = rendering_manager->getRenderState(session.getID())) {
-          map_panel_.render(session.getMap(), *state, map_renderer, anim_ticks);
-        } else {
-          spdlog::error("Error: RenderState not found for session {}",
-                        static_cast<int>(session.getID()));
-          ImGui::TextColored(SC::DANGER,
-                             "Error: RenderState not found for session %d",
-                             static_cast<int>(session.getID()));
-        }
-      }
-
-      if (map_panel_.shouldShowContextMenu()) {
-        context_menu_.show(map_panel_.getContextMenuPosition());
+      const bool freeze_canvas = session_locked || input_blocked_;
+      if (freeze_canvas) {
+        ImGui::BeginDisabled();
+        renderLightingToolbar();
+        ImGui::EndDisabled();
         map_panel_.clearContextMenuFlag();
-      }
+        map_panel_.renderFrozenViewport(map_renderer);
+      } else {
+        renderLightingToolbar();
+        if (rendering_manager && map_renderer) {
+          if (auto *state = rendering_manager->getRenderState(session.getID())) {
+            map_panel_.render(session.getMap(), *state, map_renderer, anim_ticks);
+          } else {
+            spdlog::error("Error: RenderState not found for session {}",
+                          static_cast<int>(session.getID()));
+            ImGui::TextColored(SC::DANGER,
+                               "Error: RenderState not found for session %d",
+                               static_cast<int>(session.getID()));
+          }
+        }
 
-      out_context_action = context_menu_.render(UI::MapContextMenu::RenderContext{
-          .document = &session,
-          .history = &session,
-          .clipboard = clipboard_,
-          .brush_controller = brush_controller_,
-          .pixel_perfect_active =
-              selection_settings_ && selection_settings_->use_pixel_perfect,
-          .allow_search = true,
-      });
+        if (map_panel_.shouldShowContextMenu()) {
+          context_menu_.show(map_panel_.getContextMenuPosition());
+          map_panel_.clearContextMenuFlag();
+        }
+
+        out_context_action =
+            context_menu_.render(UI::MapContextMenu::RenderContext{
+                .document = &session,
+                .history = &session,
+                .clipboard = clipboard_,
+                .brush_controller = brush_controller_,
+                .pixel_perfect_active = selection_settings_ &&
+                                        selection_settings_->use_pixel_perfect,
+                .allow_search = true,
+            });
+      }
     } else {
       ImGui::TextDisabled("Click to activate this map");
     }
@@ -161,7 +181,8 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
 void MainWindow::renderIngamePreview(
     Domain::ChunkedMap *current_map, Rendering::MapRenderer *map_renderer,
     const Rendering::AnimationTicks *anim_ticks) {
-  if (!view_settings_.show_ingame_box || !current_map) {
+  if (!view_settings_.show_ingame_box || !current_map ||
+      locked_session_id_.has_value() || input_blocked_) {
     return;
   }
 
@@ -188,7 +209,8 @@ void MainWindow::renderIngamePreview(
 UI::MapContextAction
 MainWindow::renderEditor(Domain::ChunkedMap *current_map,
                          Rendering::RenderingManager *rendering_manager,
-                         const Rendering::AnimationTicks *anim_ticks) {
+                         const Rendering::AnimationTicks *anim_ticks,
+                         std::string_view status_baseline) {
   auto *map_renderer =
       rendering_manager ? rendering_manager->getRenderer() : nullptr;
   auto *sprite_manager =
@@ -196,8 +218,30 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
   context_menu_.setSpriteManager(sprite_manager);
 
   if (ImGui::BeginMainMenuBar()) {
+    if (input_blocked_) {
+      ImGui::BeginDisabled();
+    }
     menu_bar_.render();
+    if (input_blocked_) {
+      ImGui::EndDisabled();
+    }
     ImGui::EndMainMenuBar();
+  }
+
+  // Reserve dock-safe bottom StatusBar via BeginViewportSideBar BEFORE
+  // DockSpaceOverViewport so docked windows never overlap the bar.
+  const StatusBarResult bar_res = status_bar_.render(StatusBarContext{
+      .feedback = feedback_service_,
+      .baseline_text = status_baseline,
+      .pending_sprite_loads =
+          sprite_manager ? sprite_manager->getPendingLoadCount() : 0u,
+      .failed_sprite_loads =
+          sprite_manager ? sprite_manager->getFailedLoadCount() : 0u,
+      .visual_indexing_active = visual_indexing_active_,
+      .visual_indexing_progress = visual_indexing_progress_,
+  });
+  if (bar_res.open_log_drawer_requested && on_open_feedback_log_) {
+    on_open_feedback_log_();
   }
 
   ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
@@ -221,6 +265,7 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
     ImGui::End();
   }
 
+  focus_active_tab_requested_ = false;
   renderIngamePreview(current_map, map_renderer, anim_ticks);
   return context_action;
 }

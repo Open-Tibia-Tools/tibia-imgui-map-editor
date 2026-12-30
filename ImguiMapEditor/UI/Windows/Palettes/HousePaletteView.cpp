@@ -3,6 +3,7 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -10,6 +11,7 @@
 #include "Domain/HouseMetrics.h"
 #include "Domain/MapBrushSessionState.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/PaletteEntityCard.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 #include "Utils/AsciiStringUtils.h"
@@ -78,11 +80,10 @@ void HousePaletteView::onMapSessionChanged() {
   filterBuffer_[0] = '\0';
   selectedTownFilter_ = -1;
   selectedHouseId_ = 0;
-  pendingDeleteHouseId_ = 0;
   houseExitMode_ = false;
   pendingActiveHouseReset_ = true;
   editDialog_.reset();
-  deleteConfirm_.reset();
+  feedbackOwner_.cancelPending();
   cachedMap_ = nullptr;
   cachedRevision_ = 0;
   cachedSqm_.clear();
@@ -204,7 +205,8 @@ void HousePaletteView::renderControls(const HardcodedPaletteContext &ctx,
       for (const auto *town : sortedTowns) {
         ImGui::PushID(static_cast<int>(town->id));
         const std::string lbl =
-            town->name.empty() ? std::format("Town {}", town->id) : town->name;
+            town->name.empty() ? std::format("Town {}", town->id)
+                               : Utils::escapeImGuiLabel(town->name);
         if (ImGui::Selectable(lbl.c_str(),
                               selectedTownFilter_ == static_cast<int32_t>(town->id))) {
           selectedTownFilter_ = static_cast<int32_t>(town->id);
@@ -454,21 +456,85 @@ void HousePaletteView::addHouse(const HardcodedPaletteContext &ctx) {
 
 void HousePaletteView::requestDeleteHouse(const HardcodedPaletteContext &ctx,
                                           uint32_t houseId) {
-  if (!ctx.map) {
+  if (!ctx.map || !ctx.feedbackSink) {
     return;
   }
   const auto *house = ctx.map->getHouse(houseId);
   if (!house) {
     return;
   }
-  pendingDeleteHouseId_ = houseId;
+  feedbackOwner_.cancelPending();
   const std::string displayName =
       house->name.empty() ? std::format("House {}", house->id) : house->name;
   const size_t tileCount = house->tiles.size();
-  const std::string msg =
-      std::format("Delete house '{}' (#{})?\nThis will clear {} tile(s) and its exit.",
-                  displayName, house->id, tileCount);
-  deleteConfirm_.show("Delete House", msg, ICON_FA_TRASH " Delete", true);
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedbackSink,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = Core::UserFeedback::Severity::Warning,
+          .title = "Delete House",
+          .message = std::format(
+              "Delete house '{}' (#{})?\nThis will clear {} tile(s) and its exit.",
+              displayName, house->id, tileCount),
+          .source = "HousePalette",
+          .owner_token = feedbackOwner_.token(),
+          .confirm_label = "Delete",
+          .confirm_icon = ICON_FA_TRASH,
+          .confirm_emphasis =
+              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+          .on_confirm =
+              [this, ctx, houseId]() { executeDeleteHouse(ctx, houseId); },
+          .cancel_icon = ICON_FA_XMARK,
+      });
+}
+
+void HousePaletteView::executeDeleteHouse(const HardcodedPaletteContext &ctx,
+                                          uint32_t delId) {
+  if (!ctx.map || delId == 0 || ctx.map->getHouse(delId) == nullptr) {
+    return;
+  }
+  if (ctx.history) {
+    ctx.history->beginOperation("Delete house",
+                                Domain::History::ActionType::Delete);
+    ctx.history->recordHouseBefore(ctx.map, delId);
+    for (const auto &pos : ctx.map->collectHouseTilePositions(delId)) {
+      ctx.history->recordTileBefore(pos, ctx.map->getTile(pos));
+    }
+  }
+  ctx.map->cleanAndRemoveHouse(delId);
+  if (ctx.history) {
+    ctx.history->endOperation(ctx.map);
+  }
+  if (ctx.brushController) {
+    bool resetBrush = false;
+    bool wasSelected = false;
+    const auto *selected = ctx.brushController->getSelectedBrush();
+    if (auto *hb = ctx.brushController->getHouseBrush();
+        hb && hb->getHouseId() == delId) {
+      hb->setHouseId(0);
+      resetBrush = true;
+      wasSelected = wasSelected || (selected == hb);
+    }
+    if (auto *heb = ctx.brushController->getHouseExitBrush();
+        heb && heb->getHouseId() == delId) {
+      heb->setHouseId(0);
+      resetBrush = true;
+      wasSelected = wasSelected || (selected == heb);
+    }
+    if (wasSelected && ctx.modeCoordinator) {
+      ctx.modeCoordinator->forgetSelectedBrush();
+    } else if (resetBrush) {
+      ctx.brushController->invalidatePreview();
+    }
+  }
+  if (selectedHouseId_ == delId) {
+    selectedHouseId_ = 0;
+    if (ctx.onActiveHouseChanged) {
+      ctx.onActiveHouseChanged(0);
+    }
+  }
+  if (ctx.onMapModified) {
+    ctx.onMapModified();
+  }
 }
 
 float HousePaletteView::footerHeight(
@@ -498,9 +564,9 @@ void HousePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     addHouse(ctx);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Add a new house");
-  }
+  Utils::SetTooltipOnHover(
+      hasMap ? "Add a new house" : "Load a map to add a house",
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasHouse);
@@ -508,9 +574,11 @@ void HousePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     editDialog_.open(*ctx.map, selectedHouseId_);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Edit selected house properties");
-  }
+  Utils::SetTooltipOnHover(
+      hasHouse ? "Edit selected house properties"
+               : (hasMap ? "Select a house to edit"
+                         : "Load a map to edit houses"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasHouse);
@@ -518,12 +586,16 @@ void HousePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     requestDeleteHouse(ctx, selectedHouseId_);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Delete selected house and clear its tiles");
-  }
+  Utils::SetTooltipOnHover(
+      hasHouse ? "Delete selected house and clear its tiles"
+               : (hasMap ? "Select a house to remove"
+                         : "Load a map to remove houses"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
-  auto renderToggle = [&](const char *label, bool active, const char *tip,
-                          bool exitMode) {
+  const bool canPaint =
+      hasHouse && ctx.brushController != nullptr && ctx.modeCoordinator != nullptr;
+  auto renderToggle = [&](const char *label, bool active, const char *enabledTip,
+                          const char *needHouseTip, bool exitMode) {
     int pushed = 0;
     if (active) {
       const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
@@ -534,8 +606,7 @@ void HousePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
                             SemanticColors::AccentButtonText(accent));
       pushed = 3;
     }
-    ImGui::BeginDisabled(!hasHouse || !ctx.brushController ||
-                         !ctx.modeCoordinator);
+    ImGui::BeginDisabled(!canPaint);
     if (ImGui::Button(label, ImVec2(row2BtnW, 0))) {
       selectHouse(ctx, selectedHouseId_, true, exitMode);
     }
@@ -543,18 +614,23 @@ void HousePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
     if (pushed > 0) {
       ImGui::PopStyleColor(pushed);
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      ImGui::SetTooltip("%s", tip);
-    }
+    const char *tip = canPaint
+                          ? enabledTip
+                          : (!hasMap ? "Load a map first"
+                                     : (!hasHouse ? needHouseTip
+                                                  : "Brush controller unavailable"));
+    Utils::SetTooltipOnHover(tip, ImGuiHoveredFlags_AllowWhenDisabled);
   };
 
   renderToggle(ICON_FA_PAINTBRUSH " House tiles",
                isHouseBrushActive(ctx.brushController),
-               "Paint tiles belonging to the selected house", false);
+               "Paint tiles belonging to the selected house",
+               "Select a house to paint its tiles", false);
   ImGui::SameLine();
   renderToggle(ICON_FA_DOOR_OPEN " Select exit",
                isHouseExitBrushActive(ctx.brushController),
-               "Place the exit door position for the selected house", true);
+               "Place the exit door position for the selected house",
+               "Select a house to set its exit", true);
 }
 
 void HousePaletteView::renderModals(const HardcodedPaletteContext &ctx) {
@@ -571,55 +647,6 @@ void HousePaletteView::renderModals(const HardcodedPaletteContext &ctx) {
     }
     if (ctx.onActiveHouseChanged) {
       ctx.onActiveHouseChanged(selectedHouseId_);
-    }
-    if (ctx.onMapModified) {
-      ctx.onMapModified();
-    }
-  }
-
-  if (deleteConfirm_.render() == ConfirmationDialog::Result::Confirmed &&
-      ctx.map && pendingDeleteHouseId_ != 0) {
-    const uint32_t delId = pendingDeleteHouseId_;
-    pendingDeleteHouseId_ = 0;
-    if (ctx.history) {
-      ctx.history->beginOperation("Delete house",
-                                  Domain::History::ActionType::Delete);
-      ctx.history->recordHouseBefore(ctx.map, delId);
-      for (const auto &pos : ctx.map->collectHouseTilePositions(delId)) {
-        ctx.history->recordTileBefore(pos, ctx.map->getTile(pos));
-      }
-    }
-    ctx.map->cleanAndRemoveHouse(delId);
-    if (ctx.history) {
-      ctx.history->endOperation(ctx.map);
-    }
-    if (ctx.brushController) {
-      bool resetBrush = false;
-      bool wasSelected = false;
-      const auto *selected = ctx.brushController->getSelectedBrush();
-      if (auto *hb = ctx.brushController->getHouseBrush();
-          hb && hb->getHouseId() == delId) {
-        hb->setHouseId(0);
-        resetBrush = true;
-        wasSelected = wasSelected || (selected == hb);
-      }
-      if (auto *heb = ctx.brushController->getHouseExitBrush();
-          heb && heb->getHouseId() == delId) {
-        heb->setHouseId(0);
-        resetBrush = true;
-        wasSelected = wasSelected || (selected == heb);
-      }
-      if (wasSelected && ctx.modeCoordinator) {
-        ctx.modeCoordinator->forgetSelectedBrush();
-      } else if (resetBrush) {
-        ctx.brushController->invalidatePreview();
-      }
-    }
-    if (selectedHouseId_ == delId) {
-      selectedHouseId_ = 0;
-      if (ctx.onActiveHouseChanged) {
-        ctx.onActiveHouseChanged(0);
-      }
     }
     if (ctx.onMapModified) {
       ctx.onMapModified();

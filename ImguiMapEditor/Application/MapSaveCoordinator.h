@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Application/EditorSession.h"
+#include "Core/Feedback/IFeedbackSink.h"
+#include "Core/Feedback/IOperationRunner.h"
 #include "Core/IFileDialogService.h"
+#include "Services/StoragePaths.h"
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -18,7 +21,9 @@ struct NewMapConfig;
 } // namespace Domain
 
 namespace Services {
+struct AppSettings;
 class ClientDataService;
+struct MapSaveResult;
 } // namespace Services
 
 namespace AppLogic {
@@ -28,7 +33,7 @@ class MapTabManager;
 
 /**
  * Coordinates saving map files: active map Save, Save As, single-session
- * sync/async saves, Save All modified sessions, and create-and-save empty maps.
+ * async saves, Save All modified sessions, and create-and-save empty maps.
  */
 class MapSaveCoordinator {
 public:
@@ -36,16 +41,14 @@ public:
 
   MapSaveCoordinator(MapTabManager &tab_manager,
                      const MapLoadingService &loading_service,
-                     bool &is_loading_flag);
+                     Core::UserFeedback::IOperationRunner &operation_runner);
 
   MapSaveCoordinator(const MapSaveCoordinator &) = delete;
   MapSaveCoordinator &operator=(const MapSaveCoordinator &) = delete;
 
   void saveActiveMap();
-  [[nodiscard]] bool saveSession(SessionID session_id);
   void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
   void saveActiveMapAs();
-  void saveAllModified();
   void saveAllModifiedAsync(std::function<void(bool)> cb);
 
   /**
@@ -67,26 +70,74 @@ public:
   void setFileDialogService(Core::IFileDialogService *service) noexcept {
     file_dialog_service_ = service;
   }
-  void cancelPendingDialogs() noexcept { file_dialog_owner_.cancelPending(); }
+  void setFeedbackSink(Core::UserFeedback::IFeedbackSink *sink) noexcept {
+    feedback_sink_ = sink;
+  }
+  void setAppSettings(const Services::AppSettings *app_settings) noexcept {
+    app_settings_ = app_settings;
+  }
+  void setStoragePaths(Services::StoragePaths storage_paths) noexcept {
+    storage_paths_ = storage_paths;
+  }
+  void setIsCloseFlowActiveCallback(std::function<bool()> cb) {
+    is_close_flow_active_ = std::move(cb);
+  }
+  void cancelPendingDialogs() noexcept {
+    file_dialog_owner_.cancelPending();
+    mtime_prompt_owner_.cancelPending();
+    async_save_owner_.cancelPending();
+    save_in_progress_ = false;
+  }
+
+  /// Checks whether `target_path` is already open in a tab other than
+  /// `self_session_id` (pass 0 to refuse overwriting ANY open tab).
+  /// Posts a standard Error alert via `feedback_sink` when blocked.
+  [[nodiscard]] static bool checkNotOpenInOtherTab(
+      const MapTabManager &tab_manager, SessionID self_session_id,
+      const std::filesystem::path &target_path,
+      Core::UserFeedback::IFeedbackSink *feedback_sink, std::string_view source,
+      std::string_view error_title);
+
+  [[nodiscard]] static bool
+  hasExternalDiskModification(const EditorSession &session,
+                              const std::filesystem::path &save_path) noexcept;
 
 private:
+  struct SaveCompletionGuard;
+
+  [[nodiscard]] bool isSaveBusy(bool reject_during_close_flow) const noexcept;
   [[nodiscard]] EditorSession *
   findSessionById(SessionID session_id, int *out_tab_index = nullptr) const;
   [[nodiscard]] std::vector<SessionID> collectModifiedSessionIds() const;
-  [[nodiscard]] bool performSave(EditorSession &session,
-                                 const std::filesystem::path &save_path,
-                                 bool is_save_as);
+  [[nodiscard]] bool
+  finalizeSaveResult(EditorSession *session,
+                     const std::filesystem::path &save_path,
+                     const Services::MapSaveResult &save_result) const;
+  void performSaveAsync(SessionID session_id,
+                        const std::filesystem::path &save_path,
+                        bool is_save_as,
+                        std::shared_ptr<SaveCompletionGuard> guard);
+  void saveSessionAsAsync(SessionID session_id,
+                          std::shared_ptr<SaveCompletionGuard> guard,
+                          bool is_save_as);
   void saveModifiedQueueStep(std::vector<SessionID> modified_ids, size_t index,
-                             std::function<void(bool)> cb);
+                             std::shared_ptr<SaveCompletionGuard> guard);
 
   MapTabManager &tab_manager_;
   const MapLoadingService &loading_service_;
-  bool &is_loading_;
+  Core::UserFeedback::IOperationRunner &operation_runner_;
 
   Services::ClientDataService *client_data_ = nullptr;
   ClientVersionManager *version_manager_ = nullptr;
+  const Services::AppSettings *app_settings_ = nullptr;
+  Services::StoragePaths storage_paths_;
+  Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
+  std::function<bool()> is_close_flow_active_;
+  bool save_in_progress_ = false;
   Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::UserFeedback::ScopedFeedbackOwner mtime_prompt_owner_;
+  Core::UserFeedback::ScopedFeedbackOwner async_save_owner_;
 };
 
 } // namespace AppLogic

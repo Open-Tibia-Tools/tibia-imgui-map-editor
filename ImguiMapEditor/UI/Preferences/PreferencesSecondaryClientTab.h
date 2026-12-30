@@ -2,7 +2,6 @@
 
 #include "Core/IFileDialogService.h"
 #include "Services/SecondaryClientConstants.h"
-#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -18,15 +17,17 @@ class SecondaryClientData;
 namespace MapEditor::UI {
 
 /**
- * Owns state, presets, async folder browsing, and rendering for the
- * Preferences -> Secondary Client tab.
+ * Owns UI state, presets, async folder browsing, and rendering for the
+ * Preferences -> Secondary Client tab. Actual client loading is delegated to
+ * the Application layer via LoadSecondaryCallback (OperationCoordinator).
  */
 class PreferencesSecondaryClientTab {
 public:
-  using LoadCallback =
-      std::function<bool(const std::filesystem::path &folder_path)>;
+  using LoadSecondaryCallback =
+      std::function<void(const std::filesystem::path &folder_path)>;
   using UnloadCallback = std::function<void()>;
   using ToggleCallback = std::function<void(bool active)>;
+  using SettingsChangedCallback = std::function<void()>;
 
   PreferencesSecondaryClientTab() = default;
   ~PreferencesSecondaryClientTab() = default;
@@ -34,14 +35,17 @@ public:
   PreferencesSecondaryClientTab &
   operator=(const PreferencesSecondaryClientTab &) = delete;
 
-  void setLoadCallback(LoadCallback callback) {
-    on_load_ = std::move(callback);
+  void setLoadSecondaryCallback(LoadSecondaryCallback callback) {
+    on_load_secondary_ = std::move(callback);
   }
   void setUnloadCallback(UnloadCallback callback) {
     on_unload_ = std::move(callback);
   }
   void setToggleCallback(ToggleCallback callback) {
     on_toggle_ = std::move(callback);
+  }
+  void setSettingsChangedCallback(SettingsChangedCallback callback) {
+    on_settings_changed_ = std::move(callback);
   }
   void setSecondaryClientProvider(Services::SecondaryClientProvider provider) {
     secondary_client_.setProvider(std::move(provider));
@@ -52,6 +56,11 @@ public:
   void setFileDialogService(Core::IFileDialogService *service) noexcept {
     file_dialog_service_ = service;
   }
+
+  void setLoadError(std::string message) {
+    error_message_ = std::move(message);
+  }
+  void clearLoadError() noexcept { error_message_.clear(); }
 
   void refreshPresets();
   void onDialogOpened() noexcept { dialog_open_ = true; }
@@ -80,15 +89,16 @@ private:
   Services::ClientVersionRegistry *version_registry_ = nullptr;
   std::vector<Preset> presets_;
   int selected_preset_ = -1; // -1 = Custom Folder...
-  std::array<char, 512> folder_path_{};
+  std::string folder_path_;
   std::string error_message_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
   bool dialog_open_ = false;
 
-  LoadCallback on_load_;
+  LoadSecondaryCallback on_load_secondary_;
   UnloadCallback on_unload_;
   ToggleCallback on_toggle_;
+  SettingsChangedCallback on_settings_changed_;
 };
 
 } // namespace MapEditor::UI

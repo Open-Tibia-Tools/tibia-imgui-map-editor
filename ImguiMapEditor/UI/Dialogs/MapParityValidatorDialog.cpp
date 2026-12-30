@@ -146,10 +146,17 @@ template <size_t N, typename... Args>
 
 } // namespace
 
-void MapParityValidatorDialog::open() noexcept { is_open_ = true; }
-void MapParityValidatorDialog::close() noexcept { is_open_ = false; }
+void MapParityValidatorDialog::open() noexcept {
+  is_open_ = true;
+  escape_guard_.reset();
+}
+void MapParityValidatorDialog::close() noexcept {
+  is_open_ = false;
+  escape_guard_.reset();
+}
 
 void MapParityValidatorDialog::reset() noexcept {
+  escape_guard_.reset();
   selected_issue_id_ = 0u;
   filtered_indices_.clear();
   filter_dirty_ = true;
@@ -269,6 +276,32 @@ void MapParityValidatorDialog::renderTopBar(
   }
 }
 
+void MapParityValidatorDialog::renderScanProgressBar(
+    const Services::ParityScanProgress &progress, PendingActions &pending) {
+  const float frame_h = ImGui::GetFrameHeight();
+  constexpr float kGap = 6.0f;
+  constexpr const char *kStopLabel = ICON_FA_STOP " Stop";
+  const float stop_w = ImGui::CalcTextSize(kStopLabel).x +
+                       ImGui::GetStyle().FramePadding.x * 2.0f + 16.0f;
+  const float bar_w =
+      std::max(120.0f, ImGui::GetContentRegionAvail().x - stop_w - kGap);
+
+  const float frac = std::clamp(progress.fraction(), 0.0f, 1.0f);
+  const int pct = static_cast<int>(frac * 100.0f + 0.5f);
+  std::array<char, 128> overlay{};
+  (void)formatToBuf(overlay, "Scanning chunks... {} / {} ({}%) | {} issue(s)",
+                    progress.chunks_scanned, progress.chunks_total, pct,
+                    progress.issues_found);
+
+  ImGui::ProgressBar(frac, ImVec2(bar_w, frame_h), overlay.data());
+  ImGui::SameLine(0.0f, kGap);
+  if (Utils::renderAccentButton(kStopLabel, SC::DANGER,
+                                ImVec2(stop_w, frame_h))) {
+    pending.stop_scan = true;
+  }
+  Utils::SetTooltipOnHover("Stop active parity scan");
+}
+
 void MapParityValidatorDialog::renderFilterBar(
     const ParityValidatorViewModel &view) {
   const size_t total = view.report ? view.report->issues.size() : 0u;
@@ -348,10 +381,16 @@ void MapParityValidatorDialog::renderResultsTable(
     return;
   }
   if (!view.report || view.report->empty()) {
-    ImGui::TextColored(
-        SC::SuccessText(),
-        ICON_FA_CIRCLE_CHECK
-        " No server parity issues detected for the active format.");
+    if (view.scan_progress.active) {
+      ImGui::TextColored(
+          SC::MutedText(),
+          ICON_FA_SPINNER " Scanning map chunks for server parity issues...");
+    } else {
+      ImGui::TextColored(
+          SC::SuccessText(),
+          ICON_FA_CIRCLE_CHECK
+          " No server parity issues detected for the active format.");
+    }
     ImGui::EndChild();
     return;
   }
@@ -499,28 +538,35 @@ void MapParityValidatorDialog::renderFooter(
   const ImVec2 btn_size(btn_w, ImGui::GetFrameHeight());
   Utils::alignRightCluster(3u, btn_w);
 
-  const bool fix_disabled = (!view.has_map || fixable == 0u);
-  if (Utils::renderAccentButton(fix_lbl, SC::INFO, btn_size, fix_disabled)) {
+  const bool scanning = view.scan_progress.active;
+  const bool fix_enabled = view.has_map && !scanning && fixable > 0u;
+  const std::string_view fix_disabled_tip =
+      !view.has_map
+          ? std::string_view("No active map loaded")
+          : (scanning ? std::string_view("Wait for parity scan to complete or click Stop")
+                      : std::string_view("No auto-fixable parity issues in current scan"));
+  if (Utils::renderAccentButton(fix_lbl, SC::INFO, btn_size, !fix_enabled)) {
     pending.fix_all_safe = true;
   }
-  Utils::SetTooltipOnHover(
-      fix_disabled
-          ? "No auto-fixable parity issues in current scan"
-          : "Apply all safe undoable parity fixes in one undo step (Ctrl+Z)",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetActionTooltip(
+      fix_enabled,
+      "Apply all safe undoable parity fixes in one undo step (Ctrl+Z)",
+      fix_disabled_tip);
 
   ImGui::SameLine();
-  if (Utils::renderNeutralButton(kRescanLabel, btn_size, !view.has_map)) {
+  const bool rescan_enabled = view.has_map && !scanning;
+  if (Utils::renderNeutralButton(kRescanLabel, btn_size, !rescan_enabled)) {
     pending.rescan = true;
   }
-  Utils::SetTooltipOnHover("Rescan active map for server parity issues",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetActionTooltip(
+      rescan_enabled, "Rescan active map for server parity issues",
+      scanning ? "Parity scan is currently running" : "No active map loaded");
 
   ImGui::SameLine();
   if (Utils::renderSubtleDismissButton(kCloseLabel, btn_size)) {
     pending.close_requested = true;
   }
-  Utils::SetTooltipOnHover("Close validator window (Esc)");
+  Utils::SetActionTooltip(true, "Close validator window (Esc)", {});
 }
 
 void MapParityValidatorDialog::render(
@@ -539,12 +585,12 @@ void MapParityValidatorDialog::render(
   if (ImGui::Begin(kMainWindowTitle, &open_flag,
                    ImGuiWindowFlags_NoCollapse)) {
     Typography::ScopedFont body_font(Typography::Role::Body);
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-      open_flag = false;
-    }
 
     renderTopBar(view);
+    if (view.scan_progress.active) {
+      ImGui::Spacing();
+      renderScanProgressBar(view.scan_progress, pending);
+    }
     ImGui::Spacing();
     renderFilterBar(view);
     ImGui::Spacing();
@@ -558,6 +604,9 @@ void MapParityValidatorDialog::render(
     ImGui::Separator();
     ImGui::Spacing();
     renderFooter(view, pending);
+    if (escape_guard_.consumeEscapeIfSafe()) {
+      open_flag = false;
+    }
   }
   ImGui::End();
 
@@ -572,6 +621,9 @@ void MapParityValidatorDialog::render(
   }
   if (pending.fix_all_safe && callbacks.on_fix_all_safe) {
     callbacks.on_fix_all_safe();
+  }
+  if (pending.stop_scan && callbacks.on_stop_scan) {
+    callbacks.on_stop_scan();
   }
   if (pending.rescan && callbacks.on_rescan) {
     callbacks.on_rescan();

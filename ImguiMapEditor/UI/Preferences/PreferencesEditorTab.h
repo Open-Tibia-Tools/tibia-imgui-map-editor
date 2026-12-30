@@ -15,7 +15,9 @@ public:
   void render(const PreferencesEditorContext &ctx) const;
 
 private:
+  void renderStartupSection(const PreferencesEditorContext &ctx) const;
   void renderTypographySection(const PreferencesEditorContext &ctx) const;
+  void renderMapSafetySection(const PreferencesEditorContext &ctx) const;
   void renderPropertiesSection(const PreferencesEditorContext &ctx) const;
   void renderPaletteTooltipSection(const PreferencesEditorContext &ctx) const;
   void renderMinimapSection(const PreferencesEditorContext &ctx) const;

@@ -17,7 +17,6 @@ class PaletteRegistry;
 namespace MapEditor::Services {
 class ClientDataService;
 class SpriteManager;
-struct ViewSettings;
 } // namespace MapEditor::Services
 
 namespace MapEditor::UI {
@@ -66,10 +65,10 @@ public:
   void bindSession(Core::IEditorSessionView *session,
                    Services::ClientDataService *client_data,
                    Services::SpriteManager *sprite_manager,
-                   Services::ViewSettings *view_settings,
                    Domain::Tileset::TilesetRegistry *tileset_registry,
                    Domain::Palette::PaletteRegistry *palette_registry,
-                   const Domain::Position *initial_camera_pos = nullptr);
+                   const Domain::Position *initial_camera_pos = nullptr,
+                   bool reuse_workspace_client = false);
 
   /**
    * Unbind the workspace tools.
@@ -119,6 +118,7 @@ private:
   std::function<void()> on_replace_session_unbound_;
   std::function<void(Core::IEditorSessionView *)> on_parity_session_bound_;
   std::function<void()> on_parity_session_unbound_;
+  bool palette_state_restored_ = false;
 };
 
 } // namespace MapEditor::Presentation

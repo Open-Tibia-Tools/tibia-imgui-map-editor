@@ -10,6 +10,7 @@
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/Palette/Palette.h"
 #include "IO/MenuBarTomlReader.h"
@@ -19,6 +20,7 @@
 #include "Services/RecentLocationsService.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -179,8 +181,8 @@ std::string MenuBar::formatActionShortcut(const char* action_id,
 }
 
 void MenuBar::setMenuTooltip(const char* text) {
-    if (text && *text && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s", text);
+    if (text && *text) {
+        UI::Utils::SetActionTooltip(true, text, text);
     }
 }
 
@@ -214,13 +216,16 @@ void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
                 ImGui::Separator();
                 break;
 
-            case Domain::MenuItemKind::Submenu:
-                if (ImGui::BeginMenu(entry.label.c_str(),
-                                     !entry.requires_session || has_session)) {
+            case Domain::MenuItemKind::Submenu: {
+                const bool submenu_enabled = !entry.requires_session || has_session;
+                if (ImGui::BeginMenu(entry.label.c_str(), submenu_enabled)) {
                     renderEntries(entry.children, has_session);
                     ImGui::EndMenu();
+                } else if (!submenu_enabled) {
+                    UI::Utils::SetActionTooltip(false, {}, "Open or create a map first.");
                 }
                 break;
+            }
 
             case Domain::MenuItemKind::Special:
                 if (entry.special == "RECENT_FILES") {
@@ -234,7 +239,7 @@ void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
                 if (!entry.implemented) {
                     const char* sc = entry.hotkey.empty() ? nullptr : entry.hotkey.c_str();
                     ImGui::MenuItem(entry.label.c_str(), sc, false, false);
-                    setMenuTooltip(entry.tooltip.c_str());
+                    UI::Utils::SetActionTooltip(false, {}, entry.tooltip);
                 } else {
                     const auto* binding = action_registrar_.findAction(entry.action);
                     if (!binding) {
@@ -253,7 +258,16 @@ void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
                         binding->execute) {
                         binding->execute();
                     }
-                    setMenuTooltip(entry.tooltip.c_str());
+                    std::string_view disabled_tip{};
+                    if (!enabled) {
+                        if (binding->disabled_reason) {
+                            disabled_tip = binding->disabled_reason();
+                        }
+                        if (disabled_tip.empty()) {
+                            disabled_tip = entry.tooltip;
+                        }
+                    }
+                    UI::Utils::SetActionTooltip(enabled, entry.tooltip, disabled_tip);
                 }
                 break;
         }
@@ -281,13 +295,16 @@ void MenuBar::renderFallbackMenu() {
     if (ImGui::BeginMenu("Edit")) {
         const std::string sc =
             formatActionShortcut(Domain::Actions::REPLACE_ITEMS, "Ctrl+Shift+F");
+        const bool has_session = hasActiveSession();
         if (ImGui::MenuItem(ICON_FA_ARROWS_ROTATE " Replace Items...",
                             sc.empty() ? nullptr : sc.c_str(), false,
-                            hasActiveSession()) &&
+                            has_session) &&
             callbacks_.on_replace_items) {
             callbacks_.on_replace_items();
         }
-        setMenuTooltip("Open Advanced Replace Tool (works without selection).");
+        UI::Utils::SetActionTooltip(
+            has_session, "Open Advanced Replace Tool (works without selection).",
+            "Open or create a map first.");
         ImGui::EndMenu();
     }
 }
@@ -304,7 +321,8 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
         const auto& recent_maps = recent_service_->getRecentMaps();
         int i = 0;
         for (const auto& entry : recent_maps | std::views::take(10)) {
-            const std::string filename = Utils::fromUtf8Path(entry.path.filename());
+            const std::string filename =
+                UI::Utils::escapeImGuiLabel(Utils::fromUtf8Path(entry.path.filename()));
             const std::string full_path = Utils::fromUtf8Path(entry.path);
 
             ImGui::PushID(i++);
@@ -319,13 +337,46 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
 
         if (!recent_maps.empty()) {
             ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_TRASH " Clear Recent Files (imgui)")) {
-                recent_service_->clearRecentMaps();
+            if (ImGui::MenuItem(ICON_FA_TRASH " Clear Recent Files")) {
+                if (feedback_sink_ != nullptr) {
+                    Core::UserFeedback::requestConfirmChoice(
+                        *feedback_sink_,
+                        Core::UserFeedback::ConfirmChoiceSpec{
+                            .severity = Core::UserFeedback::Severity::Warning,
+                            .priority = Core::UserFeedback::ModalPriority::Front,
+                            .title = "Clear Recent Files",
+                            .message =
+                                "Remove all entries from the recent files list?\n\n"
+                                "Map files on disk will not be deleted.",
+                            .source = "MenuBar",
+                            .owner_token = feedback_owner_.token(),
+                            .confirm_label = "Clear List",
+                            .confirm_icon = ICON_FA_TRASH,
+                            .confirm_tooltip = "Remove all entries from the recent files list",
+                            .confirm_emphasis =
+                                Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+                            .on_confirm = [this]() {
+                                if (recent_service_) {
+                                    recent_service_->clearRecentMaps();
+                                }
+                                Core::UserFeedback::postStatusOrLog(
+                                    feedback_sink_,
+                                    Core::UserFeedback::Severity::Info,
+                                    "MenuBar", "Cleared recent files list");
+                            },
+                            .cancel_icon = ICON_FA_XMARK,
+                            .cancel_tooltip = "Keep recent files list (Esc)",
+                        });
+                } else {
+                    recent_service_->clearRecentMaps();
+                }
             }
             setMenuTooltip("Clear all entries from the recent files list.");
         }
 
         ImGui::EndMenu();
+    } else if (!has_recent) {
+        UI::Utils::SetActionTooltip(false, {}, "No recent files yet.");
     }
 }
 
@@ -333,11 +384,13 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
     if (ImGui::BeginMenu(label)) {
         const bool any_visible =
             palette_window_manager_ && palette_window_manager_->arePalettesVisible();
+        const bool has_palette_mgr = (palette_window_manager_ != nullptr);
         if (ImGui::MenuItem(ICON_FA_PALETTE " Show Palettes", nullptr, any_visible,
-                            palette_window_manager_ != nullptr)) {
+                            has_palette_mgr)) {
             palette_window_manager_->toggleShowPalettes();
         }
-        setMenuTooltip("Show or hide all palette windows.");
+        UI::Utils::SetActionTooltip(has_palette_mgr, "Show or hide all palette windows.",
+                                    "Palette manager is unavailable.");
 
         if (palette_registry_ && palette_window_manager_) {
             const auto& palette_names = palette_registry_->getPaletteNames();
@@ -372,11 +425,11 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
                                     visible, available)) {
                     palette_window_manager_->showOrFocusPalette(item.full_id);
                 }
-                if (!available && std::string_view(item.id) == "zone") {
-                    setMenuTooltip("Requires a map with a zone system (Canary or TFS).");
-                } else {
-                    setMenuTooltip(item.help);
-                }
+                UI::Utils::SetActionTooltip(
+                    available, item.help ? std::string_view(item.help) : std::string_view{},
+                    std::string_view(item.id) == "zone"
+                        ? std::string_view("Requires a map with a zone system (Canary or TFS).")
+                        : std::string_view("Palette is currently unavailable."));
             }
         }
 

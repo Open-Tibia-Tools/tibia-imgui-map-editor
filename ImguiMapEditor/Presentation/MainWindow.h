@@ -3,13 +3,18 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include "MenuBar.h"
+#include "Presentation/StatusBar.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ViewSettings.h"
 #include "UI/Map/MapContextAction.h"
 #include "UI/Map/MapContextMenu.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include <cstdint>
 #include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace MapEditor::Rendering {
@@ -33,6 +38,9 @@ struct SelectionSettings;
 namespace Services {
 class ClipboardService;
 class TechnicalItemRegistry;
+namespace UserFeedback {
+class FeedbackService;
+}
 } // namespace Services
 namespace Presentation {
 
@@ -61,7 +69,8 @@ public:
   [[nodiscard]] UI::MapContextAction
   renderEditor(Domain::ChunkedMap *current_map,
                Rendering::RenderingManager *rendering_manager,
-               const Rendering::AnimationTicks *anim_ticks = nullptr);
+               const Rendering::AnimationTicks *anim_ticks = nullptr,
+               std::string_view status_baseline = "Ready");
 
   void setClipboardService(const Services::ClipboardService *clipboard) {
     clipboard_ = clipboard;
@@ -88,6 +97,36 @@ public:
     context_menu_.setBrushRegistry(brush_registry);
   }
 
+  void setFeedbackService(
+      const Services::UserFeedback::FeedbackService *service) noexcept {
+    feedback_service_ = service;
+  }
+
+  void setOpenFeedbackLogCallback(std::function<void()> callback) {
+    on_open_feedback_log_ = std::move(callback);
+  }
+
+  void setTabMutationsFrozen(bool frozen) noexcept {
+    tab_mutations_frozen_ = frozen;
+  }
+
+  void requestFocusActiveTab() noexcept { focus_active_tab_requested_ = true; }
+
+  [[nodiscard]] std::optional<int> consumePendingActiveTab() noexcept {
+    return std::exchange(pending_active_tab_index_, std::nullopt);
+  }
+
+  void setInputBlocked(bool blocked) noexcept { input_blocked_ = blocked; }
+
+  void setLockedSessionId(std::optional<uint64_t> session_id) noexcept {
+    locked_session_id_ = session_id;
+  }
+
+  void setVisualIndexingStatus(bool active, float progress) noexcept {
+    visual_indexing_active_ = active;
+    visual_indexing_progress_ = progress;
+  }
+
 private:
   void renderLightingToolbar();
   bool renderMapTab(int tab_index, Core::IEditorSessionView &session,
@@ -100,6 +139,7 @@ private:
                            const Rendering::AnimationTicks *anim_ticks);
 
   std::function<void(int)> on_close_requested_;
+  std::function<void()> on_open_feedback_log_;
 
   Services::ViewSettings &view_settings_;
   UI::MapPanel &map_panel_;
@@ -109,8 +149,17 @@ private:
   const Services::ClipboardService *clipboard_ = nullptr;
   const Brushes::BrushController *brush_controller_ = nullptr;
   const Domain::SelectionSettings *selection_settings_ = nullptr;
+  const Services::UserFeedback::FeedbackService *feedback_service_ = nullptr;
+  bool tab_mutations_frozen_ = false;
+  bool focus_active_tab_requested_ = false;
+  bool input_blocked_ = false;
+  bool visual_indexing_active_ = false;
+  float visual_indexing_progress_ = 0.0f;
+  std::optional<int> pending_active_tab_index_;
+  std::optional<uint64_t> locked_session_id_;
 
   UI::MapContextMenu context_menu_;
+  StatusBar status_bar_;
 };
 
 } // namespace Presentation

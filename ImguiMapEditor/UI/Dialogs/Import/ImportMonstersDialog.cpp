@@ -2,12 +2,17 @@
 
 #include <imgui.h>
 
+#include "Core/Feedback/IFeedbackSink.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Dialogs/Import/ImportDialogHelpers.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/FeedbackBanner.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <array>
+#include <string_view>
+#include <utility>
 
 namespace MapEditor::UI {
 
@@ -20,12 +25,57 @@ constexpr const char *kPopupTitle = "Import Monsters/NPC###ImportMonstersDialog"
 void ImportMonstersDialog::show() {
   file_dialog_owner_.cancelPending();
   should_open_ = true;
+  is_open_ = true;
+  escape_guard_.reset();
   options_ = ImportOptions{};
   path_buffer_.clear();
   last_checked_path_.clear();
   last_classified_path_.clear();
+  inline_error_.clear();
   source_file_exists_ = false;
   detected_kind_ = IO::CreatureXmlFileKind::Unknown;
+}
+
+void ImportMonstersDialog::close() {
+  file_dialog_owner_.cancelPending();
+  should_open_ = false;
+  is_open_ = false;
+  escape_guard_.reset();
+}
+
+void ImportMonstersDialog::setInlineError(std::string error) {
+  inline_error_ = std::move(error);
+}
+
+void ImportMonstersDialog::setOptions(const ImportOptions &options) {
+  options_ = options;
+  setSourcePath(options_.source_path);
+}
+
+void ImportMonstersDialog::setSourcePath(const std::filesystem::path &path) {
+  path_buffer_ = MapEditor::Utils::fromUtf8Path(path);
+  last_checked_path_.clear();
+  inline_error_.clear();
+  if (path_buffer_.empty()) {
+    options_.source_path.clear();
+    last_classified_path_.clear();
+    source_file_exists_ = false;
+    detected_kind_ = IO::CreatureXmlFileKind::Unknown;
+    return;
+  }
+  ImportDialogHelpers::updateCachedFilePathValidation({
+      .buffer = path_buffer_,
+      .last_checked = last_checked_path_,
+      .resolved_path = options_.source_path,
+      .is_valid_file = source_file_exists_,
+  });
+  last_classified_path_ = path_buffer_;
+  if (source_file_exists_ && !options_.source_path.empty()) {
+    detected_kind_ =
+        IO::OtCreatureXmlReader::classifyXmlFile(options_.source_path);
+  } else {
+    detected_kind_ = IO::CreatureXmlFileKind::Unknown;
+  }
 }
 
 void ImportMonstersDialog::renderImportModeSection() {
@@ -63,6 +113,7 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
             : "Select a spawns.xml, -monster.xml, or -npc.xml placement file");
   }
 
+  const std::string prev_buffer = path_buffer_;
   ImportDialogHelpers::renderFilePathPickerRow(
       {
           .buffer = path_buffer_,
@@ -86,8 +137,19 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
                 }
                 path_buffer_ = MapEditor::Utils::fromUtf8Path(picked);
                 last_checked_path_.clear();
+                inline_error_.clear();
+              },
+          .on_async_error =
+              [this](const std::string &err) {
+                if (!is_open_) {
+                  return;
+                }
+                setInlineError(err);
               },
       });
+  if (path_buffer_ != prev_buffer) {
+    inline_error_.clear();
+  }
 
   if (path_buffer_ != last_classified_path_) {
     last_classified_path_ = path_buffer_;
@@ -155,30 +217,53 @@ void ImportMonstersDialog::renderMergeModeSection() {
   ImGui::TextDisabled("(?)");
   Utils::SetTooltipOnHover(
       "Only import spawns and creatures at positions without existing conflicts");
+
+  if (options_.merge_mode == MergeMode::ReplaceAll) {
+    ImGui::Spacing();
+    (void)Widgets::renderFeedbackBanner({
+        .severity = Core::UserFeedback::Severity::Warning,
+        .message =
+            "All existing spawns and creatures on the active map will be "
+            "removed and replaced with the imported XML placements.",
+        .title = "Replace All Spawns",
+        .id = "##ImportMonstersReplaceWarn",
+    });
+  }
 }
 
-ImportMonstersDialog::Result ImportMonstersDialog::renderFooter(float frame_h) {
+ImportMonstersDialog::Result ImportMonstersDialog::renderFooter(float /*frame_h*/) {
   const bool isDefs = (options_.import_mode == ImportMode::Definitions);
-  const auto action = ImportDialogHelpers::renderImportDialogFooter({
-      .primary_label = ICON_FA_FILE_IMPORT " Import",
-      .cancel_label = ICON_FA_XMARK " Cancel",
-      .primary_tooltip =
-          isDefs ? "Import monster/NPC definitions into Creature palette (Enter)"
-                 : "Import spawns into the active map (Enter)",
-      .disabled_tooltip = "Select an existing XML file to import first",
-      .cancel_tooltip = "Cancel import (Esc)",
-      .can_confirm = !options_.source_path.empty() && source_file_exists_,
-      .frame_height = frame_h,
-  });
+  const bool isDestructiveReplace =
+      !isDefs && (options_.merge_mode == MergeMode::ReplaceAll);
+  const auto action = ImportDialogHelpers::renderImportDialogFooter(
+      {
+          .primary_label = isDestructiveReplace
+                               ? ICON_FA_TRIANGLE_EXCLAMATION " Replace & Import"
+                               : ICON_FA_FILE_IMPORT " Import",
+          .cancel_label = ICON_FA_XMARK " Cancel",
+          .primary_tooltip =
+              isDefs
+                  ? "Import monster/NPC definitions into Creature palette (Enter)"
+                  : (isDestructiveReplace
+                         ? "Remove all existing spawns and import from XML"
+                         : "Import spawns into the active map (Enter)"),
+          .disabled_tooltip = "Select an existing XML file to import first",
+          .cancel_tooltip = "Cancel import (Esc)",
+          .can_confirm = !options_.source_path.empty() && source_file_exists_,
+          .destructive_primary = isDestructiveReplace,
+      },
+      escape_guard_);
 
   if (action == ImportDialogHelpers::FooterAction::Confirmed) {
     file_dialog_owner_.cancelPending();
     is_open_ = false;
+    escape_guard_.reset();
     return Result::Confirmed;
   }
   if (action == ImportDialogHelpers::FooterAction::Cancelled) {
     file_dialog_owner_.cancelPending();
     is_open_ = false;
+    escape_guard_.reset();
     return Result::Cancelled;
   }
   return Result::None;
@@ -190,19 +275,18 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
   }
 
   Result result = Result::None;
+  const bool focus_on_open = should_open_;
+  should_open_ = false;
+  is_open_ = true;
 
-  if (should_open_) {
-    ImGui::OpenPopup(kPopupTitle);
-    should_open_ = false;
-    is_open_ = true;
-  }
+  Utils::prepareCenteredDialogWindow(ImVec2(500.0f, 0.0f), focus_on_open,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
 
-  const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(500.0f, 0.0f), ImGuiCond_Appearing);
-
-  if (ImGui::BeginPopupModal(kPopupTitle, nullptr,
-                             ImGuiWindowFlags_AlwaysAutoResize)) {
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoResize;
+  bool keep_open = true;
+  if (ImGui::Begin(kPopupTitle, &keep_open, kFlags)) {
     const float frame_h = ImGui::GetFrameHeight();
 
     renderFileSection(frame_h);
@@ -220,16 +304,29 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
       renderMergeModeSection();
     }
 
+    if (!inline_error_.empty()) {
+      ImGui::Spacing();
+      (void)Widgets::renderFeedbackBanner({
+          .severity = Core::UserFeedback::Severity::Error,
+          .message = inline_error_,
+          .title = "File Picker Error",
+          .id = "##ImportMonstersInlineError",
+      });
+    }
+
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
     result = renderFooter(frame_h);
+  }
+  ImGui::End();
 
-    ImGui::EndPopup();
-  } else if (is_open_) {
+  if (result == Result::None && is_open_ && !keep_open &&
+      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
     file_dialog_owner_.cancelPending();
     is_open_ = false;
+    escape_guard_.reset();
     result = Result::Cancelled;
   }
 

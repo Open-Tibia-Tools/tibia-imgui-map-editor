@@ -69,6 +69,7 @@ ZonePaletteView::buildPanelContext(const HardcodedPaletteContext &ctx) {
       .history = ctx.history,
       .brushController = ctx.brushController,
       .modeCoordinator = ctx.modeCoordinator,
+      .feedbackSink = ctx.feedbackSink,
       .onNavigateToPosition = ctx.onNavigateToPosition,
       .onMapModified = ctx.onMapModified,
       .onActiveZoneChanged = ctx.onActiveZoneChanged,

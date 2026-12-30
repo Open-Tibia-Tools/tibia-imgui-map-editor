@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Core/Feedback/IDirtyDraftGuard.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Services/AsyncClientDetector.h"
@@ -19,6 +20,9 @@
 #include "Services/StoragePaths.h"
 
 namespace MapEditor {
+namespace Core::UserFeedback {
+class IFeedbackSink;
+} // namespace Core::UserFeedback
 namespace Presentation {
 
 /**
@@ -29,7 +33,8 @@ namespace Presentation {
  * AsyncClientDetector.
  */
 class ClientConfigurationController final
-    : public Services::ClientConfig::IClientConfigEditorModel {
+    : public Services::ClientConfig::IClientConfigEditorModel,
+      public Core::UserFeedback::IDirtyDraftGuard {
 public:
     using ChangeCallback = std::function<void()>;
     using ReloadCallback = std::function<void(uint32_t)>;
@@ -47,12 +52,20 @@ public:
     void open(uint32_t active_client_index = 0,
               const Domain::ClientVersion* loaded_snapshot = nullptr);
     void close() override;
+    void clearLoadedClientContext() noexcept;
+    void setFeedbackSink(Core::UserFeedback::IFeedbackSink* feedback) noexcept {
+        feedback_sink_ = feedback;
+    }
     void processAsync();
     void requestReloadActiveClient() override;
 
     // === IClientConfigEditorModel Read-Only Queries & Status ===
     [[nodiscard]] Services::ClientConfig::ClientConfigEditorStatus status() const override;
     [[nodiscard]] const std::string& validationError() const override { return validation_error_; }
+    [[nodiscard]] Services::ClientConfig::ClientConfigErrorContext
+    validationErrorContext() const noexcept override {
+        return validation_error_context_;
+    }
     [[nodiscard]] const std::vector<Domain::ClientTemplate>& templates() const override;
     [[nodiscard]] const std::vector<uint32_t>& filteredVersions() const override {
         return draft_store_.filteredVersions();
@@ -93,9 +106,19 @@ public:
     void discardChanges() override;
     [[nodiscard]] bool exportActiveProfile(const std::filesystem::path& path,
                                            bool strip_local_paths,
-                                           std::string* out_error = nullptr) const override;
+                                           std::string* out_error = nullptr) override;
     [[nodiscard]] bool importProfile(const std::filesystem::path& path,
                                      std::string* out_error = nullptr) override;
+
+    // === Core::UserFeedback::IDirtyDraftGuard ===
+    [[nodiscard]] Core::UserFeedback::DraftGuardScope guardScope() const noexcept override {
+        return Core::UserFeedback::DraftGuardScope::AppWide;
+    }
+    [[nodiscard]] std::optional<Core::UserFeedback::DirtyDraftInfo>
+    inspectDirtyDraft(std::optional<uint64_t> session_id_filter) const override;
+    void saveDirtyDraft(std::optional<uint64_t> session_id_filter,
+                        std::function<void(bool saved)> on_done) override;
+    void discardDirtyDraft(std::optional<uint64_t> session_id_filter) override;
 
 private:
     [[nodiscard]] Services::ClientConfig::ClientConfigDraft* selectedDraftMutable();
@@ -107,6 +130,7 @@ private:
     void triggerAsyncDetection(uint32_t client_index);
 
     Services::ClientVersionRegistry* registry_ = nullptr;
+    Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
     Services::StoragePaths storage_paths_;
     ChangeCallback on_change_;
     ReloadCallback on_reload_client_;
@@ -117,6 +141,8 @@ private:
     uint32_t active_loaded_index_ = 0;
     std::optional<Domain::ClientVersion> loaded_snapshot_;
     std::string validation_error_;
+    Services::ClientConfig::ClientConfigErrorContext validation_error_context_ =
+        Services::ClientConfig::ClientConfigErrorContext::Save;
 
     // Cohesive value-owned collaborators
     Services::ClientConfig::ClientDraftStore draft_store_;

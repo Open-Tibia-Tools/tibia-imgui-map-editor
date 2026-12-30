@@ -1,5 +1,6 @@
 #include "Presentation/Dialogs/BrowseTileController.h"
 
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
@@ -26,27 +27,51 @@ using namespace Services::Properties;
 
 } // namespace
 
-void BrowseTileController::cancel(
-    UI::ConfirmationDialog *confirm_dialog) noexcept {
-  if (confirm_dialog) {
-    confirm_dialog->reset();
-  }
-  warning_queue_.clear();
-  pending_item_commit_.reset();
+Core::UserFeedback::IFeedbackSink *BrowseTileController::effectiveFeedback(
+    Core::UserFeedback::IFeedbackSink *frame_feedback) const noexcept {
+  return frame_feedback ? frame_feedback : injected_feedback_;
 }
 
-void BrowseTileController::cancelIfSession(
-    SessionID session_id, UI::ConfirmationDialog *confirm_dialog) noexcept {
+BrowseTileController::BoundWarningContext
+BrowseTileController::buildBoundWarningContext(
+    const ProcessContext &ctx, Core::UserFeedback::IFeedbackSink *sink) {
+  return BoundWarningContext{
+      .window = ctx.window,
+      .document = ctx.document,
+      .history = ctx.history,
+      .client_data = ctx.client_data,
+      .sprite_manager = ctx.sprite_manager,
+      .technical_items = ctx.technical_items,
+      .brushes = ctx.brushes,
+      .brush_controller = ctx.brush_controller,
+      .app_settings = ctx.app_settings,
+      .max_spawn_radius = ctx.max_spawn_radius,
+      .can_pick_teleport = static_cast<bool>(ctx.on_pick_teleport_on_map),
+      .can_add_container_item = static_cast<bool>(ctx.on_open_container_add),
+      .on_jump_to_pos = ctx.on_jump_to_pos,
+      .show_notifications = ctx.show_notifications,
+      .feedback = sink,
+  };
+}
+
+void BrowseTileController::cancel() noexcept {
+  owner_.cancelPending();
+  warning_queue_.clear();
+  pending_item_commit_.reset();
+  bound_warning_ctx_ = {};
+}
+
+void BrowseTileController::cancelIfSession(SessionID session_id) noexcept {
   if (pending_item_commit_.has_value() &&
       pending_item_commit_->session_id == session_id) {
-    cancel(confirm_dialog);
+    cancel();
   }
 }
 
 UI::BrowseTile::TileEntityInspector::Context
 BrowseTileController::buildInspectorContext(
     const ProcessContext &ctx, const Domain::Position &pos,
-    const Domain::Tile *tile) const noexcept {
+    const Domain::Tile *tile) noexcept {
   return UI::BrowseTile::TileEntityInspector::Context{
       .map = ctx.document ? ctx.document->getMap() : nullptr,
       .tile = tile,
@@ -65,11 +90,34 @@ BrowseTileController::buildInspectorContext(
   };
 }
 
+UI::BrowseTile::TileEntityInspector::Context
+BrowseTileController::buildInspectorContextFromBound(
+    const BoundWarningContext &ctx, const Domain::Position &pos,
+    const Domain::Tile *tile) noexcept {
+  return UI::BrowseTile::TileEntityInspector::Context{
+      .map = ctx.document ? ctx.document->getMap() : nullptr,
+      .tile = tile,
+      .tile_pos = pos,
+      .client_data = ctx.client_data,
+      .sprite_manager = ctx.sprite_manager,
+      .technical_items = ctx.technical_items,
+      .brushes = ctx.brushes,
+      .brush_controller = ctx.brush_controller,
+      .app_settings = ctx.app_settings,
+      .max_spawn_radius = ctx.max_spawn_radius,
+      .map_mutation_epoch =
+          ctx.document ? ctx.document->getMapMutationEpoch() : 0u,
+      .can_pick_teleport = ctx.can_pick_teleport,
+      .can_add_container_item = ctx.can_add_container_item,
+  };
+}
+
 void BrowseTileController::processFrame(const ProcessContext &ctx) {
+  last_active_session_id_ = ctx.active_session_id;
   if (pending_item_commit_.has_value()) {
     if (!ctx.document || !ctx.document->getMap() ||
         ctx.active_session_id != pending_item_commit_->session_id) {
-      cancel(ctx.confirm_dialog);
+      cancel();
     }
   }
 
@@ -106,10 +154,16 @@ void BrowseTileController::processFrame(const ProcessContext &ctx) {
     };
     (void)ctx.window->render(render_ctx, ctx.p_visible);
   }
+}
 
-  if (ctx.confirm_dialog) {
-    processConfirmationDialog(*ctx.confirm_dialog, ctx);
+bool BrowseTileController::flushPendingEdit(const ProcessContext &ctx) {
+  if (!ctx.window || !ctx.document || !ctx.history) {
+    return false;
   }
+  return ctx.window->flushPendingEdit(
+      [this, &ctx](const UI::BrowseTileWindow::FrameAction &act) {
+        handleFrameAction(act, ctx);
+      });
 }
 
 void BrowseTileController::handleFrameAction(
@@ -213,6 +267,7 @@ void BrowseTileController::handleStackAction(
               },
           .show_notifications = ctx.show_notifications,
           .notify_noop_actions = false,
+          .feedback = effectiveFeedback(ctx.feedback),
       });
 
   if (res.mutated && ctx.history) {
@@ -307,21 +362,41 @@ void BrowseTileController::submitItemCommit(const ProcessContext &ctx) {
       .expected_map_epoch = ctx.document->getMapMutationEpoch(),
   };
 
+  Core::UserFeedback::IFeedbackSink *sink = effectiveFeedback(ctx.feedback);
   if (val.hasConfirmations()) {
-    if (!ctx.confirm_dialog) {
+    if (!sink) {
       return;
     }
-    if (warning_queue_.enqueueWarnings(val, *ctx.confirm_dialog)) {
-      pending_item_commit_ = std::move(commit);
-      return;
+    cancel();
+    pending_item_commit_ = std::move(commit);
+    bound_warning_ctx_ = buildBoundWarningContext(ctx, sink);
+    const Core::ScopedOwnerToken tok = owner_.token();
+    if (!warning_queue_.enqueueWarnings(
+            val, ValidationWarningQueue::EnqueueContext{
+                     .feedback = sink,
+                     .source = "BrowseTile",
+                     .scope_session_id =
+                         ctx.active_session_id != 0u
+                             ? std::optional<uint64_t>(ctx.active_session_id)
+                             : std::nullopt,
+                     .on_outcome =
+                         [this, tok](const ValidationWarningQueue::Outcome &o) {
+                           if (!tok.isAlive()) {
+                             return;
+                           }
+                           handleWarningOutcome(o);
+                         },
+                 })) {
+      cancel();
     }
+    return;
   }
 
-  commitItemPlan(commit, ctx);
+  commitItemPlan(commit, buildBoundWarningContext(ctx, sink));
 }
 
 void BrowseTileController::commitItemPlan(const PendingItemCommit &commit,
-                                          const ProcessContext &ctx) {
+                                          const BoundWarningContext &ctx) {
   if (!ctx.window || !ctx.document || !ctx.history || !ctx.document->getMap()) {
     return;
   }
@@ -335,7 +410,8 @@ void BrowseTileController::commitItemPlan(const PendingItemCommit &commit,
     ctx.window->absorbSelectionRevision(&ctx.history->getSelectionService());
     if (const Domain::Tile *tile = map.getTile(commit.target.pos)) {
       ctx.window->markInspectorCommitted(
-          commit.target, buildInspectorContext(ctx, commit.target.pos, tile));
+          commit.target,
+          buildInspectorContextFromBound(ctx, commit.target.pos, tile));
     }
   }
 }
@@ -419,61 +495,73 @@ void BrowseTileController::deleteSpawnCreature(
   }
 }
 
-void BrowseTileController::processConfirmationDialog(
-    UI::ConfirmationDialog &dlg, const ProcessContext &ctx) {
-  const auto res = dlg.render();
-  if (res == UI::ConfirmationDialog::Result::None) {
+void BrowseTileController::handleWarningOutcome(
+    const ValidationWarningQueue::Outcome &outcome) {
+  if (outcome.kind == ValidationWarningQueue::OutcomeKind::None ||
+      outcome.kind == ValidationWarningQueue::OutcomeKind::Advanced) {
     return;
   }
-  const auto outcome = warning_queue_.handleDialogResult(res, dlg);
+
+  const BoundWarningContext ctx = std::exchange(bound_warning_ctx_, {});
+  const auto pending = std::exchange(pending_item_commit_, std::nullopt);
+  if (!pending.has_value()) {
+    return;
+  }
+
   if (outcome.kind == ValidationWarningQueue::OutcomeKind::AllConfirmed) {
-    if (const auto pending = std::exchange(pending_item_commit_, std::nullopt);
-        pending.has_value() && pending->session_id == ctx.active_session_id) {
-      if (!ctx.document || !ctx.document->getMap()) {
-        return;
-      }
-      const Domain::ChunkedMap &map = *ctx.document->getMap();
-      const Domain::Tile *tile = map.getTile(pending->target.pos);
-      const Domain::Item *live =
-          tile ? PropertyPlanner::findItemByInstanceId(
-                     *tile, pending->target.instance_id)
-               : nullptr;
-      const bool epoch_changed =
-          ctx.document->getMapMutationEpoch() != pending->expected_map_epoch;
-      const bool item_stale =
-          !live || (epoch_changed &&
-                    PropertyPlanner::readItemProperties(*live) !=
-                        pending->baseline_live_edit);
-      if (item_stale) {
-        if (ctx.show_notifications) {
-          spdlog::warn("Item changed externally; pending property edit cancelled.");
-        }
-        if (ctx.window && tile &&
-            ctx.window->getSelectedTarget() == pending->target) {
-          ctx.window->syncInspector(
-              buildInspectorContext(ctx, pending->target.pos, tile), true);
-        }
-        return;
-      }
-      commitItemPlan(*pending, ctx);
+    if (pending->session_id != last_active_session_id_ || !ctx.document ||
+        !ctx.document->getMap()) {
+      return;
     }
-  } else if (outcome.kind ==
-             ValidationWarningQueue::OutcomeKind::JumpToConflict ||
-             outcome.kind == ValidationWarningQueue::OutcomeKind::Cancelled) {
-    const auto cancelled = std::exchange(pending_item_commit_, std::nullopt);
-    if (cancelled.has_value() && ctx.window && ctx.document &&
-        ctx.document->getMap()) {
-      if (const Domain::Tile *tile =
-              ctx.document->getMap()->getTile(cancelled->target.pos);
-          tile && ctx.window->getSelectedTarget() == cancelled->target) {
+    const Domain::ChunkedMap &map = *ctx.document->getMap();
+    const Domain::Tile *tile = map.getTile(pending->target.pos);
+    const Domain::Item *live =
+        tile ? PropertyPlanner::findItemByInstanceId(
+                   *tile, pending->target.instance_id)
+             : nullptr;
+    const bool epoch_changed =
+        ctx.document->getMapMutationEpoch() != pending->expected_map_epoch;
+    const bool item_stale =
+        !live || (epoch_changed &&
+                  PropertyPlanner::readItemProperties(*live) !=
+                      pending->baseline_live_edit);
+    if (item_stale) {
+      if (ctx.show_notifications) {
+        const std::string msg =
+            "Item changed externally; pending property edit cancelled.";
+        if (ctx.feedback) {
+          ctx.feedback->postStatus({
+              .severity = Core::UserFeedback::Severity::Warning,
+              .summary = msg,
+              .source = "BrowseTile",
+          });
+        } else {
+          spdlog::warn("{}", msg);
+        }
+      }
+      if (ctx.window && tile &&
+          ctx.window->getSelectedTarget() == pending->target) {
         ctx.window->syncInspector(
-            buildInspectorContext(ctx, cancelled->target.pos, tile), true);
+            buildInspectorContextFromBound(ctx, pending->target.pos, tile),
+            true);
       }
+      return;
     }
-    if (outcome.kind == ValidationWarningQueue::OutcomeKind::JumpToConflict &&
-        outcome.conflict_pos.has_value() && ctx.on_jump_to_pos) {
-      ctx.on_jump_to_pos(*outcome.conflict_pos);
+    commitItemPlan(*pending, ctx);
+    return;
+  }
+
+  if (ctx.window && ctx.document && ctx.document->getMap()) {
+    if (const Domain::Tile *tile =
+            ctx.document->getMap()->getTile(pending->target.pos);
+        tile && ctx.window->getSelectedTarget() == pending->target) {
+      ctx.window->syncInspector(
+          buildInspectorContextFromBound(ctx, pending->target.pos, tile), true);
     }
+  }
+  if (outcome.kind == ValidationWarningQueue::OutcomeKind::JumpToConflict &&
+      outcome.conflict_pos.has_value() && ctx.on_jump_to_pos) {
+    ctx.on_jump_to_pos(*outcome.conflict_pos);
   }
 }
 

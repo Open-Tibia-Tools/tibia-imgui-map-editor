@@ -1,8 +1,10 @@
 #pragma once
 
+#include "UI/Utils/UIUtils.h"
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace MapEditor {
 
@@ -34,16 +36,18 @@ public:
                          Domain::History::HistoryManager *history);
 
 private:
-  void renderFormFields(const Domain::ChunkedMap &map);
+  void renderFormFields(const Domain::ChunkedMap &map, bool justOpened);
   [[nodiscard]] bool renderValidationStatus(const Domain::ChunkedMap &map,
                                             uint32_t &outNewId,
-                                            bool &outIdChanged) const;
+                                            bool &outIdChanged,
+                                            std::string_view &outDisabledReason) const;
   void commitSave(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *history, uint32_t newId,
                   bool idChanged, EditHouseResult &result);
   void renderFooterButtons(Domain::ChunkedMap *map,
                            Domain::History::HistoryManager *history,
-                           bool canSave, uint32_t newId, bool idChanged,
+                           bool canSave, std::string_view saveDisabledReason,
+                           uint32_t newId, bool idChanged, bool justOpened,
                            EditHouseResult &result);
 
   bool shouldOpen_ = false;
@@ -56,7 +60,7 @@ private:
   bool editGuildhall_ = false;
   int editClientId_ = 0;
   int editBeds_ = 0;
-  std::string pendingCloseTitle_;
+  Utils::DialogEscapeGuard escape_guard_{};
 };
 
 } // namespace UI

@@ -12,6 +12,9 @@ namespace MapEditor {
 namespace Core {
 class IMapDocumentView;
 class ISessionHistoryView;
+namespace UserFeedback {
+class IFeedbackSink;
+}
 } // namespace Core
 
 namespace Services {
@@ -44,6 +47,7 @@ public:
     Services::Properties::ContainerEditSession *session = nullptr;
     const Services::ClientDataService *client_data = nullptr;
     bool show_notifications = true;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
   struct DirectPickApplyContext {
@@ -51,6 +55,7 @@ public:
     Core::ISessionHistoryView *history = nullptr;
     SessionID active_session_id = 0;
     bool show_notifications = true;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
   struct ResultOutcome {

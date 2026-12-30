@@ -258,7 +258,7 @@ void MapContextMenu::renderClipboardActions(const RenderContext &ctx,
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_LOCATION_DOT), nullptr,
           false, has_selection)) {
     out_action = ContextActions::CopyTextAction{
-        .text = pos_str, .toast_message = "Position copied to clipboard!"};
+        .text = pos_str, .status_message = "Position copied to clipboard!"};
   }
 
   if (Utils::menuItemWithIcon(
@@ -340,7 +340,7 @@ void MapContextMenu::renderItemActions(
                               Utils::MenuVisualIcon::fromGlyph(ICON_FA_TAG))) {
     out_action = ContextActions::CopyTextAction{
         .text = std::to_string(caps.selected_item->getServerId()),
-        .toast_message = "Item ID copied to clipboard!"};
+        .status_message = "Item ID copied to clipboard!"};
   }
 
   if (caps.selected_item &&
@@ -349,7 +349,7 @@ void MapContextMenu::renderItemActions(
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_ID_CARD))) {
     out_action = ContextActions::CopyTextAction{
         .text = std::to_string(caps.selected_item->getClientId()),
-        .toast_message = "Item client ID copied to clipboard!"};
+        .status_message = "Item client ID copied to clipboard!"};
   }
 
   if (caps.selected_item && caps.has_name &&
@@ -358,7 +358,7 @@ void MapContextMenu::renderItemActions(
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILE_LINES))) {
     out_action = ContextActions::CopyTextAction{
         .text = caps.selected_type->name,
-        .toast_message = "Item name copied to clipboard!"};
+        .status_message = "Item name copied to clipboard!"};
   }
 
   const auto search_target = resolveContextSearchTarget(

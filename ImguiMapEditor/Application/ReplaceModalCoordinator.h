@@ -1,28 +1,31 @@
 #pragma once
 
 #include "Controllers/ReplaceController.h"
+#include "Core/ScopedOwnerToken.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace MapEditor {
 
-namespace UI {
-class ConfirmationDialog;
-class UnsavedChangesModal;
-namespace Dialogs {
+namespace Core::UserFeedback {
+class IFeedbackSink;
+} // namespace Core::UserFeedback
+
+namespace UI::Dialogs {
 class OklabTuningDialog;
 class ReplaceDialog;
 class RuleNameDialog;
-} // namespace Dialogs
-} // namespace UI
+} // namespace UI::Dialogs
 
 /**
  * Owns transient modal workflow state for the Advanced Replace Tool:
- * RuleNameDialog (Save As / Rename), ConfirmationDialog (Execute Replace /
- * Delete Rule Set / Clear All Rules), and UnsavedChangesModal.
+ * RuleNameDialog (Save As / Rename) plus IFeedbackSink choice flows
+ * (Execute Replace, Delete Rule Set, Clear All Rules, and Unsaved Rules).
  */
 class ReplaceModalCoordinator {
 public:
@@ -31,8 +34,7 @@ public:
     UI::Dialogs::ReplaceDialog *replace_dialog = nullptr;
     UI::Dialogs::OklabTuningDialog *oklab_tuning_dialog = nullptr;
     UI::Dialogs::RuleNameDialog *rule_name_dialog = nullptr;
-    UI::ConfirmationDialog *replace_confirm = nullptr;
-    UI::UnsavedChangesModal *replace_unsaved_rules = nullptr;
+    Core::UserFeedback::IFeedbackSink *feedback_sink = nullptr;
   };
 
   void bind(const Refs &refs);
@@ -57,22 +59,20 @@ public:
   [[nodiscard]] bool
   requestOpenForSelectedItems(Controllers::SessionID sid);
   void requestClose(Controllers::SessionID sid);
+  void openSaveAsForCallback(Controllers::SessionID sid,
+                             std::function<void(bool saved)> on_done);
+  void saveDirtySessions(std::vector<Controllers::SessionID> sids,
+                         std::function<void(bool saved)> on_done);
+  void discardDirtyRulesForSession(Controllers::SessionID sid);
 
   void render(Controllers::SessionID active_sid);
 
   [[nodiscard]] bool
   hasPendingForSession(Controllers::SessionID sid) const noexcept;
   void dismissStaleExecuteConfirm(Controllers::SessionID sid) noexcept;
-  void reset() noexcept;
+  void reset();
 
 private:
-  enum class PendingConfirmKind : uint8_t {
-    None = 0,
-    ExecuteReplace = 1,
-    DeleteRuleSet = 2,
-    ClearAllRules = 3,
-  };
-
   enum class PendingAfterUnsaved : uint8_t {
     None = 0,
     CloseWindow = 1,
@@ -80,6 +80,10 @@ private:
     OpenForSelectedItems = 3,
   };
 
+  void requestUnsavedRulesChoice(Controllers::SessionID sid,
+                                 PendingAfterUnsaved continuation,
+                                 std::string load_rule_name,
+                                 std::string detail_line);
   void openSaveAsWithContinuation(Controllers::SessionID sid,
                                   std::string_view initial_name,
                                   PendingAfterUnsaved continuation,
@@ -87,20 +91,23 @@ private:
   void executeContinuation(Controllers::SessionID sid,
                            PendingAfterUnsaved continuation,
                            std::string_view load_rule_name);
+  void saveDirtySessionsFrom(std::vector<Controllers::SessionID> sids,
+                             size_t index,
+                             std::function<void(bool saved)> on_done);
   void closeReplaceWindow(Controllers::SessionID sid);
 
   Refs refs_{};
-  PendingConfirmKind pending_confirm_kind_ = PendingConfirmKind::None;
-  Controllers::SessionID pending_confirm_session_id_ = 0u;
-  std::string pending_delete_rule_set_name_;
+  Core::ScopedOwner execute_confirm_owner_{};
+  Core::ScopedOwner modal_owner_{};
 
+  Controllers::SessionID pending_execute_confirm_session_id_ = 0u;
+  Controllers::SessionID pending_confirm_session_id_ = 0u;
   Controllers::SessionID pending_unsaved_session_id_ = 0u;
-  PendingAfterUnsaved pending_after_unsaved_ = PendingAfterUnsaved::None;
-  std::string pending_load_rule_name_;
 
   Controllers::SessionID pending_save_as_session_id_ = 0u;
   PendingAfterUnsaved pending_after_save_as_ = PendingAfterUnsaved::None;
   std::string pending_save_as_load_name_;
+  std::function<void(bool saved)> pending_save_as_callback_;
 };
 
 } // namespace MapEditor

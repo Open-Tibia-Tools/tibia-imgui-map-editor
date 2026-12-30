@@ -128,6 +128,17 @@ public:
   void setFilePath(const std::filesystem::path &path) {
     document_->setFilePath(path);
   }
+  [[nodiscard]] const std::optional<std::filesystem::file_time_type> &
+  getDiskMtime() const noexcept {
+    return document_->getDiskMtime();
+  }
+  void setDiskMtime(
+      std::optional<std::filesystem::file_time_type> mtime) noexcept {
+    document_->setDiskMtime(mtime);
+  }
+  void refreshDiskMtimeFromPath() noexcept {
+    document_->refreshDiskMtimeFromPath();
+  }
   std::string getDisplayName() const override { return document_->getDisplayName(); }
 
   // Dirty state (Delegated)
@@ -145,10 +156,27 @@ public:
   // Precise tile invalidation + dirty state notification (avoids invalidateAll)
   void notifyTilesMutated(std::span<const Domain::Position> positions);
 
+  // Visual-only cache/index invalidation for uncommitted stroke updates and
+  // cancelled-stroke rollbacks (NEVER marks document modified).
+  void notifyTilesVisualRollback(std::span<const Domain::Position> positions);
+
+  // Notify observers when the map's 3-axis format profile changes in-place
+  // (e.g. Map Properties apply or Undo/Redo), even if modified_ was already true.
+  void notifyFormatProfileChanged() override {
+    if (document_) {
+      document_->notifyFormatProfileChanged();
+    }
+  }
+
 protected:
   void notifyTilesMutatedRange(const Domain::Position *positions,
                                size_t count) override {
     notifyTilesMutated(std::span<const Domain::Position>(positions, count));
+  }
+  void notifyTilesVisualRollbackRange(const Domain::Position *positions,
+                                      size_t count) override {
+    notifyTilesVisualRollback(
+        std::span<const Domain::Position>(positions, count));
   }
 
 public:
@@ -168,6 +196,16 @@ public:
   void setOnTilesMutatedCallback(TilesMutatedCallback cb) {
     on_tiles_mutated_callback_ = cb;
     document_->setOnTilesMutatedCallback(std::move(cb));
+  }
+  using FormatProfileChangedCallback =
+      Domain::MapInstance::FormatProfileChangedCallback;
+  void setOnFormatProfileChangedCallback(FormatProfileChangedCallback cb) {
+    document_->setOnFormatProfileChangedCallback(std::move(cb));
+  }
+  using MapBoundsChangedCallback =
+      Domain::MapInstance::MapBoundsChangedCallback;
+  void setOnMapBoundsChangedCallback(MapBoundsChangedCallback cb) {
+    document_->setOnMapBoundsChangedCallback(std::move(cb));
   }
 
   // RME-style Paste Preview Mode

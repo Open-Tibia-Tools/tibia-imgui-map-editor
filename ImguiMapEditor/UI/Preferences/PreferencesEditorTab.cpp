@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <imgui.h>
 
 namespace MapEditor::UI {
@@ -20,6 +21,8 @@ namespace SC = SemanticColors;
 void PreferencesEditorTab::render(const PreferencesEditorContext &ctx) const {
   ImGui::Spacing();
 
+  renderStartupSection(ctx);
+  renderMapSafetySection(ctx);
   appearance_section_.render(ctx);
 
   if (ctx.app_settings &&
@@ -67,7 +70,8 @@ void PreferencesEditorTab::renderTypographySection(
   }
 
   ImGui::SameLine();
-  ImGui::BeginDisabled(font_pt == default_pt);
+  const bool can_reset_font = (font_pt != default_pt);
+  ImGui::BeginDisabled(!can_reset_font);
   if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset##UiFontSizeReset")) {
     if (ctx.app_settings) {
       ctx.app_settings->setUiFontSize(Typography::DEFAULT_BASE_SIZE);
@@ -76,9 +80,10 @@ void PreferencesEditorTab::renderTypographySection(
     ctx.notifySettingsChanged();
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Reset UI font size to default (%d pt)", default_pt);
-  }
+  Utils::SetActionTooltip(
+      can_reset_font,
+      std::format("Reset UI font size to default ({} pt)", default_pt),
+      std::format("Already using default font size ({} pt)", default_pt));
 
   const int small_pt =
       static_cast<int>(std::lround(Typography::getSize(Typography::Role::Small)));
@@ -112,6 +117,80 @@ void PreferencesEditorTab::renderTypographySection(
     }
   }
   ImGui::EndChild();
+  ImGui::Spacing();
+}
+
+void PreferencesEditorTab::renderStartupSection(
+    const PreferencesEditorContext &ctx) const {
+  if (!ctx.app_settings) {
+    return;
+  }
+  if (!ImGui::CollapsingHeader(ICON_FA_POWER_OFF " Startup",
+                               ImGuiTreeNodeFlags_DefaultOpen)) {
+    return;
+  }
+
+  auto &app_settings = *ctx.app_settings;
+  ImGui::Spacing();
+  static constexpr std::array<const char *, 2> kCloseActionLabels = {
+      "Return to Startup Menu (Default)",
+      "Exit application",
+  };
+  int action_idx =
+      (app_settings.editorCloseAction ==
+       Services::EditorCloseAction::ExitApplication)
+          ? 1
+          : 0;
+  const ImGuiStyle &style = ImGui::GetStyle();
+  const float combo_w =
+      std::max(260.0f, ImGui::CalcTextSize(kCloseActionLabels[0]).x +
+                           style.FramePadding.x * 2.0f +
+                           ImGui::GetFrameHeight() + 16.0f);
+  ImGui::SetNextItemWidth(combo_w);
+  if (ImGui::Combo("When closing editor:##EditorCloseAction", &action_idx,
+                   kCloseActionLabels.data(),
+                   static_cast<int>(kCloseActionLabels.size()))) {
+    app_settings.editorCloseAction =
+        Services::normalizeEditorCloseAction(action_idx);
+    ctx.notifySettingsChanged();
+  }
+  Utils::SetTooltipOnHover(
+      "Choose whether closing the main editor window or clicking File -> Exit "
+      "returns to the Startup menu (RME behavior) or exits the application.");
+  ImGui::Spacing();
+}
+
+void PreferencesEditorTab::renderMapSafetySection(
+    const PreferencesEditorContext &ctx) const {
+  if (!ctx.app_settings) {
+    return;
+  }
+  if (!ImGui::CollapsingHeader(
+          ICON_FA_SHIELD_HALVED " Map Safety & Verification",
+          ImGuiTreeNodeFlags_DefaultOpen)) {
+    return;
+  }
+
+  auto &app_settings = *ctx.app_settings;
+  ImGui::Spacing();
+  if (ImGui::Checkbox(
+          "Show load warnings in a dialog (otherwise write load-warnings.log)",
+          &app_settings.showLoadWarningsDialog)) {
+    ctx.notifySettingsChanged();
+  }
+  Utils::SetTooltipOnHover(
+      "When enabled, map load/save warnings open a dedicated review dialog. "
+      "When disabled, warnings are appended to load-warnings.log and remain "
+      "available in the bottom StatusBar log drawer.");
+
+  if (ImGui::Checkbox("Always create timestamped map backups on save",
+                      &app_settings.alwaysMakeBackup)) {
+    ctx.notifySettingsChanged();
+  }
+  Utils::SetTooltipOnHover(
+      "When enabled, in-place Save (Ctrl+S) archives the previous map and "
+      "sidecar files as <name>.<YYYY-MM-DD-HH-MM-SS>.<ext> in the map folder. "
+      "Save As never archives backups.");
   ImGui::Spacing();
 }
 
@@ -188,9 +267,10 @@ void PreferencesEditorTab::renderPaletteTooltipSection(
   if (ImGui::IsItemDeactivatedAfterEdit()) {
     ctx.notifySettingsChanged();
   }
-  Utils::SetTooltipOnHover(
+  Utils::SetActionTooltip(
+      app_settings.paletteTooltipEnabled,
       "Delay before a palette hover tooltip appears (0.1 to 5.0 seconds).",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+      "Enable 'Show grid and palette tooltips' first");
 
   static constexpr std::array<const char *, 5> kTileSizeLabels = {
       "24x24 px (Compact)",
@@ -223,9 +303,10 @@ void PreferencesEditorTab::renderPaletteTooltipSection(
             size_idx)];
     ctx.notifySettingsChanged();
   }
-  Utils::SetTooltipOnHover(
+  Utils::SetActionTooltip(
+      app_settings.paletteTooltipEnabled,
       "Sprite tile size used inside palette hover tooltip preview grids.",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+      "Enable 'Show grid and palette tooltips' first");
 
   ImGui::EndDisabled();
   ImGui::Spacing();

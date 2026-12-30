@@ -16,8 +16,8 @@
 #include "SpriteAsyncLoader.h"
 #include "SpriteVisualSignatureCache.h"
 #include <SDL3/SDL_gpu.h>
-#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -60,6 +60,8 @@ public:
 
   [[nodiscard]] bool isLoading(uint32_t sprite_id) const;
   [[nodiscard]] bool isFailed(uint32_t sprite_id) const;
+  [[nodiscard]] size_t getPendingLoadCount() const;
+  [[nodiscard]] size_t getFailedLoadCount() const;
   [[nodiscard]] std::pair<uint16_t, uint16_t>
   getSpriteDimensions(uint32_t sprite_id) const;
 
@@ -156,23 +158,18 @@ public:
 
   void clearCache();
 
-  using SpriteSourceProvider = std::function<IO::ISpriteSource *()>;
-  void setSecondarySpriteSourceProvider(SpriteSourceProvider provider) {
-    secondary_sprite_source_provider_ = std::move(provider);
-  }
+  void setSecondarySpriteSource(
+      std::shared_ptr<IO::ISpriteSource> sprite_source);
+
+  [[nodiscard]] std::shared_ptr<IO::ISpriteSource>
+  getSecondarySpriteSource() const;
 
   [[nodiscard]] bool hasSecondarySpriteSource() const {
-    return secondary_sprite_source_provider_ &&
-           secondary_sprite_source_provider_() != nullptr;
+    return getSecondarySpriteSource() != nullptr;
   }
-
-  [[nodiscard]] bool hasSprite(uint32_t sprite_id) const;
 
   const Rendering::AtlasRegion *
   getInvalidItemPlaceholder(SDL_GPUCopyPass *copy_pass = nullptr);
-
-  size_t optimizeItemSprites(std::vector<Domain::ItemType> &items,
-                             bool preload_sprites = true);
 
 private:
   void setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept;
@@ -183,7 +180,8 @@ private:
   std::optional<IO::DecodedSprite> loadSpriteData(uint32_t sprite_id);
 
   std::shared_ptr<IO::ISpriteSource> sprite_source_;
-  SpriteSourceProvider secondary_sprite_source_provider_;
+  mutable std::mutex secondary_source_mutex_;
+  std::shared_ptr<IO::ISpriteSource> secondary_sprite_source_;
 
   Rendering::GpuDevice *gpu_device_ = nullptr;
   SDL_GPUCopyPass *active_copy_pass_ = nullptr;

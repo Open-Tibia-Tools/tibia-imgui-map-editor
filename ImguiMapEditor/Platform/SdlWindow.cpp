@@ -6,6 +6,7 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor::Platform {
 
@@ -21,12 +22,14 @@ bool SdlWindow::initialize(int width, int height, const char* title) {
         height = Config::Window::DEFAULT_HEIGHT;
     }
 
-    should_close_ = false;
+    window_close_requested_ = false;
+    quit_requested_ = false;
     return initializeSDL(width, height, title);
 }
 
 bool SdlWindow::initializeSDL(int width, int height, const char* title) {
     SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "0");
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         spdlog::error("Failed to initialize SDL3 video: {}", SDL_GetError());
@@ -46,6 +49,7 @@ bool SdlWindow::initializeSDL(int width, int height, const char* title) {
         return false;
     }
 
+    cached_title_ = title ? title : "";
     spdlog::info("SDL3 initialized, window created ({}x{})", width, height);
     return true;
 }
@@ -55,6 +59,9 @@ void SdlWindow::shutdown() {
         SDL_DestroyWindow(window_);
         window_ = nullptr;
     }
+    cached_title_.clear();
+    window_close_requested_ = false;
+    quit_requested_ = false;
     if (sdl_video_initialized_) {
         SDL_Quit();
         sdl_video_initialized_ = false;
@@ -71,17 +78,35 @@ void SdlWindow::pollEvents() {
             ImGui_ImplSDL3_ProcessEvent(&ev);
         }
         if (ev.type == SDL_EVENT_QUIT) {
-            should_close_ = true;
+            quit_requested_ = true;
         } else if (ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
                    main_window_id != 0 &&
                    ev.window.windowID == main_window_id) {
-            should_close_ = true;
+            window_close_requested_ = true;
         }
     }
 }
 
-bool SdlWindow::shouldClose() const {
-    return !window_ || should_close_;
+bool SdlWindow::consumeWindowCloseRequest() noexcept {
+    return std::exchange(window_close_requested_, false);
+}
+
+bool SdlWindow::consumeQuitRequest() noexcept {
+    return std::exchange(quit_requested_, false);
+}
+
+bool SdlWindow::consumeCloseRequest() noexcept {
+    const bool win_close = std::exchange(window_close_requested_, false);
+    const bool quit_req = std::exchange(quit_requested_, false);
+    return win_close || quit_req;
+}
+
+void SdlWindow::setTitle(std::string_view title) {
+    if (!window_ || title == cached_title_) {
+        return;
+    }
+    cached_title_.assign(title);
+    SDL_SetWindowTitle(window_, cached_title_.c_str());
 }
 
 void SdlWindow::getSize(int& width, int& height) const {

@@ -5,13 +5,14 @@
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/FeedbackBanner.h"
 #include "Utils/PathUtf8.h"
-#include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <cstddef>
 #include <format>
 #include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
 #include <utility>
 
 namespace MapEditor::UI {
@@ -25,6 +26,13 @@ void PreferencesSecondaryClientTab::refreshPresets() {
     return;
   }
 
+  const std::string_view current_folder =
+      ::MapEditor::Utils::stripSurroundingQuotes(folder_path_);
+  const std::filesystem::path current_path =
+      ::MapEditor::Utils::toUtf8Path(current_folder);
+  const std::string current_key =
+      current_path.empty() ? std::string{}
+                           : ::MapEditor::Utils::pathComparisonKey(current_path);
   const auto data_root = version_registry_->getStoragePaths().getBundledDataDir();
   for (const auto *cv : version_registry_->getAllVersions()) {
     if (!cv || cv->getClientPath().empty()) {
@@ -39,9 +47,9 @@ void PreferencesSecondaryClientTab::refreshPresets() {
                        ? std::format("{} ({}) [{}]", cv->getName(),
                                      cv->getVersion(), badge)
                        : std::format("{} [{}]", cv->getName(), badge);
-    if (folder_path_[0] != '\0' &&
-        preset.folder_path ==
-            ::MapEditor::Utils::toUtf8Path(folder_path_.data())) {
+    if (!current_key.empty() &&
+        ::MapEditor::Utils::pathComparisonKey(preset.folder_path) ==
+            current_key) {
       selected_preset_ = static_cast<int>(presets_.size());
     }
     presets_.push_back(std::move(preset));
@@ -111,6 +119,9 @@ void PreferencesSecondaryClientTab::renderLoadedState(
     if (ImGui::SliderFloat("Tint Intensity", &tint, 0.0f, 1.0f, "%.2f")) {
       sec_client.setTintIntensity(tint);
     }
+    if (ImGui::IsItemDeactivatedAfterEdit() && on_settings_changed_) {
+      on_settings_changed_();
+    }
     ImGui::SameLine();
     ImGui::TextDisabled("(Red overlay strength)");
 
@@ -118,6 +129,9 @@ void PreferencesSecondaryClientTab::renderLoadedState(
     ImGui::SetNextItemWidth(200);
     if (ImGui::SliderFloat("Opacity", &alpha, 0.3f, 1.0f, "%.2f")) {
       sec_client.setAlphaMultiplier(alpha);
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit() && on_settings_changed_) {
+      on_settings_changed_();
     }
     ImGui::SameLine();
     ImGui::TextDisabled("(Item transparency)");
@@ -159,11 +173,11 @@ void PreferencesSecondaryClientTab::renderPresetSelector() {
       const ImVec4 item_col =
           presets_[i].files_valid ? SC::SuccessText() : SC::WarningText();
       ImGui::PushStyleColor(ImGuiCol_Text, item_col);
-      if (ImGui::Selectable(presets_[i].label.c_str(), is_sel)) {
+      const std::string escaped_label =
+          Utils::escapeImGuiLabel(presets_[i].label);
+      if (ImGui::Selectable(escaped_label.c_str(), is_sel)) {
         selected_preset_ = static_cast<int>(i);
-        ::MapEditor::Utils::copyTruncate(
-            folder_path_,
-            ::MapEditor::Utils::fromUtf8Path(presets_[i].folder_path));
+        folder_path_ = ::MapEditor::Utils::fromUtf8Path(presets_[i].folder_path);
         error_message_.clear();
       }
       ImGui::PopStyleColor();
@@ -175,42 +189,57 @@ void PreferencesSecondaryClientTab::renderPresetSelector() {
     }
     ImGui::EndCombo();
   }
+  Utils::SetTooltipOnHover(
+      "Select a configured client profile as secondary client");
   ImGui::Spacing();
 }
 
 void PreferencesSecondaryClientTab::renderFolderInput() {
   ImGui::TextWrapped(
       "Client Folder (containing Tibia.dat/Tibia.spr or Protobuf assets):");
-  const float browse_w = ImGui::GetFrameHeight() + 12.0f;
+  const float frame_h = ImGui::GetFrameHeight();
   ImGui::SetNextItemWidth(std::max(
-      120.0f, ImGui::GetContentRegionAvail().x - browse_w -
+      120.0f, ImGui::GetContentRegionAvail().x - frame_h -
                   ImGui::GetStyle().ItemSpacing.x));
-  if (ImGui::InputText("##FolderPath", folder_path_.data(),
-                       folder_path_.size())) {
+  if (ImGui::InputText("##FolderPath", &folder_path_)) {
     selected_preset_ = -1;
   }
+  Utils::SetTooltipOnHover(
+      "Folder containing Tibia.dat/Tibia.spr or Protobuf assets");
   ImGui::SameLine();
+  const bool browse_enabled = (file_dialog_service_ != nullptr);
+  ImGui::BeginDisabled(!browse_enabled);
   if (ImGui::Button(ICON_FA_FOLDER_OPEN "##BrowseFolder",
-                    ImVec2(browse_w, 0)) &&
-      file_dialog_service_) {
+                    ImVec2(frame_h, frame_h)) &&
+      browse_enabled) {
     Core::OpenFolderDialogOptions opts;
-    if (folder_path_[0] != '\0') {
-      opts.default_directory =
-          ::MapEditor::Utils::toUtf8Path(folder_path_.data());
+    const std::string_view cleaned =
+        ::MapEditor::Utils::stripSurroundingQuotes(folder_path_);
+    if (!cleaned.empty()) {
+      opts.default_directory = ::MapEditor::Utils::toUtf8Path(cleaned);
     }
     file_dialog_service_->showOpenFolderDialog(
         opts, file_dialog_owner_.token(),
         [this](const Core::FileDialogResult &res) {
-          if (!res.isSelected() || !dialog_open_) {
+          if (!dialog_open_) {
             return;
           }
-          ::MapEditor::Utils::copyTruncate(
-              folder_path_, ::MapEditor::Utils::fromUtf8Path(res.firstPath()));
+          if (res.outcome == Core::FileDialogOutcome::Error) {
+            error_message_ = res.error.empty() ? "Failed to open folder dialog."
+                                               : res.error;
+            return;
+          }
+          if (!res.isSelected()) {
+            return;
+          }
+          folder_path_ = ::MapEditor::Utils::fromUtf8Path(res.firstPath());
           selected_preset_ = -1;
           error_message_.clear();
         });
   }
-  Utils::SetTooltipOnHover("Browse for custom client folder");
+  ImGui::EndDisabled();
+  Utils::SetActionTooltip(browse_enabled, "Browse for custom client folder",
+                          "File dialog service is unavailable");
 
   ImGui::TextWrapped(
       "Client version will be auto-detected from client files/signatures.");
@@ -219,40 +248,29 @@ void PreferencesSecondaryClientTab::renderFolderInput() {
 
 void PreferencesSecondaryClientTab::renderLoadAction() {
   if (!error_message_.empty()) {
-    ImGui::PushStyleColor(ImGuiCol_Text, SC::DangerText());
-    ImGui::TextWrapped(ICON_FA_TRIANGLE_EXCLAMATION " %s",
-                       error_message_.c_str());
-    ImGui::PopStyleColor();
+    (void)Widgets::renderFeedbackBanner({
+        .severity = Core::UserFeedback::Severity::Error,
+        .message = error_message_,
+        .title = "Secondary Client Load Failed",
+        .id = "##SecondaryClientErrorBanner",
+    });
     ImGui::Spacing();
   }
 
-  const bool can_load = folder_path_[0] != '\0';
-  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-  ImGui::BeginDisabled(!can_load);
-  if (ImGui::Button(ICON_FA_DOWNLOAD " Load Secondary Client",
-                    ImVec2(-1, 30))) {
-    if (on_load_) {
-      error_message_.clear();
-      const bool success =
-          on_load_(::MapEditor::Utils::toUtf8Path(folder_path_.data()));
-      if (!success) {
-        error_message_ =
-            "Failed to load secondary client. Verify the folder contains valid "
-            "client assets (Tibia.dat/Tibia.spr or "
-            "assets/catalog-content.json).";
-      }
-    }
+  const std::string_view cleaned_path =
+      ::MapEditor::Utils::stripSurroundingQuotes(folder_path_);
+  const bool can_load =
+      !cleaned_path.empty() && static_cast<bool>(on_load_secondary_);
+  if (Utils::renderAccentButton(ICON_FA_DOWNLOAD " Load Secondary Client",
+                                SC::INFO, ImVec2(-1.0f, 30.0f), !can_load)) {
+    error_message_.clear();
+    on_load_secondary_(::MapEditor::Utils::toUtf8Path(cleaned_path));
   }
-  ImGui::EndDisabled();
-  ImGui::PopStyleColor(4);
-  if (!can_load) {
-    Utils::SetTooltipOnHover(
-        "Select a configured client or enter a client folder path first",
-        ImGuiHoveredFlags_AllowWhenDisabled);
-  }
+  Utils::SetActionTooltip(
+      can_load, "Load the selected secondary client folder",
+      !on_load_secondary_
+          ? "Secondary client loader is unavailable"
+          : "Select a configured client or enter a client folder path first");
 }
 
 } // namespace MapEditor::UI

@@ -18,7 +18,7 @@ struct DeleteSelectionAction {};
 
 struct CopyTextAction {
   std::string text;
-  std::string toast_message;
+  std::string status_message;
 };
 
 struct FillSelectionAction {};

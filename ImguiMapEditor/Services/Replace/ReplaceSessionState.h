@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/BrushId.h"
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/RuleModel.h"
 
@@ -117,6 +118,22 @@ struct ReplaceSessionState {
 
   bool post_borderize = false;
   Domain::Replace::AutoMatchOptions auto_match_options{};
+
+  // Inline dialog status/warning/error banner state
+  bool banner_visible = false;
+  Core::UserFeedback::Severity banner_severity =
+      Core::UserFeedback::Severity::Info;
+  std::string banner_message;
+
+  void setBanner(Core::UserFeedback::Severity sev, std::string msg) {
+    banner_severity = sev;
+    banner_message = std::move(msg);
+    banner_visible = !banner_message.empty();
+  }
+  void clearBanner() noexcept {
+    banner_visible = false;
+    banner_message.clear();
+  }
 
   uint64_t selection_epoch = 0ULL;
   uint64_t observed_rules_revision = 0ULL;

@@ -333,7 +333,7 @@ void renderSpawnRow(const Domain::Spawn &spawn,
 void renderMarkerRow(Core::TileIndicatorType indicator,
                      std::string_view title, std::string_view sublabel,
                      std::string_view tooltip,
-                     const char *name_toast_subject,
+                     const char *name_status_subject,
                      const std::string &copy_name,
                      const Domain::Position &tile_pos,
                      const TileStackViewOptions &opts,
@@ -346,7 +346,7 @@ void renderMarkerRow(Core::TileIndicatorType indicator,
   (void)transparentSelectable("##MarkerRowSel", false, ImGuiSelectableFlags_None,
                               ImVec2(avail_w, kMarkerRowH));
   const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
-  TileStackContextMenu::renderMarkerContextMenu(name_toast_subject, copy_name,
+  TileStackContextMenu::renderMarkerContextMenu(name_status_subject, copy_name,
                                                 tile_pos, action);
   if (is_hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
     ImGui::BeginTooltip();

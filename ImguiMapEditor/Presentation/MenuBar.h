@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/ScopedOwnerToken.h"
 #include "Domain/MenuBarDefinition.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/MenuBarActionRegistrar.h"
@@ -22,6 +23,9 @@ class PaletteWindowManager;
 }
 namespace Core {
 class ISessionTabProvider;
+namespace UserFeedback {
+class IFeedbackSink;
+}
 }
 namespace Services {
 struct AppSettings;
@@ -135,11 +139,18 @@ public:
         palette_window_manager_ = manager;
         palette_registry_ = registry;
     }
+    void setFeedbackSink(Core::UserFeedback::IFeedbackSink* feedback_sink) noexcept {
+        feedback_sink_ = feedback_sink;
+    }
 
     Domain::SelectionSettings& getSelectionSettings() { return selection_settings_; }
 
     [[nodiscard]] bool hasAction(const std::string& action_id) const noexcept {
         return action_registrar_.hasAction(action_id);
+    }
+
+    [[nodiscard]] const MenuActionBinding* findAction(const std::string& action_id) const noexcept {
+        return action_registrar_.findAction(action_id);
     }
 
 private:
@@ -179,6 +190,8 @@ private:
     const Services::HotkeyRegistry* hotkey_registry_ = nullptr;
     UI::PaletteWindowManager* palette_window_manager_ = nullptr;
     const Domain::Palette::PaletteRegistry* palette_registry_ = nullptr;
+    Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
+    Core::ScopedOwner feedback_owner_;
     ThemeType* current_theme_ = nullptr;
 
     Domain::MenuBarDefinition definition_;

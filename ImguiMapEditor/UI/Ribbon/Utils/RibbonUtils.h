@@ -1,10 +1,12 @@
 #pragma once
 
 #include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include <format>
 #include <functional>
 #include <imgui.h>
 #include <string>
+#include <string_view>
 
 namespace MapEditor::UI::Ribbon::Utils {
 
@@ -42,20 +44,13 @@ inline void RenderButton(const char *icon, const char *label, bool enabled,
     on_click();
   }
 
-  // Using AllowWhenDisabled to show tooltip even if button is disabled
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    if (!enabled) {
-      if (tooltip_disabled && tooltip_disabled[0] != '\0') {
-        ImGui::SetTooltip("%s", tooltip_disabled);
-      }
-    } else {
-      if (tooltip_enabled && tooltip_enabled[0] != '\0') {
-        ImGui::SetTooltip("%s", tooltip_enabled);
-      }
-    }
-  }
-
   ImGui::EndDisabled();
+
+  MapEditor::UI::Utils::SetActionTooltip(
+      enabled,
+      tooltip_enabled ? std::string_view(tooltip_enabled) : std::string_view{},
+      tooltip_disabled ? std::string_view(tooltip_disabled)
+                       : std::string_view{});
 }
 
 /**
@@ -98,14 +93,15 @@ inline void RenderToggleButton(const char *icon, bool active,
     ImGui::PopStyleColor();
   }
 
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    if (!enabled && tooltip_disabled && tooltip_disabled[0] != '\0') {
-      ImGui::SetTooltip("%s", tooltip_disabled);
-    } else if (tooltip && tooltip[0] != '\0') {
-      ImGui::SetTooltip("%s", tooltip);
-    }
-  }
   ImGui::EndDisabled();
+
+  const std::string_view enabled_sv =
+      tooltip ? std::string_view(tooltip) : std::string_view{};
+  const std::string_view disabled_sv =
+      (tooltip_disabled && tooltip_disabled[0] != '\0')
+          ? std::string_view(tooltip_disabled)
+          : enabled_sv;
+  MapEditor::UI::Utils::SetActionTooltip(enabled, enabled_sv, disabled_sv);
 }
 
 /**

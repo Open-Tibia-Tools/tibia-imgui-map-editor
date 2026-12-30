@@ -1,8 +1,10 @@
 #include "RecentMapsPanel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include "UI/Utils/UIUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
+#include "Utils/StringCopy.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <format>
@@ -19,8 +21,8 @@ bool RecentMapsPanel::matchesFilter(const RecentMapEntry &entry,
     return true;
   }
   return MapEditor::Utils::containsInsensitive(entry.filename, query) ||
-         MapEditor::Utils::containsInsensitive(Utils::fromUtf8Path(entry.path),
-                                               query);
+         MapEditor::Utils::containsInsensitive(
+             MapEditor::Utils::fromUtf8Path(entry.path), query);
 }
 
 std::vector<size_t>
@@ -47,10 +49,16 @@ std::string
 RecentMapsPanel::formatParentSubtitle(const RecentMapEntry &entry) {
   std::filesystem::path parent = entry.path.parent_path();
   std::string folder =
-      parent.empty() ? std::string("-") : Utils::fromUtf8Path(parent);
+      parent.empty() ? std::string("-") : MapEditor::Utils::fromUtf8Path(parent);
   if (folder.size() > 34) {
-    const std::string tail = Utils::fromUtf8Path(parent.filename());
-    folder = tail.empty() ? folder.substr(folder.size() - 31) : (".../" + tail);
+    const std::string tail = MapEditor::Utils::fromUtf8Path(parent.filename());
+    if (!tail.empty()) {
+      folder = ".../" + tail;
+    } else {
+      const size_t safe_start =
+          MapEditor::Utils::utf8NextCharBoundary(folder, folder.size() - 31u);
+      folder = "..." + folder.substr(safe_start);
+    }
   }
   return std::format("{} | {}", folder,
                      entry.exists ? entry.last_modified : std::string("Missing"));
@@ -84,7 +92,7 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
     const bool is_selected = (selected_index_ == static_cast<int>(idx));
     const std::string subtitle = formatParentSubtitle(entry);
     const std::string tooltip =
-        Utils::fromUtf8Path(entry.path) +
+        MapEditor::Utils::fromUtf8Path(entry.path) +
         (entry.exists ? "\nDouble-click to open"
                       : "\n(File not found on disk)");
 
@@ -124,12 +132,16 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
           on_selection_(static_cast<int>(idx), entry);
         }
       }
-      if (ImGui::MenuItem("Load Map", nullptr, false,
-                          entry.exists && load_enabled_)) {
+      const bool can_load_entry = entry.exists && load_enabled_;
+      if (ImGui::MenuItem("Load Map", nullptr, false, can_load_entry)) {
         if (on_double_click_) {
           on_double_click_(static_cast<int>(idx), entry);
         }
       }
+      Utils::SetActionTooltip(
+          can_load_entry, "Open this map in the editor",
+          !entry.exists ? "Map file was not found on disk"
+                        : "Select or configure a ready client profile first");
       if (ImGui::MenuItem("Open Containing Folder")) {
         if (on_open_folder_) {
           on_open_folder_(entry.path);

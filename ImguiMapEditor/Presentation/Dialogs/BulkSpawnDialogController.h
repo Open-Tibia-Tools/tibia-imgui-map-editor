@@ -6,6 +6,9 @@
 namespace MapEditor::Core {
 class IMapDocumentView;
 class ISessionHistoryView;
+namespace UserFeedback {
+class IFeedbackSink;
+}
 } // namespace MapEditor::Core
 
 namespace MapEditor::Domain {
@@ -47,6 +50,7 @@ public:
     SessionID session_id = 0;
     int32_t max_spawn_radius = Services::Selection::kDefaultMaxSpawnSize;
     bool show_notifications = true;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
   struct ProcessContext {
@@ -55,6 +59,7 @@ public:
     Core::ISessionHistoryView *history = nullptr;
     SessionID active_session_id = 0;
     bool show_notifications = true;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
   [[nodiscard]] BulkSpawnRequestStatus
@@ -77,7 +82,7 @@ public:
 
   /**
    * Renders BulkSpawnValueDialog every frame and, on confirmation, validates
-   * active_session_id, executes BulkSpawnOperations, and displays toast
+   * active_session_id, executes BulkSpawnOperations, and displays status
    * feedback when show_notifications is true.
    */
   void processFrame(const ProcessContext &ctx);

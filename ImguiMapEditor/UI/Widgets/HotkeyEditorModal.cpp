@@ -1,5 +1,6 @@
 #include "UI/Widgets/HotkeyEditorModal.h"
 
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Services/HotkeyRegistry.h"
 #include "UI/Core/ImGuiKeyMap.h"
 #include "UI/Core/Theme.h"
@@ -10,7 +11,7 @@
 #include <cmath>
 #include <format>
 #include <imgui.h>
-#include <spdlog/spdlog.h>
+#include <string_view>
 
 namespace MapEditor::UI {
 
@@ -143,8 +144,153 @@ ImVec4 selectedPulseColor(double time_sec) {
 } // namespace
 
 void HotkeyEditorModal::open(const Services::HotkeyRegistry &registry) {
+  feedback_owner_.cancelPending();
+  dirty_choice_pending_ = false;
+  escape_guard_.reset();
   syncFromRegistry(registry);
   should_open_ = true;
+}
+
+Core::UserFeedback::IFeedbackSink *HotkeyEditorModal::effectiveFeedback(
+    Core::UserFeedback::IFeedbackSink *frame_feedback) const noexcept {
+  return frame_feedback ? frame_feedback : feedback_sink_;
+}
+
+bool HotkeyEditorModal::isDraftDirty() const noexcept {
+  if (draft_.selected_index < 0 ||
+      static_cast<size_t>(draft_.selected_index) >= draft_.bindings.size()) {
+    return false;
+  }
+  const auto &saved =
+      draft_.bindings[static_cast<size_t>(draft_.selected_index)];
+  if (draft_.pending_is_mouse != saved.is_mouse ||
+      (draft_.pending_mods & Core::kPrimaryMods) !=
+          (saved.mods & Core::kPrimaryMods)) {
+    return true;
+  }
+  return draft_.pending_is_mouse
+             ? (draft_.pending_mouse_button != saved.mouse_button)
+             : (draft_.pending_key != saved.key);
+}
+
+bool HotkeyEditorModal::canApplyPendingFor(
+    const Services::HotkeyRegistry *registry) const noexcept {
+  return registry != nullptr && draft_.selected_index >= 0 &&
+         static_cast<size_t>(draft_.selected_index) < draft_.bindings.size() &&
+         (draft_.pending_is_mouse || draft_.pending_key != Core::KeyCode::None);
+}
+
+void HotkeyEditorModal::closeDeferred() noexcept {
+  feedback_owner_.cancelPending();
+  dirty_choice_pending_ = false;
+  should_open_ = false;
+  is_open_ = false;
+  escape_guard_.reset();
+}
+
+std::optional<Core::UserFeedback::DirtyDraftInfo>
+HotkeyEditorModal::inspectDirtyDraft(
+    std::optional<uint64_t> /*session_id_filter*/) const {
+  if (!(is_open_ || should_open_) || !isDraftDirty()) return std::nullopt;
+  const std::string &action_id =
+      draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id;
+  return Core::UserFeedback::DirtyDraftInfo{
+      .display_name = "Hotkeys Editor",
+      .detail_line = std::format("Unsaved shortcut change for '{}'.", action_id),
+      .save_label = "Apply",
+      .can_save = canApplyPendingFor(active_registry_),
+  };
+}
+
+void HotkeyEditorModal::saveDirtyDraft(
+    std::optional<uint64_t> /*session_id_filter*/,
+    std::function<void(bool saved)> on_done) {
+  if (!(is_open_ || should_open_) || !isDraftDirty()) {
+    if (on_done) on_done(true);
+    return;
+  }
+  if (!canApplyPendingFor(active_registry_)) {
+    if (feedback_sink_) {
+      Core::UserFeedback::postStatusOrLog(
+          feedback_sink_, Core::UserFeedback::Severity::Warning, "Hotkeys",
+          "Select a key or mouse button before applying the hotkey draft.");
+    }
+    if (on_done) on_done(false);
+    return;
+  }
+  const bool ok = applyPending(*active_registry_, feedback_sink_);
+  if (ok) {
+    closeDeferred();
+  }
+  if (on_done) on_done(ok);
+}
+
+void HotkeyEditorModal::discardDirtyDraft(
+    std::optional<uint64_t> /*session_id_filter*/) {
+  if (draft_.selected_index >= 0 &&
+      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size()) {
+    selectIndex(draft_.selected_index);
+  } else {
+    clearPending();
+  }
+  closeDeferred();
+}
+
+void HotkeyEditorModal::requestDirtyChoice(
+    PendingGuardAction action, int target_index,
+    Services::HotkeyRegistry *registry,
+    Core::UserFeedback::IFeedbackSink &sink) {
+  if (dirty_choice_pending_ || !isDraftDirty()) return;
+  dirty_choice_pending_ = true;
+  const std::string &action_id =
+      draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id;
+  Services::HotkeyRegistry *effective_reg =
+      registry ? registry : active_registry_;
+  Core::UserFeedback::IFeedbackSink *sink_ptr = &sink;
+
+  Core::UserFeedback::requestUnsavedDraftChoice(
+      sink,
+      Core::UserFeedback::UnsavedDraftChoiceSpec{
+          .title = "Unsaved Changes",
+          .message =
+              (action == PendingGuardAction::SwitchAction)
+                  ? std::format("Action '{}' has an unsaved shortcut "
+                                "change.\n\nApply before switching actions?",
+                                action_id)
+                  : std::format("Action '{}' has an unsaved shortcut "
+                                "change.\n\nApply before closing?",
+                                action_id),
+          .source = "Hotkeys",
+          .owner_token = feedback_owner_.token(),
+          .include_save = canApplyPendingFor(effective_reg),
+          .save_label = "Apply",
+          .save_icon = ICON_FA_FLOPPY_DISK,
+          .on_save =
+              [this, action, target_index, effective_reg, sink_ptr]() {
+                dirty_choice_pending_ = false;
+                if (!effective_reg || !applyPending(*effective_reg, sink_ptr)) {
+                  return;
+                }
+                if (action == PendingGuardAction::Close) {
+                  closeDeferred();
+                } else {
+                  selectIndex(target_index);
+                }
+              },
+          .discard_label = "Discard",
+          .discard_icon = ICON_FA_TRASH,
+          .on_discard =
+              [this, action, target_index]() {
+                dirty_choice_pending_ = false;
+                if (action == PendingGuardAction::Close) {
+                  discardDirtyDraft(std::nullopt);
+                } else {
+                  selectIndex(target_index);
+                }
+              },
+          .cancel_icon = ICON_FA_XMARK,
+          .on_cancel = [this]() { dirty_choice_pending_ = false; },
+      });
 }
 
 void HotkeyEditorModal::syncFromRegistry(
@@ -231,7 +377,9 @@ Domain::HotkeyBinding HotkeyEditorModal::buildPendingBinding() const {
   return binding;
 }
 
-bool HotkeyEditorModal::applyPending(Services::HotkeyRegistry &registry) {
+bool HotkeyEditorModal::applyPending(
+    Services::HotkeyRegistry &registry,
+    Core::UserFeedback::IFeedbackSink *feedback) {
   if (draft_.selected_index < 0 ||
       static_cast<size_t>(draft_.selected_index) >= draft_.bindings.size()) {
     return false;
@@ -240,20 +388,36 @@ bool HotkeyEditorModal::applyPending(Services::HotkeyRegistry &registry) {
     return false;
   }
 
+  const auto idx = static_cast<size_t>(draft_.selected_index);
+  const Domain::HotkeyBinding previous = draft_.bindings[idx];
   Domain::HotkeyBinding updated = buildPendingBinding();
-  draft_.bindings[static_cast<size_t>(draft_.selected_index)] = updated;
   registry.registerBinding(updated);
 
   if (registry.saveToUserConfig()) {
+    draft_.bindings[idx] = updated;
     const std::string shortcut = Services::HotkeyRegistry::formatShortcut(updated);
-    spdlog::info("Set {} to {}", updated.action_id, shortcut);
-  } else {
-    spdlog::error("Failed to save hotkeys to file");
+    Core::UserFeedback::postStatusOrLog(
+        feedback, Core::UserFeedback::Severity::Success, "Hotkeys",
+        std::format("Set {} to {}", updated.action_id, shortcut));
+    return true;
   }
-  return true;
+
+  // Disk save failed: revert registry so in-memory state matches disk and keep
+  // the user's draft dirty so callers (including CloseFlowCoordinator) abort.
+  registry.registerBinding(previous);
+  Core::UserFeedback::postAlertOrLog(
+      feedback, Core::UserFeedback::Severity::Error, "Hotkeys",
+      "Failed to Save Hotkeys",
+      "Could not save keyboard shortcuts to your user config file.");
+  return false;
 }
 
 void HotkeyEditorModal::capturePhysicalKeyInput() {
+  if (dirty_choice_pending_ ||
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) ||
+      !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+    return;
+  }
   const ImGuiIO &io = ImGui::GetIO();
   const bool block_nav_capture = ImGui::IsAnyItemActive() || ImGui::IsAnyItemFocused();
 
@@ -306,15 +470,25 @@ void HotkeyEditorModal::capturePhysicalKeyInput() {
   }
 }
 
-void HotkeyEditorModal::renderActionList(float height) {
+void HotkeyEditorModal::renderActionList(
+    float height, Services::HotkeyRegistry *registry,
+    Core::UserFeedback::IFeedbackSink *sink) {
   ImGui::BeginChild("##HotkeyList", ImVec2(list_width_, height), true);
   for (size_t i = 0; i < draft_.bindings.size(); ++i) {
     const auto &b = draft_.bindings[i];
     const std::string shortcut = Services::HotkeyRegistry::formatShortcut(b);
     ImGui::PushID(static_cast<int>(i));
-    if (ImGui::Selectable("##sel", draft_.selected_index == static_cast<int>(i), 0,
-                          ImVec2(0.0f, 34.0f))) {
-      selectIndex(static_cast<int>(i));
+    if (ImGui::Selectable("##sel", draft_.selected_index == static_cast<int>(i),
+                          0, ImVec2(0.0f, 34.0f))) {
+      const int next_idx = static_cast<int>(i);
+      if (next_idx != draft_.selected_index) {
+        if (isDraftDirty() && sink != nullptr) {
+          requestDirtyChoice(PendingGuardAction::SwitchAction, next_idx,
+                             registry, *sink);
+        } else {
+          selectIndex(next_idx);
+        }
+      }
     }
     ImGui::SameLine(6.0f);
     ImGui::BeginGroup();
@@ -358,7 +532,7 @@ void HotkeyEditorModal::renderKeyboardPanel(
       if (col > 0) {
         ImGui::SameLine(0.0f, ofs);
       } else if (ofs >= 1.0f) {
-        ImGui::Indent(ofs);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ofs);
       }
 
       const bool is_selected =
@@ -430,128 +604,148 @@ void HotkeyEditorModal::renderKeyboardPanel(
 }
 
 HotkeyEditorModal::EditResult
-HotkeyEditorModal::render(Services::HotkeyRegistry *registry) {
-  EditResult result = EditResult::None;
-
-  if (should_open_) {
-    ImGui::OpenPopup(kPopupTitle);
-    should_open_ = false;
-    is_open_ = true;
+HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
+                          Core::UserFeedback::IFeedbackSink *feedback) {
+  if (registry) {
+    active_registry_ = registry;
+  }
+  if (!is_open_ && !should_open_) {
+    return EditResult::None;
   }
 
-  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(960.0f, 500.0f), ImGuiCond_Appearing);
+  EditResult result = EditResult::None;
+  Core::UserFeedback::IFeedbackSink *sink = effectiveFeedback(feedback);
+
+  const bool focus_on_open = should_open_;
+  should_open_ = false;
+  is_open_ = true;
+
+  Utils::prepareCenteredDialogWindow(ImVec2(960.0f, 500.0f), focus_on_open,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
   ImGui::SetNextWindowSizeConstraints(ImVec2(860.0f, 460.0f),
                                       ImVec2(1400.0f, 820.0f));
 
-  if (!ImGui::BeginPopupModal(kPopupTitle, &is_open_,
-                              ImGuiWindowFlags_NoSavedSettings)) {
-    if (is_open_) {
+  bool keep_open = true;
+  bool request_close = false;
+
+  if (ImGui::Begin(popupTitle(), &keep_open, Utils::kWorkDialogWindowFlags)) {
+    if (draft_.bindings.empty()) {
+      ImGui::TextUnformatted("No hotkeys available.");
+      ImGui::Separator();
+      const std::array<Utils::ModalButtonSpec, 1> close_only{{
+          {
+              .label = "Close",
+              .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+              .enabled_tooltip = "Close keyboard editor (Esc)",
+          },
+      }};
+      const bool clicked_close =
+          Utils::renderPatternAFooter(close_only, nullptr, 96.0f) == 0;
+      const bool esc_close =
+          escape_guard_.consumeEscapeIfSafe(dirty_choice_pending_);
+      if (clicked_close || esc_close) {
+        request_close = true;
+      }
+    } else {
+      const ImGuiStyle &style = ImGui::GetStyle();
+      const float footer_h =
+          ImGui::GetFrameHeightWithSpacing() + style.ItemSpacing.y * 2.0f;
+      const float body_h =
+          std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
+      renderActionList(body_h, registry, sink);
+      ImGui::SameLine();
+      ImGui::Button("##HotkeySplitter", ImVec2(6.0f, body_h));
+      if (ImGui::IsItemActive()) {
+        list_width_ = std::clamp(list_width_ + ImGui::GetIO().MouseDelta.x,
+                                 160.0f, 360.0f);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+      }
+      ImGui::SameLine();
+      renderKeyboardPanel(body_h, registry);
+
+      // Footer: Pattern A CTA cluster [Apply] [Clear] [Close]
+      ImGui::Separator();
+      ImGui::Spacing();
+      if (draft_.selected_index >= 0 &&
+          static_cast<size_t>(draft_.selected_index) < draft_.bindings.size()) {
+        const std::string pending_str = formatPendingShortcut();
+        const std::string preview_text = std::format(
+            "Editing: {} -> {}",
+            draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id,
+            pending_str.empty() ? "(none)" : pending_str);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(preview_text.c_str());
+        if (isDraftDirty()) {
+          ImGui::SameLine();
+          ImGui::TextColored(SC::WarningText(), "(unsaved)");
+        }
+        ImGui::SameLine();
+      }
+
+      const bool can_apply = canApplyPendingFor(registry);
+      const bool can_clear =
+          draft_.pending_is_mouse || draft_.pending_key != Core::KeyCode::None ||
+          draft_.pending_mods != Core::KeyMod::None;
+      const std::array<Utils::ModalButtonSpec, 3> footer_buttons{{
+          {
+              .label = ICON_FA_CHECK " Apply",
+              .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+              .disabled = !can_apply,
+              .enabled_tooltip = "Save this shortcut to the selected action",
+              .disabled_tooltip =
+                  registry == nullptr
+                      ? std::string_view("Hotkey registry is unavailable")
+                      : std::string_view(
+                            "Select an action and press a key or mouse button first"),
+          },
+          {
+              .label = ICON_FA_ERASER " Clear",
+              .emphasis = Utils::ModalButtonEmphasis::SecondaryNeutral,
+              .disabled = !can_clear,
+              .enabled_tooltip = "Clear the pending shortcut",
+              .disabled_tooltip = "No shortcut is currently assigned",
+          },
+          {
+              .label = "Close",
+              .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+              .enabled_tooltip = "Close keyboard editor (Esc)",
+          },
+      }};
+      const int clicked =
+          Utils::renderPatternAFooter(footer_buttons, nullptr, 96.0f);
+      const bool escape_close =
+          escape_guard_.consumeEscapeIfSafe(dirty_choice_pending_);
+
+      if (clicked == 0) {
+        if (registry && applyPending(*registry, sink)) {
+          result = EditResult::Applied;
+        }
+      } else if (clicked == 1) {
+        clearPending();
+        result = EditResult::Cleared;
+      } else if (clicked == 2 || escape_close) {
+        request_close = true;
+      }
+    }
+  }
+  ImGui::End();
+
+  const bool titlebar_close =
+      !keep_open && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+  if (is_open_ && (request_close || titlebar_close)) {
+    if (isDraftDirty() && sink != nullptr) {
+      requestDirtyChoice(PendingGuardAction::Close, -1, registry, *sink);
+    } else {
+      feedback_owner_.cancelPending();
+      dirty_choice_pending_ = false;
       is_open_ = false;
+      escape_guard_.reset();
       result = EditResult::Closed;
     }
-    return result;
   }
 
-  if (draft_.bindings.empty()) {
-    ImGui::TextUnformatted("No hotkeys available.");
-    ImGui::Separator();
-    const float btn_w = Utils::computeClusterButtonWidth({"Close"}, 96.0f);
-    Utils::alignRightCluster(1, btn_w);
-    if (Utils::renderSubtleDismissButton("Close", ImVec2(btn_w, 0.0f))) {
-      ImGui::CloseCurrentPopup();
-      is_open_ = false;
-      result = EditResult::Closed;
-    }
-    ImGui::EndPopup();
-    return result;
-  }
-
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float footer_h =
-      ImGui::GetFrameHeightWithSpacing() + style.ItemSpacing.y * 2.0f;
-  const float body_h =
-      std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
-
-  renderActionList(body_h);
-
-  // Splitter
-  ImGui::SameLine();
-  ImGui::Button("##HotkeySplitter", ImVec2(6.0f, body_h));
-  if (ImGui::IsItemActive()) {
-    list_width_ =
-        std::clamp(list_width_ + ImGui::GetIO().MouseDelta.x, 160.0f, 360.0f);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-  }
-  ImGui::SameLine();
-
-  renderKeyboardPanel(body_h, registry);
-
-  // Footer: Pattern A CTA cluster [Apply] [Clear] [Close]
-  ImGui::Separator();
-  ImGui::Spacing();
-
-  if (draft_.selected_index >= 0 &&
-      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size()) {
-    const std::string pending_str = formatPendingShortcut();
-    const std::string preview_text = std::format(
-        "Editing: {} -> {}",
-        draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id,
-        pending_str.empty() ? "(none)" : pending_str);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(preview_text.c_str());
-    ImGui::SameLine();
-  }
-
-  constexpr const char *kApplyLabel = ICON_FA_CHECK " Apply";
-  constexpr const char *kClearLabel = ICON_FA_ERASER " Clear";
-  constexpr const char *kCloseLabel = "Close";
-
-  const float btn_w = Utils::computeClusterButtonWidth(
-      {kApplyLabel, kClearLabel, kCloseLabel}, 96.0f, 16.0f);
-  const float btn_h = ImGui::GetFrameHeight();
-  const ImVec2 btn_size(btn_w, btn_h);
-  Utils::alignRightCluster(3, btn_w);
-
-  const bool can_apply =
-      registry != nullptr && draft_.selected_index >= 0 &&
-      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size() &&
-      (draft_.pending_is_mouse || draft_.pending_key != Core::KeyCode::None);
-
-  if (Utils::renderAccentButton(kApplyLabel, SC::INFO, btn_size, !can_apply)) {
-    if (registry && applyPending(*registry)) {
-      result = EditResult::Applied;
-    }
-  }
-  Utils::SetTooltipOnHover("Save this shortcut to the selected action",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
-
-  ImGui::SameLine();
-  const bool can_clear =
-      draft_.pending_is_mouse || draft_.pending_key != Core::KeyCode::None ||
-      draft_.pending_mods != Core::KeyMod::None;
-  if (Utils::renderNeutralButton(kClearLabel, btn_size, !can_clear)) {
-    clearPending();
-    result = EditResult::Cleared;
-  }
-  Utils::SetTooltipOnHover("Clear the pending shortcut",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
-
-  ImGui::SameLine();
-  const bool escape_close =
-      ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-      !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-  if (Utils::renderSubtleDismissButton(kCloseLabel, btn_size) || escape_close) {
-    ImGui::CloseCurrentPopup();
-    is_open_ = false;
-    result = EditResult::Closed;
-  }
-  Utils::SetTooltipOnHover("Close keyboard editor (Esc)");
-
-  ImGui::EndPopup();
   return result;
 }
 

@@ -20,6 +20,8 @@ class Tile;
 
 namespace MapEditor::AppLogic {
 
+class MapTabManager;
+
 /**
  * Single authority for canvas tool/mode transitions, persistent overrides
  * (Magic Wand toggle), SelectionService clearing policy, and layered Escape
@@ -33,6 +35,9 @@ public:
     std::function<bool()> hasSelection;
     std::function<void()> clearSelection;
   };
+
+  [[nodiscard]] static SessionModeCallbacks
+  makeTabSessionCallbacks(MapTabManager &tab_manager);
 
   explicit CanvasModeCoordinator(
       Brushes::BrushController &brushController,

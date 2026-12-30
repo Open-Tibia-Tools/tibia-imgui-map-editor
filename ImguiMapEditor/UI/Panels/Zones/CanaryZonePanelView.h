@@ -1,7 +1,8 @@
 #pragma once
 
+#include "Core/ScopedOwnerToken.h"
 #include "IZonePanelView.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/EntityListToolbar.h"
 #include <array>
 #include <cstdint>
@@ -50,6 +51,7 @@ public:
 private:
   void selectZone(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                   uint16_t zoneId, const std::string &name, bool activateBrush);
+  void executeDeleteZone(const ZonePanelContext &ctx, uint16_t delId);
   void renderNameModal(const ZonePanelContext &ctx, uint16_t &activeZoneId);
   void renderZoneRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                      uint16_t zid, const std::string &name, bool headerMatched,
@@ -78,9 +80,9 @@ private:
   uint16_t renameZoneId_ = 0;
   std::array<char, 128> nameBuf_{};
 
-  uint16_t pendingDeleteZoneId_ = 0;
-  std::string pendingCloseNameModalTitle_;
-  ConfirmationDialog deleteConfirm_;
+  uint16_t deletedActiveZoneId_ = 0;
+  Utils::DialogEscapeGuard name_modal_escape_guard_{};
+  Core::ScopedOwner feedbackOwner_;
 };
 
 } // namespace MapEditor::UI

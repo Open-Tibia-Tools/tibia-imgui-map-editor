@@ -18,15 +18,4 @@ void AppStateManager::transition(State new_state) {
     current_state_ = new_state;
 }
 
-void AppStateManager::update() {
-    switch (current_state_) {
-        case State::Startup:
-            if (startup_updater_) startup_updater_();
-            break;
-        case State::Editor:
-            if (editor_updater_) editor_updater_();
-            break;
-    }
-}
-
 } // namespace MapEditor

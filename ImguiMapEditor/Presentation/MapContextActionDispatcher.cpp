@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
@@ -26,7 +27,6 @@
 #include "UI/Windows/PaletteWindowManager.h"
 #include <format>
 #include <imgui.h>
-#include <spdlog/spdlog.h>
 #include <type_traits>
 #include <variant>
 
@@ -127,8 +127,10 @@ bool dispatchSwitchDoor(const SwitchDoorAction &act,
   const auto res = TileActionService::applyDoorSwitch(
       *ctx.document, *ctx.history, plan, ctx.brush_registry,
       resolveItemStore(ctx));
-  if (!res.applied && ctx.show_notifications) {
-    spdlog::warn("Item is not a door");
+  if (!res.applied) {
+    Core::UserFeedback::postStatusOrLog(
+        ctx.feedback, Core::UserFeedback::Severity::Warning, "MapContext",
+        "Item is not a door.", ctx.show_notifications);
   }
   return res.applied;
 }
@@ -140,9 +142,9 @@ bool dispatchSelectBrush(const SelectBrushCandidateAction &act,
   }
   if (!ctx.mode_coordinator->selectResolvedBrush(
           act.selection, Core::BrushActivationReason::ContextMenuPick)) {
-    if (ctx.show_notifications) {
-      spdlog::warn("No matching brush found for this tile");
-    }
+    Core::UserFeedback::postStatusOrLog(
+        ctx.feedback, Core::UserFeedback::Severity::Warning, "MapContext",
+        "No matching brush found for this tile.", ctx.show_notifications);
     return false;
   }
 
@@ -168,8 +170,10 @@ bool dispatchSelectBrush(const SelectBrushCandidateAction &act,
         active, ctx.brush_controller->getBrushRegistry(), cd);
     label = meta.displayName.empty() ? active->getName() : meta.displayName;
   }
-  if (ctx.show_notifications && !label.empty()) {
-    spdlog::info("Selected brush: {}", label);
+  if (!label.empty()) {
+    Core::UserFeedback::postStatusOrLog(
+        ctx.feedback, Core::UserFeedback::Severity::Info, "MapContext",
+        std::format("Selected brush: {}", label), ctx.show_notifications);
   }
   return true;
 }
@@ -186,37 +190,39 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
         } else if constexpr (std::is_same_v<T, CutSelectionAction>) {
           if (!ctx.clipboard || !ctx.document || !ctx.history) return false;
           const size_t count = ctx.clipboard->cut(*ctx.document, *ctx.history);
-          if (ctx.show_notifications) {
-            spdlog::info("Cut {} tiles", count);
-          }
+          Core::UserFeedback::postStatusOrLog(
+              ctx.feedback, Core::UserFeedback::Severity::Info, "MapContext",
+              std::format("Cut {} tile(s).", count), ctx.show_notifications);
           return true;
         } else if constexpr (std::is_same_v<T, CopySelectionAction>) {
           if (!ctx.clipboard || !ctx.document || !ctx.history) return false;
           const size_t count = ctx.clipboard->copy(*ctx.document, *ctx.history);
-          if (ctx.show_notifications) {
-            spdlog::info("Copied {} tiles", count);
-          }
+          Core::UserFeedback::postStatusOrLog(
+              ctx.feedback, Core::UserFeedback::Severity::Info, "MapContext",
+              std::format("Copied {} tile(s).", count), ctx.show_notifications);
           return true;
         } else if constexpr (std::is_same_v<T, PasteClipboardAction>) {
           if (!ctx.clipboard || !ctx.paste) return false;
           const size_t count = ctx.clipboard->paste(*ctx.paste);
-          if (ctx.show_notifications) {
-            spdlog::info("Pasted {} tiles", count);
-          }
+          Core::UserFeedback::postStatusOrLog(
+              ctx.feedback, Core::UserFeedback::Severity::Info, "MapContext",
+              std::format("Pasted {} tile(s).", count), ctx.show_notifications);
           return true;
         } else if constexpr (std::is_same_v<T, DeleteSelectionAction>) {
           if (!ctx.history) return false;
           ctx.history->deleteSelection();
-          if (ctx.show_notifications) {
-            spdlog::warn("Deleted selection");
-          }
+          Core::UserFeedback::postStatusOrLog(
+              ctx.feedback, Core::UserFeedback::Severity::Info, "MapContext",
+              "Deleted selection.", ctx.show_notifications);
           return true;
         } else if constexpr (std::is_same_v<T, CopyTextAction>) {
           if (ImGui::GetCurrentContext() != nullptr) {
             ImGui::SetClipboardText(act.text.c_str());
           }
-          if (ctx.show_notifications && !act.toast_message.empty()) {
-            spdlog::info("{}", act.toast_message);
+          if (!act.status_message.empty()) {
+            Core::UserFeedback::postStatusOrLog(
+                ctx.feedback, Core::UserFeedback::Severity::Info, "MapContext",
+                act.status_message, ctx.show_notifications);
           }
           return true;
         } else if constexpr (std::is_same_v<T, FillSelectionAction>) {
@@ -226,12 +232,16 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
           }
           const auto fill = ctx.brush_controller->applyFillToSelection(
               ctx.history->getSelectionService().getPositions());
-          if (ctx.show_notifications) {
-            if (fill.applied && fill.capped) {
-              spdlog::warn("{} (safety limit reached)", fill.summary);
-            } else if (fill.applied && !fill.summary.empty()) {
-              spdlog::info("{}", fill.summary);
-            }
+          if (fill.applied && fill.capped) {
+            Core::UserFeedback::postStatusOrLog(
+                ctx.feedback, Core::UserFeedback::Severity::Warning,
+                "MapContext",
+                std::format("{} (safety limit reached)", fill.summary),
+                ctx.show_notifications);
+          } else if (fill.applied && !fill.summary.empty()) {
+            Core::UserFeedback::postStatusOrLog(
+                ctx.feedback, Core::UserFeedback::Severity::Success,
+                "MapContext", fill.summary, ctx.show_notifications);
           }
           return fill.applied;
         } else if constexpr (std::is_same_v<T, ReplaceSelectedTilesAction>) {
@@ -249,6 +259,7 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
                      .selection = &ctx.history->getSelectionService(),
                      .session_id = ctx.session_id,
                      .show_notifications = ctx.show_notifications,
+                     .feedback = ctx.feedback,
                  }) == BulkSpawnRequestStatus::OpenedDialog;
         } else if constexpr (std::is_same_v<T, ChangeSpawnTimerAction>) {
           if (!ctx.bulk_spawn_controller || !ctx.bulk_spawn_dialog ||
@@ -261,6 +272,7 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
                      .selection = &ctx.history->getSelectionService(),
                      .session_id = ctx.session_id,
                      .show_notifications = ctx.show_notifications,
+                     .feedback = ctx.feedback,
                  }) == BulkSpawnRequestStatus::OpenedDialog;
         } else if constexpr (std::is_same_v<T, SearchItemOnMapAction>) {
           if (!ctx.on_search_item || act.server_id == 0u) return false;
@@ -298,7 +310,6 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
               act.target,
               EntityPropertiesController::OpenContext{
                   .window = ctx.entity_properties_window,
-                  .confirm_dialog = ctx.properties_confirm,
                   .find_item_dialog = ctx.find_item_dialog,
                   .map = ctx.document->getMap(),
                   .client_data = ctx.client_data
@@ -309,6 +320,9 @@ bool MapContextActionDispatcher::dispatch(const UI::MapContextAction &action,
                   .session_id = ctx.session_id,
                   .map_mutation_epoch = ctx.document->getMapMutationEpoch(),
                   .show_notifications = ctx.show_notifications,
+                  .document = ctx.document,
+                  .history = ctx.history,
+                  .feedback = ctx.feedback,
               });
         } else if constexpr (std::is_same_v<T, BrowseFieldAction>) {
           if (!ctx.browse_field_controller || !ctx.browse_field_dialog ||

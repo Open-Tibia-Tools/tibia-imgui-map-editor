@@ -1,168 +1,31 @@
 #pragma once
-#include "Application/SearchMediator.h"
-#include "Presentation/BackgroundRenderer.h"
-#include "Services/StoragePaths.h"
-#include "UI/Dialogs/Search/FindItemDialog.h"
-#include "UI/Panels/SearchResultsPanel.h"
-#include <cstdint>
-#include <memory>
 
-// Forward declarations
+#include "Application/AppWiringContext.h"
+#include "Core/Feedback/ProgressTypes.h"
+#include "Presentation/BackgroundRenderer.h"
+#include <cstdint>
+
 namespace MapEditor {
 
-namespace Platform {
-class ImGuiBackend;
-class SdlWindow;
-} // namespace Platform
-
-namespace Domain {
-class ChunkedMap;
-class ClientVersion;
-} // namespace Domain
-
-namespace Services {
-struct AppSettings;
-class ClientDataService;
-class ClipboardService;
-class ConfigService;
-class SettingsRegistry;
-class SpriteManager;
-class TechnicalItemRegistry;
-struct ViewSettings;
-} // namespace Services
-
-namespace Core {
-class ICanvasModeService;
-} // namespace Core
-
-namespace Controllers {
-class SearchController;
-} // namespace Controllers
-
 namespace AppLogic {
-class MapTabManager;
 class EditorSession;
-class StartupController;
-class MapOperationHandler;
-class HotkeyController;
 } // namespace AppLogic
 
 namespace Rendering {
 struct AnimationTicks;
-class MapRenderer;
-class RenderingManager;
 } // namespace Rendering
-
-namespace UI {
-class MapPanel;
-class MinimapWindow;
-class IngameBoxWindow;
-class BrowseTileWindow;
-class StartupDialog;
-class PaletteWindowManager;
-struct RecentFileEntry;
-
-namespace Ribbon {
-class RibbonController;
-class FilePanel;
-} // namespace Ribbon
-} // namespace UI
-
-namespace Presentation {
-class MainWindow;
-}
-
-namespace Brushes {
-class BrushController;
-class BrushSystem;
-} // namespace Brushes
-
-namespace UI {
-namespace Panels {
-class BrushSettingsPanel;
-} // namespace Panels
-} // namespace UI
-
-class AppStateManager;
-class ClientVersionManager;
-class ReplaceMediator;
-struct DialogContainer;
 
 /**
  * Orchestrates the render loop, delegating UI rendering to components.
- * Extracted from Application to reduce coupling and improve testability.
+ * Accepts AppWiringContext directly to keep Application::render() minimal
+ * and avoid per-frame Context repacking or callback allocations.
  */
 class RenderOrchestrator {
 public:
   /**
-   * Context containing all dependencies needed for rendering.
-   * Non-owning pointers to Application's owned resources.
-   */
-  struct Context {
-    // Platform
-    Platform::ImGuiBackend *imgui_backend = nullptr;
-    Platform::SdlWindow *window = nullptr;
-    Services::StoragePaths storage_paths{};
-
-    // State
-    AppStateManager *state_manager = nullptr;
-    AppLogic::MapTabManager *tab_manager = nullptr;
-    ClientVersionManager *version_manager = nullptr;
-
-    // Services
-    Services::AppSettings *app_settings = nullptr;
-    Services::ClipboardService *clipboard = nullptr;
-    Services::ConfigService *config = nullptr;
-    Services::SettingsRegistry *settings_registry = nullptr;
-    Services::ViewSettings *view_settings = nullptr;
-    const Services::TechnicalItemRegistry *technical_items = nullptr;
-    Core::ICanvasModeService *mode_coordinator = nullptr;
-
-    // Rendering
-    Rendering::RenderingManager *rendering_manager = nullptr;
-
-    // UI Components
-    UI::MapPanel *map_panel = nullptr;
-    UI::MinimapWindow *minimap = nullptr;
-    UI::IngameBoxWindow *ingame_box = nullptr;
-    UI::BrowseTileWindow *browse_tile = nullptr;
-    UI::Ribbon::RibbonController *ribbon = nullptr;
-    UI::Ribbon::FilePanel *file_panel = nullptr;
-    Presentation::MainWindow *main_window = nullptr;
-    UI::PaletteWindowManager *palette_window_manager = nullptr;
-    UI::StartupDialog *startup_dialog = nullptr;
-    AppLogic::StartupController *startup_controller = nullptr;
-
-    // Dialogs
-    DialogContainer *dialogs = nullptr;
-
-    // Brush system (for preview rendering and map-wide borderize/randomize)
-    Brushes::BrushSystem *brush_system = nullptr;
-    Brushes::BrushController *brush_controller = nullptr;
-    UI::Panels::BrushSettingsPanel *brush_settings_panel = nullptr;
-
-    // Search components (Editor-only render gate)
-    AppLogic::HotkeyController *hotkey_controller = nullptr;
-    Controllers::SearchController *search_controller = nullptr;
-    UI::Panels::SearchResultsPanel *search_results_panel = nullptr;
-    const SearchMediator::Context *search_context = nullptr;
-
-    // Replace Tool mediator (Editor-only render gate + modal pass)
-    ReplaceMediator *replace_mediator = nullptr;
-
-    // Map operations (for compatibility popup)
-    AppLogic::MapOperationHandler *map_operations = nullptr;
-
-    // Host callbacks for actions that require Application state (zero-alloc)
-    void *host_context = nullptr;
-    void (*on_perform_version_switch)(void *) = nullptr;
-    void (*on_open_client_config)(void *) = nullptr;
-  };
-
-  /**
    * Execute one render frame.
    */
-  void render(Context &ctx);
+  void render(const AppWiringContext &ctx);
 
   /**
    * Release owned GPU resources (e.g. startup background texture).
@@ -170,16 +33,23 @@ public:
   void shutdown() noexcept;
 
 private:
-  [[nodiscard]] bool beginFrame(Context &ctx);
-  void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
+  [[nodiscard]] bool beginFrame(const AppWiringContext &ctx,
+                                bool block_hotkeys);
+  void renderEditorState(const AppWiringContext &ctx,
+                         AppLogic::EditorSession *session,
                          int64_t ui_elapsed_ms,
-                         const Rendering::AnimationTicks *anim_ticks);
-  void renderDialogs(Context &ctx,
-                     const Rendering::AnimationTicks *anim_ticks);
-  void endFrame(Context &ctx);
+                         const Rendering::AnimationTicks *anim_ticks,
+                         bool top_modal_active, bool read_frozen);
+  void renderDialogs(const AppWiringContext &ctx,
+                     const Rendering::AnimationTicks *anim_ticks,
+                     bool blocking_ui, bool top_modal_active,
+                     bool read_frozen);
+  void endFrame(const AppWiringContext &ctx);
 
-  // Startup background image renderer
   Presentation::BackgroundRenderer background_renderer_;
+  uint64_t progress_snapshot_job_id_ = 0;
+  uint64_t progress_snapshot_version_ = 0;
+  Core::UserFeedback::ProgressSnapshot progress_snapshot_;
 };
 
 } // namespace MapEditor

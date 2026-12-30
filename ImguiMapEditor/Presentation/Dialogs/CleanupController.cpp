@@ -1,20 +1,86 @@
 #include "CleanupController.h"
 #include "Brushes/BrushSystem.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/IEditorSessionView.h"
+#include "Core/Jobs/ITimeSlicedTask.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Services/Map/MapBorderizeService.h"
 #include "Services/Selection/SelectionService.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <format>
+#include <memory>
+#include <span>
 #include <spdlog/spdlog.h>
+#include <string>
+#include <utility>
 
 namespace MapEditor::Presentation {
+namespace {
 
-void CleanupController::requestCleanup(CleanupType type,
-                                       UI::ConfirmationDialog *dialog) {
-  if (!dialog)
+using Core::UserFeedback::JobState;
+using Core::UserFeedback::Severity;
+
+[[nodiscard]] std::string formatCompletionSummary(
+    CleanupController::CleanupType type,
+    const Services::CleanupResult &cleanup_res,
+    const Services::MapBorderizeTaskResult &brush_res) {
+  switch (type) {
+  case CleanupController::CleanupType::InvalidItems:
+    return std::format("Removed {} invalid item(s) across {} tile(s).",
+                       cleanup_res.items_removed, cleanup_res.tiles_processed);
+  case CleanupController::CleanupType::HouseItems:
+    return std::format("Removed {} house item(s).", cleanup_res.items_removed);
+  case CleanupController::CleanupType::InvalidZones:
+    return std::format("Cleaned {} invalid zone entry/entries.",
+                       cleanup_res.items_removed);
+  case CleanupController::CleanupType::InvalidHouses:
+    return std::format("Cleaned {} invalid house reference(s).",
+                       cleanup_res.items_removed);
+  case CleanupController::CleanupType::BorderizeMap:
+    return std::format("Borderized map ({} tile(s) updated).",
+                       brush_res.mutated_tiles);
+  case CleanupController::CleanupType::RandomizeMap:
+    return std::format("Randomized map ({} ground tile(s) updated).",
+                       brush_res.mutated_tiles);
+  case CleanupController::CleanupType::None:
+    return {};
+  }
+  return {};
+}
+
+[[nodiscard]] const char *
+formatCancelSummary(CleanupController::CleanupType type) noexcept {
+  switch (type) {
+  case CleanupController::CleanupType::InvalidItems:
+    return "Remove invalid items cancelled.";
+  case CleanupController::CleanupType::HouseItems:
+    return "Remove house items cancelled.";
+  case CleanupController::CleanupType::InvalidZones:
+    return "Cleanup invalid zones cancelled.";
+  case CleanupController::CleanupType::InvalidHouses:
+    return "Clear invalid houses cancelled.";
+  case CleanupController::CleanupType::BorderizeMap:
+    return "Borderize map cancelled; all changes rolled back.";
+  case CleanupController::CleanupType::RandomizeMap:
+    return "Randomize map cancelled; all changes rolled back.";
+  case CleanupController::CleanupType::None:
+    return "Map cleanup cancelled.";
+  }
+  return "Map cleanup cancelled.";
+}
+
+} // namespace
+
+void CleanupController::requestCleanup(CleanupType type, const Context &ctx) {
+  if (!ctx.feedback || !ctx.tab_manager) {
     return;
-
-  pending_ = type;
+  }
+  auto *session = ctx.tab_manager->getActiveSession();
+  if (!session || !session->getMap()) {
+    return;
+  }
 
   const char *title = nullptr;
   const char *message = nullptr;
@@ -24,21 +90,24 @@ void CleanupController::requestCleanup(CleanupType type,
     title = "Remove Invalid Items";
     message = "This will remove all items with IDs that don't exist in the "
               "client data.\n\n"
-              "WARNING: This action CANNOT be undone!";
+              "WARNING: This action cannot be undone. Undo history will be "
+              "cleared.";
     break;
 
   case CleanupType::HouseItems:
     title = "Remove House Items";
     message = "This will remove all moveable items from tiles that belong to "
               "houses.\n\n"
-              "WARNING: This action CANNOT be undone!";
+              "WARNING: This action cannot be undone. Undo history will be "
+              "cleared.";
     break;
 
   case CleanupType::InvalidZones:
     title = "Cleanup Invalid Zones";
     message = "This will remove preserved invalid tile flags, opaque OTBM tile "
               "fragments, and special zone flags on groundless tiles.\n\n"
-              "WARNING: This action CANNOT be undone!";
+              "WARNING: This action cannot be undone. Undo history will be "
+              "cleared.";
     break;
 
   case CleanupType::InvalidHouses:
@@ -46,7 +115,8 @@ void CleanupController::requestCleanup(CleanupType type,
     message = "This will clear orphan house tile IDs, stale house exit "
               "references, and invalid house tile list entries.\n"
               "Houses with No Town (town ID 0) will be preserved.\n\n"
-              "WARNING: This action CANNOT be undone!";
+              "WARNING: This action cannot be undone. Undo history will be "
+              "cleared.";
     break;
 
   case CleanupType::BorderizeMap:
@@ -66,142 +136,238 @@ void CleanupController::requestCleanup(CleanupType type,
     return;
   }
 
-  if (title && message) {
-    const char *btn = "Remove Items";
-    bool destructive = true;
-    if (type == CleanupType::InvalidZones) {
-      btn = "Clean Zones";
-    } else if (type == CleanupType::InvalidHouses) {
-      btn = "Clear Houses";
-    } else if (type == CleanupType::BorderizeMap) {
-      btn = "Borderize";
-      destructive = false;
-    } else if (type == CleanupType::RandomizeMap) {
-      btn = "Randomize";
-      destructive = false;
-    }
-    dialog->show(title, message, btn, destructive);
+  if (!title || !message) {
+    return;
   }
+
+  const char *btn = "Remove Items";
+  bool destructive = true;
+  if (type == CleanupType::InvalidZones) {
+    btn = "Clean Zones";
+  } else if (type == CleanupType::InvalidHouses) {
+    btn = "Clear Houses";
+  } else if (type == CleanupType::BorderizeMap) {
+    btn = "Borderize";
+    destructive = false;
+  } else if (type == CleanupType::RandomizeMap) {
+    btn = "Randomize";
+    destructive = false;
+  }
+
+  const uint64_t session_id = session->getID();
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedback,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = destructive ? Severity::Warning : Severity::Info,
+          .title = title,
+          .message = message,
+          .source = "Cleanup",
+          .scope_session_id = session_id,
+          .owner_token = owner_.token(),
+          .confirm_label = btn,
+          .confirm_icon = destructive ? ICON_FA_TRASH : ICON_FA_CHECK,
+          .confirm_emphasis =
+              destructive
+                  ? Core::UserFeedback::ButtonEmphasis::DestructiveAccent
+                  : Core::UserFeedback::ButtonEmphasis::PrimaryAccent,
+          .on_confirm =
+              [this, type, session_id, exec_ctx = ctx]() {
+                executeCleanup(type, session_id, exec_ctx);
+              },
+          .cancel_icon = ICON_FA_XMARK,
+      });
 }
 
-void CleanupController::processResult(const Context &ctx) {
-  if (!ctx.dialog || !ctx.tab_manager)
-    return;
-
-  auto result = ctx.dialog->render();
-
-  if (result == UI::ConfirmationDialog::Result::Cancelled) {
-    pending_ = CleanupType::None;
+void CleanupController::executeCleanup(CleanupType type, uint64_t session_id,
+                                       const Context &ctx) {
+  if (!ctx.tab_manager || type == CleanupType::None) {
     return;
   }
 
-  if (result != UI::ConfirmationDialog::Result::Confirmed)
-    return;
-
-  auto *session = ctx.tab_manager->getActiveSession();
+  auto *session = ctx.tab_manager->findSessionById(session_id);
   spdlog::info("Cleanup confirmed, session={}, map={}",
                static_cast<const void *>(session),
                session ? static_cast<const void *>(session->getMap())
                        : nullptr);
 
   if (!session || !session->getMap()) {
-    pending_ = CleanupType::None;
     return;
   }
 
-  const bool isBorderizeOrRandomize =
-      (pending_ == CleanupType::BorderizeMap ||
-       pending_ == CleanupType::RandomizeMap);
-  const bool needsClientData =
-      (pending_ != CleanupType::InvalidZones &&
-       pending_ != CleanupType::InvalidHouses && !isBorderizeOrRandomize);
-  if (needsClientData && !ctx.client_data) {
-    spdlog::error("No client_data_service for cleanup operation");
-    pending_ = CleanupType::None;
+  Services::ClientDataService *client_data =
+      ctx.resolve_client_data ? ctx.resolve_client_data() : ctx.client_data;
+
+  const bool is_borderize_or_randomize =
+      (type == CleanupType::BorderizeMap || type == CleanupType::RandomizeMap);
+  const bool needs_client_data =
+      (type != CleanupType::InvalidZones &&
+       type != CleanupType::InvalidHouses && !is_borderize_or_randomize);
+  if (needs_client_data && !client_data) {
+    Core::UserFeedback::postAlertOrLog(
+        ctx.feedback, Severity::Error, "Cleanup", "Cleanup Failed",
+        "Client data is not loaded for this cleanup operation.");
     return;
   }
-  if (isBorderizeOrRandomize && !ctx.brush_system) {
-    spdlog::error("No brush_system for map borderize/randomize operation");
-    pending_ = CleanupType::None;
+  if (is_borderize_or_randomize && !ctx.brush_system) {
+    Core::UserFeedback::postAlertOrLog(
+        ctx.feedback, Severity::Error, "Cleanup", "Map Operation Failed",
+        "Brush system is unavailable for map borderize/randomize.");
     return;
   }
 
-  Services::CleanupResult cleanup_result;
-  size_t map_mutated_tiles = 0;
+  auto cleanup_res = std::make_shared<Services::CleanupResult>();
+  auto brush_res = std::make_shared<Services::MapBorderizeTaskResult>();
 
-  switch (pending_) {
+  auto invalidate_positions =
+      [tabs = ctx.tab_manager, rm = ctx.rendering_manager, session_id](
+          std::span<const Domain::Position> positions) {
+        if (positions.empty()) {
+          return;
+        }
+        if (auto *live = tabs ? tabs->findSessionById(session_id) : nullptr) {
+          live->notifyTilesVisualRollback(positions);
+        } else if (rm) {
+          if (auto *state = rm->getRenderState(session_id)) {
+            state->invalidateAll();
+          }
+        }
+      };
+
+  std::unique_ptr<Core::Jobs::ITimeSlicedTask> task;
+  switch (type) {
   case CleanupType::InvalidItems:
-    spdlog::info("Running cleanInvalidItems...");
-    cleanup_result = Services::MapCleanupService::cleanInvalidItems(
-        *session->getMap(), *ctx.client_data);
-    spdlog::info("cleanInvalidItems: processed {} tiles, removed {} items",
-                 cleanup_result.tiles_processed, cleanup_result.items_removed);
+    task = Services::MapCleanupService::createCleanupTask({
+        .kind = Services::MapCleanupKind::InvalidItems,
+        .map = session->getMap(),
+        .client_data = client_data,
+        .history = &session->getHistoryManager(),
+        .result = cleanup_res,
+    });
     break;
-
   case CleanupType::HouseItems:
-    spdlog::info("Running cleanHouseItems...");
-    cleanup_result = Services::MapCleanupService::cleanHouseItems(
-        *session->getMap(), *ctx.client_data);
-    spdlog::info("cleanHouseItems: removed {} items",
-                 cleanup_result.items_removed);
+    task = Services::MapCleanupService::createCleanupTask({
+        .kind = Services::MapCleanupKind::HouseItems,
+        .map = session->getMap(),
+        .client_data = client_data,
+        .history = &session->getHistoryManager(),
+        .result = cleanup_res,
+    });
     break;
-
   case CleanupType::InvalidZones:
-    spdlog::info("Running cleanInvalidZones...");
-    cleanup_result =
-        Services::MapCleanupService::cleanInvalidZones(*session->getMap());
-    spdlog::info("cleanInvalidZones: cleaned {} invalid zone entries",
-                 cleanup_result.items_removed);
+    task = Services::MapCleanupService::createCleanupTask({
+        .kind = Services::MapCleanupKind::InvalidZones,
+        .map = session->getMap(),
+        .history = &session->getHistoryManager(),
+        .result = cleanup_res,
+    });
     break;
-
   case CleanupType::InvalidHouses:
-    spdlog::info("Running clearInvalidHouses...");
-    cleanup_result =
-        Services::MapCleanupService::clearInvalidHouses(*session->getMap());
-    spdlog::info("clearInvalidHouses: cleaned {} invalid house references",
-                 cleanup_result.items_removed);
+    task = Services::MapCleanupService::createCleanupTask({
+        .kind = Services::MapCleanupKind::InvalidHouses,
+        .map = session->getMap(),
+        .history = &session->getHistoryManager(),
+        .result = cleanup_res,
+    });
     break;
-
   case CleanupType::BorderizeMap:
-    spdlog::info("Running borderizeMap...");
-    map_mutated_tiles = Services::MapBorderizeService::borderizeMap(
-        *session->getMap(), session->getHistoryManager(),
-        ctx.brush_system->getRegistry(), ctx.client_data,
-        &ctx.brush_system->getSettingsService());
-    spdlog::info("borderizeMap: modified {} tiles", map_mutated_tiles);
+    task = Services::MapBorderizeService::createBorderizeMapTask({
+        .map = session->getMap(),
+        .history = &session->getHistoryManager(),
+        .registry = &ctx.brush_system->getRegistry(),
+        .client_data = client_data,
+        .brush_settings = &ctx.brush_system->getSettingsService(),
+        .result = brush_res,
+        .on_positions_invalidated = invalidate_positions,
+    });
     break;
-
   case CleanupType::RandomizeMap:
-    spdlog::info("Running randomizeMap...");
-    map_mutated_tiles = Services::MapBorderizeService::randomizeMap(
-        *session->getMap(), session->getHistoryManager(),
-        ctx.brush_system->getRegistry(), ctx.client_data);
-    spdlog::info("randomizeMap: modified {} ground tiles", map_mutated_tiles);
+    task = Services::MapBorderizeService::createRandomizeMapTask({
+        .map = session->getMap(),
+        .history = &session->getHistoryManager(),
+        .registry = &ctx.brush_system->getRegistry(),
+        .client_data = client_data,
+        .result = brush_res,
+        .on_positions_invalidated = invalidate_positions,
+    });
     break;
-
   case CleanupType::None:
-    spdlog::warn("No pending cleanup operation");
-    break;
+    return;
   }
 
-  if (cleanup_result.items_removed > 0 || cleanup_result.tiles_removed > 0 ||
-      map_mutated_tiles > 0) {
-    session->getMap()->markChanged();
-    session->setModified(true);
-    if (map_mutated_tiles > 0) {
-      session->getSelectionService().clear();
+  auto *runner = ctx.operation_runner ? ctx.operation_runner : operation_runner_;
+  if (!runner) {
+    Core::UserFeedback::postAlertOrLog(
+        ctx.feedback, Severity::Error, "Cleanup", "Cleanup Failed",
+        "Operation runner is unavailable.", {},
+        Core::UserFeedback::ModalPriority::Normal, session_id);
+    return;
+  }
+
+  auto on_finish = [tabs = ctx.tab_manager, rm = ctx.rendering_manager,
+                    feedback = ctx.feedback, session_id, type,
+                    is_borderize_or_randomize, cleanup_res,
+                    brush_res](JobState final_state, const std::string &err,
+                               const std::vector<std::string> &) {
+    auto *live = tabs ? tabs->findSessionById(session_id) : nullptr;
+    if (final_state == JobState::Cancelled) {
+      if (rm && (!is_borderize_or_randomize || !live)) {
+        if (auto *state = rm->getRenderState(session_id)) {
+          state->invalidateAll();
+        }
+      }
+      Core::UserFeedback::postStatusOrLog(feedback, Severity::Info, "Cleanup",
+                                          formatCancelSummary(type));
+      return;
     }
-    session->reconcileTrackedSearchResults();
-    session->invalidateUniquenessIndex();
-    if (ctx.rendering_manager) {
-      if (auto *state =
-              ctx.rendering_manager->getRenderState(session->getID())) {
-        state->invalidateAll();
+
+    if (final_state == JobState::Failed) {
+      if (!feedback) {
+        spdlog::error("Map cleanup failed: {}",
+                      err.empty() ? "Unknown error." : err);
+      }
+      return;
+    }
+
+    const bool changed = (cleanup_res->items_removed > 0u ||
+                          cleanup_res->tiles_removed > 0u ||
+                          brush_res->mutated_tiles > 0u);
+    if (changed && live && live->getMap()) {
+      live->setModified(true);
+      if (brush_res->mutated_tiles > 0u) {
+        live->getSelectionService().clear();
+      }
+      live->reconcileTrackedSearchResults();
+      live->invalidateUniquenessIndex();
+      if (rm) {
+        if (auto *state = rm->getRenderState(session_id)) {
+          state->invalidateAll();
+        }
       }
     }
-  }
 
-  pending_ = CleanupType::None;
+    std::string summary =
+        formatCompletionSummary(type, *cleanup_res, *brush_res);
+    if (!summary.empty()) {
+      Core::UserFeedback::postStatusOrLog(
+          feedback, changed ? Severity::Success : Severity::Info, "Cleanup",
+          std::move(summary));
+    }
+  };
+
+  const bool started = runner->startTimeSlicedTask(
+      Core::UserFeedback::TimeSlicedJobSpec{
+          .task = std::move(task),
+          .lock_session_id = session_id,
+          .owner_token = owner_.token(),
+          .feedback_sink = ctx.feedback,
+          .feedback_source = "Cleanup",
+          .on_complete = std::move(on_finish),
+      });
+  if (!started) {
+    Core::UserFeedback::postStatusOrLog(
+        ctx.feedback, Severity::Warning, "Cleanup",
+        "Cannot run map cleanup while another operation is in progress.");
+  }
 }
 
 } // namespace MapEditor::Presentation

@@ -37,21 +37,20 @@ void EditHouseDialog::open(const Domain::ChunkedMap &map, uint32_t houseId) {
   editGuildhall_ = house->is_guildhall;
   editClientId_ = static_cast<int>(house->client_id);
   editBeds_ = static_cast<int>(house->beds);
-  pendingCloseTitle_.clear();
+  escape_guard_.reset();
   shouldOpen_ = true;
 }
 
 void EditHouseDialog::reset() {
-  if (isOpen_) {
-    pendingCloseTitle_ = kPopupTitle;
-  }
   shouldOpen_ = false;
   isOpen_ = false;
   originalId_ = 0;
   nameBuf_[0] = '\0';
+  escape_guard_.reset();
 }
 
-void EditHouseDialog::renderFormFields(const Domain::ChunkedMap &map) {
+void EditHouseDialog::renderFormFields(const Domain::ChunkedMap &map,
+                                       bool justOpened) {
   constexpr float kFieldWidth = 240.0f;
   if (!ImGui::BeginTable("##edit_house_tbl", 2,
                          ImGuiTableFlags_SizingFixedFit)) {
@@ -68,7 +67,7 @@ void EditHouseDialog::renderFormFields(const Domain::ChunkedMap &map) {
   ImGui::TextUnformatted("Name:");
   ImGui::TableNextColumn();
   ImGui::SetNextItemWidth(kFieldWidth);
-  if (ImGui::IsWindowAppearing()) {
+  if (justOpened || ImGui::IsWindowAppearing()) {
     ImGui::SetKeyboardFocusHere();
   }
   ImGui::InputText("##house_name", nameBuf_.data(), nameBuf_.size());
@@ -100,7 +99,8 @@ void EditHouseDialog::renderFormFields(const Domain::ChunkedMap &map) {
     for (const auto *t : towns) {
       ImGui::PushID(static_cast<int>(t->id));
       const std::string lbl =
-          t->name.empty() ? std::format("Town {}", t->id) : t->name;
+          t->name.empty() ? std::format("Town {}", t->id)
+                          : Utils::escapeImGuiLabel(t->name);
       if (ImGui::Selectable(lbl.c_str(),
                             editTownId_ == static_cast<int>(t->id))) {
         editTownId_ = static_cast<int>(t->id);
@@ -158,9 +158,9 @@ void EditHouseDialog::renderFormFields(const Domain::ChunkedMap &map) {
   ImGui::EndTable();
 }
 
-bool EditHouseDialog::renderValidationStatus(const Domain::ChunkedMap &map,
-                                             uint32_t &outNewId,
-                                             bool &outIdChanged) const {
+bool EditHouseDialog::renderValidationStatus(
+    const Domain::ChunkedMap &map, uint32_t &outNewId, bool &outIdChanged,
+    std::string_view &outDisabledReason) const {
   outNewId = static_cast<uint32_t>(std::max(1, editId_));
   outIdChanged = (outNewId != originalId_);
   const bool idTaken = outIdChanged && (map.getHouse(outNewId) != nullptr);
@@ -199,6 +199,13 @@ bool EditHouseDialog::renderValidationStatus(const Domain::ChunkedMap &map,
                        " Another house already uses this name.");
   }
 
+  if (nameEmpty) {
+    outDisabledReason = "Enter a house name";
+  } else if (idTaken) {
+    outDisabledReason = "House ID is already in use";
+  } else {
+    outDisabledReason = {};
+  }
   return !idTaken && !nameEmpty;
 }
 
@@ -239,61 +246,50 @@ void EditHouseDialog::commitSave(Domain::ChunkedMap *map,
 
 void EditHouseDialog::renderFooterButtons(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
-    bool canSave, uint32_t newId, bool idChanged, EditHouseResult &result) {
+    bool canSave, std::string_view saveDisabledReason, uint32_t newId,
+    bool idChanged, bool justOpened, EditHouseResult &result) {
   ImGui::Spacing();
   ImGui::Separator();
   ImGui::Spacing();
 
-  const ImGuiStyle &style = ImGui::GetStyle();
-  constexpr const char *kSaveLbl = ICON_FA_FLOPPY_DISK " Save";
-  constexpr const char *kCancelLbl = ICON_FA_XMARK " Cancel";
-  const float btnW = std::max(
-      96.0f, std::max(ImGui::CalcTextSize(kSaveLbl).x,
-                      ImGui::CalcTextSize(kCancelLbl).x) +
-                 style.FramePadding.x * 2.0f + 16.0f);
-  const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
-  const float totalW = btnW * 2.0f + style.ItemSpacing.x;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
-
-  const ImVec4 accent = SemanticColors::INFO;
-  ImGui::BeginDisabled(!canSave);
-  ImGui::PushStyleColor(ImGuiCol_Button, accent);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                        SemanticColors::Lighten(accent));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-  ImGui::PushStyleColor(ImGuiCol_Text,
-                        SemanticColors::AccentButtonText(accent));
-  const bool pressedSave = ImGui::Button(kSaveLbl, btnSize);
-  ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
+  const std::array<Utils::ModalButtonSpec, 2> buttons{{
+      {
+          .label = ICON_FA_FLOPPY_DISK " Save",
+          .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+          .disabled = !canSave,
+          .enabled_tooltip = "Save house changes (Enter)",
+          .disabled_tooltip = saveDisabledReason,
+      },
+      {
+          .label = ICON_FA_XMARK " Cancel",
+          .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+          .enabled_tooltip = "Discard changes (Esc)",
+      },
+  }};
+  const int clicked = Utils::renderPatternAFooter(buttons, nullptr, 96.0f);
+  const bool escCancel = escape_guard_.consumeEscapeIfSafe();
 
   const bool pressedEnter =
-      canSave && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-      (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
-  if (pressedSave || pressedEnter) {
+      canSave && !justOpened && !ImGui::IsWindowAppearing() &&
+      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+      ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+      (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+  if (clicked == 0 || pressedEnter) {
     commitSave(map, history, newId, idChanged, result);
-    ImGui::CloseCurrentPopup();
     isOpen_ = false;
-  }
-
-  ImGui::SameLine();
-  if (ImGui::Button(kCancelLbl, btnSize) ||
-      (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-       ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-    ImGui::CloseCurrentPopup();
+    escape_guard_.reset();
+  } else if (clicked == 1 || escCancel) {
     isOpen_ = false;
+    escape_guard_.reset();
   }
 }
 
 EditHouseResult EditHouseDialog::render(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history) {
   EditHouseResult result;
-  Utils::drainPendingPopupModalClose(pendingCloseTitle_);
+  const bool justOpened = shouldOpen_;
   if (shouldOpen_) {
-    ImGui::OpenPopup(kPopupTitle);
     shouldOpen_ = false;
     isOpen_ = true;
   }
@@ -301,30 +297,31 @@ EditHouseResult EditHouseDialog::render(
     return result;
   }
 
-  const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(380.0f, 0.0f), ImGuiCond_Appearing);
+  const float dpi = std::max(1.0f, ImGui::GetStyle().FontScaleDpi);
+  Utils::prepareCenteredDialogWindow(ImVec2(380.0f * dpi, 0.0f), justOpened,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
 
-  if (ImGui::BeginPopupModal(kPopupTitle, nullptr,
-                             ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoResize)) {
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoResize;
+  if (ImGui::Begin(kPopupTitle, nullptr, kFlags)) {
     if (!map || !map->getHouse(originalId_)) {
-      ImGui::CloseCurrentPopup();
       isOpen_ = false;
-      ImGui::EndPopup();
+      escape_guard_.reset();
+      ImGui::End();
       return result;
     }
 
-    renderFormFields(*map);
+    renderFormFields(*map, justOpened);
     uint32_t newId = originalId_;
     bool idChanged = false;
-    const bool canSave = renderValidationStatus(*map, newId, idChanged);
-    renderFooterButtons(map, history, canSave, newId, idChanged, result);
-
-    ImGui::EndPopup();
-  } else {
-    isOpen_ = false;
+    std::string_view saveDisabledReason{};
+    const bool canSave =
+        renderValidationStatus(*map, newId, idChanged, saveDisabledReason);
+    renderFooterButtons(map, history, canSave, saveDisabledReason, newId,
+                        idChanged, justOpened, result);
   }
+  ImGui::End();
 
   return result;
 }

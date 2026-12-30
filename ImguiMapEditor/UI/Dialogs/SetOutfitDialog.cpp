@@ -32,38 +32,19 @@ constexpr std::array<SpeedPreset, 6> kSpeedPresets = {{
     {"GM (1000)", 1000},
 }};
 
-class ScopedAccentBtn {
-public:
-  explicit ScopedAccentBtn(const ImVec4 &accent) {
-    ImGui::PushStyleColor(ImGuiCol_Button, accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                          SemanticColors::Lighten(accent));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                          SemanticColors::Darken(accent));
-    ImGui::PushStyleColor(ImGuiCol_Text,
-                          SemanticColors::AccentButtonText(accent));
-  }
-  ~ScopedAccentBtn() { ImGui::PopStyleColor(4); }
-  ScopedAccentBtn(const ScopedAccentBtn &) = delete;
-  ScopedAccentBtn &operator=(const ScopedAccentBtn &) = delete;
-};
-
 } // namespace
 
 void SetOutfitDialog::open(const Domain::PreviewPlayerProfile &current,
-                           Services::ClientDataService *client_data,
-                           Services::SpriteManager *sprite_manager,
                            ApplyCallback on_apply) {
   draft_profile_ = current;
   draft_profile_.outfit.lookItem = 0;
   draft_profile_.speed = std::clamp(draft_profile_.speed, 10, 1500);
   ::MapEditor::Utils::copyTruncate(nickname_buf_,
                                    draft_profile_.nickname.c_str());
-  client_data_ = client_data;
-  sprite_manager_ = sprite_manager;
   on_apply_ = std::move(on_apply);
   is_open_ = true;
   should_open_ = true;
+  escape_guard_.reset();
   picker_.reset(draft_profile_.outfit.lookMount, 2);
   picker_.invalidateCatalog();
 }
@@ -71,14 +52,18 @@ void SetOutfitDialog::open(const Domain::PreviewPlayerProfile &current,
 void SetOutfitDialog::close() {
   is_open_ = false;
   should_open_ = false;
+  escape_guard_.reset();
+  on_apply_ = nullptr;
 }
 
-void SetOutfitDialog::render() {
-  if (should_open_) {
-    ImGui::OpenPopup(kModalId);
-    should_open_ = false;
-  }
+void SetOutfitDialog::render(Services::ClientDataService *client_data,
+                             Services::SpriteManager *sprite_manager) {
   if (!is_open_) {
+    should_open_ = false;
+    return;
+  }
+  if (!client_data) {
+    close();
     return;
   }
 
@@ -88,17 +73,20 @@ void SetOutfitDialog::render() {
   ImGui::SetNextWindowSize(ImVec2(1020.0f, 580.0f), ImGuiCond_Appearing);
   ImGui::SetNextWindowSizeConstraints(ImVec2(860.0f, 480.0f),
                                       ImVec2(FLT_MAX, FLT_MAX));
+  if (should_open_) {
+    ImGui::SetNextWindowFocus();
+    should_open_ = false;
+  }
 
-  bool popup_open = is_open_;
-  if (ImGui::BeginPopupModal(kModalId, &popup_open,
-                             ImGuiWindowFlags_NoCollapse)) {
-    const bool esc =
-        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape);
-    if (!popup_open || esc) {
+  bool window_open = is_open_;
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoCollapse |
+                                      ImGuiWindowFlags_NoDocking |
+                                      ImGuiWindowFlags_NoSavedSettings;
+  if (ImGui::Begin(kModalId, &window_open, kFlags)) {
+    const bool esc = escape_guard_.consumeEscapeIfSafe(ImGui::IsWindowAppearing());
+    if (!window_open || esc) {
       close();
-      ImGui::CloseCurrentPopup();
-      ImGui::EndPopup();
+      ImGui::End();
       return;
     }
 
@@ -106,8 +94,8 @@ void SetOutfitDialog::render() {
         260.0f, ImGui::GetContentRegionAvail().y -
                     ImGui::GetFrameHeightWithSpacing() - 14.0f);
     const OutfitPickerContext ctx{
-        .client_data = client_data_,
-        .sprite_manager = sprite_manager_,
+        .client_data = client_data,
+        .sprite_manager = sprite_manager,
         .app_settings = app_settings_,
     };
     const StandardOutfitPickerOptions opts{
@@ -123,9 +111,11 @@ void SetOutfitDialog::render() {
     };
     (void)picker_.renderStandard(draft_profile_.outfit, ctx, opts);
     renderFooter();
-    ImGui::EndPopup();
-  } else {
-    is_open_ = popup_open;
+  }
+  ImGui::End();
+
+  if (!window_open) {
+    close();
   }
 }
 
@@ -177,45 +167,35 @@ void SetOutfitDialog::renderPlayerSettingsSection() {
 void SetOutfitDialog::renderFooter() {
   ImGui::Separator();
   ImGui::Spacing();
-  const float fp = ImGui::GetStyle().FramePadding.x * 2.0f;
-  const float sp = ImGui::GetStyle().ItemSpacing.x;
-  const float frame_h = ImGui::GetFrameHeight();
-  const char *apply_lbl = ICON_FA_FLOPPY_DISK " Apply";
-  const char *ok_lbl = ICON_FA_CHECK " OK";
-  const char *cancel_lbl = ICON_FA_XMARK " Cancel";
-  auto calcW = [&](const char *txt) {
-    return ImGui::CalcTextSize(txt).x + fp + 12.0f;
-  };
-  const float btn_w =
-      std::max({calcW(apply_lbl), calcW(ok_lbl), calcW(cancel_lbl), 96.0f});
-  ImGui::SetCursorPosX(
-      std::max(ImGui::GetCursorPosX(),
-               ImGui::GetWindowContentRegionMax().x -
-                   (btn_w * 3.0f + sp * 2.0f)));
-
   // Pattern A: [Apply] [OK] [Cancel] with identical sibling width and height.
-  if (ImGui::Button(apply_lbl, ImVec2(btn_w, frame_h)) && on_apply_) {
+  const std::array<Utils::ModalButtonSpec, 3> buttons{{
+      {
+          .label = ICON_FA_FLOPPY_DISK " Apply",
+          .emphasis = Utils::ModalButtonEmphasis::SecondaryNeutral,
+          .enabled_tooltip = "Apply player and outfit changes without closing",
+      },
+      {
+          .label = ICON_FA_CHECK " OK",
+          .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+          .enabled_tooltip = "Apply player and outfit changes and close",
+      },
+      {
+          .label = ICON_FA_XMARK " Cancel",
+          .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+          .enabled_tooltip = "Close without applying",
+      },
+  }};
+  const int clicked = Utils::renderPatternAFooter(buttons, nullptr, 96.0f);
+  if (clicked == 0 && on_apply_) {
     on_apply_(draft_profile_);
-  }
-  Utils::SetTooltipOnHover("Apply player and outfit changes without closing");
-  ImGui::SameLine();
-  {
-    ScopedAccentBtn accent(SemanticColors::INFO);
-    if (ImGui::Button(ok_lbl, ImVec2(btn_w, frame_h))) {
-      if (on_apply_) {
-        on_apply_(draft_profile_);
-      }
-      close();
-      ImGui::CloseCurrentPopup();
+  } else if (clicked == 1) {
+    if (on_apply_) {
+      on_apply_(draft_profile_);
     }
-  }
-  Utils::SetTooltipOnHover("Apply player and outfit changes and close");
-  ImGui::SameLine();
-  if (ImGui::Button(cancel_lbl, ImVec2(btn_w, frame_h))) {
     close();
-    ImGui::CloseCurrentPopup();
+  } else if (clicked == 2) {
+    close();
   }
-  Utils::SetTooltipOnHover("Close without applying");
 }
 
 } // namespace MapEditor::UI

@@ -145,6 +145,39 @@ void SpriteAtlasLUT::stageUpdate(uint32_t sprite_id,
   staged_entries_.emplace_back(sprite_id, makeRegionEntry(region));
 }
 
+void SpriteAtlasLUT::discardStagedIds(std::span<const uint32_t> sprite_ids) {
+  if (staged_entries_.empty() || sprite_ids.empty()) {
+    return;
+  }
+  std::erase_if(staged_entries_, [&](const std::pair<uint32_t, Entry> &item) {
+    return std::find(sprite_ids.begin(), sprite_ids.end(), item.first) !=
+           sprite_ids.end();
+  });
+}
+
+void SpriteAtlasLUT::invalidateRange(uint32_t start_id,
+                                     uint32_t end_id_exclusive,
+                                     std::span<const uint32_t> evicted_ids,
+                                     SDL_GPUCopyPass *copy_pass) {
+  if (start_id >= end_id_exclusive) {
+    return;
+  }
+  std::erase_if(staged_entries_, [&](const std::pair<uint32_t, Entry> &item) {
+    return item.first >= start_id && item.first < end_id_exclusive;
+  });
+  if (!isInitialized() || device_ == nullptr || !device_->isValid() ||
+      evicted_ids.empty()) {
+    return;
+  }
+  const Entry invalid_entry{};
+  for (uint32_t id : evicted_ids) {
+    if (id >= start_id && id < end_id_exclusive && id < MAX_SPRITES) {
+      staged_entries_.emplace_back(id, invalid_entry);
+    }
+  }
+  flushDirty(*device_, copy_pass);
+}
+
 void SpriteAtlasLUT::flushDirty(SDL_GPUCopyPass *copy_pass,
                                 GpuStagingRing *staging) {
   if (device_ != nullptr) {

@@ -9,8 +9,13 @@
 #include <utility>
 #include <vector>
 
+#include "Core/ScopedOwnerToken.h"
 #include "Domain/Position.h"
 #include "Services/Map/ItemPropertyClearService.h"
+
+namespace MapEditor::Core::UserFeedback {
+class IFeedbackSink;
+} // namespace MapEditor::Core::UserFeedback
 
 namespace MapEditor::Domain {
 class ChunkedMap;
@@ -19,16 +24,12 @@ class HistoryManager;
 } // namespace History
 } // namespace MapEditor::Domain
 
-namespace MapEditor::UI {
-class ConfirmationDialog;
-} // namespace MapEditor::UI
-
 namespace MapEditor::Presentation {
 
 /**
  * Outcome returned by SearchClearConfirmController::requestClear().
- * Allows callers to emit an immediate info/warning toast when nothing is
- * clearable instead of opening an empty destructive modal.
+ * Allows callers to emit an immediate info/warning status notice when nothing
+ * is clearable instead of opening an empty destructive modal.
  */
 enum class ClearRequestStatus : uint8_t {
   OpenedDialog = 0,
@@ -39,32 +40,28 @@ enum class ClearRequestStatus : uint8_t {
 
 /**
  * Coordinates destructive confirmation modal flow for clearing item properties
- * triggered from Search Results (single item, multi-selection, or group).
+ * triggered from Search Results (single item, multi-selection, or group) via
+ * Core::UserFeedback::IFeedbackSink::requestChoice().
  *
- * Value-owned inside DialogContainer alongside a dedicated
- * UI::ConfirmationDialog instance. Binds pending requests to SessionID so tab
- * switches, closes, or client reloads can never mutate the wrong map.
+ * Binds pending requests to SessionID and Core::ScopedOwner so tab switches,
+ * closes, or client reloads can never mutate the wrong map.
  */
 class SearchClearConfirmController {
 public:
   using SessionID = uint64_t;
+  using MutatedCallback =
+      std::function<void(std::span<const Domain::Position>, size_t)>;
 
   struct RequestContext {
-    UI::ConfirmationDialog *dialog = nullptr;
-    const Domain::ChunkedMap *map = nullptr;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
+    Domain::ChunkedMap *map = nullptr;
+    Domain::History::HistoryManager *history = nullptr;
     SessionID session_id = 0;
     std::vector<std::pair<Domain::Position, uint64_t>> targets;
     std::string scope_label;
     std::string operation_label = "Clear Group Item Properties";
     bool is_single_item = false;
-  };
-
-  struct ProcessContext {
-    UI::ConfirmationDialog *dialog = nullptr;
-    Domain::ChunkedMap *map = nullptr;
-    Domain::History::HistoryManager *history = nullptr;
-    SessionID active_session_id = 0;
-    std::function<void(std::span<const Domain::Position>, size_t)> on_mutated;
+    MutatedCallback on_mutated;
     bool show_notifications = true;
   };
 
@@ -81,31 +78,22 @@ public:
   /**
    * Inspects candidate targets against the live map via
    * Services::Map::inspectClearableItemProperties(). If at least one clearable
-   * item exists, stores pending state and opens UI::ConfirmationDialog in
-   * Pattern A destructive style; otherwise returns NothingClearable or
-   * TargetsMissing without opening the modal.
+   * item exists, stores pending state and requests a destructive Pattern A
+   * choice via ctx.feedback; otherwise returns NothingClearable or
+   * TargetsMissing without opening a modal.
    */
   [[nodiscard]] ClearRequestStatus requestClear(const RequestContext &ctx);
 
   /**
-   * Clears pending confirmation state and safely resets the confirmation
-   * dialog. Call on tab switch, session destroy, or client data unload.
+   * Clears pending confirmation state and invalidates any queued choice modal.
+   * Call on tab switch, session destroy, or client data unload.
    */
-  void cancel(UI::ConfirmationDialog *dialog = nullptr) noexcept;
+  void cancel() noexcept;
 
   /**
    * Cancels pending confirmation only if it belongs to session_id.
    */
-  void cancelIfSession(SessionID session_id,
-                       UI::ConfirmationDialog *dialog = nullptr) noexcept;
-
-  /**
-   * Renders the confirmation dialog every frame and, on user confirmation,
-   * validates active_session_id, executes clearSingleItemProperties (1 target)
-   * or clearBatchItemProperties (> 1 targets), notifies on_mutated, displays
-   * result toast (when show_notifications is true), and clears pending state.
-   */
-  void processFrame(const ProcessContext &ctx);
+  void cancelIfSession(SessionID session_id) noexcept;
 
   [[nodiscard]] bool hasPending() const noexcept { return pending_.active; }
   [[nodiscard]] SessionID pendingSessionId() const noexcept {
@@ -122,8 +110,14 @@ private:
     bool active = false;
   };
 
+  void executePendingClear(Domain::ChunkedMap *map,
+                           Domain::History::HistoryManager *history,
+                           const MutatedCallback &on_mutated,
+                           bool show_notifications,
+                           Core::UserFeedback::IFeedbackSink *feedback);
+
+  Core::ScopedOwner owner_{};
   PendingClearRequest pending_{};
-  UI::ConfirmationDialog *active_dialog_ = nullptr;
 };
 
 } // namespace MapEditor::Presentation

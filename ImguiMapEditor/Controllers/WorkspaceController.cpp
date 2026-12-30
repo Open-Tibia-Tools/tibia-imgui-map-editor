@@ -29,11 +29,11 @@ WorkspaceController::WorkspaceController(
 void WorkspaceController::bindSession(
     Core::IEditorSessionView *session, Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
-    Services::ViewSettings * /*view_settings*/,
     Domain::Tileset::TilesetRegistry *tileset_registry,
     Domain::Palette::PaletteRegistry *palette_registry,
-    const Domain::Position *initial_camera_pos) {
-  if (hooks_.on_close_properties_dialogs) {
+    const Domain::Position *initial_camera_pos,
+    bool reuse_workspace_client) {
+  if (!reuse_workspace_client && hooks_.on_close_properties_dialogs) {
     hooks_.on_close_properties_dialogs();
   }
 
@@ -64,21 +64,30 @@ void WorkspaceController::bindSession(
   // 5. Reset BrowseTileWindow transient view state for new session
   browse_tile_window_.reset();
 
-  // 6. Initialize PaletteWindowManager (now requires both registries)
+  // 6. Initialize PaletteWindowManager (only initialize & restore layout on
+  // initial workspace load so second-tab opens preserve in-session layout)
   if (palette_window_manager_ && tileset_registry && palette_registry) {
-    palette_window_manager_->initialize(client_data, sprite_manager,
-                                        &brush_controller_, *tileset_registry,
-                                        *palette_registry);
-    palette_window_manager_->setMapSession(
-        session ? session->getMap() : nullptr,
-        session ? &session->getHistoryManager() : nullptr);
-    palette_window_manager_->restoreState();
+    if (!reuse_workspace_client || !palette_state_restored_) {
+      palette_window_manager_->initialize(client_data, sprite_manager,
+                                          &brush_controller_, *tileset_registry,
+                                          *palette_registry);
+      palette_window_manager_->setMapSession(
+          session ? session->getMap() : nullptr,
+          session ? &session->getHistoryManager() : nullptr);
+      palette_window_manager_->restoreState();
+      palette_state_restored_ = true;
+    } else {
+      palette_window_manager_->setMapSession(
+          session ? session->getMap() : nullptr,
+          session ? &session->getHistoryManager() : nullptr);
+    }
   }
 
   // 7. Update BrushController
   if (session) {
     brush_controller_.initialize(session->getMap(),
-                                 &session->getHistoryManager(), client_data);
+                                 &session->getHistoryManager(), client_data,
+                                 session->getID());
 
     // Wire preview service & selection mask (selecting a brush preserves SelectionService)
     brush_controller_.setPreviewService(&session->getPreviewService());
@@ -133,6 +142,7 @@ void WorkspaceController::unbindSession() {
   if (palette_window_manager_) {
     palette_window_manager_->unbindSession();
   }
+  palette_state_restored_ = false;
 }
 
 } // namespace MapEditor::Presentation

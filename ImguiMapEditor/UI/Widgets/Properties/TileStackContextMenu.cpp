@@ -375,7 +375,7 @@ void renderItemRowContextMenu(const Domain::Item &item,
       action = makeContextAction(
           ContextActions::CopyTextAction{
               .text = type->name,
-              .toast_message = "Item name copied to clipboard!"},
+              .status_message = "Item name copied to clipboard!"},
           item.getInstanceId(), stack_index, is_ground, sid);
     }
     if (has_sid &&
@@ -384,7 +384,7 @@ void renderItemRowContextMenu(const Domain::Item &item,
       action = makeContextAction(
           ContextActions::CopyTextAction{
               .text = std::to_string(item.getServerId()),
-              .toast_message = "Item ID copied to clipboard!"},
+              .status_message = "Item ID copied to clipboard!"},
           item.getInstanceId(), stack_index, is_ground, sid);
     }
     if (has_cid &&
@@ -394,7 +394,7 @@ void renderItemRowContextMenu(const Domain::Item &item,
       action = makeContextAction(
           ContextActions::CopyTextAction{
               .text = std::to_string(cid),
-              .toast_message = "Item client ID copied to clipboard!"},
+              .status_message = "Item client ID copied to clipboard!"},
           item.getInstanceId(), stack_index, is_ground, sid);
     }
     if (has_pos &&
@@ -404,7 +404,7 @@ void renderItemRowContextMenu(const Domain::Item &item,
       action = makeContextAction(
           ContextActions::CopyTextAction{
               .text = formatCopyPosition(ctx.tile_pos),
-              .toast_message = "Position copied to clipboard!"},
+              .status_message = "Position copied to clipboard!"},
           item.getInstanceId(), stack_index, is_ground, sid);
     }
   }
@@ -485,7 +485,7 @@ void renderCreatureContextMenu(const Domain::Creature &creature,
     action = makeContextAction(
         ContextActions::CopyTextAction{
             .text = creature.name,
-            .toast_message = "Creature name copied to clipboard!"},
+            .status_message = "Creature name copied to clipboard!"},
         creature.getInstanceId());
   }
   if (ctx.tile_pos.isValid() &&
@@ -495,7 +495,7 @@ void renderCreatureContextMenu(const Domain::Creature &creature,
     action = makeContextAction(
         ContextActions::CopyTextAction{
             .text = formatCopyPosition(ctx.tile_pos),
-            .toast_message = "Position copied to clipboard!"},
+            .status_message = "Position copied to clipboard!"},
         creature.getInstanceId());
   }
 
@@ -551,7 +551,7 @@ void renderSpawnContextMenu(const Domain::Spawn &spawn,
     action = makeContextAction(
         ContextActions::CopyTextAction{
             .text = formatCopyPosition(ctx.tile_pos),
-            .toast_message = "Position copied to clipboard!"},
+            .status_message = "Position copied to clipboard!"},
         spawn.getInstanceId());
   }
 
@@ -566,7 +566,7 @@ void renderSpawnContextMenu(const Domain::Spawn &spawn,
   ImGui::EndPopup();
 }
 
-void renderMarkerContextMenu(const char *name_toast_subject,
+void renderMarkerContextMenu(const char *name_status_subject,
                              const std::string &name,
                              const Domain::Position &tile_pos,
                              TileStackAction &action) {
@@ -576,8 +576,8 @@ void renderMarkerContextMenu(const char *name_toast_subject,
           "Copy Name", Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILE_LINES))) {
     action = makeContextAction(ContextActions::CopyTextAction{
         .text = name,
-        .toast_message = std::format("{} name copied to clipboard!",
-                                     name_toast_subject)});
+        .status_message = std::format("{} name copied to clipboard!",
+                                      name_status_subject)});
   }
   if (tile_pos.isValid() &&
       Utils::menuItemWithIcon(
@@ -585,7 +585,7 @@ void renderMarkerContextMenu(const char *name_toast_subject,
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_LOCATION_DOT))) {
     action = makeContextAction(ContextActions::CopyTextAction{
         .text = formatCopyPosition(tile_pos),
-        .toast_message = "Position copied to clipboard!"});
+        .status_message = "Position copied to clipboard!"});
   }
   ImGui::EndPopup();
 }

@@ -103,6 +103,14 @@ public:
   int getTabCount() const override { return static_cast<int>(sessions_.size()); }
   EditorSession *getSession(int index) override;
   const EditorSession *getSession(int index) const override;
+  [[nodiscard]] EditorSession *
+  findSessionById(EditorSession::SessionID session_id,
+                  int *out_index = nullptr) noexcept;
+  [[nodiscard]] const EditorSession *
+  findSessionById(EditorSession::SessionID session_id,
+                  int *out_index = nullptr) const noexcept;
+  [[nodiscard]] int
+  findSessionByPath(const std::filesystem::path &path) const;
   bool hasUnsavedChanges() const;
 
   // Clipboard (shared across all tabs)
@@ -120,16 +128,27 @@ public:
     on_tab_changed_ = std::move(cb);
   }
 
-  // Session modification callback - fires when any session is modified (now
-  // takes bool)
-  using SessionModifiedCallback = std::function<void(bool modified)>;
+  // Session modification callback - tagged with owning SessionID
+  using SessionModifiedCallback =
+      std::function<void(EditorSession::SessionID session_id, bool modified)>;
   void setSessionModifiedCallback(SessionModifiedCallback cb) {
     on_session_modified_ = std::move(cb);
   }
-  using SessionTilesMutatedCallback =
-      std::function<void(std::span<const Domain::Position>)>;
+  using SessionTilesMutatedCallback = std::function<void(
+      EditorSession::SessionID session_id, std::span<const Domain::Position>)>;
   void setSessionTilesMutatedCallback(SessionTilesMutatedCallback cb) {
     on_session_tiles_mutated_ = std::move(cb);
+  }
+  using SessionFormatProfileChangedCallback =
+      std::function<void(EditorSession::SessionID session_id)>;
+  void setSessionFormatProfileChangedCallback(
+      SessionFormatProfileChangedCallback cb) {
+    on_session_format_profile_changed_ = std::move(cb);
+  }
+  using SessionMapBoundsChangedCallback = std::function<void(
+      EditorSession::SessionID session_id, uint16_t width, uint16_t height)>;
+  void setSessionMapBoundsChangedCallback(SessionMapBoundsChangedCallback cb) {
+    on_session_map_bounds_changed_ = std::move(cb);
   }
 
 private:
@@ -141,6 +160,8 @@ private:
   TabChangedCallback on_tab_changed_;
   SessionModifiedCallback on_session_modified_;
   SessionTilesMutatedCallback on_session_tiles_mutated_;
+  SessionFormatProfileChangedCallback on_session_format_profile_changed_;
+  SessionMapBoundsChangedCallback on_session_map_bounds_changed_;
   Services::ClientDataService *client_data_ = nullptr;
   Rendering::RenderingManager *rendering_manager_ = nullptr;
   EditorSession::SessionID next_session_id_ = 1;

@@ -29,6 +29,7 @@ HardcodedPaletteContext PaletteWindowManager::buildHardcodedContext() const {
       .appSettings = appSettings_,
       .technicalItems = technicalItems_,
       .zonePanelRegistry = zonePanelRegistry_,
+      .feedbackSink = feedbackSink_,
       .assignedTilesetBrushes = &assignedTilesetBrushes_,
       .assignedTilesetBrushesVersion = crossPaletteVersion_,
       .onSettingsChanged = onSettingsChanged_,
@@ -117,6 +118,12 @@ void PaletteWindowManager::setTechnicalItemRegistry(
 
 void PaletteWindowManager::setZonePanelRegistry(ZonePanelRegistry *zonePanels) {
   zonePanelRegistry_ = zonePanels;
+  pushContextToWindows();
+}
+
+void PaletteWindowManager::setFeedbackSink(
+    Core::UserFeedback::IFeedbackSink *feedbackSink) {
+  feedbackSink_ = feedbackSink;
   pushContextToWindows();
 }
 

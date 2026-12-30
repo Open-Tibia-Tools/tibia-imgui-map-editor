@@ -9,22 +9,29 @@
 #include <vector>
 
 #include "Application/ClientVersionManager.h"
+#include "Application/Coordination/CloseFlowCoordinator.h"
+#include "Application/DialogCallbackWiring.h"
 #include "Application/EditorSession.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Application/PropertiesWiring.h"
+#include "Application/ReplaceMediator.h"
+#include "Application/SearchMediator.h"
 #include "Application/SessionWiringService.h"
+#include "Application/UIComponentContainer.h"
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushSystem.h"
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
+#include "Core/FloorIterator.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include "Presentation/MainWindow.h"
-#include "Rendering/Frame/RenderState.h"
 #include "Rendering/Frame/RenderingManager.h"
-#include "Core/FloorIterator.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
-#include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
@@ -34,104 +41,113 @@ namespace MapEditor {
 
 namespace {
 
-void saveSessionUiState(const MapCallbackWiring::Context &ctx,
+void saveSessionUiState(const AppWiringContext &ctx,
                         AppLogic::EditorSession &old_session) {
+  auto *ui = ctx.ui;
+  auto *view_settings =
+      ctx.settings_registry ? &ctx.settings_registry->getViewSettings()
+                            : nullptr;
   auto &state = old_session.getViewState();
-  if (ctx.map_panel) {
-    state.camera_x = ctx.map_panel->getCameraPosition().x;
-    state.camera_y = ctx.map_panel->getCameraPosition().y;
-    state.zoom = ctx.map_panel->getZoom();
-    state.current_floor = ctx.map_panel->getCurrentFloor();
+  if (ui && ui->map_panel) {
+    state.camera_x = ui->map_panel->getCameraPosition().x;
+    state.camera_y = ui->map_panel->getCameraPosition().y;
+    state.zoom = ui->map_panel->getZoom();
+    state.current_floor = ui->map_panel->getCurrentFloor();
   }
-  if (ctx.view_settings) {
-    state.lighting_enabled = ctx.view_settings->map_lighting_enabled;
-    state.server_light_intensity =
-        ctx.view_settings->map_server_light_intensity;
-    state.server_light_color = ctx.view_settings->map_server_light_color;
-    state.client_ambient_percent =
-        ctx.view_settings->map_client_ambient_percent;
-    state.show_ingame_box = ctx.view_settings->show_ingame_box;
+  if (view_settings) {
+    state.lighting_enabled = view_settings->map_lighting_enabled;
+    state.server_light_intensity = view_settings->map_server_light_intensity;
+    state.server_light_color = view_settings->map_server_light_color;
+    state.client_ambient_percent = view_settings->map_client_ambient_percent;
+    state.show_ingame_box = view_settings->show_ingame_box;
   }
-  if (ctx.minimap) {
-    ctx.minimap->saveState(old_session.getMinimapState());
+  if (ui && ui->minimap_window) {
+    ui->minimap_window->saveState(old_session.getMinimapState());
   }
-  if (ctx.ingame_box) {
-    ctx.ingame_box->saveState(old_session.getIngamePreviewState());
+  if (ui && ui->ingame_box_window) {
+    ui->ingame_box_window->saveState(old_session.getIngamePreviewState());
   }
-  if (ctx.browse_tile) {
-    ctx.browse_tile->saveState(old_session);
+  if (ui && ui->browse_tile_window) {
+    ui->browse_tile_window->saveState(old_session);
   }
 }
 
-void restoreSessionUiState(const MapCallbackWiring::Context &ctx,
+void restoreSessionUiState(const AppWiringContext &ctx,
                            AppLogic::EditorSession &session) {
-  session.setViewSettings(ctx.view_settings);
+  auto *ui = ctx.ui;
+  auto *sr = ctx.settings_registry;
+  auto *view_settings = sr ? &sr->getViewSettings() : nullptr;
+  auto *selection_settings = sr ? &sr->getSelectionSettings() : nullptr;
+
+  session.setViewSettings(view_settings);
   session.setSelectionSettings(
-      ctx.selection_settings
-          ? ctx.selection_settings
-          : (ctx.input_controller
-                 ? &ctx.input_controller->getSelectionSettings()
+      selection_settings
+          ? selection_settings
+          : ((ui && ui->input_controller)
+                 ? &ui->input_controller->getSelectionSettings()
                  : nullptr));
   if (ctx.brush_system) {
     session.setBrushSystem(ctx.brush_system);
   }
 
   const auto &state = session.getViewState();
-  if (ctx.map_panel) {
+  if (ui && ui->map_panel) {
     if (session.getMap()) {
-      ctx.map_panel->setMapBounds(session.getMap()->getWidth(),
+      ui->map_panel->setMapBounds(session.getMap()->getWidth(),
                                   session.getMap()->getHeight());
     }
-    ctx.map_panel->setZoom(state.zoom);
-    ctx.map_panel->setCameraPosition(state.camera_x, state.camera_y);
-    ctx.map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
+    ui->map_panel->setZoom(state.zoom);
+    ui->map_panel->setCameraPosition(state.camera_x, state.camera_y);
+    ui->map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
   }
-  if (ctx.view_settings) {
-    ctx.view_settings->map_lighting_enabled = state.lighting_enabled;
-    ctx.view_settings->map_server_light_intensity =
-        state.server_light_intensity;
-    ctx.view_settings->map_server_light_color = state.server_light_color;
-    ctx.view_settings->map_client_ambient_percent =
-        state.client_ambient_percent;
-    ctx.view_settings->show_ingame_box = state.show_ingame_box;
+  if (view_settings) {
+    view_settings->map_lighting_enabled = state.lighting_enabled;
+    view_settings->map_server_light_intensity = state.server_light_intensity;
+    view_settings->map_server_light_color = state.server_light_color;
+    view_settings->map_client_ambient_percent = state.client_ambient_percent;
+    view_settings->show_ingame_box = state.show_ingame_box;
   }
-  if (ctx.minimap) {
-    ctx.minimap->setMap(
+  if (ui && ui->minimap_window) {
+    ui->minimap_window->setMap(
         session.getMap(),
         ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
-    ctx.minimap->restoreState(session.getMinimapState());
+    ui->minimap_window->restoreState(session.getMinimapState());
   }
-  if (ctx.ingame_box) {
-    ctx.ingame_box->restoreState(session.getIngamePreviewState());
+  if (ui && ui->ingame_box_window) {
+    ui->ingame_box_window->restoreState(session.getIngamePreviewState());
   }
-  if (ctx.browse_tile) {
-    ctx.browse_tile->restoreState(session);
-    ctx.browse_tile->reset();
-  }
-}
-
-void clearSessionUiState(const MapCallbackWiring::Context &ctx) {
-  if (ctx.minimap) {
-    ctx.minimap->setMap(nullptr, nullptr);
-  }
-  if (ctx.browse_tile) {
-    ctx.browse_tile->reset();
+  if (ui && ui->browse_tile_window) {
+    ui->browse_tile_window->restoreState(session);
+    ui->browse_tile_window->reset();
   }
 }
 
-void handleTabChanged(const MapCallbackWiring::Context &ctx, int old_index,
+void clearSessionUiState(const AppWiringContext &ctx) {
+  if (!ctx.ui) {
+    return;
+  }
+  if (ctx.ui->minimap_window) {
+    ctx.ui->minimap_window->setMap(nullptr, nullptr);
+  }
+  if (ctx.ui->browse_tile_window) {
+    ctx.ui->browse_tile_window->reset();
+  }
+}
+
+void handleTabChanged(const AppWiringContext &ctx, int old_index,
                       int new_index) {
-  if (ctx.on_close_properties_dialogs) {
-    ctx.on_close_properties_dialogs();
-  }
   auto *old_session =
       (old_index >= 0) ? ctx.tab_manager->getSession(old_index) : nullptr;
-  if (ctx.input_controller) {
-    ctx.input_controller->resetInputState(old_session);
+  if (old_session) {
+    PropertiesWiring::flushBrowseTileEdit(ctx, old_session);
+  }
+  PropertiesWiring::cancelForTabSwitch(ctx.dialogs);
+  if (ctx.ui && ctx.ui->input_controller) {
+    ctx.ui->input_controller->resetInputState(old_session);
     if (ctx.version_manager) {
-      ctx.input_controller->setClientDataService(
+      ctx.ui->input_controller->setClientDataService(
           ctx.version_manager->getClientData());
-      ctx.input_controller->setSpriteManager(
+      ctx.ui->input_controller->setSpriteManager(
           ctx.version_manager->getSpriteManager());
     }
   }
@@ -140,8 +156,8 @@ void handleTabChanged(const MapCallbackWiring::Context &ctx, int old_index,
   }
 
   auto *session = ctx.tab_manager->getSession(new_index);
-  if (ctx.map_panel) {
-    ctx.map_panel->setEditorSession(session);
+  if (ctx.ui && ctx.ui->map_panel) {
+    ctx.ui->map_panel->setEditorSession(session);
   }
   if (session) {
     restoreSessionUiState(ctx, *session);
@@ -152,52 +168,33 @@ void handleTabChanged(const MapCallbackWiring::Context &ctx, int old_index,
   if (ctx.mode_coordinator) {
     ctx.mode_coordinator->onTabSwitched();
     SessionWiringService::handleTabSessionSwitch(
-        old_session, session, ctx.brush_controller, *ctx.mode_coordinator,
-        ctx.palette_window_manager, ctx.rendering_manager,
+        old_session, session,
+        ctx.brush_system ? &ctx.brush_system->getController() : nullptr,
+        *ctx.mode_coordinator,
+        ctx.ui ? ctx.ui->palette_window_manager.get() : nullptr,
+        ctx.rendering_manager,
         ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
   }
 
-  if (ctx.on_tab_session_switched) {
-    ctx.on_tab_session_switched(session);
+  if (ctx.search_mediator) {
+    ctx.search_mediator->onTabChanged(session);
   }
+  if (ctx.replace_mediator) {
+    ctx.replace_mediator->onTabChanged(session);
+  }
+  DialogCallbackWiring::bindParityValidatorSession(ctx, session);
 }
 
-void wireTabAndSessionCallbacks(const MapCallbackWiring::Context &ctx) {
-  auto suppress_modified_invalidation = std::make_shared<bool>(false);
+void wireTabAndSessionCallbacks(const AppWiringContext &ctx) {
+  MapCallbackWiring::wireBrushController(
+      ctx.brush_system ? &ctx.brush_system->getController() : nullptr,
+      ctx.tab_manager);
 
-  if (ctx.brush_controller) {
-    ctx.brush_controller->setTilesMutatedCallback(
-        [tabs = ctx.tab_manager, rm = ctx.rendering_manager,
-         suppress_modified_invalidation](
-            const std::vector<Domain::Position> &positions) {
-          if (positions.empty() || !tabs) {
-            return;
-          }
-          auto *session = tabs->getActiveSession();
-          if (!session) {
-            return;
-          }
-          session->reconcileSearchResults(positions);
-          session->updateUniquenessIndexForTiles(positions);
-          if (rm) {
-            rm->invalidateTiles(session->getID(), positions);
-          }
-          *suppress_modified_invalidation = true;
-          session->setModified(true);
-          *suppress_modified_invalidation = false;
-        });
-  }
-
-  if (ctx.main_window) {
-    const MapCallbackWiring::CloseTabContext close_ctx{
-        .tab_manager = ctx.tab_manager,
-        .map_operations = ctx.map_operations,
-        .unsaved_modal = ctx.unsaved_modal,
-        .request_close_tab = ctx.request_close_tab,
-        .on_close_properties_dialogs = ctx.on_close_properties_dialogs,
-    };
-    ctx.main_window->setCloseTabCallback([close_ctx](int index) {
-      MapCallbackWiring::requestCloseTabWithUnsavedCheck(close_ctx, index);
+  if (ctx.ui && ctx.ui->main_window) {
+    ctx.ui->main_window->setCloseTabCallback([cf = ctx.close_flow](int index) {
+      if (cf) {
+        cf->requestCloseTabByIndex(index);
+      }
     });
   }
 
@@ -210,83 +207,120 @@ void wireTabAndSessionCallbacks(const MapCallbackWiring::Context &ctx) {
         handleTabChanged(ctx, old_index, new_index);
       });
 
+  // Pure render-cache invalidation ONLY - never mutates dirty state so
+  // MapInstance::undo()/redo() stay strictly in control of modified_.
   ctx.tab_manager->setSessionTilesMutatedCallback(
-      [tabs = ctx.tab_manager, rm = ctx.rendering_manager,
-       suppress_modified_invalidation](
+      [rm = ctx.rendering_manager](
+          AppLogic::EditorSession::SessionID session_id,
           std::span<const Domain::Position> positions) {
-        if (positions.empty() || !tabs) {
+        if (positions.empty() || !rm || session_id == 0u) {
           return;
         }
-        auto *session = tabs->getActiveSession();
-        if (!session) {
-          return;
-        }
-        if (rm) {
-          rm->invalidateTiles(session->getID(), positions);
-        }
-        *suppress_modified_invalidation = true;
-        session->setModified(true);
-        *suppress_modified_invalidation = false;
+        rm->invalidateTiles(session_id, positions);
       });
 
+  // Dirty-state transitions NEVER trigger RenderState::invalidateAll().
   ctx.tab_manager->setSessionModifiedCallback(
-      [tabs = ctx.tab_manager, vm = ctx.version_manager,
-       rm = ctx.rendering_manager,
-       suppress_modified_invalidation](bool /*modified*/) {
-        if (auto *session = tabs->getActiveSession()) {
-          if (vm && tabs->getTabCount() == 1 && session->getMap()) {
-            vm->setWorkspaceMappingIntent(
-                session->getMap()->getFormatProfile());
+      [tabs = ctx.tab_manager, vm = ctx.version_manager](
+          AppLogic::EditorSession::SessionID session_id, bool /*modified*/) {
+        if (!tabs || !vm || tabs->getTabCount() != 1) {
+          return;
+        }
+        if (auto *session = tabs->findSessionById(session_id);
+            session && session->getMap()) {
+          vm->setWorkspaceMappingIntent(session->getMap()->getFormatProfile());
+        }
+      });
+
+  ctx.tab_manager->setSessionFormatProfileChangedCallback(
+      [tabs = ctx.tab_manager, vm = ctx.version_manager](
+          AppLogic::EditorSession::SessionID session_id) {
+        if (!tabs || !vm) {
+          return;
+        }
+        if (auto *session = tabs->findSessionById(session_id);
+            session && session->getMap()) {
+          const auto &profile = session->getMap()->getFormatProfile();
+          if (tabs->getTabCount() == 1) {
+            vm->setWorkspaceMappingIntent(profile);
           }
-          if (!*suppress_modified_invalidation && rm) {
-            if (auto *state = rm->getRenderState(session->getID())) {
-              state->invalidateAll();
-            }
+          if (auto *sm = vm->getSpriteManager();
+              sm && tabs->getActiveSession() == session) {
+            sm->setActiveFluidMapping(profile.fluid_mapping);
           }
+        }
+      });
+
+  ctx.tab_manager->setSessionMapBoundsChangedCallback(
+      [tabs = ctx.tab_manager,
+       map_panel = ctx.ui ? ctx.ui->map_panel.get() : nullptr,
+       minimap = ctx.ui ? ctx.ui->minimap_window.get() : nullptr](
+          AppLogic::EditorSession::SessionID session_id, uint16_t width,
+          uint16_t height) {
+        if (!tabs) {
+          return;
+        }
+        const auto *active = tabs->getActiveSession();
+        if (!active || active->getID() != session_id) {
+          return;
+        }
+        if (map_panel) {
+          map_panel->setMapBounds(width, height);
+        }
+        if (minimap) {
+          minimap->forceRefresh();
         }
       });
 }
 
-void wireMapOperationCallbacks(const MapCallbackWiring::Context &ctx) {
-  if (!ctx.map_operations) {
+void wireMapOperationCallbacks(const AppWiringContext &ctx) {
+  auto *map_operations = ctx.ui ? ctx.ui->map_operations.get() : nullptr;
+  if (!map_operations) {
     return;
   }
-  ctx.map_operations->setClientVersionManager(ctx.version_manager);
-  ctx.map_operations->setMapLoadedCallback(
-      [on_close_props = ctx.on_close_properties_dialogs,
-       on_map_loaded = ctx.on_map_loaded](auto map, auto client_data,
-                                          auto sprite_manager,
-                                          const auto &center) {
-        if (on_close_props) {
-          on_close_props();
+  map_operations->setClientVersionManager(ctx.version_manager);
+  map_operations->setMapLoadedCallback(
+      [tabs = ctx.tab_manager, dlgs = ctx.dialogs,
+       sw = ctx.session_wiring](auto map, auto client_data,
+                                auto sprite_manager, const auto &center) {
+        const bool is_second_map_in_workspace =
+            (client_data == nullptr) && tabs && tabs->getTabCount() > 0;
+        if (is_second_map_in_workspace) {
+          PropertiesWiring::cancelForTabSwitch(dlgs);
+        } else {
+          PropertiesWiring::cancelAll(dlgs);
         }
-        if (on_map_loaded) {
-          on_map_loaded(std::move(map), std::move(client_data),
-                        std::move(sprite_manager), center);
+        if (sw) {
+          sw->activateLoadedMap(std::move(map), std::move(client_data),
+                                std::move(sprite_manager), center);
         }
       });
 }
 
-void wireInputCallbacks(const MapCallbackWiring::Context &ctx) {
-  if (!ctx.input_controller) {
+void wireInputCallbacks(const AppWiringContext &ctx) {
+  auto *input_controller = ctx.ui ? ctx.ui->input_controller.get() : nullptr;
+  if (!input_controller) {
     return;
   }
-  ctx.input_controller->setViewSettings(ctx.view_settings);
+  input_controller->setViewSettings(
+      ctx.settings_registry ? &ctx.settings_registry->getViewSettings()
+                            : nullptr);
   if (ctx.version_manager) {
-    ctx.input_controller->setSpriteManager(
+    input_controller->setSpriteManager(
         ctx.version_manager->getSpriteManager());
   }
   if (ctx.brush_system) {
-    ctx.input_controller->setBrushSystem(ctx.brush_system);
+    input_controller->setBrushSystem(ctx.brush_system);
   }
 }
 
-void wireMinimapCallbacks(const MapCallbackWiring::Context &ctx) {
-  if (!ctx.minimap) {
+void wireMinimapCallbacks(const AppWiringContext &ctx) {
+  auto *minimap = ctx.ui ? ctx.ui->minimap_window.get() : nullptr;
+  if (!minimap) {
     return;
   }
-  ctx.minimap->setViewportSyncCallback(
-      [map_panel = ctx.map_panel](int32_t x, int32_t y, int16_t z) {
+  minimap->setViewportSyncCallback(
+      [map_panel = ctx.ui->map_panel.get()](int32_t x, int32_t y, int16_t z) {
         if (!map_panel) {
           return;
         }
@@ -296,25 +330,70 @@ void wireMinimapCallbacks(const MapCallbackWiring::Context &ctx) {
         map_panel->setCameraPosition(static_cast<float>(x) + 0.5f - off,
                                      static_cast<float>(y) + 0.5f - off);
       });
-  ctx.minimap->setExportMinimapCallback(
-      [on_open_export = ctx.on_open_export_minimap]() {
-        if (on_open_export) {
-          on_open_export();
-        }
-      });
+  minimap->setExportMinimapCallback(
+      [ctx]() { DialogCallbackWiring::openExportMinimap(ctx); });
 }
 
 } // namespace
 
-void MapCallbackWiring::wire(const Context &ctx) {
+void MapCallbackWiring::wireBrushController(
+    Brushes::BrushController *brush_controller,
+    AppLogic::MapTabManager *tab_manager) {
+  if (!brush_controller) {
+    return;
+  }
+
+  brush_controller->setSessionTilesMutatedCallback(
+      [bc = brush_controller, tabs = tab_manager](
+          uint64_t session_id,
+          const std::vector<Domain::Position> &positions) {
+        if (positions.empty() || !tabs || session_id == 0u) {
+          return;
+        }
+        auto *session = tabs->findSessionById(session_id);
+        if (!session) {
+          return;
+        }
+        if (bc && bc->isInStroke()) {
+          session->notifyTilesVisualRollback(positions);
+          return;
+        }
+        session->notifyTilesMutated(positions);
+      });
+
+  brush_controller->setSessionTilesVisualRollbackCallback(
+      [tabs = tab_manager](uint64_t session_id,
+                           const std::vector<Domain::Position> &positions) {
+        if (positions.empty() || !tabs || session_id == 0u) {
+          return;
+        }
+        if (auto *session = tabs->findSessionById(session_id)) {
+          session->notifyTilesVisualRollback(positions);
+        }
+      });
+
+  brush_controller->setSessionStrokeCommittedCallback(
+      [tabs = tab_manager](uint64_t session_id) {
+        if (!tabs || session_id == 0u) {
+          return;
+        }
+        if (auto *session = tabs->findSessionById(session_id)) {
+          session->setModified(true);
+        }
+      });
+}
+
+void MapCallbackWiring::wire(const AppWiringContext &ctx) {
   wireTabAndSessionCallbacks(ctx);
   wireMapOperationCallbacks(ctx);
   wireInputCallbacks(ctx);
   wireMinimapCallbacks(ctx);
 }
 
-void MapCallbackWiring::createInstantUnnamedMap(const NewMapContext &ctx) {
-  if (!ctx.tab_manager || !ctx.map_operations) {
+void MapCallbackWiring::createInstantUnnamedMap(const AppWiringContext &ctx) {
+  auto *map_operations = ctx.ui ? ctx.ui->map_operations.get() : nullptr;
+  if (!ctx.tab_manager || !map_operations ||
+      (ctx.close_flow && ctx.close_flow->isTabMutationFrozen())) {
     return;
   }
   auto *session = ctx.tab_manager->getActiveSession();
@@ -339,57 +418,7 @@ void MapCallbackWiring::createInstantUnnamedMap(const NewMapContext &ctx) {
     config.format_profile->spawn_codec_id = intent.spawn_codec_id;
     config.format_profile->zone_system_id = intent.zone_system_id;
   }
-  ctx.map_operations->handleNewMapDirect(config);
-}
-
-void MapCallbackWiring::requestCloseTabWithUnsavedCheck(
-    const CloseTabContext &ctx, int index) {
-  if (!ctx.tab_manager || index < 0 ||
-      index >= ctx.tab_manager->getTabCount()) {
-    return;
-  }
-  auto *session = ctx.tab_manager->getSession(index);
-  if (!session) {
-    return;
-  }
-  const auto target_sid = session->getID();
-
-  auto perform_close = [ctx, target_sid]() {
-    if (!ctx.tab_manager) {
-      return;
-    }
-    int live_index = -1;
-    for (int i = 0; i < ctx.tab_manager->getTabCount(); ++i) {
-      if (auto *s = ctx.tab_manager->getSession(i);
-          s && s->getID() == target_sid) {
-        live_index = i;
-        break;
-      }
-    }
-    if (live_index >= 0) {
-      if (ctx.on_close_properties_dialogs) {
-        ctx.on_close_properties_dialogs();
-      }
-      if (ctx.request_close_tab) {
-        ctx.request_close_tab(live_index);
-      }
-    }
-  };
-
-  if (session->isModified() && ctx.unsaved_modal && ctx.map_operations) {
-    ctx.unsaved_modal->setSaveCallback(
-        [ops = ctx.map_operations, target_sid, perform_close]() {
-          ops->saveSessionAsync(target_sid, [perform_close](bool saved) {
-            if (saved) {
-              perform_close();
-            }
-          });
-        });
-    ctx.unsaved_modal->setDiscardCallback(perform_close);
-    ctx.unsaved_modal->show(session->getDisplayName());
-  } else {
-    perform_close();
-  }
+  map_operations->handleNewMapDirect(config);
 }
 
 } // namespace MapEditor

@@ -1,6 +1,7 @@
 #include "UI/Dialogs/SpawnValidatorDialog.h"
 
 #include "Core/Config.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Spawn.h"
@@ -15,7 +16,7 @@
 #include <cfloat>
 #include <format>
 #include <imgui.h>
-#include <spdlog/spdlog.h>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -23,19 +24,6 @@ namespace MapEditor::UI {
 namespace {
 
 namespace SC = SemanticColors;
-
-bool renderAccentedButton(const char *label, const ImVec2 &size,
-                          const ImVec4 &accent, bool disabled) {
-  ImGui::BeginDisabled(disabled);
-  ImGui::PushStyleColor(ImGuiCol_Button, accent);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(accent));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(accent));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(accent));
-  const bool pressed = ImGui::Button(label, size);
-  ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
-  return pressed;
-}
 
 void renderValidationRulesControls(Services::SpawnValidationSettings &settings) {
   ImGui::TextColored(SC::HeaderText(), ICON_FA_LIST_CHECK " Validation Rules");
@@ -76,35 +64,92 @@ void renderValidationRulesControls(Services::SpawnValidationSettings &settings) 
 void SpawnValidatorDialog::open(bool auto_scan) {
   is_open_ = true;
   pending_auto_scan_ = auto_scan;
+  escape_guard_.reset();
 }
 
 void SpawnValidatorDialog::close() {
+  scan_task_.reset();
+  feedback_owner_.cancelPending();
+  remove_all_confirm_pending_ = false;
+  is_open_ = false;
+  pending_auto_scan_ = false;
+  stepped_this_frame_ = false;
+  escape_guard_.reset();
+}
+
+void SpawnValidatorDialog::detachMap() {
+  scan_task_.reset();
+  session_id_ = 0;
+  last_map_ = nullptr;
+  last_client_data_ = nullptr;
+  issues_.clear();
+  feedback_owner_.cancelPending();
+  remove_all_confirm_pending_ = false;
+  selected_issue_id_ = 0;
+  has_scanned_ = false;
+  scan_stopped_ = false;
+  stepped_this_frame_ = false;
+}
+
+void SpawnValidatorDialog::detachSession(uint64_t session_id) {
+  if (session_id != 0u && session_id_ == session_id) {
+    detachMap();
+  }
+}
+
+void SpawnValidatorDialog::resetSessionState() {
+  detachMap();
   is_open_ = false;
   pending_auto_scan_ = false;
 }
 
-void SpawnValidatorDialog::detachMap() {
-  last_map_ = nullptr;
-  issues_.clear();
-  pending_remove_all_.clear();
-  confirm_remove_all_.reset();
-  selected_issue_id_ = 0;
-  has_scanned_ = false;
-}
-
-void SpawnValidatorDialog::runScan(const Context &ctx) {
+void SpawnValidatorDialog::startScan(
+    const Context &ctx, std::chrono::steady_clock::duration initial_budget) {
+  session_id_ = ctx.session_id;
   last_map_ = ctx.map;
+  last_client_data_ = ctx.client_data;
   selected_issue_id_ = 0;
+  scan_stopped_ = false;
   if (!ctx.map) {
+    scan_task_.reset();
     issues_.clear();
     has_scanned_ = false;
     return;
   }
-  issues_ = Services::SpawnValidatorService::scanMap(*ctx.map, ctx.client_data,
-                                                     settings_);
+  issues_.clear();
+  scan_task_.start(*ctx.map, ctx.client_data, settings_);
+  processFrame(initial_budget);
+}
+
+void SpawnValidatorDialog::processFrame(
+    std::chrono::steady_clock::duration budget) {
+  if (!scan_task_.isRunning()) {
+    return;
+  }
+  stepped_this_frame_ = true;
+  if (scan_task_.step(budget)) {
+    issues_ = scan_task_.takeIssues();
+    has_scanned_ = true;
+    scan_stopped_ = false;
+    sortIssues();
+  } else {
+    issues_ = scan_task_.getIssues();
+    sortIssues();
+  }
+}
+
+void SpawnValidatorDialog::stopScan() {
+  if (!scan_task_.isRunning()) {
+    return;
+  }
+  issues_ = scan_task_.getIssues();
+  scan_task_.cancel();
   has_scanned_ = true;
+  scan_stopped_ = true;
   sortIssues();
 }
+
+void SpawnValidatorDialog::runScan(const Context &ctx) { startScan(ctx); }
 
 void SpawnValidatorDialog::sortIssues() {
   auto less = [](const Services::SpawnIssue &a, const Services::SpawnIssue &b,
@@ -251,9 +296,111 @@ void SpawnValidatorDialog::fixAllFilteredTimes(
     if (ctx.on_tiles_mutated && !affected.empty()) {
       ctx.on_tiles_mutated(affected);
     }
-    spdlog::info("Fixed spawntime on {} creature(s).", fixed);
+    Core::UserFeedback::postStatusOrLog(
+        ctx.feedback_sink, Core::UserFeedback::Severity::Success,
+        "SpawnValidator",
+        std::format("Fixed spawntime on {} creature(s).", fixed));
     runScan(ctx);
   }
+}
+
+void SpawnValidatorDialog::requestRemoveAllFiltered(
+    const Context &ctx,
+    const std::vector<const Services::SpawnIssue *> &filtered) {
+  if (!ctx.map || !ctx.feedback_sink || filtered.empty()) {
+    return;
+  }
+  std::vector<Services::SpawnIssue> batch;
+  batch.reserve(filtered.size());
+  for (const auto *iss : filtered) {
+    batch.push_back(*iss);
+  }
+  feedback_owner_.cancelPending();
+  remove_all_confirm_pending_ = true;
+
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedback_sink,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = Core::UserFeedback::Severity::Warning,
+          .title = "Confirm Remove All",
+          .message = std::format(
+              "Remove all {} shown spawn issue(s) from the map?\n\n"
+              "This action can be undone with Ctrl+Z.",
+              batch.size()),
+          .source = "SpawnValidator",
+          .scope_session_id =
+              ctx.session_id != 0u ? std::optional<uint64_t>(ctx.session_id)
+                                   : std::nullopt,
+          .owner_token = feedback_owner_.token(),
+          .confirm_label = "Remove All",
+          .confirm_icon = ICON_FA_TRASH_CAN,
+          .confirm_emphasis =
+              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+          .on_confirm =
+              [this, map = ctx.map, history = ctx.history,
+               client_data = ctx.client_data, session_id = ctx.session_id,
+               on_tiles_mutated = ctx.on_tiles_mutated,
+               feedback_sink = ctx.feedback_sink,
+               batch = std::move(batch)]() {
+                remove_all_confirm_pending_ = false;
+                executeRemoveAll(map, history, client_data, session_id,
+                                 on_tiles_mutated, feedback_sink, batch);
+              },
+          .cancel_icon = ICON_FA_XMARK,
+          .on_cancel = [this]() { remove_all_confirm_pending_ = false; },
+      });
+}
+
+void SpawnValidatorDialog::executeRemoveAll(
+    Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
+    const Services::ClientDataService *client_data, uint64_t session_id,
+    const std::function<void(std::span<const Domain::Position>)>
+        &on_tiles_mutated,
+    Core::UserFeedback::IFeedbackSink *feedback_sink,
+    const std::vector<Services::SpawnIssue> &batch) {
+  if (!map || map != last_map_ || client_data != last_client_data_ ||
+      session_id != session_id_ || batch.empty()) {
+    return;
+  }
+  std::vector<Domain::Position> affected;
+  const size_t removed = Services::SpawnValidatorService::removeIssues(
+      *map, history, batch, &affected);
+  if (removed > 0) {
+    if (on_tiles_mutated && !affected.empty()) {
+      on_tiles_mutated(affected);
+    }
+    Core::UserFeedback::postStatusOrLog(
+        feedback_sink, Core::UserFeedback::Severity::Success, "SpawnValidator",
+        std::format("Removed {} broken spawn entry(ies).", removed));
+    runScan(Context{.map = map,
+                    .client_data = client_data,
+                    .session_id = session_id});
+  }
+}
+
+void SpawnValidatorDialog::renderScanProgressBar() {
+  const auto progress = scan_task_.getProgress();
+  const float frame_h = ImGui::GetFrameHeight();
+  constexpr float kGap = 6.0f;
+  constexpr const char *kStopLabel = ICON_FA_STOP " Stop";
+  const float stop_w = ImGui::CalcTextSize(kStopLabel).x +
+                       ImGui::GetStyle().FramePadding.x * 2.0f + 16.0f;
+  const float bar_w =
+      std::max(120.0f, ImGui::GetContentRegionAvail().x - stop_w - kGap);
+
+  const float frac = std::clamp(progress.fraction(), 0.0f, 1.0f);
+  const int pct = static_cast<int>(frac * 100.0f + 0.5f);
+  const std::string overlay =
+      std::format("Scanning spawns... {} / {} chunks ({}%) | {} issue(s)",
+                  progress.chunks_scanned, progress.chunks_total, pct,
+                  progress.issues_found);
+  ImGui::ProgressBar(frac, ImVec2(bar_w, frame_h), overlay.c_str());
+  ImGui::SameLine(0.0f, kGap);
+  if (Utils::renderAccentButton(kStopLabel, SC::DANGER,
+                                ImVec2(stop_w, frame_h))) {
+    stopScan();
+  }
+  Utils::SetTooltipOnHover("Stop active spawn validation scan");
 }
 
 void SpawnValidatorDialog::renderLeftColumn(
@@ -289,11 +436,20 @@ void SpawnValidatorDialog::renderLeftColumn(
     Utils::SetTooltipOnHover("Clear filter");
   }
 
+  auto tipWhenDisabled = [](std::string_view text) {
+    Utils::SetTooltipOnHover(text, ImGuiHoveredFlags_AllowWhenDisabled);
+  };
+
+  const bool scanning = scan_task_.isRunning();
   ImGui::Spacing();
-  if (renderAccentedButton(ICON_FA_MAGNIFYING_GLASS " Scan Map",
-                           ImVec2(-1.0f, 0.0f), SC::INFO, ctx.map == nullptr)) {
+  if (Utils::renderAccentButton(ICON_FA_MAGNIFYING_GLASS " Scan Map", SC::INFO,
+                                ImVec2(-1.0f, 0.0f),
+                                ctx.map == nullptr || scanning)) {
     runScan(ctx);
   }
+  tipWhenDisabled(!ctx.map   ? "Load a map to scan for spawn issues"
+                  : scanning ? "Spawn scan is currently running"
+                             : "Scan active map for spawn and creature issues");
 
   ImGui::Spacing();
   ImGui::TextColored(SC::HeaderText(), ICON_FA_WRENCH " Actions");
@@ -313,8 +469,8 @@ void SpawnValidatorDialog::renderLeftColumn(
     jumpToIssue(ctx, *sel);
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover("Center viewport on selected issue (Enter)",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  tipWhenDisabled(has_sel ? "Center viewport on selected issue (Enter)"
+                          : "Select an issue in the table to jump to its position");
 
   ImGui::SameLine(0.0f, 6.0f);
   ImGui::BeginDisabled(!can_edit);
@@ -322,18 +478,19 @@ void SpawnValidatorDialog::renderLeftColumn(
     editIssue(ctx, *sel);
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover(
-      can_edit ? "Open properties dialog for selected spawn or creature"
-               : "Select a non-alternative issue to edit properties",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+  tipWhenDisabled(can_edit  ? "Open properties dialog for selected spawn or creature"
+                  : !has_sel ? "Select an issue in the table to edit"
+                             : "Alternative creature entries cannot be edited directly");
 
   ImGui::BeginDisabled(!can_fix_time);
   if (ImGui::Button(ICON_FA_CLOCK " Fix Time", ImVec2(grid_w, 0.0f)) && sel) {
     fixSpawntimeIssue(ctx, *sel);
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover("Clamp invalid spawntime into valid range (undoable)",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  tipWhenDisabled(can_fix_time        ? "Clamp invalid spawntime into valid range (undoable)"
+                  : !has_sel          ? "Select an invalid spawntime issue to fix"
+                  : sel->is_alternative ? "Alternative creature entries cannot be fixed individually"
+                                      : "Selected issue is not an invalid spawntime");
 
   ImGui::SameLine(0.0f, 6.0f);
   ImGui::BeginDisabled(!has_sel);
@@ -341,30 +498,37 @@ void SpawnValidatorDialog::renderLeftColumn(
     removeIssue(ctx, *sel);
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover("Remove selected broken entry (Delete, undoable)",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  tipWhenDisabled(has_sel ? "Remove selected broken entry (Delete, undoable)"
+                          : "Select an issue in the table to remove");
 
-  if (renderAccentedButton(ICON_FA_TRASH_CAN " Remove All Shown...",
-                           ImVec2(-1.0f, 0.0f), SC::DANGER, filtered.empty())) {
-    pending_remove_all_.clear();
-    pending_remove_all_.reserve(filtered.size());
-    for (const auto *iss : filtered) {
-      pending_remove_all_.push_back(*iss);
-    }
-    confirm_remove_all_.show(
-        "Confirm Remove All",
-        std::format(
-            "Remove all {} shown spawn issue(s) from the map?\n\nThis action can be undone with Ctrl+Z.",
-            pending_remove_all_.size()),
-        "Remove All", true);
+  const bool can_remove_all =
+      ctx.map != nullptr && !filtered.empty() && !scanning;
+  if (Utils::renderAccentButton(ICON_FA_TRASH_CAN " Remove All Shown...",
+                                SC::DANGER, ImVec2(-1.0f, 0.0f),
+                                !can_remove_all)) {
+    requestRemoveAllFiltered(ctx, filtered);
   }
+  tipWhenDisabled(!ctx.map         ? "Load a map first"
+                  : scanning       ? "Wait for scan to finish or click Stop"
+                  : filtered.empty() ? "No shown issues to remove"
+                                   : "Remove all shown issues (confirmation required, undoable)");
 
   ImGui::Spacing();
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    if (!has_scanned_) {
+    if (scanning) {
+      const auto p = scan_task_.getProgress();
+      const std::string status = std::format(
+          "Scanning... {} / {} chunks ({} issue(s))", p.chunks_scanned,
+          p.chunks_total, p.issues_found);
+      ImGui::TextColored(SC::InfoText(), "%s", status.c_str());
+    } else if (!has_scanned_) {
       ImGui::TextColored(SC::MutedText(),
                          "Ready. Configure rules and click Scan Map.");
+    } else if (scan_stopped_) {
+      const std::string status =
+          std::format("Scan stopped ({} issue(s) found).", issues_.size());
+      ImGui::TextColored(SC::WarningText(), "%s", status.c_str());
     } else if (issues_.empty()) {
       ImGui::TextColored(SC::SuccessText(),
                          ICON_FA_CHECK " Scan complete: No issues found.");
@@ -473,42 +637,49 @@ void SpawnValidatorDialog::renderFooter(
   const char *fix_lbl = ICON_FA_CLOCK " Fix All Times";
   const char *rescan_lbl = ICON_FA_ARROWS_ROTATE " Rescan";
   const char *close_lbl = ICON_FA_XMARK " Close";
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float btn_w = std::max(
-      110.0f, std::max({ImGui::CalcTextSize(fix_lbl).x,
-                        ImGui::CalcTextSize(rescan_lbl).x,
-                        ImGui::CalcTextSize(close_lbl).x}) +
-                  style.FramePadding.x * 2.0f + 16.0f);
-  const float total_w = btn_w * 3.0f + style.ItemSpacing.x * 2.0f;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - total_w));
+  const float btn_w =
+      Utils::computeClusterButtonWidth({fix_lbl, rescan_lbl, close_lbl}, 110.0f);
+  const ImVec2 btn_size(btn_w, ImGui::GetFrameHeight());
+  Utils::alignRightCluster(3u, btn_w);
 
-  // Pattern A: progressive positive actions left-to-right, Close strictly rightmost
-  ImGui::BeginDisabled(fixable_times == 0 || ctx.map == nullptr);
-  if (ImGui::Button(fix_lbl, ImVec2(btn_w, 0.0f))) {
+  // Pattern A: accent primary CTA left, neutral utility middle, subtle Close right
+  const bool scanning = scan_task_.isRunning();
+  const bool fix_disabled = (fixable_times == 0 || ctx.map == nullptr || scanning);
+  if (Utils::renderAccentButton(fix_lbl, SC::INFO, btn_size, fix_disabled)) {
     fixAllFilteredTimes(ctx, filtered);
   }
-  ImGui::EndDisabled();
-  Utils::SetTooltipOnHover("Clamp all shown invalid spawntimes into valid range",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetTooltipOnHover(
+      !ctx.map ? "Load a map first"
+      : scanning ? "Wait for scan to finish or click Stop"
+      : fixable_times == 0 ? "No fixable invalid spawntime issues shown"
+                           : "Clamp all shown invalid spawntimes into valid range (undoable)",
+      ImGuiHoveredFlags_AllowWhenDisabled);
+
   ImGui::SameLine();
-  ImGui::BeginDisabled(ctx.map == nullptr);
-  if (ImGui::Button(rescan_lbl, ImVec2(btn_w, 0.0f))) {
+  const bool rescan_disabled = (ctx.map == nullptr || scanning);
+  if (Utils::renderNeutralButton(rescan_lbl, btn_size, rescan_disabled)) {
     runScan(ctx);
   }
-  ImGui::EndDisabled();
+  Utils::SetTooltipOnHover(
+      !ctx.map ? "Load a map first"
+      : scanning ? "Spawn scan is currently running"
+                 : "Rescan active map for spawn issues",
+      ImGuiHoveredFlags_AllowWhenDisabled);
+
   ImGui::SameLine();
-  if (ImGui::Button(close_lbl, ImVec2(btn_w, 0.0f))) {
+  if (Utils::renderSubtleDismissButton(close_lbl, btn_size)) {
     close();
   }
+  Utils::SetTooltipOnHover("Close Spawn Validator (Esc)");
 }
 
 void SpawnValidatorDialog::render(const Context &ctx) {
   if (!is_open_) {
+    stepped_this_frame_ = false;
     return;
   }
-  if (ctx.map != last_map_) {
+  if (ctx.map != last_map_ || ctx.session_id != session_id_ ||
+      ctx.client_data != last_client_data_) {
     detachMap();
     if (ctx.map) {
       pending_auto_scan_ = true;
@@ -517,7 +688,11 @@ void SpawnValidatorDialog::render(const Context &ctx) {
   if (pending_auto_scan_) {
     pending_auto_scan_ = false;
     runScan(ctx);
+  } else if (auto_step_in_render_ && !stepped_this_frame_ &&
+             scan_task_.isRunning()) {
+    processFrame(Services::SpawnValidatorTask::kDefaultStepBudget);
   }
+  stepped_this_frame_ = false;
 
   ImGui::SetNextWindowSize(ImVec2(940.0f, 580.0f), ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSizeConstraints(ImVec2(720.0f, 440.0f),
@@ -528,11 +703,11 @@ void SpawnValidatorDialog::render(const Context &ctx) {
                    ImGuiWindowFlags_NoCollapse)) {
     const auto filtered = collectFilteredIssues();
 
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        !ImGui::GetIO().WantTextInput && !confirm_remove_all_.isOpen()) {
-      if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        open_flag = false;
-      } else if (const Services::SpawnIssue *sel = findSelectedIssue()) {
+    if (!ImGui::IsWindowAppearing() &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        !ImGui::GetIO().WantTextInput && !remove_all_confirm_pending_) {
+      if (const Services::SpawnIssue *sel = findSelectedIssue()) {
         if (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
             ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
           jumpToIssue(ctx, *sel);
@@ -540,6 +715,11 @@ void SpawnValidatorDialog::render(const Context &ctx) {
           removeIssue(ctx, *sel);
         }
       }
+    }
+
+    if (scan_task_.isRunning()) {
+      renderScanProgressBar();
+      ImGui::Spacing();
     }
 
     const float footer_h =
@@ -554,25 +734,11 @@ void SpawnValidatorDialog::render(const Context &ctx) {
     ImGui::Separator();
     ImGui::Spacing();
     renderFooter(ctx, filtered);
+    if (escape_guard_.consumeEscapeIfSafe(remove_all_confirm_pending_)) {
+      open_flag = false;
+    }
   }
   ImGui::End();
-
-  if (confirm_remove_all_.render() == ConfirmationDialog::Result::Confirmed &&
-      ctx.map && !pending_remove_all_.empty()) {
-    std::vector<Domain::Position> affected;
-    const size_t removed = Services::SpawnValidatorService::removeIssues(
-        *ctx.map, ctx.history, pending_remove_all_, &affected);
-    pending_remove_all_.clear();
-    if (removed > 0) {
-      if (ctx.on_tiles_mutated && !affected.empty()) {
-        ctx.on_tiles_mutated(affected);
-      }
-      spdlog::info("Removed {} broken spawn entry(ies).", removed);
-      runScan(ctx);
-    }
-  } else if (!confirm_remove_all_.isOpen() && !pending_remove_all_.empty()) {
-    pending_remove_all_.clear();
-  }
 
   if (!open_flag) {
     close();

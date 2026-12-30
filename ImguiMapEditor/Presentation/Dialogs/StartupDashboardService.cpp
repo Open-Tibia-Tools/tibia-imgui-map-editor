@@ -36,11 +36,21 @@ std::tm toLocalTime(std::time_t value) {
 
 bool pathsEqual(const std::filesystem::path &a,
                 const std::filesystem::path &b) {
+  if (a.empty() || b.empty()) {
+    return a.empty() && b.empty();
+  }
   std::error_code ec;
-  if (std::filesystem::equivalent(a, b, ec)) {
+  if (std::filesystem::equivalent(a, b, ec) && !ec) {
     return true;
   }
-  return a.lexically_normal() == b.lexically_normal();
+  return Utils::pathComparisonKey(a) == Utils::pathComparisonKey(b);
+}
+
+std::string normalizeSidecarDisplayName(std::string_view raw) {
+  if (raw.empty() || Utils::isValidUtf8(raw)) {
+    return std::string(raw);
+  }
+  return Utils::win1252ToUtf8(raw);
 }
 
 bool isOtbmV5OrV6ProtobufItems(uint32_t otbm_version, uint32_t items_major,
@@ -108,7 +118,8 @@ void StartupDashboardService::refreshRecentMapsCache() {
     const bool is_directory = !ec && std::filesystem::is_directory(status);
     const std::string filename_utf8 = Utils::fromUtf8Path(path.filename());
     if (is_directory) {
-      entry.filename = std::format("..\\{}\\sec", filename_utf8);
+      entry.filename = Utils::fromUtf8Path(
+          std::filesystem::path("..") / path.filename() / "sec");
     } else {
       entry.filename = filename_utf8;
     }
@@ -159,7 +170,8 @@ StartupDashboardService::buildClientRows() const {
 UI::SelectedMapInfo StartupDashboardService::makeSecMapInfo(
     const std::filesystem::path &folder) {
   UI::SelectedMapInfo info;
-  info.name = std::format("..\\{}\\sec", Utils::fromUtf8Path(folder.filename()));
+  info.name = Utils::fromUtf8Path(
+      std::filesystem::path("..") / folder.filename() / "sec");
   info.valid = true;
   info.is_sec = true;
   info.width = 0;
@@ -189,7 +201,7 @@ SecFolderProbeResult StartupDashboardService::probeSecMapFolder(
 
   if (ec) {
     result.status = SecFolderProbeResult::Status::Unreadable;
-    result.error_message = ec.message();
+    result.error_message = Utils::formatErrorCode(ec);
     result.map_info.name = Utils::fromUtf8Path(folder.filename());
     result.map_info.valid = false;
     result.map_info.description =
@@ -249,17 +261,19 @@ UI::SelectedMapInfo StartupDashboardService::buildSelectedMapInfo(
     map_info.client_version = 0;
   }
 
-  map_info.house_file = !otbm_result.house_file.empty() ? otbm_result.house_file
-                                                        : ver.house_file;
-  map_info.spawn_file = !otbm_result.spawn_file.empty() ? otbm_result.spawn_file
-                                                        : ver.spawn_file;
-  map_info.monster_file = !otbm_result.monster_file.empty()
-                              ? otbm_result.monster_file
-                              : ver.monster_file;
-  map_info.npc_file =
-      !otbm_result.npc_file.empty() ? otbm_result.npc_file : ver.npc_file;
-  map_info.zone_file =
-      !otbm_result.zone_file.empty() ? otbm_result.zone_file : ver.zone_file;
+  map_info.house_file = normalizeSidecarDisplayName(
+      !otbm_result.house_file.empty() ? otbm_result.house_file
+                                      : ver.house_file);
+  map_info.spawn_file = normalizeSidecarDisplayName(
+      !otbm_result.spawn_file.empty() ? otbm_result.spawn_file
+                                      : ver.spawn_file);
+  map_info.monster_file = normalizeSidecarDisplayName(
+      !otbm_result.monster_file.empty() ? otbm_result.monster_file
+                                        : ver.monster_file);
+  map_info.npc_file = normalizeSidecarDisplayName(
+      !otbm_result.npc_file.empty() ? otbm_result.npc_file : ver.npc_file);
+  map_info.zone_file = normalizeSidecarDisplayName(
+      !otbm_result.zone_file.empty() ? otbm_result.zone_file : ver.zone_file);
   map_info.is_compressed = otbm_result.is_compressed || ver.is_compressed;
   map_info.otbm_version = ver.otbm_version;
   map_info.items_major_version = ver.client_version_major;

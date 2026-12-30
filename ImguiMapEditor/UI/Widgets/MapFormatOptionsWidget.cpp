@@ -121,7 +121,8 @@ void renderInlineNote(const char *icon, const ImVec4 &color,
 
 bool renderOtbmVersionRow(Domain::MapFormatProfile &profile,
                           const Domain::EffectiveFormatRules &rules,
-                          const MapFormatDefaults &defaults, float label_w) {
+                          const MapFormatDefaults &defaults, bool disabled,
+                          float label_w) {
   bool changed = false;
   renderFieldLabel("OTBM Version",
                    profile.otbm_version != defaults.profile.otbm_version, label_w);
@@ -156,9 +157,10 @@ bool renderOtbmVersionRow(Domain::MapFormatProfile &profile,
     }
     ImGui::EndCombo();
   }
-  Utils::SetTooltipOnHover(
+  Utils::SetActionTooltip(
+      !disabled,
       "OTBM binary container version (v1 - v5). Filtered and validated against the active server family.",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+      "Select a client version first");
 
   if (profile.otbm_version == Domain::OtbmVersion::V1) {
     if (!rules.supportsOtbmVersion(Domain::OtbmVersion::V1)) {
@@ -181,7 +183,8 @@ bool renderOtbmVersionRow(Domain::MapFormatProfile &profile,
 bool renderItemsVersionRow(Domain::MapFormatProfile &profile,
                            uint32_t &items_major, uint32_t &items_minor,
                            const Domain::EffectiveFormatRules &rules,
-                           const MapFormatDefaults &defaults, float label_w) {
+                           const MapFormatDefaults &defaults, bool disabled,
+                           float label_w) {
   bool changed = false;
   renderFieldLabel("Items Version",
                    items_major != defaults.items_major || items_minor != defaults.items_minor,
@@ -200,7 +203,7 @@ bool renderItemsVersionRow(Domain::MapFormatProfile &profile,
         changed = true;
       }
     }
-    Utils::SetTooltipOnHover(tip, ImGuiHoveredFlags_AllowWhenDisabled);
+    Utils::SetActionTooltip(!disabled, tip, "Select a client version first");
   };
 
   drawPart("##ItemsMajor", items_major, field_w, "OTBM header items major version");
@@ -237,7 +240,9 @@ bool renderCompressionRow(Domain::MapFormatProfile &profile,
                    profile.compress_gzip != defaults.profile.compress_gzip,
                    label_w);
   return MapFormatOptionsWidget::renderCompressionCheckbox(
-      profile, rules, "GZIP compressed OTBM##CompressGzip", label_w);
+      profile, rules, "GZIP compressed OTBM##CompressGzip", label_w,
+      ctx.disabled ? std::string_view("Select a client version first")
+                   : std::string_view{});
 }
 
 bool renderZoneSystemRow(
@@ -250,7 +255,9 @@ bool renderZoneSystemRow(
                    label_w);
   return MapFormatOptionsWidget::renderZoneSystemCombo(
       profile, rules, ctx.zone_registry, ctx.lock_workspace_intent,
-      "##ZoneSystem", label_w);
+      "##ZoneSystem", label_w,
+      ctx.disabled ? std::string_view("Select a client version first")
+                   : std::string_view{});
 }
 
 bool renderSpawnAndFluidRows(Domain::MapFormatProfile &profile,
@@ -285,10 +292,12 @@ bool renderSpawnAndFluidRows(Domain::MapFormatProfile &profile,
     ImGui::EndCombo();
   }
   ImGui::EndDisabled();
-  if (ctx.lock_workspace_intent) {
-    Utils::SetTooltipOnHover("Inherited from active workspace. Close all maps to change spawn format.",
-                             ImGuiHoveredFlags_AllowWhenDisabled);
-  }
+  Utils::SetActionTooltip(
+      !ctx.disabled && !ctx.lock_workspace_intent,
+      "Choose unified (-spawn.xml) or split (-monster.xml / -npc.xml) spawn storage.",
+      ctx.disabled
+          ? "Select a client version first"
+          : "Inherited from active workspace. Close all maps to change spawn format.");
 
   renderFieldLabel("Fluid Mapping", profile.fluid_mapping != defaults.profile.fluid_mapping, label_w);
   const std::string_view fluid_preview = MapFormatOptionsWidget::fluidMappingDisplayName(profile.fluid_mapping);
@@ -314,10 +323,11 @@ bool renderSpawnAndFluidRows(Domain::MapFormatProfile &profile,
     }
     ImGui::EndCombo();
   }
-  Utils::SetTooltipOnHover(
+  Utils::SetActionTooltip(
+      !ctx.disabled,
       "Fluid subtype ID dialect used for containers, splashes, and rendering. "
       "Auto-selected from server family and items.xml; can be overridden.",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+      "Select a client version first");
   return changed;
 }
 
@@ -439,7 +449,8 @@ bool MapFormatOptionsWidget::renderZoneSystemCombo(
     Domain::MapFormatProfile &profile,
     const Domain::EffectiveFormatRules &rules,
     const ZonePanelRegistry *zone_registry, bool lock_workspace_intent,
-    const char *combo_id, float warning_indent_x) {
+    const char *combo_id, float warning_indent_x,
+    std::string_view disabled_reason) {
   bool changed = false;
   ImGui::BeginDisabled(lock_workspace_intent);
 
@@ -471,15 +482,15 @@ bool MapFormatOptionsWidget::renderZoneSystemCombo(
     ImGui::EndCombo();
   }
   ImGui::EndDisabled();
-  if (lock_workspace_intent) {
-    Utils::SetTooltipOnHover(
-        "Inherited from active workspace. Close all maps to change zone system.",
-        ImGuiHoveredFlags_AllowWhenDisabled);
-  } else {
-    Utils::SetTooltipOnHover(
-        "Zone storage format: None, TFS Zones (flag 0x0040), or Canary Zones (-zones.xml).",
-        ImGuiHoveredFlags_AllowWhenDisabled);
-  }
+  const bool zone_enabled = disabled_reason.empty() && !lock_workspace_intent;
+  const std::string_view zone_disabled_tip =
+      !disabled_reason.empty()
+          ? disabled_reason
+          : std::string_view("Inherited from active workspace. Close all maps to change zone system.");
+  Utils::SetActionTooltip(
+      zone_enabled,
+      "Zone storage format: None, TFS Zones (flag 0x0040), or Canary Zones (-zones.xml).",
+      zone_disabled_tip);
 
   if (profile.zone_system_id == Domain::ZoneSystems::kCanary &&
       !rules.allow_canary_tile_zone_19) {
@@ -500,17 +511,18 @@ bool MapFormatOptionsWidget::renderZoneSystemCombo(
 bool MapFormatOptionsWidget::renderCompressionCheckbox(
     Domain::MapFormatProfile &profile,
     const Domain::EffectiveFormatRules &rules, const char *checkbox_id,
-    float warning_indent_x) {
+    float warning_indent_x, std::string_view disabled_reason) {
   bool changed = false;
   if (ImGui::Checkbox(checkbox_id, &profile.compress_gzip)) {
     profile.source = Domain::FormatDetectionSource::ExplicitUser;
     changed = true;
   }
-  Utils::SetTooltipOnHover(
+  Utils::SetActionTooltip(
+      disabled_reason.empty(),
       Domain::isProtobufServerFamily(profile.server_family)
           ? "Save OTBM with GZIP compression (supported by CrystalServer; leave unchecked for stock Canary)."
           : "TFS/SRV servers do not support GZIP-compressed OTBM maps.",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+      disabled_reason);
   if (profile.compress_gzip) {
     if (rules.warns_on_gzip_compression) {
       renderInlineNote(
@@ -564,8 +576,10 @@ bool MapFormatOptionsWidget::render(Domain::MapFormatProfile &profile,
     if (reset_x > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(reset_x);
     if (Utils::RenderSquareIconButton(
             "ResetFormat", ICON_FA_ROTATE_LEFT,
-            has_overrides ? "Reset format options to server family defaults"
-                          : "Format options already match server family defaults",
+            ctx.disabled
+                ? "Select a client version first"
+                : (has_overrides ? "Reset format options to server family defaults"
+                                 : "Format options already match server family defaults"),
             false, ctx.disabled || !has_overrides, SC::INFO, frame_h) &&
         resetToDefaults(profile, items_major, items_minor, ctx)) {
       profile.source = Domain::FormatDetectionSource::ExplicitUser;
@@ -584,8 +598,8 @@ bool MapFormatOptionsWidget::render(Domain::MapFormatProfile &profile,
       std::ceil(max_lbl + ImGui::CalcTextSize(ICON_FA_TRIANGLE_EXCLAMATION).x + 6.0f + sp_x);
 
   ImGui::BeginDisabled(ctx.disabled);
-  changed |= renderOtbmVersionRow(profile, rules, defaults, label_w);
-  changed |= renderItemsVersionRow(profile, items_major, items_minor, rules, defaults, label_w);
+  changed |= renderOtbmVersionRow(profile, rules, defaults, ctx.disabled, label_w);
+  changed |= renderItemsVersionRow(profile, items_major, items_minor, rules, defaults, ctx.disabled, label_w);
   changed |= renderCompressionRow(profile, rules, defaults, ctx, label_w);
   if (ctx.show_zones) {
     changed |= renderZoneSystemRow(profile, rules, defaults, ctx, label_w);

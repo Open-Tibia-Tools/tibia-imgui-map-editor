@@ -143,7 +143,7 @@ void renderCreatureRowContextMenu(
       has_name) {
     res.context_action = ContextActions::CopyTextAction{
         .text = entry.name,
-        .toast_message = "Creature name copied to clipboard!",
+        .status_message = "Creature name copied to clipboard!",
     };
   }
   if (Utils::menuItemWithIcon(
@@ -153,7 +153,7 @@ void renderCreatureRowContextMenu(
       entry.pos.isValid()) {
     res.context_action = ContextActions::CopyTextAction{
         .text = formatCopyPosition(entry.pos),
-        .toast_message = "Position copied to clipboard!",
+        .status_message = "Position copied to clipboard!",
     };
   }
 

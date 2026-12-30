@@ -1,5 +1,6 @@
 #include "Presentation/Dialogs/MapParityValidatorController.h"
 
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/FormatRules.h"
@@ -7,7 +8,6 @@
 #include "Domain/MapFormatProfile.h"
 
 #include <format>
-#include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Presentation {
@@ -31,15 +31,19 @@ void MapParityValidatorController::onSessionChanged(
   if (active_session_id == last_session_id_) {
     return;
   }
+  validator_.cancelScan();
   last_session_id_ = active_session_id;
+  stopped_map_instance_id_ = 0u;
   dialog_.reset();
   if (active_session_id == 0u) {
     validator_.clearCache();
+    active_map_instance_id_ = 0u;
     last_scanned_map_instance_id_ = 0u;
+    scanning_map_instance_id_ = 0u;
     return;
   }
   if (dialog_.isOpen()) {
-    (void)rescan();
+    startRescan();
   }
 }
 
@@ -49,49 +53,133 @@ void MapParityValidatorController::detachSession(
     return;
   }
   if (last_session_id_ == session_id) {
+    validator_.cancelScan();
     dialog_.reset();
     dialog_.close();
     validator_.clearCache();
+    active_map_instance_id_ = 0u;
     last_scanned_map_instance_id_ = 0u;
+    scanning_map_instance_id_ = 0u;
+    stopped_map_instance_id_ = 0u;
     last_session_id_ = 0u;
   }
 }
 
 void MapParityValidatorController::resetSessionState() noexcept {
+  validator_.cancelScan();
   dialog_.reset();
   dialog_.close();
   validator_.clearCache();
+  active_map_instance_id_ = 0u;
   last_scanned_map_instance_id_ = 0u;
+  scanning_map_instance_id_ = 0u;
+  stopped_map_instance_id_ = 0u;
   last_session_id_ = 0u;
 }
 
 void MapParityValidatorController::open() {
+  stopped_map_instance_id_ = 0u;
   dialog_.open();
   const LiveContext live = resolveLiveContext();
   if (live.map) {
-    (void)rescanWith(live);
+    (void)startRescanWith(live, kDefaultFrameBudget);
   }
 }
 
-void MapParityValidatorController::close() noexcept { dialog_.close(); }
+void MapParityValidatorController::close() noexcept {
+  validator_.cancelScan();
+  dialog_.close();
+}
 
-const Services::ParityScanReport &
-MapParityValidatorController::rescanWith(const LiveContext &live) {
+void MapParityValidatorController::stopScan() noexcept {
+  stopped_map_instance_id_ =
+      (scanning_map_instance_id_ != 0u) ? scanning_map_instance_id_
+                                        : active_map_instance_id_;
+  validator_.cancelScan();
+}
+
+void MapParityValidatorController::processFrame(
+    std::chrono::steady_clock::duration budget) {
+  if (!dialog_.isOpen() || !validator_.isScanning()) {
+    return;
+  }
+  const LiveContext live = resolveLiveContext();
   if (!live.map) {
     validator_.clearCache();
     last_scanned_map_instance_id_ = 0u;
+    scanning_map_instance_id_ = 0u;
+    last_session_id_ = 0u;
+    return;
+  }
+  if (live.map->getInstanceId() != scanning_map_instance_id_ ||
+      live.catalog_epoch != scanning_catalog_epoch_) {
+    (void)startRescanWith(live, budget);
+    stepped_this_frame_ = true;
+    return;
+  }
+
+  if (validator_.step(budget)) {
+    last_scanned_map_instance_id_ = live.map->getInstanceId();
+    last_session_id_ = live.session_id;
+  }
+  stepped_this_frame_ = true;
+}
+
+void MapParityValidatorController::startRescan(
+    std::chrono::steady_clock::duration initial_budget) {
+  (void)startRescanWith(resolveLiveContext(), initial_budget);
+}
+
+const Services::ParityScanReport &MapParityValidatorController::startRescanWith(
+    const LiveContext &live,
+    std::chrono::steady_clock::duration initial_budget) {
+  if (!live.map) {
+    validator_.clearCache();
+    active_map_instance_id_ = 0u;
+    last_scanned_map_instance_id_ = 0u;
+    scanning_map_instance_id_ = 0u;
+    stopped_map_instance_id_ = 0u;
     last_session_id_ = 0u;
     return validator_.getLastReport();
   }
+  stopped_map_instance_id_ = 0u;
+  validator_.startScan(*live.map, live.catalog, live.catalog_epoch,
+                       live.client_version);
+  active_map_instance_id_ = live.map->getInstanceId();
+  scanning_map_instance_id_ = active_map_instance_id_;
+  scanning_catalog_epoch_ = live.catalog_epoch;
+  last_session_id_ = live.session_id;
+
+  if (validator_.step(initial_budget)) {
+    last_scanned_map_instance_id_ = active_map_instance_id_;
+  }
+  return validator_.getLastReport();
+}
+
+const Services::ParityScanReport &
+MapParityValidatorController::rescanSyncWith(const LiveContext &live) {
+  if (!live.map) {
+    validator_.clearCache();
+    active_map_instance_id_ = 0u;
+    last_scanned_map_instance_id_ = 0u;
+    scanning_map_instance_id_ = 0u;
+    stopped_map_instance_id_ = 0u;
+    last_session_id_ = 0u;
+    return validator_.getLastReport();
+  }
+  stopped_map_instance_id_ = 0u;
   const auto &report = validator_.scan(*live.map, live.catalog,
                                        live.catalog_epoch, live.client_version);
-  last_scanned_map_instance_id_ = live.map->getInstanceId();
+  active_map_instance_id_ = live.map->getInstanceId();
+  last_scanned_map_instance_id_ = active_map_instance_id_;
+  scanning_map_instance_id_ = active_map_instance_id_;
+  scanning_catalog_epoch_ = live.catalog_epoch;
   last_session_id_ = live.session_id;
   return report;
 }
 
 const Services::ParityScanReport &MapParityValidatorController::rescan() {
-  return rescanWith(resolveLiveContext());
+  return startRescanWith(resolveLiveContext(), kDefaultFrameBudget);
 }
 
 void MapParityValidatorController::notifyFixApplied(
@@ -101,8 +189,10 @@ void MapParityValidatorController::notifyFixApplied(
     callbacks_.on_map_mutated(live.session_id, result.affected_positions,
                               result.map_properties_changed);
   }
-  (void)rescan();
-  spdlog::info("{}", success_message);
+  startRescan();
+  Core::UserFeedback::postStatusOrLog(
+      feedback_sink_, Core::UserFeedback::Severity::Success,
+      "MapParityValidator", std::string(success_message));
 }
 
 Services::ParityFixResult
@@ -113,8 +203,9 @@ MapParityValidatorController::fixIssue(uint32_t issue_id) {
     return empty;
   }
 
-  if (last_scanned_map_instance_id_ != live.map->getInstanceId()) {
-    (void)rescanWith(live);
+  if (validator_.isScanning() ||
+      last_scanned_map_instance_id_ != live.map->getInstanceId()) {
+    (void)rescanSyncWith(live);
   }
 
   const auto &issues = validator_.getLastReport().issues;
@@ -143,7 +234,9 @@ MapParityValidatorController::fixIssue(uint32_t issue_id) {
         std::format("Fixed parity issue: {} (Ctrl+Z to undo).",
                     Services::parityRuleLabel(target_copy.rule)));
   } else {
-    spdlog::info("No changes were needed for this parity issue.");
+    Core::UserFeedback::postStatusOrLog(
+        feedback_sink_, Core::UserFeedback::Severity::Info,
+        "MapParityValidator", "No changes were needed for this parity issue.");
   }
   return res;
 }
@@ -155,8 +248,9 @@ Services::ParityFixResult MapParityValidatorController::fixAllSafe() {
     return empty;
   }
 
-  if (last_scanned_map_instance_id_ != live.map->getInstanceId()) {
-    (void)rescanWith(live);
+  if (validator_.isScanning() ||
+      last_scanned_map_instance_id_ != live.map->getInstanceId()) {
+    (void)rescanSyncWith(live);
   }
 
   const auto &ver = live.map->getVersion();
@@ -173,29 +267,50 @@ Services::ParityFixResult MapParityValidatorController::fixAllSafe() {
         std::format("Fixed {} parity issue(s) (Ctrl+Z to undo).",
                     res.issues_fixed));
   } else {
-    spdlog::info("No auto-fixable parity issues found.");
+    Core::UserFeedback::postStatusOrLog(
+        feedback_sink_, Core::UserFeedback::Severity::Info,
+        "MapParityValidator", "No auto-fixable parity issues found.");
   }
   return res;
 }
 
 void MapParityValidatorController::render() {
   if (!dialog_.isOpen()) {
+    stepped_this_frame_ = false;
     return;
   }
 
+  if (!stepped_this_frame_ && validator_.isScanning()) {
+    processFrame(kDefaultFrameBudget);
+  }
+  stepped_this_frame_ = false;
+
   const LiveContext live = resolveLiveContext();
   if (live.session_id != last_session_id_) {
+    validator_.cancelScan();
+    stopped_map_instance_id_ = 0u;
     dialog_.reset();
     last_session_id_ = live.session_id;
   }
 
   if (!live.map) {
-    if (last_scanned_map_instance_id_ != 0u) {
+    if (last_scanned_map_instance_id_ != 0u || validator_.isScanning()) {
       validator_.clearCache();
       last_scanned_map_instance_id_ = 0u;
+      scanning_map_instance_id_ = 0u;
+      stopped_map_instance_id_ = 0u;
     }
-  } else if (last_scanned_map_instance_id_ != live.map->getInstanceId()) {
-    (void)rescanWith(live);
+    active_map_instance_id_ = 0u;
+  } else {
+    const uint64_t map_id = live.map->getInstanceId();
+    active_map_instance_id_ = map_id;
+    if (stopped_map_instance_id_ != 0u && stopped_map_instance_id_ != map_id) {
+      stopped_map_instance_id_ = 0u;
+    }
+    if (!validator_.isScanning() && last_scanned_map_instance_id_ != map_id &&
+        stopped_map_instance_id_ != map_id) {
+      (void)startRescanWith(live, kDefaultFrameBudget);
+    }
   }
 
   UI::ParityValidatorViewModel vm;
@@ -205,9 +320,11 @@ void MapParityValidatorController::render() {
                     : (live.map ? live.map->getName() : std::string{});
   vm.format_summary = buildFormatSummary(live.map, live.client_version);
   vm.report = live.map ? &getLastReport() : nullptr;
+  vm.scan_progress = validator_.getScanProgress();
 
   UI::ParityValidatorCallbacks cbs{
-      .on_rescan = [this]() { (void)rescan(); },
+      .on_rescan = [this]() { startRescan(); },
+      .on_stop_scan = [this]() { stopScan(); },
       .on_fix_issue = [this](uint32_t issue_id) { (void)fixIssue(issue_id); },
       .on_fix_all_safe = [this]() { (void)fixAllSafe(); },
       .on_jump_to_pos =

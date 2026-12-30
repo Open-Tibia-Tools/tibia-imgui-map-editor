@@ -1,5 +1,6 @@
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
 
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
@@ -7,7 +8,6 @@
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
 #include <algorithm>
 #include <format>
-#include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Presentation {
@@ -25,9 +25,9 @@ BulkSpawnDialogController::requestChangeSpawnSize(const RequestContext &ctx) {
   const BulkSpawnSelectionSummary summary =
       BulkOps::summarizeSelectedSpawnsAndCreatures(*ctx.map, *ctx.selection);
   if (summary.spawn_count == 0u) {
-    if (ctx.show_notifications) {
-      spdlog::info("No spawns selected.");
-    }
+    Core::UserFeedback::postStatusOrLog(
+        ctx.feedback, Core::UserFeedback::Severity::Info, "BulkSpawn",
+        "No spawns selected.", ctx.show_notifications);
     return BulkSpawnRequestStatus::NothingSelected;
   }
 
@@ -83,9 +83,9 @@ BulkSpawnDialogController::requestChangeSpawnTimer(const RequestContext &ctx) {
   const BulkSpawnSelectionSummary summary =
       BulkOps::summarizeSelectedSpawnsAndCreatures(*ctx.map, *ctx.selection);
   if (summary.monster_count == 0u) {
-    if (ctx.show_notifications) {
-      spdlog::info("No monsters selected.");
-    }
+    Core::UserFeedback::postStatusOrLog(
+        ctx.feedback, Core::UserFeedback::Severity::Info, "BulkSpawn",
+        "No monsters selected.", ctx.show_notifications);
     return BulkSpawnRequestStatus::NothingSelected;
   }
 
@@ -157,13 +157,16 @@ void BulkSpawnDialogController::processFrame(const ProcessContext &ctx) {
     const auto edit_result = BulkOps::applyBulkSpawnSize(
         *ctx.document, *ctx.history, ctx.dialog->getValue(),
         req.max_spawn_radius, ctx.dialog->getSizeTarget());
-    if (ctx.show_notifications) {
-      if (edit_result.updated_count > 0u) {
-        spdlog::info("Updated spawn size to {} on {} spawn(s).",
-                     edit_result.applied_value, edit_result.updated_count);
-      } else {
-        spdlog::info("No spawn(s) needed updating.");
-      }
+    if (edit_result.updated_count > 0u) {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Success, "BulkSpawn",
+          std::format("Updated spawn size to {} on {} spawn(s).",
+                      edit_result.applied_value, edit_result.updated_count),
+          ctx.show_notifications);
+    } else {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Info, "BulkSpawn",
+          "No spawn(s) needed updating.", ctx.show_notifications);
     }
     break;
   }
@@ -171,13 +174,16 @@ void BulkSpawnDialogController::processFrame(const ProcessContext &ctx) {
     const auto edit_result = BulkOps::applyBulkMonsterSpawnTimer(
         *ctx.document, *ctx.history, ctx.dialog->getValue(),
         ctx.dialog->includeAlternatives());
-    if (ctx.show_notifications) {
-      if (edit_result.updated_count > 0u) {
-        spdlog::info("Updated spawn timer to {}s on {} monster(s).",
-                     edit_result.applied_value, edit_result.updated_count);
-      } else {
-        spdlog::info("No monster(s) needed updating.");
-      }
+    if (edit_result.updated_count > 0u) {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Success, "BulkSpawn",
+          std::format("Updated spawn timer to {}s on {} monster(s).",
+                      edit_result.applied_value, edit_result.updated_count),
+          ctx.show_notifications);
+    } else {
+      Core::UserFeedback::postStatusOrLog(
+          ctx.feedback, Core::UserFeedback::Severity::Info, "BulkSpawn",
+          "No monster(s) needed updating.", ctx.show_notifications);
     }
     break;
   }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/BrushId.h"
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/AppSettings.h"
@@ -305,6 +306,7 @@ struct SetPostBorderizeAction {
 struct CancelPlanningAction {};
 struct ExecuteReplaceAction {};
 struct RequestCloseAction {};
+struct DismissBannerAction {};
 
 using ReplaceDialogAction = std::variant<
     SelectSuggestionSourceAction, RefreshViewportLibraryAction,
@@ -322,7 +324,7 @@ using ReplaceDialogAction = std::variant<
     TriggerManualDryRunCountAction, ToggleLivePreviewAction,
     RerollPreviewSeedAction, SetPreviewHoldBeforeAction,
     SetPostBorderizeAction, CancelPlanningAction, ExecuteReplaceAction,
-    RequestCloseAction>;
+    RequestCloseAction, DismissBannerAction>;
 
 using ReplaceActionList = std::vector<ReplaceDialogAction>;
 
@@ -381,6 +383,12 @@ struct ReplaceDialogRenderContext {
   float planning_progress = 0.0f;
   size_t planning_done_units = 0u;
   size_t planning_total_units = 0u;
+
+  // Inline feedback banner (NoMatches, ApplyNotice, rule-set TOML errors)
+  bool banner_visible = false;
+  Core::UserFeedback::Severity banner_severity =
+      Core::UserFeedback::Severity::Info;
+  std::string_view banner_message{};
 
   uint16_t selected_suggestion_item_id = 0u;
 

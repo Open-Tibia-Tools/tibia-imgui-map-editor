@@ -126,6 +126,25 @@ void TileEntityInspector::markSyncedAfterCommit(const PropertyTarget &target,
   sync(target, ctx, true);
 }
 
+bool TileEntityInspector::hasUncommittedEdit(
+    const PropertyTarget &target) const noexcept {
+  if (!target.isValid() || target != last_synced_target_ ||
+      validation_.hasErrors()) {
+    return false;
+  }
+  switch (target.kind) {
+  case PropertyTargetKind::Item:
+    return item_edit_ != last_loaded_item_edit_;
+  case PropertyTargetKind::Creature:
+    return creature_edit_ != last_loaded_creature_edit_;
+  case PropertyTargetKind::Spawn:
+    return spawn_edit_ != last_loaded_spawn_edit_;
+  case PropertyTargetKind::None:
+  default:
+    return false;
+  }
+}
+
 TileEntityInspector::InspectorAction
 TileEntityInspector::render(const PropertyTarget &target, const Context &ctx) {
   InspectorAction action{};

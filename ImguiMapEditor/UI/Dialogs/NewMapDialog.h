@@ -1,6 +1,7 @@
 #pragma once
 #include "Domain/FluidColorMap.h"
 #include "UI/Panels/NewMapPanel.h"
+#include "UI/Utils/UIUtils.h"
 #include <functional>
 #include <optional>
 
@@ -45,6 +46,8 @@ public:
 
 private:
   bool visible_ = false;
+  bool should_focus_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
   NewMapPanel panel_;
   NewMapPanel::State state_;
   std::optional<Domain::FluidMapping> detected_fluid_mapping_;

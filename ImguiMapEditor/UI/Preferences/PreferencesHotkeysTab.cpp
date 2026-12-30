@@ -1,14 +1,15 @@
 #include "UI/Preferences/PreferencesHotkeysTab.h"
 
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Services/HotkeyRegistry.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/HotkeyEditorModal.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <cstddef>
 #include <imgui.h>
 #include <memory>
-#include <spdlog/spdlog.h>
 #include <string>
 #include <vector>
 
@@ -61,14 +62,42 @@ void renderBindingsTable(
 
 } // namespace
 
-PreferencesHotkeysTab::PreferencesHotkeysTab() = default;
+PreferencesHotkeysTab::PreferencesHotkeysTab()
+    : hotkey_editor_modal_(std::make_unique<HotkeyEditorModal>()) {}
 PreferencesHotkeysTab::~PreferencesHotkeysTab() = default;
 
-bool PreferencesHotkeysTab::isEditorModalOpen() const {
-  return ImGui::IsPopupOpen(HotkeyEditorModal::kPopupTitle);
+void PreferencesHotkeysTab::setHotkeyRegistry(
+    Services::HotkeyRegistry *registry) noexcept {
+  hotkey_registry_ = registry;
+  if (hotkey_editor_modal_) {
+    hotkey_editor_modal_->setHotkeyRegistry(registry);
+  }
 }
 
-void PreferencesHotkeysTab::render() {
+void PreferencesHotkeysTab::setFeedbackSink(
+    Core::UserFeedback::IFeedbackSink *feedback) noexcept {
+  feedback_ = feedback;
+  if (hotkey_editor_modal_) {
+    hotkey_editor_modal_->setFeedbackSink(feedback);
+  }
+}
+
+Core::UserFeedback::IDirtyDraftGuard *
+PreferencesHotkeysTab::getDirtyDraftGuard() noexcept {
+  return hotkey_editor_modal_.get();
+}
+
+bool PreferencesHotkeysTab::isEditorModalOpen() const {
+  return hotkey_editor_modal_ != nullptr && hotkey_editor_modal_->isOpen();
+}
+
+void PreferencesHotkeysTab::renderEditorModal() {
+  if (hotkey_editor_modal_) {
+    (void)hotkey_editor_modal_->render(hotkey_registry_, feedback_);
+  }
+}
+
+void PreferencesHotkeysTab::render(bool render_editor_inline) {
   ImGui::Spacing();
 
   if (!hotkey_registry_) {
@@ -112,7 +141,9 @@ void PreferencesHotkeysTab::render() {
     hotkey_editor_modal_->open(*hotkey_registry_);
   }
 
-  hotkey_editor_modal_->render(hotkey_registry_);
+  if (render_editor_inline) {
+    renderEditorModal();
+  }
 
   ImGui::Spacing();
   renderBindingsTable(sorted_bindings);
@@ -120,18 +151,58 @@ void PreferencesHotkeysTab::render() {
   renderResetButton();
 }
 
+void PreferencesHotkeysTab::executeResetAllToDefaults() {
+  if (!hotkey_registry_) {
+    return;
+  }
+  hotkey_registry_->resetToDefaults();
+  if (hotkey_editor_modal_) {
+    hotkey_editor_modal_->syncFromRegistry(*hotkey_registry_);
+  }
+
+  if (hotkey_registry_->saveToUserConfig()) {
+    Core::UserFeedback::postStatusOrLog(
+        feedback_, Core::UserFeedback::Severity::Success, "Hotkeys",
+        "Hotkeys reset to defaults");
+  } else {
+    Core::UserFeedback::postAlertOrLog(
+        feedback_, Core::UserFeedback::Severity::Error, "Hotkeys",
+        "Failed to Save Hotkeys",
+        "Hotkeys were reset in memory, but saving to disk failed.");
+  }
+}
+
 void PreferencesHotkeysTab::renderResetButton() {
   if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset All to Defaults",
                     ImVec2(-1.0f, 30.0f))) {
-    hotkey_registry_->resetToDefaults();
-    hotkey_editor_modal_->syncFromRegistry(*hotkey_registry_);
-
-    if (hotkey_registry_->saveToUserConfig()) {
-      spdlog::info("Hotkeys reset to defaults");
+    if (feedback_ != nullptr) {
+      Core::UserFeedback::requestConfirmChoice(
+          *feedback_,
+          Core::UserFeedback::ConfirmChoiceSpec{
+              .severity = Core::UserFeedback::Severity::Warning,
+              .priority = Core::UserFeedback::ModalPriority::Front,
+              .title = "Reset All Hotkeys",
+              .message =
+                  "Reset all keyboard shortcuts to their default bindings?\n\n"
+                  "Your custom shortcuts will be overwritten on disk.",
+              .source = "Hotkeys",
+              .owner_token = feedback_owner_.token(),
+              .confirm_label = "Reset All",
+              .confirm_icon = ICON_FA_ROTATE_LEFT,
+              .confirm_tooltip =
+                  "Overwrite all custom shortcuts with defaults",
+              .confirm_emphasis =
+                  Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+              .on_confirm = [this]() { executeResetAllToDefaults(); },
+              .cancel_icon = ICON_FA_XMARK,
+              .cancel_tooltip = "Keep current keyboard shortcuts (Esc)",
+          });
     } else {
-      spdlog::error("Failed to save hotkeys to file");
+      executeResetAllToDefaults();
     }
   }
+  Utils::SetActionTooltip(
+      true, "Restore all keyboard shortcuts to their built-in defaults", {});
 }
 
 } // namespace MapEditor::UI

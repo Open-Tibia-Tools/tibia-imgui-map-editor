@@ -26,11 +26,19 @@ bool WindowController::initialize(const Services::ConfigService& config) {
 }
 
 void WindowController::saveState(Services::ConfigService& config) const {
-    int width = 0;
-    int height = 0;
+    int width = config.getWindowWidth();
+    int height = config.getWindowHeight();
     const bool is_maximized = window_.isMaximized();
 
-    window_.getSize(width, height);
+    if (!is_maximized) {
+        int live_w = 0;
+        int live_h = 0;
+        window_.getSize(live_w, live_h);
+        if (live_w > 0 && live_h > 0) {
+            width = live_w;
+            height = live_h;
+        }
+    }
     config.setWindowState(width, height, is_maximized);
 }
 

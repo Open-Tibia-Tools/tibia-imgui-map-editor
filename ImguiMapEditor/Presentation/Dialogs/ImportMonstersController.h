@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Core/ScopedOwnerToken.h"
 #include "Domain/Position.h"
+#include "IO/Spawns/ISpawnCodec.h"
 #include "Services/CreatureImportService.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
+#include <cstdint>
 #include <functional>
 #include <span>
 #include <string>
@@ -12,6 +15,10 @@ namespace MapEditor {
 
 namespace Core {
 class ISessionTabProvider;
+namespace UserFeedback {
+class IFeedbackSink;
+class IOperationRunner;
+}
 }
 
 namespace Brushes {
@@ -54,6 +61,8 @@ public:
     Brushes::BrushRegistry *brush_registry = nullptr;
     Services::TilesetService *tileset_service = nullptr;
     std::function<void()> on_catalog_mutated{};
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
+    Core::UserFeedback::IOperationRunner *operation_runner = nullptr;
   };
 
   struct ImportResult {
@@ -67,6 +76,7 @@ public:
     int creatures_skipped = 0;
     int creatures_removed = 0;
     std::vector<Domain::Position> affected_positions;
+    std::vector<std::string> warnings;
 
     [[nodiscard]] bool hasMutations() const noexcept {
       return !affected_positions.empty();
@@ -93,6 +103,13 @@ public:
                const UI::ImportMonstersDialog::ImportOptions &options,
                Services::ClientDataService *client_data = nullptr);
 
+  [[nodiscard]] static ImportResult
+  applyParsedSpawns(Domain::ChunkedMap &map,
+                    Domain::History::HistoryManager &history,
+                    const IO::ParsedSpawnFile &parsed,
+                    const UI::ImportMonstersDialog::ImportOptions &options,
+                    Services::ClientDataService *client_data = nullptr);
+
   /**
    * Prune selection entries referencing removed/replaced spawns or creatures
    * at `affected_positions` while preserving ground and item selections.
@@ -104,14 +121,14 @@ public:
       UI::ImportMonstersDialog::MergeMode mode);
 
   /**
-   * Format a structured, ASCII-safe toast summary message for spawn import.
+   * Format a structured, ASCII-safe status summary message for spawn import.
    */
   [[nodiscard]] static std::string
   formatSummaryMessage(const ImportResult &result,
                        UI::ImportMonstersDialog::MergeMode mode);
 
   /**
-   * Format a structured, ASCII-safe toast summary message for definition import.
+   * Format a structured, ASCII-safe status summary message for definition import.
    */
   [[nodiscard]] static std::string
   formatDefinitionSummaryMessage(const Services::CreatureImportResult &result);
@@ -120,18 +137,29 @@ public:
    * Render ImportMonstersDialog and execute import when confirmed.
    */
   void processResult(const Context &ctx);
+  void startImport(const Context &ctx,
+                   const UI::ImportMonstersDialog::ImportOptions &options);
+  void cancelPending() noexcept { async_owner_.cancelPending(); }
 
 private:
   void processDefinitionImport(
       const Context &ctx,
       const UI::ImportMonstersDialog::ImportOptions &options);
+  void commitDefinitionImport(
+      const Context &ctx,
+      const UI::ImportMonstersDialog::ImportOptions &options,
+      IO::OtCreatureXmlResult parsed);
   void processSpawnImport(
       const Context &ctx,
       const UI::ImportMonstersDialog::ImportOptions &options);
+  void commitSpawnImport(const Context &ctx, uint64_t session_id,
+                         const UI::ImportMonstersDialog::ImportOptions &options,
+                         const IO::ParsedSpawnFile &parsed);
 
   Brushes::BrushRegistry *brush_registry_ = nullptr;
   Services::TilesetService *tileset_service_ = nullptr;
   std::function<void()> on_catalog_mutated_;
+  Core::ScopedOwner async_owner_;
 };
 
 } // namespace Presentation

@@ -95,12 +95,13 @@ public:
       Domain::MapFormatProfile &profile,
       const Domain::EffectiveFormatRules &rules,
       const ZonePanelRegistry *zone_registry, bool lock_workspace_intent,
-      const char *combo_id, float warning_indent_x = 0.0f);
+      const char *combo_id, float warning_indent_x = 0.0f,
+      std::string_view disabled_reason = {});
 
   [[nodiscard]] static bool renderCompressionCheckbox(
       Domain::MapFormatProfile &profile,
       const Domain::EffectiveFormatRules &rules, const char *checkbox_id,
-      float warning_indent_x = 0.0f);
+      float warning_indent_x = 0.0f, std::string_view disabled_reason = {});
 
   // Renders all enabled switches from MapFormatProfile + items_major/minor.
   // Returns true whenever any value was modified by the user.

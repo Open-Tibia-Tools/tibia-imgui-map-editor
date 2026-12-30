@@ -45,9 +45,11 @@ public:
     const Platform::SdlWindow& getWindow() const { return window_; }
 
     /**
-     * Check if the window should close (user requested).
+     * Check whether the underlying native SDL window has been destroyed.
      */
-    bool shouldClose() const { return window_.shouldClose(); }
+    [[nodiscard]] bool isWindowDestroyed() const noexcept {
+        return window_.isWindowDestroyed();
+    }
 
 private:
     Platform::SdlWindow window_;

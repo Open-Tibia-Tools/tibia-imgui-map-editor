@@ -264,4 +264,34 @@ void SpriteAlphaMaskCache::clear() noexcept {
   entry_count_ = 0;
 }
 
+void SpriteAlphaMaskCache::evictRange(uint32_t min_id,
+                                      uint32_t max_id_exclusive) {
+  if (min_id >= max_id_exclusive) {
+    return;
+  }
+  const size_t direct_end =
+      std::min<size_t>(direct_lookup_.size(), max_id_exclusive);
+  for (size_t id = min_id; id < direct_end; ++id) {
+    if (direct_lookup_[id].isPresent()) {
+      direct_lookup_[id] = MaskEntry{};
+      if (entry_count_ > 0u) {
+        --entry_count_;
+      }
+    }
+  }
+  if (!sparse_lookup_.empty()) {
+    std::vector<uint32_t> to_erase;
+    sparse_lookup_.forEach([&](uint32_t id, const MaskEntry &entry) {
+      if (id >= min_id && id < max_id_exclusive && entry.isPresent()) {
+        to_erase.push_back(id);
+      }
+    });
+    for (uint32_t id : to_erase) {
+      if (sparse_lookup_.erase(id) && entry_count_ > 0u) {
+        --entry_count_;
+      }
+    }
+  }
+}
+
 } // namespace MapEditor::Rendering

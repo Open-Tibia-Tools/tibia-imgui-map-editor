@@ -4,6 +4,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/FeedbackBanner.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
@@ -48,6 +49,7 @@ constexpr const char *kPostBorderizeLabel = "Re-align borders & walls";
 void ReplaceDialog::open() noexcept {
   is_open_ = true;
   focus_requested_ = true;
+  escape_guard_.reset();
 }
 
 void ReplaceDialog::raise() noexcept {
@@ -61,6 +63,7 @@ void ReplaceDialog::close() noexcept {
   is_focused_ = false;
   focus_requested_ = false;
   last_hold_before_ = false;
+  escape_guard_.reset();
   rule_builder_.resetSessionState();
   suggestions_panel_.reset();
 }
@@ -79,6 +82,8 @@ void ReplaceDialog::resetSessionUiState() noexcept {
 
 void ReplaceDialog::handleShortcuts(const ReplaceDialogRenderContext &ctx,
                                     ReplaceActionList &actions_out) {
+  const bool esc_safe =
+      escape_guard_.consumeEscapeIfSafe(ImGui::GetDragDropPayload() != nullptr);
   if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) ||
       ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ||
       ImGui::GetIO().WantTextInput ||
@@ -118,7 +123,7 @@ void ReplaceDialog::handleShortcuts(const ReplaceDialogRenderContext &ctx,
   if (!io.KeyCtrl && !io.KeyAlt && !io.KeyShift) {
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
       rule_builder_.emitDeleteSelectedCell(ctx.rule_model, actions_out);
-    } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    } else if (esc_safe) {
       if (library_panel_.clearMultiSelection() ||
           suggestions_panel_.clearMultiSelection()) {
         return;
@@ -470,7 +475,7 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
       ImVec2(FLT_MAX, FLT_MAX));
 
   bool open_flag = true;
-  if (ImGui::Begin("Advanced Replace Tool###ReplaceToolDialog", &open_flag,
+  if (ImGui::Begin(windowTitle(ctx.rules_dirty), &open_flag,
                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking)) {
     is_focused_ =
         is_open_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
@@ -489,6 +494,20 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
     }
 
     handleShortcuts(ctx, actions);
+
+    if (ctx.banner_visible && !ctx.banner_message.empty()) {
+      const auto banner = Widgets::renderFeedbackBanner({
+          .severity = ctx.banner_severity,
+          .message = ctx.banner_message,
+          .action_label = "Dismiss",
+          .action_tooltip = "Dismiss this message",
+          .id = "##ReplaceDialogFeedbackBanner",
+      });
+      if (banner.action_clicked) {
+        actions.push_back(DismissBannerAction{});
+      }
+      ImGui::Spacing();
+    }
 
     const ImGuiStyle &style = ImGui::GetStyle();
     const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);

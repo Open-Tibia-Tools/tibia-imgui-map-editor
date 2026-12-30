@@ -17,6 +17,7 @@
 #include "UI/Windows/IngameBoxWindow.h"
 #include <array>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <magic_enum/magic_enum.hpp>
 #include <spdlog/spdlog.h>
 #include <string_view>
@@ -25,6 +26,24 @@ namespace MapEditor {
 namespace AppLogic {
 
 namespace {
+
+bool isFloatingDialogFocused() noexcept {
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    if (!g || !g->NavWindow || !g->NavWindow->RootWindow) {
+        return false;
+    }
+    const ImGuiWindow *root = g->NavWindow->RootWindow;
+    if ((root->Flags & ImGuiWindowFlags_DockNodeHost) != 0 ||
+        root->DockIsActive) {
+        return false;
+    }
+    if (root->Name != nullptr &&
+        std::string_view(root->Name).find("###MapSession") !=
+            std::string_view::npos) {
+        return false;
+    }
+    return (root->Flags & ImGuiWindowFlags_NoDocking) != 0;
+}
 
 bool isImGuiNavControlKey(Core::KeyCode key, Core::KeyMod mods) {
     if (Core::hasAnyMod(mods, Core::KeyMod::Control | Core::KeyMod::Alt)) {
@@ -211,6 +230,10 @@ void HotkeyController::processKey(Core::KeyCode key, Core::KeyMod mods,
         if (io.WantTextInput ||
             (io.WantCaptureKeyboard && !teleport_nav_key) ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            return;
+        }
+        if (key == Core::KeyCode::Escape && !picking_teleport &&
+            isFloatingDialogFocused()) {
             return;
         }
 

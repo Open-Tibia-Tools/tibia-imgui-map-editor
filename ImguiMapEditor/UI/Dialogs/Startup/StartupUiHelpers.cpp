@@ -1,6 +1,7 @@
 #include "StartupUiHelpers.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "Utils/StringCopy.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -13,25 +14,6 @@ namespace SC = SemanticColors;
 namespace {
 
 constexpr uint32_t kOtbmVersionV5Raw = 4u;
-
-size_t utf8PrevBoundary(std::string_view s, size_t idx) noexcept {
-  if (idx > s.size()) {
-    idx = s.size();
-  }
-  while (idx > 0 &&
-         (static_cast<unsigned char>(s[idx]) & 0xC0u) == 0x80u) {
-    --idx;
-  }
-  return idx;
-}
-
-size_t utf8NextBoundary(std::string_view s, size_t idx) noexcept {
-  while (idx < s.size() &&
-         (static_cast<unsigned char>(s[idx]) & 0xC0u) == 0x80u) {
-    ++idx;
-  }
-  return idx;
-}
 
 float calcTextWidth(std::string_view sv) {
   if (sv.empty()) {
@@ -135,7 +117,7 @@ std::string ellipsizeTextToWidth(std::string_view text, float max_width,
     size_t hi = text.size();
     while (lo < hi) {
       const size_t mid = lo + (hi - lo + 1) / 2;
-      const size_t safe_len = utf8PrevBoundary(text, mid);
+      const size_t safe_len = MapEditor::Utils::utf8PrevCharBoundary(text, mid);
       const float w = calcTextWidth(text.substr(0, safe_len)) + ellipsis_w;
       if (w <= max_width) {
         if (safe_len == lo) {
@@ -149,7 +131,7 @@ std::string ellipsizeTextToWidth(std::string_view text, float max_width,
         hi = mid - 1;
       }
     }
-    lo = utf8PrevBoundary(text, lo);
+    lo = MapEditor::Utils::utf8PrevCharBoundary(text, lo);
     std::string out(text.substr(0, lo));
     out += kEllipsis;
     return out;
@@ -161,8 +143,9 @@ std::string ellipsizeTextToWidth(std::string_view text, float max_width,
   size_t best_suffix = 0;
 
   for (size_t count = 1; count <= half_len; ++count) {
-    const size_t p_end = utf8PrevBoundary(text, count);
-    const size_t s_start = utf8NextBoundary(text, text.size() - count);
+    const size_t p_end = MapEditor::Utils::utf8PrevCharBoundary(text, count);
+    const size_t s_start =
+        MapEditor::Utils::utf8NextCharBoundary(text, text.size() - count);
     if (p_end >= s_start) {
       break;
     }

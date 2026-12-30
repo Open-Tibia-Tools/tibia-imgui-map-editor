@@ -90,9 +90,11 @@ void MapPropertiesDialog::open(
   remap_fluid_subtypes_ = false;
   is_open_ = true;
   just_opened_ = true;
+  escape_guard_.reset();
 }
 
-MapPropertiesDialog::Result MapPropertiesDialog::render() {
+MapPropertiesDialog::Result
+MapPropertiesDialog::render(bool modal_popup_open) {
   if (!is_open_) {
     return Result::None;
   }
@@ -128,7 +130,7 @@ MapPropertiesDialog::Result MapPropertiesDialog::render() {
   const ImGuiWindowFlags flags =
       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking;
 
-  if (ImGui::Begin("Map Properties###MapPropertiesDialog", &open_flag, flags)) {
+  if (ImGui::Begin(windowTitle(), &open_flag, flags)) {
     Typography::ScopedFont body_font(Typography::Role::Body);
     const ImGuiStyle &style = ImGui::GetStyle();
 
@@ -151,11 +153,9 @@ MapPropertiesDialog::Result MapPropertiesDialog::render() {
       }
       Utils::SetTooltipOnHover("Close window (Esc)");
 
-      if (result == Result::None &&
-          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-          !ImGui::IsAnyItemActive() &&
-          !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
-          ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      const bool esc_pressed =
+          escape_guard_.consumeEscapeIfSafe(modal_popup_open);
+      if (result == Result::None && esc_pressed) {
         result = Result::Cancelled;
       }
     } else {
@@ -194,32 +194,40 @@ MapPropertiesDialog::Result MapPropertiesDialog::render() {
       result =
           renderDialogFooter(converted_copy_required, hasPendingChanges());
 
-      if (result == Result::None &&
-          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-          !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
-        const bool enter_pressed = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-                                   ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
-        if (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      const bool esc_pressed =
+          escape_guard_.consumeEscapeIfSafe(modal_popup_open);
+      if (result == Result::None) {
+        if (esc_pressed) {
           result = Result::Cancelled;
-        } else if (enter_pressed &&
-                   (!panel_res.multiline_text_active ||
-                    ImGui::GetIO().KeyCtrl)) {
-          result = converted_copy_required ? Result::SaveConvertedCopy
-                                           : Result::Confirmed;
+        } else if (!modal_popup_open &&
+                   ImGui::IsWindowFocused(
+                       ImGuiFocusedFlags_RootAndChildWindows) &&
+                   !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+          const bool enter_pressed = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+                                     ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
+          if (enter_pressed &&
+              (!panel_res.multiline_text_active || ImGui::GetIO().KeyCtrl)) {
+            result = converted_copy_required ? Result::SaveConvertedCopy
+                                             : Result::Confirmed;
+          }
         }
+      }
+      if (result == Result::Cancelled && is_supported_ && hasPendingChanges()) {
+        result = Result::CloseRequested;
       }
     }
   }
   ImGui::End();
 
   if (!open_flag && result == Result::None) {
-    result = Result::Cancelled;
+    result = (is_supported_ && hasPendingChanges()) ? Result::CloseRequested
+                                                    : Result::Cancelled;
   }
 
-  if (result == Result::Confirmed || result == Result::SaveConvertedCopy ||
-      result == Result::Cancelled) {
+  if (result == Result::Confirmed || result == Result::Cancelled) {
     is_open_ = false;
     just_opened_ = false;
+    escape_guard_.reset();
   }
 
   return result;

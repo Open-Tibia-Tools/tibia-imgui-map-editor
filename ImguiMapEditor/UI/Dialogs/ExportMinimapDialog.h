@@ -2,7 +2,7 @@
 
 #include "Core/IFileDialogService.h"
 #include "Services/Map/MinimapExportService.h"
-#include <array>
+#include "UI/Utils/UIUtils.h"
 #include <cstdint>
 #include <string>
 
@@ -45,10 +45,11 @@ private:
   bool is_open_ = false;
   bool should_open_ = false;
   bool should_close_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
 
   int image_size_idx_ = 1; // 0=512, 1=1024, ..., 5=16384
-  std::array<char, 512> output_dir_buf_{};
-  std::array<char, 128> base_name_buf_{'m', 'i', 'n', 'i', 'm', 'a', 'p', '\0'};
+  std::string output_dir_;
+  std::string base_name_ = "minimap";
 
   std::string last_checked_dir_;
   bool output_dir_exists_ = false;

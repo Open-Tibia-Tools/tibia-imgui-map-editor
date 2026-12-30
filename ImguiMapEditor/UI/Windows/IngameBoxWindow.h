@@ -74,6 +74,7 @@ public:
                        Rendering::GpuPipelineCache* pipelines,
                        Rendering::GpuStagingRing* staging,
                        Rendering::GpuFrameContext* frame_ctx);
+    void resetRenderer();
     void releaseGpuResources();
 
     Domain::GamePreviewState& getState() { return state_; }
@@ -122,6 +123,8 @@ private:
 
     std::unique_ptr<Rendering::IngamePreviewRenderer> renderer_;
     Rendering::MapRenderer* current_map_renderer_ = nullptr;
+    Services::SpriteManager* current_sprite_manager_ = nullptr;
+    Services::ClientDataService* current_client_data_ = nullptr;
     Rendering::GpuDevice* gpu_device_ = nullptr;
     Rendering::GpuPipelineCache* pipeline_cache_ = nullptr;
     Rendering::GpuStagingRing* staging_ring_ = nullptr;

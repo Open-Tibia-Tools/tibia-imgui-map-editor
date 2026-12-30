@@ -1,5 +1,6 @@
 #include "Presentation/Dialogs/ContainerPickCoordinator.h"
 
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/Search/FindItemFilter.h"
@@ -102,14 +103,22 @@ ContainerPickCoordinator::ResultOutcome ContainerPickCoordinator::handleResult(
             static_cast<uint16_t>(confirmed->server_id), pick->insert_index);
         added = res.applied;
         if (!res.applied && direct_ctx.show_notifications) {
-          spdlog::warn(
-              "{}",
+          const char *msg =
               res.target_missing
                   ? "Target container no longer exists."
                   : (res.rejected_not_pickupable
                          ? "Only pickupable items can be placed inside a "
                            "container."
-                         : "Container is full."));
+                         : "Container is full.");
+          if (direct_ctx.feedback) {
+            direct_ctx.feedback->postStatus({
+                .severity = Core::UserFeedback::Severity::Warning,
+                .summary = msg,
+                .source = "Container",
+            });
+          } else {
+            spdlog::warn("{}", msg);
+          }
         }
       }
       return {.consumed = true, .added_direct = added};
@@ -134,13 +143,31 @@ ContainerPickCoordinator::ResultOutcome ContainerPickCoordinator::handleResult(
           ContainerSessionActions::resolveItemStore(container_ctx.client_data);
       if (!ContainerEditSession::canPlaceInContainer(sid, store)) {
         if (container_ctx.show_notifications) {
-          spdlog::warn("Only pickupable items can be placed inside a container.");
+          const char *msg =
+              "Only pickupable items can be placed inside a container.";
+          if (container_ctx.feedback) {
+            container_ctx.feedback->postStatus({
+                .severity = Core::UserFeedback::Severity::Warning,
+                .summary = msg,
+                .source = "Container",
+            });
+          } else {
+            spdlog::warn("{}", msg);
+          }
         }
       } else if (container_ctx.session->addItem(pick->container_path, sid,
                                                 store, pick->insert_index)) {
         added = true;
       } else if (container_ctx.show_notifications) {
-        spdlog::warn("Container is full.");
+        if (container_ctx.feedback) {
+          container_ctx.feedback->postStatus({
+              .severity = Core::UserFeedback::Severity::Warning,
+              .summary = "Container is full.",
+              .source = "Container",
+          });
+        } else {
+          spdlog::warn("Container is full.");
+        }
       }
     }
     return {.consumed = true, .added_to_session = added};

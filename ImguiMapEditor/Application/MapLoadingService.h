@@ -1,11 +1,18 @@
 #pragma once
 
+#include "Application/ClientDataWorkerLoader.h"
 #include "Application/MapClientDataSynchronizer.h"
 #include "Application/MapLoadingTypes.h"
-#include "Application/MapSidecarLoader.h"
 #include "Application/NewMapFactory.h"
+#include "Core/Feedback/IFeedbackSink.h"
+#include "Core/Feedback/IOperationRunner.h"
+#include "Core/Feedback/ProgressTypes.h"
+#include "Core/ScopedOwnerToken.h"
+#include "Domain/ClientVersion.h"
+#include "IO/Otbm/OtbmReader.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/ViewSettings.h"
+#include "Services/Map/MapOtbmLoadService.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -18,155 +25,192 @@ namespace MapEditor {
 namespace Brushes {
 class BrushRegistry;
 }
-namespace Domain {
-class ClientVersion;
-}
 namespace IO {
-struct OtbmResult;
 class ZoneCodecRegistry;
 }
 namespace Services {
+class ClientDataService;
+class SpriteManager;
 class TilesetService;
-}
+} // namespace Services
 
 namespace AppLogic {
 
 /**
- * Orchestrates map loading (OTBM and SEC), new map creation, and client data
- * bootstrapping by coordinating dedicated collaborators:
- * - MapClientDataSynchronizer (client files, materials/XML overrides, bindings)
- * - MapSidecarLoader (spawns/monsters/npcs, houses, zones, waypoints)
- * - NewMapFactory (new map construction, format profile & zone store setup)
+ * Unified map-loading pipeline orchestrating OTBM, SEC, and New Map startup
+ * loads over IOperationRunner:
+ * - Stage 1 (worker, when client not yet loaded): ClientDataWorkerLoader
+ * - Stage 1 commit (main thread): materials.xml, <metaitem>, brushes, border
+ *   metadata, sealCatalog(), and SpriteManager init — BEFORE any map parse
+ * - Stage 2 (worker): MapOtbmLoadService or SecReader (or main-thread
+ *   NewMapFactory for empty new maps)
+ * - Stage 2 commit (main thread): optional border flag reconstruction,
+ *   sidecar creature commit, SEC metadata, and resource transfer with RAII
+ *   CommittedClientBindingGuard cleanup on cancel/error/owner expiry.
  */
 class MapLoadingService {
 public:
-  using ProgressCallback =
-      std::function<void(int percent, const std::string &status)>;
+  struct OtbmLoadPlan {
+    bool ok = false;
+    std::string error;
+    std::filesystem::path path;
+    IO::OtbmResult header;
+    uint32_t resolved_client_index = 0;
+    std::optional<ClientDataWorkerRequest> client_request;
+    const Services::ClientDataService *existing_client_data = nullptr;
+    std::optional<Domain::ClientVersion> existing_client_version;
+    const IO::ZoneCodecRegistry *zone_codecs = nullptr;
+  };
+
+  struct OtbmMapOutput {
+    bool success = false;
+    bool cancelled = false;
+    std::string error;
+    Services::OtbmMapLoadResult map_output;
+  };
+
+  struct SecLoadPlan {
+    bool ok = false;
+    std::string error;
+    std::filesystem::path directory;
+    uint32_t resolved_client_index = 0;
+    std::optional<ClientDataWorkerRequest> client_request;
+    const Services::ClientDataService *existing_client_data = nullptr;
+  };
+
+  struct SecMapOutput {
+    bool success = false;
+    bool cancelled = false;
+    std::string error;
+    std::unique_ptr<Domain::ChunkedMap> map;
+  };
+
+  struct NewMapLoadPlan {
+    bool ok = false;
+    std::string error;
+    Domain::NewMapConfig config;
+    uint32_t resolved_client_index = 0;
+    std::optional<ClientDataWorkerRequest> client_request;
+  };
 
   MapLoadingService(Services::ClientVersionRegistry &version_registry,
-                    Services::ViewSettings &view_settings,
                     MapEditor::Brushes::BrushRegistry &brush_registry,
                     Services::TilesetService &tileset_service,
                     const IO::ZoneCodecRegistry *zone_codecs = nullptr);
 
   ~MapLoadingService();
 
-  // Non-copyable
   MapLoadingService(const MapLoadingService &) = delete;
   MapLoadingService &operator=(const MapLoadingService &) = delete;
 
   void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs);
-  [[nodiscard]] const IO::ZoneCodecRegistry &zoneCodecs() const noexcept {
-    return *zone_codecs_;
+  [[nodiscard]] const IO::ZoneCodecRegistry &zoneCodecs() const noexcept;
+
+  void unbindClientData() const { client_data_sync_.unbindClientData(); }
+  [[nodiscard]] const MapClientDataSynchronizer &
+  clientDataSync() const noexcept {
+    return client_data_sync_;
+  }
+  [[nodiscard]] const Services::ClientVersionRegistry &
+  versionRegistry() const noexcept {
+    return version_registry_;
+  }
+  [[nodiscard]] const Brushes::BrushRegistry &brushRegistry() const noexcept {
+    return brush_registry_;
   }
 
-  /**
-   * Load an existing map from file.
-   * @param path Path to OTBM file
-   * @param current_client_index Client index (0 for auto-detect)
-   * @param pending_path Optional pending map path for client file discovery
-   * @return Load result with success/error and camera center
-   */
-  MapLoadingResult loadMap(const std::filesystem::path &path,
-                           uint32_t &current_client_index,
-                           const std::filesystem::path &pending_path = {},
-                           bool ignore_signatures = false);
+  static void applySecMapMetadata(
+      Domain::ChunkedMap &map, uint32_t client_version,
+      const Services::ClientDataService *client_data);
 
   /**
-   * Load an existing map from file using existing client data.
-   * Use this when loading a second map after client data is already loaded.
-   * @param path Path to OTBM file
-   * @param existing_client_data Existing client data to use for item type
-   * lookup
-   * @return Load result with map only (client_data/sprite_manager are null)
+   * Fast in-memory empty map creation reusing already-loaded client data
+   * (e.g., editor-state Ctrl+N). Does not reload or destroy ClientDataService.
    */
-  MapLoadingResult loadMapWithExistingClientData(
-      const std::filesystem::path &path,
-      Services::ClientDataService *existing_client_data);
-
-  /**
-   * Load SEC format map using existing client data.
-   * Use this when loading a second SEC map after client data is already loaded.
-   */
-  MapLoadingResult loadSecMapWithExistingClientData(
-      const std::filesystem::path &directory,
-      Services::ClientDataService *existing_client_data,
-      Services::SpriteManager *existing_sprite_manager);
-
-  /**
-   * Create a new empty map.
-   * @param config New map configuration
-   * @param current_client_index Client index to use
-   * @return Load result with success/error
-   */
-  MapLoadingResult createNewMap(const Domain::NewMapConfig &config,
-                                uint32_t current_client_index);
-
-  /**
-   * Create a new empty map reusing existing client data.
-   * Use this when creating a new map after client data is already loaded
-   * (e.g., editor-state shortcut Ctrl+N).
-   * Does NOT reload or destroy the existing ClientDataService.
-   */
-  MapLoadingResult createNewMapWithExistingClientData(
+  [[nodiscard]] MapLoadingResult createNewMapWithExistingClientData(
       const Domain::NewMapConfig &config,
       Services::ClientDataService *existing_client_data,
-      Services::SpriteManager *existing_sprite_manager);
+      Services::SpriteManager *existing_sprite_manager) const;
 
-  /**
-   * Load client data (OTB, DAT, SPR) for the specified client index.
-   * @param client_index Client index to load
-   * @param pending_path Optional path for client file discovery
-   * @return true if successful
-   */
-  bool loadClientData(
-      uint32_t client_index,
-      const std::filesystem::path &pending_path,
-      std::optional<Domain::ItemDataSource> source_override = std::nullopt,
-      bool ignore_signatures = false);
+  // Stage 1 shared client asset loader + main-thread commit
+  [[nodiscard]] static ClientDataWorkerOutput runClientWorker(
+      const ClientDataWorkerRequest &request,
+      Core::UserFeedback::IProgressReporter &reporter,
+      float progress_end = 0.35f);
 
-  /**
-   * Load SEC format map from directory.
-   * @param directory Folder containing *.sec files
-   * @param current_client_index Client index (must match items.srv)
-   * @return Load result
-   */
-  MapLoadingResult loadSecMap(const std::filesystem::path &directory,
-                              uint32_t current_client_index);
+  [[nodiscard]] ClientDataLoadOutput commitClientOutput(
+      ClientDataWorkerOutput worker_output,
+      const Domain::ClientVersion &version_info) const;
+
+  // Unified OTBM load pipeline
+  [[nodiscard]] OtbmLoadPlan prepareOtbmPlan(
+      const std::filesystem::path &path, uint32_t current_client_index,
+      const Services::ClientDataService *existing_client_data,
+      bool ignore_signatures = false,
+      const Domain::ClientVersion *existing_client_version = nullptr) const;
+
+  [[nodiscard]] static OtbmMapOutput runOtbmMapWorker(
+      const OtbmLoadPlan &plan,
+      const Services::ClientDataService *active_client_data,
+      const Domain::ClientVersion *active_client_version, float progress_start,
+      Core::UserFeedback::IProgressReporter &reporter);
+
+  [[nodiscard]] MapLoadingResult commitOtbmMapOutput(
+      const OtbmLoadPlan &plan, OtbmMapOutput map_output,
+      ClientDataLoadOutput committed_client,
+      Services::ClientDataService *existing_client_data,
+      const std::function<bool(Domain::ChunkedMap &)> &before_creature_commit =
+          {}) const;
+
+  [[nodiscard]] bool startOtbmLoad(
+      Core::UserFeedback::IOperationRunner &runner,
+      Core::ScopedOwnerToken owner_token,
+      Core::UserFeedback::IFeedbackSink *feedback_sink, OtbmLoadPlan plan,
+      Services::ClientDataService *existing_client_data,
+      std::function<void(MapLoadingResult)> on_finished,
+      std::function<bool(Domain::ChunkedMap &)> before_creature_commit =
+          {}) const;
+
+  // Unified SEC load pipeline
+  [[nodiscard]] SecLoadPlan prepareSecPlan(
+      const std::filesystem::path &directory, uint32_t current_client_index,
+      const Services::ClientDataService *existing_client_data) const;
+
+  [[nodiscard]] static SecMapOutput runSecMapWorker(
+      const SecLoadPlan &plan,
+      const Services::ClientDataService *active_client_data,
+      float progress_start, Core::UserFeedback::IProgressReporter &reporter);
+
+  [[nodiscard]] MapLoadingResult commitSecMapOutput(
+      const SecLoadPlan &plan, SecMapOutput map_output,
+      ClientDataLoadOutput committed_client,
+      Services::ClientDataService *existing_client_data) const;
+
+  [[nodiscard]] bool startSecLoad(
+      Core::UserFeedback::IOperationRunner &runner,
+      Core::ScopedOwnerToken owner_token,
+      Core::UserFeedback::IFeedbackSink *feedback_sink, SecLoadPlan plan,
+      Services::ClientDataService *existing_client_data,
+      std::function<void(MapLoadingResult)> on_finished) const;
+
+  // Unified New Map load pipeline (when client is not yet loaded, e.g. Startup)
+  [[nodiscard]] NewMapLoadPlan prepareNewMapPlan(
+      const Domain::NewMapConfig &config, uint32_t current_client_index) const;
+
+  [[nodiscard]] bool startNewMapLoad(
+      Core::UserFeedback::IOperationRunner &runner,
+      Core::ScopedOwnerToken owner_token,
+      Core::UserFeedback::IFeedbackSink *feedback_sink, NewMapLoadPlan plan,
+      std::function<void(MapLoadingResult)> on_finished) const;
 
 private:
-  struct OtbmCoreLoadRequest {
-    const std::filesystem::path &path;
-    const IO::OtbmResult &header;
-    Services::ClientDataService *client_data = nullptr;
-    const Domain::ClientVersion *client_version = nullptr;
-    uint32_t map_client_version = 0;
-    bool load_map_local_creatures = false;
-  };
-
-  [[nodiscard]] MapLoadingResult loadOtbmMapCore(
-      const OtbmCoreLoadRequest &request) const;
-
-  [[nodiscard]] MapLoadingResult loadSecMapCore(
-      const std::filesystem::path &directory,
-      Services::ClientDataService &client_data) const;
-
-  void resetLoadedClientData();
-
   Services::ClientVersionRegistry &version_registry_;
   MapEditor::Brushes::BrushRegistry &brush_registry_;
   std::unique_ptr<IO::ZoneCodecRegistry> owned_zone_codecs_;
-  const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
+  const IO::ZoneCodecRegistry *external_zone_codecs_ = nullptr;
 
   MapClientDataSynchronizer client_data_sync_;
-  MapSidecarLoader sidecar_loader_;
   NewMapFactory new_map_factory_;
-
-  // Temporary storage during loading (moved to result after load completes).
-  // Declared with client_data_service_ before sprite_manager_ so destruction
-  // tears down SpriteManager before the SpriteSource it references.
-  std::unique_ptr<Services::ClientDataService> client_data_service_;
-  std::unique_ptr<Services::SpriteManager> sprite_manager_;
 };
 
 } // namespace AppLogic

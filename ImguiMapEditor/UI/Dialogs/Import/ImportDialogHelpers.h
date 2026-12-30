@@ -12,7 +12,6 @@
 #include <misc/cpp/imgui_stdlib.h>
 
 #include "Core/IFileDialogService.h"
-#include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -36,6 +35,7 @@ struct FilePickerSpec {
   Core::IFileDialogService *file_dialog_service = nullptr;
   Core::FileDialogOwnerToken owner_token{};
   std::function<void(const std::filesystem::path &)> on_async_picked;
+  std::function<void(const std::string &)> on_async_error;
 };
 
 enum class FooterAction : uint8_t {
@@ -51,7 +51,7 @@ struct FooterSpec {
   const char *disabled_tooltip = "Select an existing file first";
   const char *cancel_tooltip = "Cancel import (Esc)";
   bool can_confirm = false;
-  float frame_height = 0.0f;
+  bool destructive_primary = false;
 };
 
 /**
@@ -63,7 +63,8 @@ inline void updateCachedFilePathValidation(CachedFilePathRef path_state) {
     return;
   }
   path_state.last_checked = path_state.buffer;
-  path_state.resolved_path = MapEditor::Utils::toUtf8Path(path_state.buffer);
+  path_state.resolved_path = MapEditor::Utils::toUtf8Path(
+      MapEditor::Utils::stripSurroundingQuotes(path_state.buffer));
   if (path_state.resolved_path.empty()) {
     path_state.is_valid_file = false;
     return;
@@ -88,88 +89,92 @@ inline void renderFilePathPickerRow(CachedFilePathRef path_state,
       ImGui::GetContentRegionAvail().x - frame_h - style.ItemSpacing.x));
   ImGui::InputText(spec.input_id, &path_state.buffer);
   ImGui::SameLine();
-  if (ImGui::Button(spec.browse_button_id, ImVec2(frame_h, frame_h))) {
-    if (spec.file_dialog_service && spec.on_async_picked) {
-      Core::OpenFileDialogOptions opts;
-      opts.filters = {{spec.filter_name ? spec.filter_name : "All Files",
-                       spec.filter_spec ? spec.filter_spec : "*"}};
-      spec.file_dialog_service->showOpenFileDialog(
-          opts, spec.owner_token,
-          [on_picked = spec.on_async_picked](
-              const Core::FileDialogResult &res) {
-            if (res.isSelected()) {
-              on_picked(res.firstPath());
-            }
-          });
-    }
+  const bool browse_enabled =
+      (spec.file_dialog_service != nullptr && spec.on_async_picked != nullptr);
+  ImGui::BeginDisabled(!browse_enabled);
+  if (ImGui::Button(spec.browse_button_id, ImVec2(frame_h, frame_h)) &&
+      browse_enabled) {
+    Core::OpenFileDialogOptions opts;
+    opts.filters = {{spec.filter_name ? spec.filter_name : "All Files",
+                     spec.filter_spec ? spec.filter_spec : "*"}};
+    spec.file_dialog_service->showOpenFileDialog(
+        opts, spec.owner_token,
+        [on_picked = spec.on_async_picked,
+         on_error = spec.on_async_error](const Core::FileDialogResult &res) {
+          if (res.isSelected()) {
+            on_picked(res.firstPath());
+          } else if (res.outcome == Core::FileDialogOutcome::Error &&
+                     on_error) {
+            on_error(res.error.empty()
+                         ? std::string("Failed to open file dialog.")
+                         : res.error);
+          }
+        });
   }
-  Utils::SetTooltipOnHover(spec.browse_tooltip,
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  ImGui::EndDisabled();
+  Utils::SetActionTooltip(
+      browse_enabled,
+      spec.browse_tooltip ? std::string_view(spec.browse_tooltip)
+                          : std::string_view("Browse for a file..."),
+      "File dialog service is unavailable");
 
   updateCachedFilePathValidation(path_state);
 }
 
 /**
  * Render a Pattern A right-aligned equal-width/height [Primary] [Cancel]
- * modal footer with primary SC::INFO accent, subtle Cancel, and Enter/Esc keys.
+ * dialog footer with semantic primary/destructive accent, subtle Cancel,
+ * and Enter/Esc keys guarded by DialogEscapeGuard.
  */
 [[nodiscard]] inline FooterAction
-renderImportDialogFooter(const FooterSpec &spec) {
-  namespace SC = SemanticColors;
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float frame_h =
-      spec.frame_height > 0.0f ? spec.frame_height : ImGui::GetFrameHeight();
-
-  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-  const float button_width = std::max({
-      100.0f,
-      ImGui::CalcTextSize(spec.primary_label).x + pad_x,
-      ImGui::CalcTextSize(spec.cancel_label).x + pad_x,
-  });
-  const float total_width = button_width * 2.0f + style.ItemSpacing.x;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width));
-
+renderImportDialogFooter(const FooterSpec &spec,
+                         Utils::DialogEscapeGuard &escape_guard) {
+  const bool popup_open =
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
   const bool window_focused =
       ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
   const bool enter_confirm =
-      spec.can_confirm && window_focused && !ImGui::IsAnyItemActive() &&
-      (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+      !spec.destructive_primary && spec.can_confirm &&
+      !ImGui::IsWindowAppearing() && !popup_open &&
+      !escape_guard.popup_or_active_prev_frame && window_focused &&
+      !ImGui::IsAnyItemActive() &&
+      (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 
-  FooterAction action = FooterAction::None;
+  const std::array<Utils::ModalButtonSpec, 2> buttons{{
+      {
+          .label = spec.primary_label ? spec.primary_label
+                                      : ICON_FA_FILE_IMPORT " Import",
+          .emphasis = spec.destructive_primary
+                          ? Utils::ModalButtonEmphasis::DestructiveAccent
+                          : Utils::ModalButtonEmphasis::PrimaryAccent,
+          .disabled = !spec.can_confirm,
+          .enabled_tooltip =
+              spec.primary_tooltip ? std::string_view(spec.primary_tooltip)
+                                   : std::string_view{},
+          .disabled_tooltip =
+              spec.disabled_tooltip ? std::string_view(spec.disabled_tooltip)
+                                    : std::string_view{},
+      },
+      {
+          .label = spec.cancel_label ? spec.cancel_label
+                                     : ICON_FA_XMARK " Cancel",
+          .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+          .enabled_tooltip =
+              spec.cancel_tooltip ? std::string_view(spec.cancel_tooltip)
+                                  : std::string_view{},
+      },
+  }};
 
-  ImGui::BeginDisabled(!spec.can_confirm);
-  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-  if (ImGui::Button(spec.primary_label, ImVec2(button_width, frame_h)) ||
-      enter_confirm) {
-    action = FooterAction::Confirmed;
-    ImGui::CloseCurrentPopup();
+  const int clicked = Utils::renderPatternAFooter(buttons, nullptr, 100.0f);
+  const bool esc_cancel = escape_guard.consumeEscapeIfSafe();
+  if (clicked == 0 || enter_confirm) {
+    return FooterAction::Confirmed;
   }
-  ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
-  Utils::SetTooltipOnHover(
-      spec.can_confirm ? spec.primary_tooltip : spec.disabled_tooltip,
-      ImGuiHoveredFlags_AllowWhenDisabled);
-
-  ImGui::SameLine();
-  const bool cancel_clicked =
-      ImGui::Button(spec.cancel_label, ImVec2(button_width, frame_h));
-  const bool escape_cancel =
-      window_focused && !ImGui::IsAnyItemActive() &&
-      ImGui::IsKeyPressed(ImGuiKey_Escape);
-  if (action == FooterAction::None && (cancel_clicked || escape_cancel)) {
-    action = FooterAction::Cancelled;
-    ImGui::CloseCurrentPopup();
+  if (clicked == 1 || esc_cancel) {
+    return FooterAction::Cancelled;
   }
-  Utils::SetTooltipOnHover(spec.cancel_tooltip,
-                           ImGuiHoveredFlags_AllowWhenDisabled);
-
-  return action;
+  return FooterAction::None;
 }
 
 } // namespace MapEditor::UI::ImportDialogHelpers

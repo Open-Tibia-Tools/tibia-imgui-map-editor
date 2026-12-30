@@ -2,12 +2,15 @@
 #include "Core/Config.h"
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/FeedbackBanner.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
+#include <string_view>
 
 namespace MapEditor {
 namespace UI {
@@ -18,16 +21,6 @@ namespace {
 
 float calcToolbarButtonWidth(const char *label, const ImGuiStyle &style, float min_w = 112.0f) {
   return std::max(min_w, ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + 16.0f);
-}
-
-void setSimpleTooltip(const char *text, bool allow_when_disabled = false) {
-  if (ImGui::IsItemHovered(allow_when_disabled ? ImGuiHoveredFlags_AllowWhenDisabled : ImGuiHoveredFlags_None)) {
-    ImGui::BeginTooltip();
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-    ImGui::TextUnformatted(text);
-    ImGui::PopTextWrapPos();
-    ImGui::EndTooltip();
-  }
 }
 
 } // namespace
@@ -131,6 +124,14 @@ void StartupDialog::setStatusMessage(const std::string &message) {
   status_message_ = message;
 }
 
+void StartupDialog::setLoadError(std::string message) {
+  load_error_message_ = std::move(message);
+}
+
+void StartupDialog::clearLoadError() noexcept {
+  load_error_message_.clear();
+}
+
 bool StartupDialog::canLoadNow() const {
   return selected_map_info_.valid && !selected_map_missing_ &&
          !client_not_configured_ && (load_enabled_ || ignore_signatures_);
@@ -173,6 +174,24 @@ void StartupDialog::render(const std::vector<RecentMapEntry> &recent_maps,
     renderToolbar();
     if (const float gap = std::max(0.0f, section_gap - style.ItemSpacing.y); gap > 0.0f) {
       ImGui::Dummy(ImVec2(0.0f, gap));
+    }
+
+    if (!load_error_message_.empty()) {
+      const auto banner = Widgets::renderFeedbackBanner({
+          .severity = Core::UserFeedback::Severity::Error,
+          .message = load_error_message_,
+          .title = "Failed to Load Map",
+          .action_label = "Dismiss",
+          .action_tooltip = "Dismiss this error message",
+          .id = "##StartupLoadErrorBanner",
+      });
+      if (banner.action_clicked) {
+        load_error_message_.clear();
+      }
+      if (const float gap = std::max(0.0f, section_gap - style.ItemSpacing.y);
+          gap > 0.0f) {
+        ImGui::Dummy(ImVec2(0.0f, gap));
+      }
     }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -253,28 +272,28 @@ void StartupDialog::renderToolbar() {
     if (ImGui::Button(new_label, ImVec2(new_w, btn_h))) {
       pending_result_.action = Action::NewMap;
     }
-    setSimpleTooltip("Create a blank map using a configured client version");
+    Utils::SetTooltipOnHover("Create a blank map using a configured client version");
 
     ImGui::SameLine(0.0f, btn_gap);
     if (ImGui::Button(browse_label, ImVec2(browse_w, btn_h))) {
       pending_result_.action = Action::BrowseMap;
     }
-    setSimpleTooltip("Open an OTBM map file from disk");
+    Utils::SetTooltipOnHover("Open an OTBM map file from disk");
 
     ImGui::SameLine(0.0f, btn_gap);
     if (ImGui::Button(sec_label, ImVec2(sec_w, btn_h))) {
       pending_result_.action = Action::BrowseSecMap;
     }
-    setSimpleTooltip("Open a legacy .sec sector map folder from disk");
+    Utils::SetTooltipOnHover("Open a legacy .sec sector map folder from disk");
 
     const float left_end_x = row_start_x + new_w + btn_gap + browse_w + btn_gap + sec_w + btn_gap;
     const float right_total_w = cfg_w + btn_gap + prefs_w;
     ImGui::SameLine(std::max(left_end_x, row_start_x + avail_w - right_total_w));
     if (ImGui::Button(cfg_label, ImVec2(cfg_w, btn_h))) { pending_result_.action = Action::ClientConfiguration; }
-    setSimpleTooltip("Manage client asset paths, versions, and signatures");
+    Utils::SetTooltipOnHover("Manage client asset paths, versions, and signatures");
     ImGui::SameLine(0.0f, btn_gap);
     if (ImGui::Button(prefs_label, ImVec2(prefs_w, btn_h))) { pending_result_.action = Action::Preferences; }
-    setSimpleTooltip("Configure editor preferences, rendering, and theme");
+    Utils::SetTooltipOnHover("Configure editor preferences, rendering, and theme");
   }
   ImGui::EndChild();
   ImGui::PopStyleVar();
@@ -340,7 +359,7 @@ void StartupDialog::renderFooter(float footer_total_h, float btn_h) {
     if (ImGui::Button(exit_label, ImVec2(exit_w, btn_h))) {
       pending_result_.action = Action::Exit;
     }
-    setSimpleTooltip("Close Tibia Map Editor");
+    Utils::SetTooltipOnHover("Close Tibia Map Editor");
 
     // Measure right cluster: [Auto-Match] [ ] Force Load [Load Map]
     const bool show_auto_match = manual_client_override_ && selected_map_info_.valid;
@@ -415,8 +434,10 @@ void StartupDialog::renderFooter(float footer_total_h, float btn_h) {
       ImGui::SameLine(0.0f, 6.0f);
       ImGui::TextUnformatted(display_msg.data(), display_msg.data() + display_msg.size());
       ImGui::PopStyleColor();
-      if (ImGui::IsItemHovered() && (!signature_mismatch_message_.empty() || truncated)) {
-        setSimpleTooltip(!signature_mismatch_message_.empty() ? signature_mismatch_message_.c_str() : badge_text.c_str());
+      if (!signature_mismatch_message_.empty() || truncated) {
+        Utils::SetTooltipOnHover(!signature_mismatch_message_.empty()
+                                     ? std::string_view(signature_mismatch_message_)
+                                     : std::string_view(badge_text));
       }
     }
     ImGui::EndChild();
@@ -428,7 +449,7 @@ void StartupDialog::renderFooter(float footer_total_h, float btn_h) {
       if (ImGui::Button(auto_match_label, ImVec2(auto_match_w, btn_h))) {
         pending_result_.action = Action::AutoMatchClient;
       }
-      setSimpleTooltip(
+      Utils::SetTooltipOnHover(
           "Resume automatic client matching for the selected map");
       cursor_x += auto_match_w + spacing;
     }
@@ -437,11 +458,11 @@ void StartupDialog::renderFooter(float footer_total_h, float btn_h) {
     ImGui::BeginDisabled(!signature_mismatch_);
     ImGui::Checkbox(force_label, &ignore_signatures_);
     ImGui::EndDisabled();
-    setSimpleTooltip(
+    Utils::SetTooltipOnHover(
         signature_mismatch_
             ? "Bypass client/map items version check and force load"
             : "Only available when client does not match map items version",
-        true);
+        ImGuiHoveredFlags_AllowWhenDisabled);
     cursor_x += force_load_w + spacing;
 
     ImGui::SetCursorPos(ImVec2(cursor_x, row_top));
@@ -457,9 +478,9 @@ void StartupDialog::renderFooter(float footer_total_h, float btn_h) {
     ImGui::EndDisabled();
     ImGui::PopStyleColor(4);
     if (!can_load) {
-      setSimpleTooltip(badge_text.c_str(), true);
+      Utils::SetTooltipOnHover(badge_text, ImGuiHoveredFlags_AllowWhenDisabled);
     } else {
-      setSimpleTooltip("Open the selected map with the active client");
+      Utils::SetTooltipOnHover("Open the selected map with the active client");
     }
   }
   ImGui::EndChild();

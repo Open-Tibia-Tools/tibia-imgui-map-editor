@@ -95,11 +95,7 @@ void IngameBoxWindow::setGpuContext(Rendering::GpuDevice* device,
                                     Rendering::GpuFrameContext* frame_ctx) {
     if (gpu_device_ != device || pipeline_cache_ != pipelines ||
         staging_ring_ != staging) {
-        renderer_.reset();
-        current_map_renderer_ = nullptr;
-        current_gpu_device_ = nullptr;
-        current_pipeline_cache_ = nullptr;
-        current_staging_ring_ = nullptr;
+        resetRenderer();
     }
     gpu_device_ = device;
     pipeline_cache_ = pipelines;
@@ -107,15 +103,25 @@ void IngameBoxWindow::setGpuContext(Rendering::GpuDevice* device,
     frame_ctx_ = frame_ctx;
 }
 
-void IngameBoxWindow::releaseGpuResources() {
+void IngameBoxWindow::resetRenderer() {
     if (renderer_) {
         renderer_->releaseGpuResources();
         renderer_.reset();
     }
     current_map_renderer_ = nullptr;
+    current_sprite_manager_ = nullptr;
+    current_client_data_ = nullptr;
     current_gpu_device_ = nullptr;
     current_pipeline_cache_ = nullptr;
     current_staging_ring_ = nullptr;
+    has_last_tick_ = false;
+    last_image_hovered_ = false;
+    last_window_focused_ = false;
+    pressed_ortho_count_ = 0;
+}
+
+void IngameBoxWindow::releaseGpuResources() {
+    resetRenderer();
     gpu_device_ = nullptr;
     pipeline_cache_ = nullptr;
     staging_ring_ = nullptr;
@@ -129,27 +135,34 @@ bool IngameBoxWindow::ensureRenderer(Rendering::MapRenderer* renderer) {
         pipeline_cache_ ? pipeline_cache_ : (renderer ? renderer->getPipelineCache() : nullptr);
     Rendering::GpuStagingRing* eff_staging =
         staging_ring_ ? staging_ring_ : (renderer ? renderer->getStagingRing() : nullptr);
+    Services::SpriteManager* eff_sprite_manager =
+        renderer ? renderer->getSpriteManager() : nullptr;
+    Services::ClientDataService* eff_client_data =
+        renderer ? renderer->getClientData() : nullptr;
 
     if (!renderer_ || current_map_renderer_ != renderer ||
+        current_sprite_manager_ != eff_sprite_manager ||
+        current_client_data_ != eff_client_data ||
         current_gpu_device_ != eff_device ||
         current_pipeline_cache_ != eff_pipelines ||
         current_staging_ring_ != eff_staging) {
-        if (!renderer || !renderer->getSpriteBatch() || !renderer->getSpriteManager() ||
-            !renderer->getClientData() || !eff_device || !eff_device->isValid() ||
+        if (!renderer || !renderer->getSpriteBatch() || !eff_sprite_manager ||
+            !eff_client_data || !eff_device || !eff_device->isValid() ||
             !eff_pipelines || !eff_pipelines->isInitialized() ||
             !eff_staging || !eff_staging->isInitialized()) {
             if (renderer) spdlog::error("IngameBoxWindow: Failed to initialize renderer - missing resources");
-            renderer_.reset();
-            current_map_renderer_ = nullptr;
-            current_gpu_device_ = nullptr;
-            current_pipeline_cache_ = nullptr;
-            current_staging_ring_ = nullptr;
+            resetRenderer();
             return false;
+        }
+        if (renderer_) {
+            renderer_->releaseGpuResources();
         }
         renderer_ = std::make_unique<Rendering::IngamePreviewRenderer>(
             *eff_device, *eff_pipelines, *eff_staging,
-            *renderer->getSpriteBatch(), *renderer->getSpriteManager(), renderer->getClientData());
+            *renderer->getSpriteBatch(), *eff_sprite_manager, eff_client_data);
         current_map_renderer_ = renderer;
+        current_sprite_manager_ = eff_sprite_manager;
+        current_client_data_ = eff_client_data;
         current_gpu_device_ = eff_device;
         current_pipeline_cache_ = eff_pipelines;
         current_staging_ring_ = eff_staging;

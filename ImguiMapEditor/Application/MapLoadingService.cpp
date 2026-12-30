@@ -1,96 +1,275 @@
-#include "MapLoadingService.h"
+#include "Application/MapLoadingService.h"
+
 #include "Brushes/BrushRegistry.h"
+#include "Core/Feedback/FeedbackHelpers.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
-#include "Domain/FormatRules.h"
-#include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/SecReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
+#include "Services/ClientDataService.h"
+#include "Services/ClientVersionRegistry.h"
+#include "Services/Map/MapOtbmLoadService.h"
+#include "Services/Map/MapSidecarLoader.h"
 #include "Utils/PathUtf8.h"
-#include <algorithm>
-#include <limits>
+
 #include <spdlog/spdlog.h>
+#include <utility>
 
-namespace MapEditor {
-namespace AppLogic {
-
+namespace MapEditor::AppLogic {
 namespace {
 
-void appendUniqueWarnings(std::vector<std::string> &dest,
-                          const std::vector<std::string> &src) {
-  for (const auto &w : src) {
-    if (!w.empty() && std::find(dest.begin(), dest.end(), w) == dest.end()) {
-      dest.push_back(w);
+/**
+ * Main-thread-only RAII guard for freshly committed Stage 1 client data.
+ * Held exclusively by Stage 2's on_complete callback (destroyed strictly on
+ * the main thread after worker_thread_.join()) so BrushRegistry and
+ * TilesetService are always unbound if Stage 2 is cancelled, fails, shuts down,
+ * or its owner_token expires before on_complete runs.
+ */
+struct CommittedClientBindingGuard {
+  const MapLoadingService *service = nullptr;
+  std::shared_ptr<ClientDataLoadOutput> committed;
+  bool bound = false;
+
+  CommittedClientBindingGuard(const MapLoadingService *svc,
+                              std::shared_ptr<ClientDataLoadOutput> data)
+      : service(svc), committed(std::move(data)),
+        bound(committed && committed->client_data != nullptr) {}
+
+  CommittedClientBindingGuard(const CommittedClientBindingGuard &) = delete;
+  CommittedClientBindingGuard &
+  operator=(const CommittedClientBindingGuard &) = delete;
+
+  ~CommittedClientBindingGuard() { unbindAndRelease(); }
+
+  [[nodiscard]] ClientDataLoadOutput releaseForTransfer() noexcept {
+    bound = false;
+    ClientDataLoadOutput out;
+    if (committed) {
+      out = std::move(*committed);
+      committed.reset();
+    }
+    return out;
+  }
+
+  void unbindAndRelease() noexcept {
+    if (bound && service) {
+      service->unbindClientData();
+    }
+    bound = false;
+    committed.reset();
+  }
+};
+
+[[nodiscard]] bool launchClientStage(
+    const MapLoadingService &service,
+    Core::UserFeedback::IOperationRunner &runner,
+    Core::ScopedOwnerToken owner_token,
+    Core::UserFeedback::IFeedbackSink *feedback_sink,
+    ClientDataWorkerRequest client_request, float progress_end,
+    bool require_server_id_support, std::string title,
+    std::string cancel_message, std::string busy_message, std::string source,
+    std::function<void(ClientDataLoadOutput, Domain::ClientVersion)>
+        on_committed,
+    std::function<void(MapLoadingResult)> on_error) {
+  auto client_req =
+      std::make_shared<ClientDataWorkerRequest>(std::move(client_request));
+  auto client_out = std::make_shared<ClientDataWorkerOutput>();
+  const bool started = runner.startAsync(Core::UserFeedback::AsyncOperationSpec{
+      .title = std::move(title),
+      .initial_stage = "Loading client assets...",
+      .initial_progress = 0.0f,
+      .cancellable = true,
+      .determinate = true,
+      .cancel_overrides_completion = true,
+      .freeze_scope = Core::UserFeedback::FreezeScope::Workspace,
+      .owner_token = owner_token,
+      .worker =
+          [client_req, client_out, progress_end](
+              Core::UserFeedback::IProgressReporter &reporter)
+          -> Core::UserFeedback::JobState {
+        *client_out = MapLoadingService::runClientWorker(*client_req, reporter,
+                                                         progress_end);
+        if (client_out->cancelled || reporter.isCancelled()) {
+          return Core::UserFeedback::JobState::Cancelled;
+        }
+        return client_out->success ? Core::UserFeedback::JobState::Completed
+                                   : Core::UserFeedback::JobState::Failed;
+      },
+      .on_complete =
+          [&service, feedback_sink, client_req, client_out,
+           require_server_id_support, cancel_message = std::move(cancel_message),
+           source, on_committed = std::move(on_committed),
+           on_error](Core::UserFeedback::JobState final_state) mutable {
+            if (final_state == Core::UserFeedback::JobState::Cancelled ||
+                client_out->cancelled) {
+              Core::UserFeedback::postStatusOrLog(
+                  feedback_sink, Core::UserFeedback::Severity::Info, source,
+                  std::move(cancel_message));
+              return;
+            }
+            if (!client_out->success || !client_out->client_data) {
+              MapLoadingResult err;
+              err.error = client_out->error.empty()
+                              ? "Failed to load client data."
+                              : std::move(client_out->error);
+              if (on_error) {
+                on_error(std::move(err));
+              }
+              return;
+            }
+            // Commit materials, <metaitem>, brushes, border metadata & seal
+            // ItemDefinitionStore on the main thread BEFORE OTBM/SEC parsing
+            // starts so ItemDefinitionStore is finalized and immutable during
+            // Stage 2 map loading.
+            ClientDataLoadOutput committed = service.commitClientOutput(
+                std::move(*client_out), client_req->version_info);
+            if (!committed.success || !committed.client_data) {
+              service.unbindClientData();
+              MapLoadingResult err;
+              err.error = committed.error.empty()
+                              ? "Failed to commit client data."
+                              : std::move(committed.error);
+              if (on_error) {
+                on_error(std::move(err));
+              }
+              return;
+            }
+            if (require_server_id_support &&
+                !committed.client_data->hasServerIdSupport()) {
+              service.unbindClientData();
+              MapLoadingResult err;
+              err.error = "SEC maps require items.srv for server ID lookup";
+              if (on_error) {
+                on_error(std::move(err));
+              }
+              return;
+            }
+            on_committed(std::move(committed), client_req->version_info);
+          },
+  });
+  if (!started) {
+    Core::UserFeedback::postStatusOrLog(
+        feedback_sink, Core::UserFeedback::Severity::Warning, source,
+        std::move(busy_message));
+    if (owner_token.isAlive() && on_error) {
+      MapLoadingResult err;
+      err.error = "Another operation is already in progress.";
+      on_error(std::move(err));
     }
   }
+  return started;
 }
 
-[[nodiscard]] IO::OtbmResult
-buildDetectionHeaderFromRead(const IO::OtbmReadResult &read_res) {
-  IO::OtbmResult hdr;
-  hdr.success = read_res.success;
-  hdr.version = read_res.version;
-  hdr.is_compressed = read_res.is_compressed || read_res.version.is_compressed;
-  hdr.spawn_file = read_res.spawn_file;
-  hdr.monster_file = read_res.monster_file;
-  hdr.npc_file = read_res.npc_file;
-  hdr.house_file = read_res.house_file;
-  hdr.zone_file = read_res.zone_file;
-  hdr.saw_canary_tile_zones = read_res.saw_canary_tile_zones;
-  hdr.saw_tfs_tile_zones = read_res.saw_tfs_tile_zones;
-  hdr.seen_custom_zone_systems = read_res.seen_custom_zone_systems;
-  return hdr;
-}
+template <typename MapOutT, typename RunMapFn, typename CommitMapFn>
+[[nodiscard]] bool launchTwoStageAsyncLoad(
+    const MapLoadingService &service,
+    Core::UserFeedback::IOperationRunner &runner,
+    Core::ScopedOwnerToken owner_token,
+    Core::UserFeedback::IFeedbackSink *feedback_sink,
+    std::optional<ClientDataWorkerRequest> client_request,
+    bool require_server_id_support, std::string title,
+    std::string map_stage_label, std::string cancel_message,
+    RunMapFn &&run_map_fn, CommitMapFn &&commit_map_fn,
+    std::function<void(MapLoadingResult)> on_finished) {
+  auto launch_map_stage =
+      [&service, &runner, owner_token, feedback_sink, title, map_stage_label,
+       cancel_message, run_map = std::forward<RunMapFn>(run_map_fn),
+       commit_map = std::forward<CommitMapFn>(commit_map_fn),
+       on_finished](std::shared_ptr<ClientDataLoadOutput> committed,
+                    std::optional<Domain::ClientVersion> committed_cv,
+                    float progress_start) mutable -> bool {
+    auto map_out = std::make_shared<MapOutT>();
+    const Services::ClientDataService *active_cd =
+        committed ? committed->client_data.get() : nullptr;
+    auto binding_guard =
+        std::make_shared<CommittedClientBindingGuard>(&service, committed);
+    const bool started = runner.startAsync(
+        Core::UserFeedback::AsyncOperationSpec{
+            .title = title,
+            .initial_stage = map_stage_label,
+            .initial_progress = progress_start,
+            .cancellable = true,
+            .determinate = true,
+            .cancel_overrides_completion = true,
+            .freeze_scope = Core::UserFeedback::FreezeScope::Workspace,
+            .owner_token = owner_token,
+            .worker =
+                [map_out, committed = std::move(committed), committed_cv,
+                 active_cd, progress_start, run_map = std::move(run_map)](
+                    Core::UserFeedback::IProgressReporter &reporter)
+                -> Core::UserFeedback::JobState {
+              *map_out = run_map(
+                  active_cd, committed_cv ? &*committed_cv : nullptr,
+                  progress_start, reporter);
+              if (map_out->cancelled || reporter.isCancelled()) {
+                return Core::UserFeedback::JobState::Cancelled;
+              }
+              return map_out->success ? Core::UserFeedback::JobState::Completed
+                                      : Core::UserFeedback::JobState::Failed;
+            },
+            .on_complete =
+                [feedback_sink, map_out, binding_guard, cancel_message,
+                 commit_map = std::move(commit_map),
+                 on_finished](Core::UserFeedback::JobState final_state) mutable {
+                  if (final_state == Core::UserFeedback::JobState::Cancelled ||
+                      map_out->cancelled) {
+                    binding_guard->unbindAndRelease();
+                    Core::UserFeedback::postStatusOrLog(
+                        feedback_sink, Core::UserFeedback::Severity::Info,
+                        "MapLoad", cancel_message);
+                    return;
+                  }
+                  ClientDataLoadOutput owned_client =
+                      binding_guard->releaseForTransfer();
+                  MapLoadingResult res = commit_map(std::move(*map_out),
+                                                    std::move(owned_client));
+                  if (on_finished) {
+                    on_finished(std::move(res));
+                  }
+                },
+        });
+    if (!started) {
+      binding_guard->unbindAndRelease();
+      Core::UserFeedback::postStatusOrLog(
+          feedback_sink, Core::UserFeedback::Severity::Warning, "MapLoad",
+          "Cannot start map loading stage while another operation is in progress.");
+      if (owner_token.isAlive() && on_finished) {
+        MapLoadingResult err;
+        err.error = "Failed to start map loading stage.";
+        on_finished(std::move(err));
+      }
+    }
+    return started;
+  };
 
-[[nodiscard]] IO::FormatDetectionInput
-buildFormatDetectionInput(const std::filesystem::path &path,
-                          const IO::OtbmResult &header,
-                          const Services::ClientDataService *client_data,
-                          const Domain::ClientVersion *client_version) {
-  IO::FormatDetectionInput det_in;
-  det_in.otbm_path = path;
-  det_in.header = header;
-  if (client_data) {
-    det_in.client_data_source = client_data->getDataSource();
-    det_in.detected_fluid_mapping = client_data->getDetectedFluidMapping();
-  } else if (client_version) {
-    det_in.client_data_source = client_version->getDataSource();
+  if (!client_request.has_value()) {
+    return launch_map_stage(nullptr, std::nullopt, 0.0f);
   }
-  return det_in;
+
+  return launchClientStage(
+      service, runner, std::move(owner_token), feedback_sink,
+      std::move(*client_request), /*progress_end=*/0.35f,
+      require_server_id_support, std::move(title), std::move(cancel_message),
+      "Cannot load map while another operation is in progress.", "MapLoad",
+      [launch_map_stage = std::move(launch_map_stage)](
+          ClientDataLoadOutput committed,
+          Domain::ClientVersion version_info) mutable {
+        auto shared_committed =
+            std::make_shared<ClientDataLoadOutput>(std::move(committed));
+        if (!launch_map_stage(std::move(shared_committed),
+                              std::move(version_info), 0.40f)) {
+          spdlog::warn("Stage 2 map loading launch was rejected");
+        }
+      },
+      std::move(on_finished));
 }
 
-[[nodiscard]] Domain::EffectiveFormatRules
-resolvePreReadOtbmRules(const std::filesystem::path &path,
-                        const IO::OtbmResult &header,
-                        const Services::ClientDataService *client_data,
-                        const Domain::ClientVersion *client_version,
-                        const IO::ZoneCodecRegistry &zone_codecs) {
-  const auto detected = IO::MapFormatDetector::detect(
-      buildFormatDetectionInput(path, header, client_data, client_version),
-      zone_codecs);
-  return Domain::resolveFormatRules(detected.toProfile(), client_version,
-                                    header.version.client_version_major,
-                                    header.version.client_version_minor);
-}
+} // namespace
 
-[[nodiscard]] Domain::MapFormatProfile
-detectPostReadFormatProfile(const std::filesystem::path &path,
-                            const IO::OtbmReadResult &otbm_result,
-                            const Services::ClientDataService *client_data,
-                            const Domain::ClientVersion *client_version,
-                            const IO::ZoneCodecRegistry &zone_codecs,
-                            std::vector<std::string> &warnings) {
-  const auto detected = IO::MapFormatDetector::detect(
-      buildFormatDetectionInput(path, buildDetectionHeaderFromRead(otbm_result),
-                                client_data, client_version),
-      zone_codecs);
-  appendUniqueWarnings(warnings, detected.warnings);
-  return detected.toProfile();
-}
-
-void applySecMapMetadata(Domain::ChunkedMap &map,
-                         uint32_t client_version,
-                         const Services::ClientDataService *client_data) {
+void MapLoadingService::applySecMapMetadata(
+    Domain::ChunkedMap &map, uint32_t client_version,
+    const Services::ClientDataService *client_data) {
   Domain::ChunkedMap::MapVersion map_version;
   map_version.otbm_version = 1;
   map_version.client_version = client_version;
@@ -114,101 +293,8 @@ void applySecMapMetadata(Domain::ChunkedMap &map,
   map.setFormatProfile(profile);
 }
 
-size_t reconstructOptionalBorderFlags(
-    Domain::ChunkedMap &map,
-    const ::MapEditor::Brushes::BrushRegistry &registry) {
-  size_t reconstructed = 0;
-  map.forEachTileMutable([&](Domain::Tile *tile) {
-    if (!tile || tile->hasOptionalBorder()) {
-      return;
-    }
-    // Check tile->getGround() as well as tile->getItems(): under P1-13 /
-    // single-ground server parity (see RME PR #1188), ground-group optional
-    // border items (e.g. 7.60-7.92 earth optional border 371..382) are stored
-    // directly in tile->ground_.
-    if (const auto *ground = tile->getGround();
-        ground && !ground->isInvalidOtbmItem() &&
-        registry.isOptionalBorderItem(
-            static_cast<uint16_t>(ground->getServerId()))) {
-      tile->setOptionalBorder(true);
-      ++reconstructed;
-      return;
-    }
-    for (const auto &item : tile->getItems()) {
-      if (item && registry.isOptionalBorderItem(
-                      static_cast<uint16_t>(item->getServerId()))) {
-        tile->setOptionalBorder(true);
-        ++reconstructed;
-        break;
-      }
-    }
-  });
-  return reconstructed;
-}
-
-[[nodiscard]] Domain::Position
-findCameraCenter(const Domain::ChunkedMap &map) {
-  // REDUX-WX MapInitialPositionResolver Tier 2 parity: prefer the first town
-  // with a valid non-zero temple position before falling back to tile scans.
-  for (const auto &town : map.getTowns()) {
-    if (town.temple_position.isValid() && town.temple_position.isPositive()) {
-      spdlog::info("Initial camera center from town '{}' (id {}): ({},{},{})",
-                   town.name, town.id, town.temple_position.x,
-                   town.temple_position.y, town.temple_position.z);
-      return town.temple_position;
-    }
-  }
-
-  Domain::Position first_ground_floor_pos(0, 0, 7);
-  bool found_ground_floor = false;
-  Domain::Position first_any_floor_pos(0, 0, 7);
-  bool found_any_floor = false;
-  int32_t min_x = std::numeric_limits<int32_t>::max();
-  int32_t min_y = std::numeric_limits<int32_t>::max();
-  int32_t max_x = 0;
-  int32_t max_y = 0;
-  int32_t tiles_checked = 0;
-
-  map.forEachTile([&](const Domain::Tile *tile) {
-    if (!tile) {
-      return;
-    }
-    const auto pos = tile->getPosition();
-    ++tiles_checked;
-    min_x = std::min(min_x, pos.x);
-    min_y = std::min(min_y, pos.y);
-    max_x = std::max(max_x, pos.x);
-    max_y = std::max(max_y, pos.y);
-    if (!found_any_floor) {
-      first_any_floor_pos = pos;
-      found_any_floor = true;
-    }
-    if (!found_ground_floor && pos.z == 7) {
-      first_ground_floor_pos = pos;
-      found_ground_floor = true;
-    }
-  });
-
-  spdlog::info("Map bounds: X=[{},{}], Y=[{},{}], checked {} tiles", min_x,
-               max_x, min_y, max_y, tiles_checked);
-
-  if (found_ground_floor) {
-    return first_ground_floor_pos;
-  }
-  if (found_any_floor) {
-    return first_any_floor_pos;
-  }
-  if (tiles_checked == 0) {
-    return Domain::Position(0, 0, 7);
-  }
-  return Domain::Position((min_x + max_x) / 2, (min_y + max_y) / 2, 7);
-}
-
-} // namespace
-
 MapLoadingService::MapLoadingService(
     Services::ClientVersionRegistry &version_registry,
-    Services::ViewSettings & /*view_settings*/,
     ::MapEditor::Brushes::BrushRegistry &brush_registry,
     Services::TilesetService &tileset_service,
     const IO::ZoneCodecRegistry *zone_codecs)
@@ -218,378 +304,457 @@ MapLoadingService::MapLoadingService(
               ? nullptr
               : std::make_unique<IO::ZoneCodecRegistry>(
                     IO::ZoneCodecRegistry::createDefault())),
-      zone_codecs_(zone_codecs ? zone_codecs : owned_zone_codecs_.get()),
+      external_zone_codecs_(zone_codecs),
       client_data_sync_(version_registry_, brush_registry_, tileset_service),
-      sidecar_loader_(client_data_sync_, zone_codecs_),
-      new_map_factory_(version_registry_, zone_codecs_) {}
+      new_map_factory_(version_registry_, &zoneCodecs()) {}
 
-MapLoadingService::~MapLoadingService() { resetLoadedClientData(); }
+MapLoadingService::~MapLoadingService() = default;
 
-void MapLoadingService::resetLoadedClientData() {
-  if (client_data_service_) {
-    client_data_sync_.unbindClientData();
-  }
-  sprite_manager_.reset();
-  client_data_service_.reset();
+const IO::ZoneCodecRegistry &MapLoadingService::zoneCodecs() const noexcept {
+  return external_zone_codecs_ ? *external_zone_codecs_ : *owned_zone_codecs_;
 }
 
 void MapLoadingService::setZoneCodecRegistry(
     const IO::ZoneCodecRegistry *zone_codecs) {
-  if (zone_codecs) {
-    zone_codecs_ = zone_codecs;
+  external_zone_codecs_ = zone_codecs;
+  if (external_zone_codecs_) {
     owned_zone_codecs_.reset();
-  } else {
-    if (!owned_zone_codecs_) {
-      owned_zone_codecs_ = std::make_unique<IO::ZoneCodecRegistry>(
-          IO::ZoneCodecRegistry::createDefault());
-    }
-    zone_codecs_ = owned_zone_codecs_.get();
+  } else if (!owned_zone_codecs_) {
+    owned_zone_codecs_ = std::make_unique<IO::ZoneCodecRegistry>(
+        IO::ZoneCodecRegistry::createDefault());
   }
-  sidecar_loader_.setZoneCodecRegistry(zone_codecs_);
-  new_map_factory_.setZoneCodecRegistry(zone_codecs_);
+  new_map_factory_.setZoneCodecRegistry(&zoneCodecs());
 }
 
-MapLoadingResult MapLoadingService::loadOtbmMapCore(
-    const OtbmCoreLoadRequest &request) const {
+MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
+    const Domain::NewMapConfig &config,
+    Services::ClientDataService *existing_client_data,
+    Services::SpriteManager *existing_sprite_manager) const {
+  return new_map_factory_.createWithExistingClientData(
+      config, existing_client_data, existing_sprite_manager);
+}
+
+ClientDataWorkerOutput MapLoadingService::runClientWorker(
+    const ClientDataWorkerRequest &request,
+    Core::UserFeedback::IProgressReporter &reporter, float progress_end) {
+  ClientDataWorkerRequest req = request;
+  req.progress =
+      Core::UserFeedback::makeScaledIntProgress(reporter, 0.0f, progress_end);
+  req.is_cancelled = Core::UserFeedback::makeCancelPredicate(reporter);
+  return ClientDataWorkerLoader::load(req);
+}
+
+ClientDataLoadOutput MapLoadingService::commitClientOutput(
+    ClientDataWorkerOutput worker_output,
+    const Domain::ClientVersion &version_info) const {
+  return client_data_sync_.commitWorkerOutput(std::move(worker_output),
+                                              version_info);
+}
+
+MapLoadingService::OtbmLoadPlan MapLoadingService::prepareOtbmPlan(
+    const std::filesystem::path &path, uint32_t current_client_index,
+    const Services::ClientDataService *existing_client_data,
+    bool ignore_signatures,
+    const Domain::ClientVersion *existing_client_version) const {
+  OtbmLoadPlan plan;
+  plan.path = path;
+  plan.resolved_client_index = current_client_index;
+  plan.existing_client_data = existing_client_data;
+  plan.zone_codecs = &zoneCodecs();
+
+  plan.header = IO::OtbmReader::readHeader(path);
+  if (!plan.header.success) {
+    plan.error = plan.header.error.empty() ? "Failed to read OTBM map header"
+                                           : plan.header.error;
+    return plan;
+  }
+
+  if (existing_client_data) {
+    if (existing_client_version != nullptr) {
+      plan.existing_client_version = *existing_client_version;
+    } else if (const auto *cv = version_registry_.findBestByVersion(
+                   existing_client_data->getClientVersion())) {
+      plan.existing_client_version = *cv;
+    }
+    plan.ok = true;
+    return plan;
+  }
+
+  if (!client_data_sync_.resolveClientIndexForOtbm(
+          path, plan.header, plan.resolved_client_index, plan.error)) {
+    return plan;
+  }
+
+  plan.client_request = client_data_sync_.buildWorkerRequest(
+      plan.resolved_client_index, path, std::nullopt, ignore_signatures,
+      plan.error);
+  if (!plan.client_request.has_value()) {
+    if (plan.error.empty()) {
+      plan.error = "Failed to prepare client data load request.";
+    }
+    return plan;
+  }
+
+  plan.ok = true;
+  return plan;
+}
+
+MapLoadingService::OtbmMapOutput MapLoadingService::runOtbmMapWorker(
+    const OtbmLoadPlan &plan,
+    const Services::ClientDataService *active_client_data,
+    const Domain::ClientVersion *active_client_version, float progress_start,
+    Core::UserFeedback::IProgressReporter &reporter) {
+  OtbmMapOutput out;
+  const Services::ClientDataService *active_cd =
+      active_client_data ? active_client_data : plan.existing_client_data;
+  const Domain::ClientVersion *active_cv =
+      active_client_version
+          ? active_client_version
+          : (plan.existing_client_version ? &*plan.existing_client_version
+                                          : nullptr);
+  const uint32_t map_client_ver =
+      active_cv ? active_cv->getVersion()
+                : (active_cd ? active_cd->getClientVersion() : 0u);
+
+  Services::OtbmMapLoadRequest load_req;
+  load_req.path = plan.path;
+  load_req.preloaded_header = plan.header;
+  load_req.client_data = active_cd;
+  load_req.client_version = active_cv;
+  load_req.zone_codecs = plan.zone_codecs;
+  // BrushRegistry is main-thread only; optional borders are reconstructed in
+  // commitOtbmMapOutput() on the main thread.
+  load_req.brush_registry = nullptr;
+  load_req.map_client_version = map_client_ver;
+  load_req.scan_map_local_creatures = !plan.client_request.has_value();
+  load_req.progress = Core::UserFeedback::makeScaledIntProgress(
+      reporter, progress_start, 1.0f);
+  load_req.is_cancelled = Core::UserFeedback::makeCancelPredicate(reporter);
+
+  out.map_output = Services::MapOtbmLoadService::load(load_req);
+  if (out.map_output.cancelled || reporter.isCancelled()) {
+    out.cancelled = true;
+    out.error = "Map loading cancelled";
+    return out;
+  }
+  if (!out.map_output.success || !out.map_output.map) {
+    out.error = out.map_output.error.empty() ? "Failed to read OTBM map"
+                                             : out.map_output.error;
+    return out;
+  }
+
+  out.success = true;
+  return out;
+}
+
+MapLoadingResult MapLoadingService::commitOtbmMapOutput(
+    const OtbmLoadPlan & /*plan*/, OtbmMapOutput map_output,
+    ClientDataLoadOutput committed_client,
+    Services::ClientDataService *existing_client_data,
+    const std::function<bool(Domain::ChunkedMap &)> &before_creature_commit)
+    const {
   MapLoadingResult result;
-
-  const Domain::EffectiveFormatRules pre_rules = resolvePreReadOtbmRules(
-      request.path, request.header, request.client_data, request.client_version,
-      zoneCodecs());
-
-  IO::OtbmReadOptions read_opts;
-  read_opts.client_data = request.client_data
-                              ? &request.client_data->getItemDefinitionStore()
-                              : nullptr;
-  read_opts.rules = pre_rules;
-  read_opts.zone_codecs = zone_codecs_;
-  read_opts.progress = [](int percent, const std::string &status) {
-    spdlog::debug("Map load: {}% - {}", percent, status);
-  };
-  IO::OtbmReadResult otbm_result = IO::OtbmReader::read(request.path, read_opts);
-
-  appendUniqueWarnings(result.warnings, otbm_result.warnings);
-
-  if (!otbm_result.success) {
-    result.error = otbm_result.error;
-    spdlog::error("Failed to load map: {}", otbm_result.error);
+  result.warnings = std::move(map_output.map_output.warnings);
+  if (map_output.cancelled || !map_output.success ||
+      !map_output.map_output.map) {
+    if (committed_client.client_data) {
+      unbindClientData();
+    }
+    result.error = map_output.error;
     return result;
   }
 
-  auto loaded_map = std::move(otbm_result.map);
-
-  Domain::ChunkedMap::MapVersion map_version;
-  map_version.otbm_version = otbm_result.version.otbm_version;
-  map_version.client_version = request.map_client_version;
-  map_version.items_major_version = otbm_result.version.client_version_major;
-  map_version.items_minor_version = otbm_result.version.client_version_minor;
-  loaded_map->setVersion(map_version);
-
-  loaded_map->setFilename(Utils::fromUtf8Path(request.path));
-  loaded_map->setName(Utils::fromUtf8Path(request.path.stem()));
-
-  // Run 3-tier post-read format detection (OTBM bytes + ClientData + disk)
-  const Domain::MapFormatProfile detected_profile = detectPostReadFormatProfile(
-      request.path, otbm_result, request.client_data, request.client_version,
-      zoneCodecs(), result.warnings);
-  loaded_map->setFormatProfile(detected_profile);
-
-  // Load any map-local creature/NPC XML overrides before sidecar stamping
-  // (Tab 2+ parity).
-  if (request.load_map_local_creatures && request.client_data &&
-      client_data_sync_.loadMapLocalCreatures(*request.client_data,
-                                              request.path.parent_path())) {
-    client_data_sync_.syncCreatureBrushesAndTilesets(*request.client_data);
-  }
-
-  // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
-  sidecar_loader_.loadAll(request.path, *loaded_map, request.client_data,
-                          result.warnings);
-
+  auto loaded_map = std::move(map_output.map_output.map);
   if (const size_t opt_count =
-          reconstructOptionalBorderFlags(*loaded_map, brush_registry_);
+          Services::MapOtbmLoadService::reconstructOptionalBorderFlags(
+              *loaded_map, brush_registry_);
       opt_count > 0) {
     spdlog::debug(
-        "[MapLoadingService] Reconstructed optional border flags on {} tiles",
+        "[MapLoadingService] Reconstructed optional border flags on {} OTBM tiles",
         opt_count);
   }
 
-  spdlog::info("Map loaded: {} tiles, version {}", otbm_result.tile_count,
-               map_version.client_version);
+  // Validate compatibility (e.g. second-map workspace intent) BEFORE mutating
+  // shared existing_client_data_, BrushRegistry, or TilesetService.
+  if (before_creature_commit && !before_creature_commit(*loaded_map)) {
+    if (committed_client.client_data) {
+      unbindClientData();
+    }
+    result.rejected_by_validator = true;
+    return result;
+  }
 
-  result.camera_center = findCameraCenter(*loaded_map);
+  Services::ClientDataService *commit_cd = existing_client_data;
+  if (committed_client.client_data) {
+    commit_cd = committed_client.client_data.get();
+    result.client_data = std::move(committed_client.client_data);
+    result.sprite_manager = std::move(committed_client.sprite_manager);
+  }
+
+  if (commit_cd) {
+    const auto commit = Services::MapSidecarLoader::applySidecarCreatureCommit(
+        *loaded_map, *commit_cd, map_output.map_output.sidecars);
+    if (commit.catalog_mutated) {
+      client_data_sync_.syncCreatureBrushesAndTilesets(*commit_cd);
+    }
+  }
+
+  result.camera_center = map_output.map_output.camera_center;
   result.map = std::move(loaded_map);
   result.success = true;
   return result;
 }
 
-MapLoadingResult
-MapLoadingService::loadMap(const std::filesystem::path &path,
-                           uint32_t &current_client_index,
-                           const std::filesystem::path &pending_path,
-                           bool ignore_signatures) {
-  MapLoadingResult result;
-  spdlog::info("Loading map: {}", Utils::fromUtf8Path(path));
-
-  auto header = IO::OtbmReader::readHeader(path);
-  if (!header.success) {
-    result.error = header.error;
-    spdlog::error("Failed to read map header: {}", header.error);
-    return result;
+bool MapLoadingService::startOtbmLoad(
+    Core::UserFeedback::IOperationRunner &runner,
+    Core::ScopedOwnerToken owner_token,
+    Core::UserFeedback::IFeedbackSink *feedback_sink, OtbmLoadPlan plan,
+    Services::ClientDataService *existing_client_data,
+    std::function<void(MapLoadingResult)> on_finished,
+    std::function<bool(Domain::ChunkedMap &)> before_creature_commit) const {
+  if (!plan.ok) {
+    if (owner_token.isAlive() && on_finished) {
+      MapLoadingResult err;
+      err.error = plan.error.empty() ? "Failed to prepare OTBM map load."
+                                     : std::move(plan.error);
+      on_finished(std::move(err));
+    }
+    return false;
   }
 
-  if (!client_data_sync_.resolveClientIndexForOtbm(
-          path, header, current_client_index, result.error)) {
-    return result;
-  }
-
-  if (!loadClientData(current_client_index, pending_path, std::nullopt,
-                      ignore_signatures)) {
-    result.error = "Failed to load client data";
-    return result;
-  }
-
-  const auto *client_version = version_registry_.getVersion(current_client_index);
-  result = loadOtbmMapCore(OtbmCoreLoadRequest{
-      .path = path,
-      .header = header,
-      .client_data = client_data_service_.get(),
-      .client_version = client_version,
-      .map_client_version = client_version ? client_version->getVersion() : 0u,
-      .load_map_local_creatures = false,
-  });
-
-  if (!result.success) {
-    resetLoadedClientData();
-    return result;
-  }
-
-  MapClientDataSynchronizer::optimizeItemSprites(client_data_service_.get(),
-                                                 sprite_manager_.get(), true);
-
-  // Transfer ownership of resources to result
-  // NOTE: Renderer is NOT transferred - caller uses
-  // RenderingManager::createRenderer()
-  result.client_data = std::move(client_data_service_);
-  result.sprite_manager = std::move(sprite_manager_);
-
-  spdlog::info("[MapLoadingService] Returning result:");
-  spdlog::info("  - map: {} (tiles: {})", result.map ? "valid" : "null",
-               result.map ? result.map->getTileCount() : 0);
-  spdlog::info("  - client_data: {}", result.client_data ? "valid" : "null");
-  spdlog::info("  - sprite_manager: {}",
-               result.sprite_manager ? "valid" : "null");
-  spdlog::info(
-      "  - renderer: NOT INCLUDED (created by RenderingManager factory)");
-  spdlog::info("  - camera_center: ({},{},{})", result.camera_center.x,
-               result.camera_center.y, result.camera_center.z);
-
-  return result;
+  auto shared_plan = std::make_shared<OtbmLoadPlan>(std::move(plan));
+  const auto client_req = shared_plan->client_request;
+  return launchTwoStageAsyncLoad<OtbmMapOutput>(
+      *this, runner, std::move(owner_token), feedback_sink, client_req,
+      /*require_server_id_support=*/false, "Loading Map",
+      "Loading OTBM map...", "Map loading cancelled.",
+      [shared_plan](const Services::ClientDataService *cd,
+                    const Domain::ClientVersion *cv, float progress_start,
+                    Core::UserFeedback::IProgressReporter &reporter) {
+        return runOtbmMapWorker(*shared_plan, cd, cv, progress_start, reporter);
+      },
+      [this, shared_plan, existing_client_data,
+       before_creature_commit = std::move(before_creature_commit)](
+          OtbmMapOutput map_out, ClientDataLoadOutput committed) {
+        return commitOtbmMapOutput(*shared_plan, std::move(map_out),
+                                   std::move(committed), existing_client_data,
+                                   before_creature_commit);
+      },
+      std::move(on_finished));
 }
 
-MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
-    const std::filesystem::path &path,
-    Services::ClientDataService *existing_client_data) {
-  MapLoadingResult result;
+MapLoadingService::SecLoadPlan MapLoadingService::prepareSecPlan(
+    const std::filesystem::path &directory, uint32_t current_client_index,
+    const Services::ClientDataService *existing_client_data) const {
+  SecLoadPlan plan;
+  plan.directory = directory;
+  plan.resolved_client_index = current_client_index;
+  plan.existing_client_data = existing_client_data;
 
-  if (!existing_client_data) {
-    result.error = "Existing client data is required";
-    return result;
+  if (existing_client_data) {
+    if (existing_client_data->getDataSource() == Domain::ItemDataSource::SRV &&
+        existing_client_data->hasServerIdSupport()) {
+      plan.ok = true;
+    } else {
+      plan.error =
+          "Cannot open a SEC map while a non-SRV client is loaded. "
+          "Close open maps and switch to an SRV client profile first.";
+    }
+    return plan;
   }
 
-  spdlog::info("Loading map with existing client data: {}",
-               Utils::fromUtf8Path(path));
-
-  auto header = IO::OtbmReader::readHeader(path);
-  if (!header.success) {
-    result.error = header.error;
-    spdlog::error("Failed to read map header: {}", header.error);
-    return result;
+  if (current_client_index == 0) {
+    plan.error =
+        "Client version must be specified for SEC maps (no auto-detect)";
+    return plan;
   }
 
-  spdlog::info("OTBM v{}, size {}x{}, client version {}.{}",
-               header.version.otbm_version, header.version.width,
-               header.version.height, header.version.client_version_major,
-               header.version.client_version_minor);
-
-  const auto *client_version = version_registry_.findBestByVersion(
-      existing_client_data->getClientVersion());
-  result = loadOtbmMapCore(OtbmCoreLoadRequest{
-      .path = path,
-      .header = header,
-      .client_data = existing_client_data,
-      .client_version = client_version,
-      .map_client_version = existing_client_data->getClientVersion(),
-      .load_map_local_creatures = true,
-  });
-
-  if (!result.success) {
-    return result;
+  plan.client_request = client_data_sync_.buildWorkerRequest(
+      current_client_index, directory, Domain::ItemDataSource::SRV, false,
+      plan.error);
+  if (!plan.client_request.has_value()) {
+    if (plan.error.empty()) {
+      plan.error = "Failed to load client data. SEC maps require items.srv.";
+    }
+    return plan;
   }
 
-  spdlog::info("[MapLoadingService::loadMapWithExistingClientData] Returning:");
-  spdlog::info("  - map: valid (tiles: {})", result.map->getTileCount());
-  spdlog::info("  - client_data: null (using existing)");
-  spdlog::info("  - sprite_manager: null (using existing)");
-  spdlog::info("  - camera_center: ({},{},{})", result.camera_center.x,
-               result.camera_center.y, result.camera_center.z);
-
-  return result;
+  plan.ok = true;
+  return plan;
 }
 
-MapLoadingResult
-MapLoadingService::loadSecMapCore(const std::filesystem::path &directory,
-                                  Services::ClientDataService &client_data) const {
-  MapLoadingResult result;
+MapLoadingService::SecMapOutput MapLoadingService::runSecMapWorker(
+    const SecLoadPlan &plan,
+    const Services::ClientDataService *active_client_data, float progress_start,
+    Core::UserFeedback::IProgressReporter &reporter) {
+  SecMapOutput out;
+  const Services::ClientDataService *active_cd =
+      active_client_data ? active_client_data : plan.existing_client_data;
+  if (!active_cd || !active_cd->hasServerIdSupport()) {
+    out.error = "SEC maps require items.srv for server ID lookup";
+    return out;
+  }
+
   auto loaded_map = std::make_unique<Domain::ChunkedMap>();
+  const auto sec_progress = Core::UserFeedback::makeScaledIntProgress(
+      reporter, progress_start, 1.0f);
+  const auto cancel_pred = Core::UserFeedback::makeCancelPredicate(reporter);
+  const IO::SecResult sec_res = IO::SecReader::read(
+      plan.directory, *loaded_map, &active_cd->getItemDefinitionStore(),
+      sec_progress, cancel_pred);
 
-  IO::SecResult sec_result = IO::SecReader::read(
-      directory, *loaded_map, &client_data.getItemDefinitionStore(),
-      [](int percent, const std::string &status) {
-        spdlog::debug("SEC load: {}% - {}", percent, status);
-      });
+  if (sec_res.cancelled || reporter.isCancelled()) {
+    out.cancelled = true;
+    out.error = "SEC loading cancelled";
+    return out;
+  }
+  if (!sec_res.success) {
+    out.error =
+        sec_res.error.empty() ? "Failed to load SEC map" : sec_res.error;
+    return out;
+  }
 
-  if (!sec_result.success) {
-    result.error = sec_result.error;
-    spdlog::error("Failed to load SEC map: {}", sec_result.error);
+  loaded_map->setName(Utils::fromUtf8Path(plan.directory.filename()));
+  out.map = std::move(loaded_map);
+  out.success = true;
+  return out;
+}
+
+MapLoadingResult MapLoadingService::commitSecMapOutput(
+    const SecLoadPlan &plan, SecMapOutput map_output,
+    ClientDataLoadOutput committed_client,
+    Services::ClientDataService *existing_client_data) const {
+  MapLoadingResult result;
+  if (map_output.cancelled || !map_output.success || !map_output.map) {
+    if (committed_client.client_data) {
+      unbindClientData();
+    }
+    result.error = map_output.error;
     return result;
   }
 
-  loaded_map->setName(Utils::fromUtf8Path(directory.filename()));
+  const Services::ClientDataService *meta_cd = existing_client_data;
+  uint32_t client_ver =
+      existing_client_data ? existing_client_data->getClientVersion() : 0u;
+  if (committed_client.client_data) {
+    meta_cd = committed_client.client_data.get();
+    client_ver = plan.client_request.has_value()
+                     ? plan.client_request->version_info.getVersion()
+                     : committed_client.client_data->getClientVersion();
+    result.client_data = std::move(committed_client.client_data);
+    result.sprite_manager = std::move(committed_client.sprite_manager);
+  }
 
   if (const size_t opt_count =
-          reconstructOptionalBorderFlags(*loaded_map, brush_registry_);
+          Services::MapOtbmLoadService::reconstructOptionalBorderFlags(
+              *map_output.map, brush_registry_);
       opt_count > 0) {
     spdlog::debug(
         "[MapLoadingService] Reconstructed optional border flags on {} SEC tiles",
         opt_count);
   }
 
-  result.camera_center = findCameraCenter(*loaded_map);
-  result.map = std::move(loaded_map);
+  applySecMapMetadata(*map_output.map, client_ver, meta_cd);
+  result.camera_center =
+      Services::MapOtbmLoadService::findCameraCenter(*map_output.map);
+  result.map = std::move(map_output.map);
   result.success = true;
   return result;
 }
 
-MapLoadingResult MapLoadingService::loadSecMapWithExistingClientData(
-    const std::filesystem::path &directory,
+bool MapLoadingService::startSecLoad(
+    Core::UserFeedback::IOperationRunner &runner,
+    Core::ScopedOwnerToken owner_token,
+    Core::UserFeedback::IFeedbackSink *feedback_sink, SecLoadPlan plan,
     Services::ClientDataService *existing_client_data,
-    Services::SpriteManager *existing_sprite_manager) {
-  if (!existing_client_data || !existing_sprite_manager) {
-    spdlog::error("loadSecMapWithExistingClientData failed: "
-                  "existing_client_data={}, existing_sprite_manager={}",
-                  static_cast<const void *>(existing_client_data),
-                  static_cast<const void *>(existing_sprite_manager));
-    MapLoadingResult result;
-    result.error = "Existing client data and sprite manager are required";
-    return result;
-  }
-
-  spdlog::info("Loading SEC map with existing client data: {}",
-               Utils::fromUtf8Path(directory));
-
-  auto result = loadSecMapCore(directory, *existing_client_data);
-
-  if (result.success) {
-    applySecMapMetadata(*result.map, existing_client_data->getClientVersion(),
-                        existing_client_data);
-  }
-
-  return result;
-}
-
-MapLoadingResult
-MapLoadingService::loadSecMap(const std::filesystem::path &directory,
-                              uint32_t current_client_index) {
-  MapLoadingResult result;
-  spdlog::info("Loading SEC map from: {}", Utils::fromUtf8Path(directory));
-
-  if (current_client_index == 0) {
-    result.error =
-        "Client version must be specified for SEC maps (no auto-detect)";
-    return result;
-  }
-
-  // Load client data first - force SRV for SEC maps
-  if (!loadClientData(current_client_index, directory,
-                      Domain::ItemDataSource::SRV)) {
-    result.error = "Failed to load client data. SEC maps require items.srv.";
-    return result;
-  }
-
-  // Verify items.srv was loaded (SEC requires server IDs)
-  if (!client_data_service_ || !client_data_service_->hasServerIdSupport()) {
-    result.error = "SEC maps require items.srv for server ID lookup";
-    spdlog::error("{}", result.error);
-    resetLoadedClientData();
-    return result;
-  }
-
-  result = loadSecMapCore(directory, *client_data_service_);
-
-  if (!result.success) {
-    resetLoadedClientData();
-    return result;
-  }
-
-  const auto *cv = version_registry_.getVersion(current_client_index);
-  applySecMapMetadata(*result.map, cv ? cv->getVersion() : 0u,
-                      client_data_service_.get());
-
-  MapClientDataSynchronizer::optimizeItemSprites(client_data_service_.get(),
-                                                 sprite_manager_.get(), true);
-
-  // Transfer ownership of resources to result
-  // NOTE: Renderer is NOT transferred - caller uses
-  // RenderingManager::createRenderer()
-  result.client_data = std::move(client_data_service_);
-  result.sprite_manager = std::move(sprite_manager_);
-
-  return result;
-}
-
-MapLoadingResult MapLoadingService::createNewMap(
-    const Domain::NewMapConfig &config, uint32_t current_client_index) {
-  MapLoadingResult result;
-  spdlog::info("Creating new map: {} ({}x{})", config.map_name,
-               config.map_width, config.map_height);
-
-  if (!loadClientData(current_client_index, {})) {
-    result.error = "Failed to load client data";
-    return result;
-  }
-
-  return new_map_factory_.createForClientIndex(
-      config, current_client_index, std::move(client_data_service_),
-      std::move(sprite_manager_));
-}
-
-MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
-    const Domain::NewMapConfig &config,
-    Services::ClientDataService *existing_client_data,
-    Services::SpriteManager *existing_sprite_manager) {
-  return new_map_factory_.createWithExistingClientData(
-      config, existing_client_data, existing_sprite_manager);
-}
-
-bool MapLoadingService::loadClientData(
-    uint32_t client_index,
-    const std::filesystem::path &pending_path,
-    std::optional<Domain::ItemDataSource> source_override,
-    bool ignore_signatures) {
-  auto loaded = client_data_sync_.load(client_index, pending_path,
-                                       source_override, ignore_signatures);
-  if (!loaded.success) {
+    std::function<void(MapLoadingResult)> on_finished) const {
+  if (!plan.ok) {
+    if (owner_token.isAlive() && on_finished) {
+      MapLoadingResult err;
+      err.error = plan.error.empty() ? "Failed to prepare SEC map load."
+                                     : std::move(plan.error);
+      on_finished(std::move(err));
+    }
     return false;
   }
 
-  // Destroy any previous SpriteManager before replacing ClientDataService
-  // (whose SpriteSource it references).
-  sprite_manager_.reset();
-  client_data_service_ = std::move(loaded.client_data);
-  sprite_manager_ = std::move(loaded.sprite_manager);
-  return true;
+  auto shared_plan = std::make_shared<SecLoadPlan>(std::move(plan));
+  const auto client_req = shared_plan->client_request;
+  return launchTwoStageAsyncLoad<SecMapOutput>(
+      *this, runner, std::move(owner_token), feedback_sink, client_req,
+      /*require_server_id_support=*/true, "Loading SEC Map",
+      "Loading SEC map...", "SEC map loading cancelled.",
+      [shared_plan](const Services::ClientDataService *cd,
+                    const Domain::ClientVersion * /*cv*/, float progress_start,
+                    Core::UserFeedback::IProgressReporter &reporter) {
+        return runSecMapWorker(*shared_plan, cd, progress_start, reporter);
+      },
+      [this, shared_plan, existing_client_data](
+          SecMapOutput map_out, ClientDataLoadOutput committed) {
+        return commitSecMapOutput(*shared_plan, std::move(map_out),
+                                  std::move(committed), existing_client_data);
+      },
+      std::move(on_finished));
 }
 
-} // namespace AppLogic
-} // namespace MapEditor
+MapLoadingService::NewMapLoadPlan MapLoadingService::prepareNewMapPlan(
+    const Domain::NewMapConfig &config, uint32_t current_client_index) const {
+  NewMapLoadPlan plan;
+  plan.config = config;
+  plan.resolved_client_index =
+      config.client_index != 0u ? config.client_index : current_client_index;
+
+  plan.client_request = client_data_sync_.buildWorkerRequest(
+      plan.resolved_client_index, {}, std::nullopt, false, plan.error);
+  if (!plan.client_request.has_value()) {
+    if (plan.error.empty()) {
+      plan.error = "Failed to prepare client data load request.";
+    }
+    return plan;
+  }
+
+  plan.ok = true;
+  return plan;
+}
+
+bool MapLoadingService::startNewMapLoad(
+    Core::UserFeedback::IOperationRunner &runner,
+    Core::ScopedOwnerToken owner_token,
+    Core::UserFeedback::IFeedbackSink *feedback_sink, NewMapLoadPlan plan,
+    std::function<void(MapLoadingResult)> on_finished) const {
+  if (!plan.ok || !plan.client_request.has_value()) {
+    if (owner_token.isAlive() && on_finished) {
+      MapLoadingResult err;
+      err.error = plan.error.empty()
+                      ? "Failed to prepare client data load request."
+                      : std::move(plan.error);
+      on_finished(std::move(err));
+    }
+    return false;
+  }
+
+  const Domain::NewMapConfig config = std::move(plan.config);
+  const uint32_t client_index = plan.resolved_client_index;
+  auto on_committed = [this, config, client_index, on_finished](
+                          ClientDataLoadOutput committed,
+                          Domain::ClientVersion /*version_info*/) mutable {
+    MapLoadingResult res = new_map_factory_.createForClientIndex(
+        config, client_index, std::move(committed.client_data),
+        std::move(committed.sprite_manager));
+    if (!res.success || !on_finished) {
+      unbindClientData();
+    }
+    if (on_finished) {
+      on_finished(std::move(res));
+    }
+  };
+  return launchClientStage(
+      *this, runner, std::move(owner_token), feedback_sink,
+      std::move(*plan.client_request), /*progress_end=*/1.0f,
+      /*require_server_id_support=*/false, "Creating New Map",
+      "New map creation cancelled.",
+      "Cannot create new map while another operation is in progress.", "MapNew",
+      std::move(on_committed), std::move(on_finished));
+}
+
+} // namespace MapEditor::AppLogic

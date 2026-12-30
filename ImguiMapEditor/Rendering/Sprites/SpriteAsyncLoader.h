@@ -50,14 +50,25 @@ public:
   [[nodiscard]] bool isPending(uint32_t sprite_id) const;
   [[nodiscard]] bool isFailed(uint32_t sprite_id) const;
   [[nodiscard]] size_t getPendingCount() const;
+  [[nodiscard]] size_t getFailedCount() const;
 
   void clear();
+  void clearRange(uint32_t min_id, uint32_t max_id_exclusive);
 
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
 private:
+  struct RangeGenerationFence {
+    uint32_t min_id = 0;
+    uint32_t max_id_exclusive = 0;
+    uint64_t min_generation = 0;
+  };
+
   bool flushTransfers(Rendering::SpriteAtlasLUT *sprite_lut,
                       SDL_GPUCopyPass *copy_pass, bool flush_lut);
+  void rollbackStagedBatch(Rendering::AtlasManager &atlas_manager,
+                           Rendering::SpriteAtlasLUT *sprite_lut,
+                           bool mark_failed);
 
   std::unique_ptr<SpriteLoadQueue> load_queue_;
   Rendering::GpuDevice *gpu_device_ = nullptr;
@@ -66,6 +77,8 @@ private:
   Core::FlatHashSet<uint32_t> failed_loads_;
   std::vector<uint32_t> request_scratch_;
   std::vector<SpriteLoadQueue::LoadResult> completed_scratch_;
+  std::vector<uint32_t> staged_batch_ids_;
+  RangeGenerationFence range_fence_{};
   bool initialized_ = false;
 };
 

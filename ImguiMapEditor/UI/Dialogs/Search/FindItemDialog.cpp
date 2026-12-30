@@ -51,31 +51,6 @@ void sanitizeFinderState(Services::SearchFinderSettings &s) noexcept {
   s.window_height = std::clamp(s.window_height, Services::SearchFinderSettings::MIN_WINDOW_HEIGHT, 2160.0f);
 }
 
-bool renderActionButton(const char *label, float width, bool disabled, bool primary) {
-  ImGui::BeginDisabled(disabled);
-  if (primary) {
-    ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO, 0.08f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO, 0.08f));
-    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-  }
-  const bool clicked = ImGui::Button(label, ImVec2(width, 0.0f));
-  if (primary) ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
-  return clicked && !disabled;
-}
-
-bool renderSubtleCancelButton(const char *label, float width) {
-  ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
-  bg.w *= 0.45f;
-  ImGui::PushStyleColor(ImGuiCol_Button, bg);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-  const bool clicked = ImGui::Button(label, ImVec2(width, 0.0f));
-  ImGui::PopStyleVar(1);
-  ImGui::PopStyleColor(1);
-  return clicked;
-}
-
 template <typename DescriptorArray, typename FilterSet, typename LockPred>
 bool renderFilterCheckboxGrid(const char *table_id, const char *heading, const char *hint,
                               int id_base, const DescriptorArray &descriptors, FilterSet &filter,
@@ -118,6 +93,7 @@ void FindItemDialog::open(const Domain::Search::FindItemOpenOptions &options,
                           const Services::AppSettings *settings) {
   options_ = options;
   is_open_ = just_opened_ = focus_search_requested_ = pending_tab_sync_ = catalog_dirty_ = true;
+  escape_guard_.reset();
   results_view_.reset();
   query_ = {};
   ui_state_ = {};
@@ -152,6 +128,7 @@ void FindItemDialog::open(const Domain::Search::FindItemOpenOptions &options,
 void FindItemDialog::close(Services::AppSettings *settings) {
   if (is_open_ && settings != nullptr) persistState(settings);
   is_open_ = just_opened_ = focus_search_requested_ = false;
+  escape_guard_.reset();
   results_view_.reset();
   fallback_catalog_.invalidate();
   filtered_indices_.clear();
@@ -264,9 +241,12 @@ void FindItemDialog::renderLeftSidebar(float body_h, bool &search_input_active_o
     }
     search_input_active_out = ImGui::IsItemActive();
     ImGui::SameLine(0.0f, kGap);
-    if (UI::Utils::RenderSquareIconButton("clear_find_query", ICON_FA_XMARK,
-                                          "Clear search and filters", false,
-                                          !hasClearableCriteria(), SC::INFO, btn_sz)) {
+    const bool has_criteria = hasClearableCriteria();
+    if (UI::Utils::RenderSquareIconButton(
+            "clear_find_query", ICON_FA_XMARK,
+            has_criteria ? "Clear search and filters"
+                         : "No search text or filters to clear",
+            false, !has_criteria, SC::INFO, btn_sz)) {
       resetFiltersAndQuery();
     }
     ImGui::Spacing();
@@ -435,37 +415,80 @@ void FindItemDialog::renderFooter(const Widgets::Search::FindItemResultsViewCont
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(SC::MutedText(), "%s", count_buf.data());
 
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float gap = style.ItemSpacing.x, pad_x = style.FramePadding.x * 2.0f + 16.0f;
   const auto *sel = results_view_.selectedEntry(view_ctx);
-  const bool has_sel = (sel != nullptr), can_emit = std::holds_alternative<std::monostate>(result_out);
-  auto alignRight = [](float w) {
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(8.0f, ImGui::GetContentRegionAvail().x - w));
-  };
+  const bool has_sel = (sel != nullptr);
+  const bool can_emit = std::holds_alternative<std::monostate>(result_out);
+  const bool in_selection = (options_.search_scope == Domain::Search::SearchScope::Selection);
+
+  ImGui::SameLine(0.0f, 8.0f);
+
   if (options_.action_set == FindItemActionSet::SearchAndSelect) {
-    constexpr const char *kF = "Search Filtered", *kM = "Search Map", *kS = "Select Item", *kC = "Cancel";
-    const float btn_w = std::max(100.0f, std::max({ImGui::CalcTextSize(kF).x, ImGui::CalcTextSize(kM).x,
-                                                   ImGui::CalcTextSize(kS).x, ImGui::CalcTextSize(kC).x}) + pad_x);
-    alignRight(btn_w * 4.0f + gap * 3.0f);
     const bool search_primary = (options_.default_action == FindItemDefaultAction::SearchMap);
     // Pattern A right-aligned cluster: [Search Filtered] [Search Map] [Select Item] [Cancel]
-    if (renderActionButton(kF, btn_w, filtered_indices_.empty(), false) && can_emit) result_out = emitSearchFilteredAction(catalog);
-    ImGui::SameLine(0.0f, gap);
-    if (renderActionButton(kM, btn_w, !has_sel, search_primary) && can_emit && sel) result_out = emitSelectionAction(*sel, false, false);
-    ImGui::SameLine(0.0f, gap);
-    if (renderActionButton(kS, btn_w, !has_sel, !search_primary) && can_emit && sel) result_out = emitSelectionAction(*sel, true, false);
-    ImGui::SameLine(0.0f, gap);
-    if (renderSubtleCancelButton(kC, btn_w) && can_emit) result_out = CancelledAction{};
+    const std::array<UI::Utils::ModalButtonSpec, 4> buttons{{
+        {
+            .label = "Search Filtered",
+            .emphasis = UI::Utils::ModalButtonEmphasis::SecondaryNeutral,
+            .disabled = filtered_indices_.empty(),
+            .enabled_tooltip = in_selection
+                                   ? "Search the selection for all items matching the current filters"
+                                   : "Search the map for all items matching the current filters",
+            .disabled_tooltip = "No matching items to search",
+        },
+        {
+            .label = "Search Map",
+            .emphasis = search_primary ? UI::Utils::ModalButtonEmphasis::PrimaryAccent
+                                       : UI::Utils::ModalButtonEmphasis::SecondaryNeutral,
+            .disabled = !has_sel,
+            .enabled_tooltip = in_selection
+                                   ? "Search the selection for the selected item"
+                                   : "Search the map for the selected item",
+            .disabled_tooltip = "Select an item first",
+        },
+        {
+            .label = "Select Item",
+            .emphasis = !search_primary ? UI::Utils::ModalButtonEmphasis::PrimaryAccent
+                                        : UI::Utils::ModalButtonEmphasis::SecondaryNeutral,
+            .disabled = !has_sel,
+            .enabled_tooltip = "Select this item in the palette / brush",
+            .disabled_tooltip = "Select an item first",
+        },
+        {
+            .label = "Cancel",
+            .emphasis = UI::Utils::ModalButtonEmphasis::SubtleDismiss,
+            .enabled_tooltip = "Close without searching (Esc)",
+        },
+    }};
+    const int clicked = UI::Utils::renderPatternAFooter(buttons, nullptr, 100.0f);
+    if (can_emit) {
+      if (clicked == 0) result_out = emitSearchFilteredAction(catalog);
+      else if (clicked == 1 && sel) result_out = emitSelectionAction(*sel, false, false);
+      else if (clicked == 2 && sel) result_out = emitSelectionAction(*sel, true, false);
+      else if (clicked == 3) result_out = CancelledAction{};
+    }
     return;
   }
+
   // ConfirmOnly Pattern A cluster: [OK] [Cancel]
-  constexpr const char *kOk = "OK", *kCancel = "Cancel";
-  const float btn_w = std::max(96.0f, std::max(ImGui::CalcTextSize(kOk).x, ImGui::CalcTextSize(kCancel).x) + pad_x);
-  alignRight(btn_w * 2.0f + gap);
-  if (renderActionButton(kOk, btn_w, !has_sel, true) && can_emit && sel) result_out = emitSelectionAction(*sel, false, true);
-  ImGui::SameLine(0.0f, gap);
-  if (renderSubtleCancelButton(kCancel, btn_w) && can_emit) result_out = CancelledAction{};
+  const std::array<UI::Utils::ModalButtonSpec, 2> buttons{{
+      {
+          .label = "OK",
+          .emphasis = UI::Utils::ModalButtonEmphasis::PrimaryAccent,
+          .disabled = !has_sel,
+          .enabled_tooltip = "Confirm the selected item (Enter)",
+          .disabled_tooltip = "Select an item first",
+      },
+      {
+          .label = "Cancel",
+          .emphasis = UI::Utils::ModalButtonEmphasis::SubtleDismiss,
+          .enabled_tooltip = "Cancel selection (Esc)",
+      },
+  }};
+  const int clicked = UI::Utils::renderPatternAFooter(buttons, nullptr, 96.0f);
+  if (can_emit) {
+    if (clicked == 0 && sel) result_out = emitSelectionAction(*sel, false, true);
+    else if (clicked == 1) result_out = CancelledAction{};
+  }
 }
 FindItemDialogResult FindItemDialog::render(const FindItemDialogRenderContext &ctx) {
   if (!is_open_) return std::monostate{};
@@ -481,9 +504,12 @@ FindItemDialogResult FindItemDialog::render(const FindItemDialogRenderContext &c
       ImVec2(Services::SearchFinderSettings::MIN_WINDOW_WIDTH, Services::SearchFinderSettings::MIN_WINDOW_HEIGHT),
       ImVec2(FLT_MAX, FLT_MAX));
   std::array<char, 128> title_buf{};
-  const std::string_view title = options_.window_title.empty() ? std::string_view("Search for Item")
-                                                               : std::string_view(options_.window_title);
-  *std::format_to_n(title_buf.data(), title_buf.size() - 1, "{}###FindItemDialog", title).out = '\0';
+  const std::string safe_title = Utils::escapeImGuiLabel(
+      options_.window_title.empty() ? std::string_view("Search for Item")
+                                    : std::string_view(options_.window_title));
+  *std::format_to_n(title_buf.data(), title_buf.size() - 1,
+                    "{}###FindItemDialog", safe_title)
+       .out = '\0';
 
   const Services::AppSettings defaults{};
   const Services::AppSettings &eff = ctx.app_settings ? *ctx.app_settings : defaults;
@@ -519,11 +545,13 @@ FindItemDialogResult FindItemDialog::render(const FindItemDialogRenderContext &c
     auto view_ctx = makeViewCtx();
     results_view_.syncSelection(view_ctx);
 
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    const bool esc_close = escape_guard_.consumeEscapeIfSafe();
+    if (esc_close) {
+      result = CancelledAction{};
+    } else if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+               !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
       results_view_.handleNavigationKey(view_ctx, !search_input_active || query_.text.empty());
-      if (ImGui::IsKeyPressed(ImGuiKey_Escape)) result = CancelledAction{};
-      else if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+      if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
         result = triggerDefaultAction(view_ctx);
       }
     }
@@ -551,6 +579,7 @@ FindItemDialogResult FindItemDialog::render(const FindItemDialogRenderContext &c
   if (!std::holds_alternative<std::monostate>(result)) {
     persistState(ctx.app_settings, ctx.settings_dirty_out);
     is_open_ = just_opened_ = focus_search_requested_ = false;
+    escape_guard_.reset();
     results_view_.reset();
   }
   return result;

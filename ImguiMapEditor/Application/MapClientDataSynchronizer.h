@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Application/ClientDataWorkerLoader.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
@@ -35,14 +36,16 @@ namespace AppLogic {
  */
 struct ClientDataLoadOutput {
   bool success = false;
+  bool cancelled = false;
+  std::string error;
   std::unique_ptr<Services::ClientDataService> client_data;
   std::unique_ptr<Services::SpriteManager> sprite_manager;
 };
 
 /**
- * Validates and loads client assets (OTB/SRV/DAT/SPR/Protobuf), applies
- * materials/tilesets/palettes and XML item/creature/mount overrides, and
- * synchronizes BrushRegistry and TilesetService bindings.
+ * Coordinates worker-safe client asset loading (via ClientDataWorkerLoader)
+ * with main-thread materials/tilesets/palettes loading and BrushRegistry /
+ * TilesetService / SpriteManager synchronization.
  */
 class MapClientDataSynchronizer {
 public:
@@ -55,59 +58,31 @@ public:
   operator=(const MapClientDataSynchronizer &) = delete;
 
   [[nodiscard]] bool resolveClientIndexForOtbm(
-      const std::filesystem::path &path,
-      const IO::OtbmResult &header,
-      uint32_t &current_client_index,
-      std::string &error_out) const;
+      const std::filesystem::path &path, const IO::OtbmResult &header,
+      uint32_t &current_client_index, std::string &error_out) const;
 
-  [[nodiscard]] ClientDataLoadOutput load(
-      uint32_t client_index,
-      const std::filesystem::path &pending_path,
-      std::optional<Domain::ItemDataSource> source_override = std::nullopt,
-      bool ignore_signatures = false) const;
+  [[nodiscard]] std::optional<ClientDataWorkerRequest> buildWorkerRequest(
+      uint32_t client_index, const std::filesystem::path &pending_path,
+      std::optional<Domain::ItemDataSource> source_override,
+      bool ignore_signatures, std::string &error_out) const;
+
+  [[nodiscard]] ClientDataLoadOutput commitWorkerOutput(
+      ClientDataWorkerOutput worker_output,
+      const Domain::ClientVersion &version_info) const;
 
   void unbindClientData() const;
-
-  bool loadMapLocalCreatures(Services::ClientDataService &client_data,
-                             const std::filesystem::path &map_dir) const;
 
   void syncCreatureBrushesAndTilesets(
       const Services::ClientDataService &client_data) const;
 
-  static void optimizeItemSprites(Services::ClientDataService *client_data,
-                                  Services::SpriteManager *sprite_manager,
-                                  bool log_result = true);
-
 private:
-  [[nodiscard]] bool validateClientFiles(
-      uint32_t client_index,
-      const Domain::ClientVersion &version_info,
-      Domain::ItemDataSource effective_source,
-      const std::filesystem::path &data_root,
-      std::filesystem::path &final_metadata_path_out) const;
-
   void loadMaterialsAndOverrides(
       Services::ClientDataService &client_data,
       const Domain::ClientVersion &version_info,
-      const std::filesystem::path &map_dir,
-      const std::filesystem::path &client_path,
-      const std::filesystem::path &version_data_path,
-      const std::filesystem::path &data_root) const;
+      const ClientDataWorkerOutput &worker_output) const;
 
   void syncBrushAndCreatureBindings(
       Services::ClientDataService &client_data) const;
-
-  bool tryLoadCreatures(Services::ClientDataService &client_data,
-                        const std::filesystem::path &map_dir,
-                        const std::filesystem::path &client_path,
-                        const std::filesystem::path &version_data_path) const;
-
-  bool tryLoadItems(
-      Services::ClientDataService &client_data,
-      const std::filesystem::path &map_dir,
-      const std::filesystem::path &client_path,
-      const std::filesystem::path &version_data_path,
-      const std::filesystem::path &custom_items_xml_path = {}) const;
 
   Services::ClientVersionRegistry &version_registry_;
   Brushes::BrushRegistry &brush_registry_;

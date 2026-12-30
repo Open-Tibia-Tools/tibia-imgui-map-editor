@@ -144,17 +144,49 @@ bool SpriteManager::initializeAsync(size_t worker_threads) {
   return true;
 }
 
+void SpriteManager::setSecondarySpriteSource(
+    std::shared_ptr<IO::ISpriteSource> sprite_source) {
+  std::shared_ptr<IO::ISpriteSource> previous;
+  const IO::ISpriteSource *next_ptr = sprite_source.get();
+  {
+    std::lock_guard<std::mutex> lock(secondary_source_mutex_);
+    previous = std::move(secondary_sprite_source_);
+    secondary_sprite_source_ = std::move(sprite_source);
+  }
+  if (previous.get() != next_ptr) {
+    constexpr uint32_t kMinSecondaryId = SECONDARY_SPRITE_OFFSET;
+    constexpr uint32_t kMaxSecondaryId =
+        Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE;
+    if (async_loader_) {
+      async_loader_->clearRange(kMinSecondaryId, kMaxSecondaryId);
+    }
+    const auto evicted_ids =
+        atlas_manager_.evictSpritesInRange(kMinSecondaryId, kMaxSecondaryId);
+    if (sprite_lut_.isInitialized()) {
+      sprite_lut_.invalidateRange(kMinSecondaryId, kMaxSecondaryId, evicted_ids,
+                                  active_copy_pass_);
+    }
+    alpha_mask_cache_.evictRange(kMinSecondaryId, kMaxSecondaryId);
+    visual_signature_cache_.evictRange(kMinSecondaryId, kMaxSecondaryId);
+    ++cache_generation_;
+  }
+}
+
+std::shared_ptr<IO::ISpriteSource>
+SpriteManager::getSecondarySpriteSource() const {
+  std::lock_guard<std::mutex> lock(secondary_source_mutex_);
+  return secondary_sprite_source_;
+}
+
 std::optional<IO::DecodedSprite>
 SpriteManager::loadSpriteData(uint32_t sprite_id) {
-  IO::ISpriteSource *source = nullptr;
+  std::shared_ptr<IO::ISpriteSource> source;
   uint32_t base_id = sprite_id;
   bool is_secondary = false;
 
   if (sprite_id >= SECONDARY_SPRITE_OFFSET) {
-    source = secondary_sprite_source_provider_
-                 ? secondary_sprite_source_provider_()
-                 : nullptr;
-    if (source == nullptr) {
+    source = getSecondarySpriteSource();
+    if (!source) {
       return std::nullopt;
     }
     base_id = sprite_id - SECONDARY_SPRITE_OFFSET;
@@ -163,7 +195,7 @@ SpriteManager::loadSpriteData(uint32_t sprite_id) {
     if (!sprite_source_) {
       return std::nullopt;
     }
-    source = sprite_source_.get();
+    source = sprite_source_;
   }
 
   auto decoded =
@@ -249,6 +281,14 @@ bool SpriteManager::isFailed(uint32_t sprite_id) const {
   return async_loader_ && async_loader_->isFailed(sprite_id);
 }
 
+size_t SpriteManager::getPendingLoadCount() const {
+  return async_loader_ ? async_loader_->getPendingCount() : 0u;
+}
+
+size_t SpriteManager::getFailedLoadCount() const {
+  return async_loader_ ? async_loader_->getFailedCount() : 0u;
+}
+
 std::pair<uint16_t, uint16_t>
 SpriteManager::getSpriteDimensions(uint32_t sprite_id) const {
   if (sprite_id == 0) {
@@ -263,9 +303,7 @@ SpriteManager::getSpriteDimensions(uint32_t sprite_id) const {
             static_cast<uint16_t>(region->pixel_height)};
   }
   if (sprite_id >= SECONDARY_SPRITE_OFFSET) {
-    if (auto *sec = secondary_sprite_source_provider_
-                        ? secondary_sprite_source_provider_()
-                        : nullptr) {
+    if (auto sec = getSecondarySpriteSource()) {
       return sec->getSpriteDimensions(sprite_id - SECONDARY_SPRITE_OFFSET);
     }
     return {32u, 32u};
@@ -325,13 +363,6 @@ SpriteManager::loadSpriteToAtlas(uint32_t sprite_id,
   }
 
   return region;
-}
-
-bool SpriteManager::hasSprite(uint32_t sprite_id) const {
-  if (!sprite_source_ || sprite_id == 0) {
-    return false;
-  }
-  return sprite_id <= sprite_source_->getSpriteCount();
 }
 
 bool SpriteManager::ensureAlphaMaskLoaded(uint32_t sprite_id) {
@@ -417,38 +448,6 @@ SpriteManager::getInvalidItemPlaceholder(SDL_GPUCopyPass *copy_pass) {
   SDL_GPUCopyPass *effective_pass =
       (copy_pass != nullptr) ? copy_pass : active_copy_pass_;
   return atlas_manager_.getInvalidItemPlaceholder(effective_pass);
-}
-
-size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
-                                          bool preload_sprites) {
-  size_t cached_count = 0;
-  size_t simple_items = 0;
-  spdlog::info("Caching sprite regions for {} item types...", items.size());
-
-  for (auto &item_type : items) {
-    if (item_type.width == 1 && item_type.height == 1 &&
-        item_type.layers == 1 && item_type.pattern_x == 1 &&
-        item_type.pattern_y == 1 && item_type.pattern_z == 1 &&
-        item_type.frames == 1 && !item_type.sprite_ids.empty()) {
-      ++simple_items;
-      const uint32_t sprite_id = item_type.sprite_ids[0];
-      if (sprite_id == 0) {
-        continue;
-      }
-      const Rendering::AtlasRegion *region = preload_sprites
-                                                 ? preloadSprite(sprite_id)
-                                                 : getSpriteRegion(sprite_id);
-      if (region != nullptr) {
-        ++cached_count;
-      }
-    }
-  }
-
-  spdlog::info(
-      "Sprite caching complete: {} of {} simple items cached ({:.1f}%)",
-      cached_count, simple_items,
-      simple_items > 0 ? (100.0 * cached_count / simple_items) : 0.0);
-  return cached_count;
 }
 
 } // namespace MapEditor::Services

@@ -125,7 +125,7 @@ void SelectionPanel::Render() {
   }
 
   Utils::RenderButton(ICON_FA_XMARK, clear_label, has_selection,
-                      "Clear Selection (Esc)", nullptr, [this]() {
+                      "Clear Selection (Esc)", "Nothing selected", [this]() {
                         if (auto *h = session_provider_
                                           ? session_provider_->getActiveHistoryView()
                                           : nullptr) {

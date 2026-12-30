@@ -67,6 +67,12 @@ public:
               Rendering::MapRenderer *renderer,
               const Rendering::AnimationTicks *anim_ticks);
 
+  /**
+   * Read-Freeze rendering path: blits the last cached viewport texture under a
+   * dimmed backdrop without reading ChunkedMap, overlays, or canvas input.
+   */
+  void renderFrozenViewport(Rendering::MapRenderer *renderer);
+
   // Camera access (delegates to MapViewCamera)
   glm::vec2 getCameraPosition() const { return camera_.getCameraPosition(); }
   int16_t getCurrentFloor() const {

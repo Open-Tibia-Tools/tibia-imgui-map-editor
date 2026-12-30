@@ -107,6 +107,7 @@ public:
   getDimensions(uint32_t spriteId) const noexcept;
 
   void clear() noexcept;
+  void evictRange(uint32_t min_id, uint32_t max_id_exclusive);
 
   [[nodiscard]] size_t size() const noexcept { return entry_count_; }
 

@@ -1,226 +1,213 @@
 #include "Application/CallbackMediator.h"
 
+#include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <spdlog/spdlog.h>
+#include <utility>
+#include <vector>
 
+#include "Application/Coordination/CloseFlowCoordinator.h"
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/DialogCallbackWiring.h"
+#include "Application/DialogContainer.h"
+#include "Application/EditorSession.h"
 #include "Application/MapCallbackWiring.h"
+#include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Application/PersistenceManager.h"
+#include "Application/PlatformManager.h"
 #include "Application/PropertiesWiring.h"
 #include "Application/ReplaceMediator.h"
 #include "Application/SearchMediator.h"
+#include "Application/SessionLifecycleManager.h"
+#include "Application/SessionWiringService.h"
+#include "Application/UIComponentContainer.h"
 #include "Application/UiCallbackWiring.h"
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushSystem.h"
+#include "Controllers/ReplaceController.h"
+#include "Controllers/SearchController.h"
+#include "Presentation/MainWindow.h"
+#include "Services/Feedback/FeedbackService.h"
+#include "Services/SettingsRegistry.h"
+#include "UI/Map/MapPanel.h"
+#include "UI/Windows/MinimapWindow.h"
 
 namespace MapEditor {
 
-namespace {
+void CallbackMediator::wireAll(const AppWiringContext &ctx) {
+  if (ctx.feedback_service && ctx.settings_registry && ctx.platform_manager) {
+    const auto storage_paths = ctx.platform_manager->getStoragePaths();
+    ctx.feedback_service->setShowLoadWarningsDialogPreference(
+        ctx.settings_registry->getAppSettings().showLoadWarningsDialog);
+    ctx.feedback_service->setCallbacks({
+        .set_show_load_warnings_dialog =
+            [sr = ctx.settings_registry, bs = ctx.brush_system,
+             vm = ctx.version_manager](bool show) {
+              if (!sr) return;
+              sr->getAppSettings().showLoadWarningsDialog = show;
+              PersistenceManager::savePreferences(*sr, bs, vm);
+            },
+        .get_warnings_log_paths =
+            [storage_paths]() {
+              std::vector<std::filesystem::path> paths;
+              if (auto cfg = storage_paths.getUserConfigDir(); !cfg.empty()) {
+                paths.push_back(cfg / "load-warnings.log");
+              }
+              if (auto exe = storage_paths.getExecutableDir(); !exe.empty()) {
+                paths.push_back(exe / "load-warnings.log");
+              }
+              return paths;
+            },
+    });
+  }
 
-SearchMediator::Context
-makeSearchMediatorContext(const CallbackMediator::Context &ctx) noexcept {
-  return SearchMediator::Context{
-      .tab_manager = ctx.tab_manager,
-      .version_manager = ctx.version_manager,
-      .app_settings = ctx.app_settings,
-      .settings_registry = ctx.settings_registry,
-      .brush_system = ctx.brush_system,
-      .mode_coordinator = ctx.mode_coordinator,
-      .map_panel = ctx.map_panel,
-      .palette_window_manager = ctx.palette_window_manager,
-      .dialogs = ctx.dialogs,
-      .menu_bar = ctx.menu_bar,
-      .hotkey = ctx.hotkey,
-      .workspace_controller = ctx.workspace_controller,
-      .search_controller = ctx.search_controller,
-      .search_results_panel = ctx.search_results_panel,
-      .find_item_dialog = ctx.find_item_dialog,
-      .search_clear_confirm = ctx.search_clear_confirm,
-      .search_clear_controller = ctx.search_clear_controller,
-  };
-}
+  DialogCallbackWiring::wire(ctx);
+  MapCallbackWiring::wire(ctx);
+  UiCallbackWiring::wire(ctx);
+  PropertiesWiring::wire(ctx);
 
-PropertiesWiring::Context
-makePropertiesWiringContext(const CallbackMediator::Context &ctx) noexcept {
-  return PropertiesWiring::Context{
-      .tab_manager = ctx.tab_manager,
-      .version_manager = ctx.version_manager,
-      .app_settings = ctx.app_settings,
-      .view_settings = ctx.view_settings,
-      .selection_settings = ctx.selection_settings,
-      .brush_system = ctx.brush_system,
-      .brush_controller = ctx.brush_controller,
-      .mode_coordinator = ctx.mode_coordinator,
-      .map_panel = ctx.map_panel,
-      .browse_tile = ctx.browse_tile,
-      .palette_window_manager = ctx.palette_window_manager,
-      .input_controller = ctx.input_controller,
-      .hotkey = ctx.hotkey,
-      .search_controller = ctx.search_controller,
-      .workspace_controller = ctx.workspace_controller,
-      .dialogs = ctx.dialogs,
-      .clipboard = ctx.clipboard,
-      .technical_items = ctx.technical_items,
-  };
-}
-
-DialogCallbackWiring::Context
-makeDialogWiringContext(const CallbackMediator::Context &ctx) noexcept {
-  return DialogCallbackWiring::Context{
-      .tab_manager = ctx.tab_manager,
-      .version_manager = ctx.version_manager,
-      .app_settings = ctx.app_settings,
-      .config = ctx.config,
-      .versions = ctx.versions,
-      .rendering_manager = ctx.rendering_manager,
-      .map_panel = ctx.map_panel,
-      .ingame_box = ctx.ingame_box,
-      .map_operations = ctx.map_operations,
-      .workspace_controller = ctx.workspace_controller,
-      .dialogs = ctx.dialogs,
-      .export_minimap = ctx.export_minimap,
-      .preferences = ctx.preferences,
-      .map_properties = ctx.map_properties,
-      .map_properties_controller = ctx.map_properties_controller,
-      .set_outfit = ctx.set_outfit,
-  };
-}
-
-MapCallbackWiring::NewMapContext
-makeNewMapContext(const CallbackMediator::Context &ctx) noexcept {
-  return MapCallbackWiring::NewMapContext{
-      .tab_manager = ctx.tab_manager,
-      .map_operations = ctx.map_operations,
-      .version_manager = ctx.version_manager,
-  };
-}
-
-MapCallbackWiring::CloseTabContext
-makeCloseTabContext(const CallbackMediator::Context &ctx) {
-  return MapCallbackWiring::CloseTabContext{
-      .tab_manager = ctx.tab_manager,
-      .map_operations = ctx.map_operations,
-      .unsaved_modal = ctx.unsaved_modal,
-      .request_close_tab = ctx.request_close_tab,
-      .on_close_properties_dialogs =
-          [dialogs = ctx.dialogs]() { PropertiesWiring::cancelAll(dialogs); },
-  };
-}
-
-MapCallbackWiring::Context
-makeMapWiringContext(const CallbackMediator::Context &ctx,
-                     const DialogCallbackWiring::Context &dialog_ctx,
-                     const SearchMediator::Context &search_ctx) {
-  return MapCallbackWiring::Context{
-      .version_manager = ctx.version_manager,
-      .tab_manager = ctx.tab_manager,
-      .view_settings = ctx.view_settings,
-      .selection_settings = ctx.selection_settings,
-      .brush_system = ctx.brush_system,
-      .rendering_manager = ctx.rendering_manager,
-      .map_panel = ctx.map_panel,
-      .minimap = ctx.minimap,
-      .ingame_box = ctx.ingame_box,
-      .browse_tile = ctx.browse_tile,
-      .palette_window_manager = ctx.palette_window_manager,
-      .main_window = ctx.main_window,
-      .input_controller = ctx.input_controller,
-      .map_operations = ctx.map_operations,
-      .brush_controller = ctx.brush_controller,
-      .mode_coordinator = ctx.mode_coordinator,
-      .unsaved_modal = ctx.unsaved_modal,
-      .request_close_tab = ctx.request_close_tab,
-      .on_close_properties_dialogs =
-          [dialogs = ctx.dialogs]() { PropertiesWiring::cancelAll(dialogs); },
-      .on_tab_session_switched =
-          [search_ctx, dialog_ctx, replace_mediator = ctx.replace_mediator](
-              AppLogic::EditorSession *session) {
-            SearchMediator::onTabChanged(search_ctx, session);
-            if (replace_mediator) {
-              replace_mediator->onTabChanged(session);
+  if (ctx.operation_coordinator) {
+    ctx.operation_coordinator->setFeedbackSink(ctx.feedback_service);
+    ctx.operation_coordinator->setPreLockHook(
+        [sc = ctx.ui ? ctx.ui->search_controller.get() : nullptr,
+         rc = ctx.ui ? ctx.ui->replace_controller.get() : nullptr,
+         mp = ctx.ui ? ctx.ui->map_panel.get() : nullptr,
+         bs = ctx.brush_system, dlgs = ctx.dialogs](uint64_t sid) {
+          if (mp) {
+            mp->resetInputState();
+          }
+          if (bs) {
+            bs->getController().cancelStroke();
+          }
+          if (sc) {
+            if (sid == 0u) {
+              sc->cancelAllActiveScans();
+            } else {
+              sc->cancelActiveSearch(sid);
             }
-            DialogCallbackWiring::bindParityValidatorSession(dialog_ctx,
-                                                             session);
-          },
-      .on_open_export_minimap =
-          [dialog_ctx]() {
-            DialogCallbackWiring::openExportMinimap(dialog_ctx);
-          },
-      .on_map_loaded = ctx.on_map_loaded,
-  };
-}
-
-UiCallbackWiring::Context
-makeUiWiringContext(const CallbackMediator::Context &ctx,
-                    const DialogCallbackWiring::Context &dialog_ctx) {
-  const auto new_map_ctx = makeNewMapContext(ctx);
-  const auto close_ctx = makeCloseTabContext(ctx);
-  return UiCallbackWiring::Context{
-      .state_manager = ctx.state_manager,
-      .version_manager = ctx.version_manager,
-      .tab_manager = ctx.tab_manager,
-      .recent = ctx.recent,
-      .rendering_manager = ctx.rendering_manager,
-      .map_panel = ctx.map_panel,
-      .palette_window_manager = ctx.palette_window_manager,
-      .menu_bar = ctx.menu_bar,
-      .file_panel = ctx.file_panel,
-      .hotkey = ctx.hotkey,
-      .map_operations = ctx.map_operations,
-      .dialogs = ctx.dialogs,
-      .import_map = ctx.import_map,
-      .import_monsters = ctx.import_monsters,
-      .preferences = ctx.preferences,
-      .spawn_validator = ctx.spawn_validator,
-      .on_new_map =
-          [new_map_ctx]() {
-            MapCallbackWiring::createInstantUnnamedMap(new_map_ctx);
-          },
-      .on_close_active_tab =
-          [close_ctx]() {
-            if (close_ctx.tab_manager) {
-              MapCallbackWiring::requestCloseTabWithUnsavedCheck(
-                  close_ctx, close_ctx.tab_manager->getActiveTabIndex());
+          }
+          if (rc) {
+            if (sid == 0u) {
+              rc->cancelActivePlan();
+            } else {
+              rc->cancelActivePlanForSession(sid);
             }
-          },
-      .on_open_map_properties =
-          [dialog_ctx]() {
-            DialogCallbackWiring::openMapProperties(dialog_ctx);
-          },
-      .on_open_export_minimap =
-          [dialog_ctx]() {
-            DialogCallbackWiring::openExportMinimap(dialog_ctx);
-          },
-      .quit_callback = ctx.quit_callback,
-      .change_version_callback = ctx.change_version_callback,
-      .open_client_config_callback = ctx.open_client_config_callback,
-      .trigger_invalid_items_cleanup = ctx.trigger_invalid_items_cleanup,
-      .trigger_house_items_cleanup = ctx.trigger_house_items_cleanup,
-      .trigger_invalid_zones_cleanup = ctx.trigger_invalid_zones_cleanup,
-      .trigger_invalid_houses_cleanup = ctx.trigger_invalid_houses_cleanup,
-      .trigger_borderize_map = ctx.trigger_borderize_map,
-      .trigger_randomize_map = ctx.trigger_randomize_map,
-  };
-}
+          }
+          if (dlgs) {
+            dlgs->map_parity_validator_controller.stopScan();
+            dlgs->spawn_validator_dialog.stopScan();
+          }
+        });
+  }
+  if (ctx.dialogs) {
+    ctx.dialogs->cleanup_controller.setOperationRunner(
+        ctx.operation_coordinator);
+  }
+  if (ctx.ui && ctx.ui->replace_controller) {
+    ctx.ui->replace_controller->setOperationRunner(ctx.operation_coordinator);
+  }
+  if (ctx.search_mediator) {
+    ctx.search_mediator->wire(ctx);
+  }
+  if (ctx.replace_mediator) {
+    ctx.replace_mediator->wire(ctx);
+  }
+  if (ctx.ui && ctx.ui->map_operations) {
+    ctx.ui->map_operations->setIsTabMutationFrozenCallback(
+        [cf = ctx.close_flow]() { return cf && cf->isTabMutationFrozen(); });
+  }
+  if (ctx.close_flow) {
+    ctx.close_flow->setActionHooks(
+        AppLogic::CloseFlowCoordinator::ActionHooks{
+            .save_session_async =
+                [ops = ctx.ui ? ctx.ui->map_operations.get() : nullptr](
+                    AppLogic::EditorSession::SessionID sid,
+                    std::function<void(bool)> cb) {
+                  if (ops) {
+                    ops->saveSessionAsync(sid, std::move(cb));
+                  } else if (cb) {
+                    cb(false);
+                  }
+                },
+            .focus_tab =
+                [tabs = ctx.tab_manager,
+                 mw = ctx.ui ? ctx.ui->main_window.get() : nullptr](
+                    int tab_idx) {
+                  if (tabs) {
+                    tabs->setActiveTab(tab_idx);
+                  }
+                  if (mw) {
+                    mw->requestFocusActiveTab();
+                  }
+                },
+            .close_properties_dialogs =
+                [dlgs = ctx.dialogs]() { PropertiesWiring::cancelAll(dlgs); },
+            .close_client_config_dialog =
+                [dlgs = ctx.dialogs]() {
+                  if (dlgs) {
+                    dlgs->client_config_controller.clearLoadedClientContext();
+                    if (!dlgs->client_config_controller.status().has_dirty) {
+                      dlgs->client_config_controller.close();
+                    }
+                  }
+                },
+            .commit_workspace_close =
+                [sw = ctx.session_wiring,
+                 sl = ctx.session_lifecycle](uint32_t target_client) {
+                  if (sw && sl) {
+                    sw->closeAllAndReturnToStartup(*sl, target_client);
+                  }
+                },
+        });
+    if (ctx.dialogs) {
+      ctx.close_flow->registerDirtyDraftGuard(
+          &ctx.dialogs->client_config_controller);
+      ctx.close_flow->registerDirtyDraftGuard(
+          &ctx.dialogs->map_properties_controller);
+      ctx.close_flow->registerDirtyDraftGuard(
+          &ctx.dialogs->entity_properties_controller);
+      if (auto *hotkey_guard =
+              ctx.dialogs->preferences.getHotkeyDirtyDraftGuard()) {
+        ctx.close_flow->registerDirtyDraftGuard(hotkey_guard);
+      }
+    }
+    if (ctx.replace_mediator) {
+      ctx.close_flow->registerDirtyDraftGuard(ctx.replace_mediator);
+    }
+  }
+  if (ctx.ui && ctx.ui->main_window) {
+    ctx.ui->main_window->setFeedbackService(ctx.feedback_service);
+    ctx.ui->main_window->setOpenFeedbackLogCallback([dlgs = ctx.dialogs]() {
+      if (dlgs) {
+        dlgs->feedback_log_drawer.open();
+      }
+    });
+  }
+  if (ctx.session_lifecycle) {
+    ctx.session_lifecycle->setSessionDestroyCallback(
+        [mm = ctx.ui ? ctx.ui->minimap_window.get() : nullptr,
+         sc = ctx.ui ? ctx.ui->search_controller.get() : nullptr,
+         dlgs = ctx.dialogs, rm = ctx.replace_mediator,
+         fb = ctx.feedback_service](const AppLogic::EditorSession &session) {
+          const auto sid = session.getID();
+          PropertiesWiring::cancelForSession(dlgs, sid);
+          if (fb) {
+            fb->cancelForSession(sid);
+          }
+          if (sc) {
+            sc->onSessionDestroyed(sid);
+          }
+          if (rm) {
+            rm->onSessionDestroyed(sid);
+          }
+          if (auto *map = session.getMap(); map && mm) {
+            mm->forgetMap(map);
+          }
+        });
+  }
 
-} // namespace
-
-void CallbackMediator::closePropertiesDialogs(const Context &ctx) {
-  PropertiesWiring::cancelAll(ctx.dialogs);
-}
-
-void CallbackMediator::requestCloseTabWithUnsavedCheck(const Context &ctx,
-                                                       int index) {
-  MapCallbackWiring::requestCloseTabWithUnsavedCheck(makeCloseTabContext(ctx),
-                                                     index);
-}
-
-void CallbackMediator::wireAll(Context &ctx) {
-  const auto dialog_ctx = makeDialogWiringContext(ctx);
-  const auto search_ctx = makeSearchMediatorContext(ctx);
-
-  DialogCallbackWiring::wire(dialog_ctx);
-  MapCallbackWiring::wire(makeMapWiringContext(ctx, dialog_ctx, search_ctx));
-  UiCallbackWiring::wire(makeUiWiringContext(ctx, dialog_ctx));
-  PropertiesWiring::wire(makePropertiesWiringContext(ctx));
-  SearchMediator::wire(search_ctx);
   spdlog::info("CallbackMediator: All callbacks wired");
 }
 

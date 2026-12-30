@@ -1,12 +1,16 @@
 #pragma once
 
+#include "Application/AppWiringContext.h"
 #include "Application/ReplaceModalCoordinator.h"
 #include "Controllers/ReplaceController.h"
+#include "Core/Feedback/IDirtyDraftGuard.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -25,6 +29,9 @@ class BrushSystem;
 
 namespace Core {
 class IEditorSessionView;
+namespace UserFeedback {
+class IFeedbackSink;
+} // namespace UserFeedback
 } // namespace Core
 
 namespace Presentation {
@@ -42,9 +49,7 @@ struct ViewSettings;
 } // namespace Services
 
 namespace UI {
-class ConfirmationDialog;
 class MapPanel;
-class UnsavedChangesModal;
 namespace Dialogs {
 class OklabTuningDialog;
 class ReplaceDialog;
@@ -61,7 +66,7 @@ class EditPanel;
  * preview overlay syncing for the Advanced Replace Tool subsystem.
  * Modal workflows delegate to ReplaceModalCoordinator.
  */
-class ReplaceMediator {
+class ReplaceMediator final : public Core::UserFeedback::IDirtyDraftGuard {
 public:
   struct Context {
     AppLogic::MapTabManager *tab_manager = nullptr;
@@ -80,17 +85,17 @@ public:
     UI::Dialogs::ReplaceDialog *replace_dialog = nullptr;
     UI::Dialogs::OklabTuningDialog *oklab_tuning_dialog = nullptr;
     UI::Dialogs::RuleNameDialog *rule_name_dialog = nullptr;
-    UI::ConfirmationDialog *replace_confirm = nullptr;
-    UI::UnsavedChangesModal *replace_unsaved_rules = nullptr;
+    Core::UserFeedback::IFeedbackSink *feedback_sink = nullptr;
   };
 
   ReplaceMediator();
-  ~ReplaceMediator();
+  ~ReplaceMediator() override;
 
   ReplaceMediator(const ReplaceMediator &) = delete;
   ReplaceMediator &operator=(const ReplaceMediator &) = delete;
 
   void wire(const Context &ctx);
+  void wire(const AppWiringContext &ctx);
   void openForActiveSelectedItems();
 
   [[nodiscard]] bool isReplaceUiFocused() const noexcept;
@@ -113,6 +118,17 @@ public:
   void onClientUnloaded();
   void onClientLoaded();
 
+  // === Core::UserFeedback::IDirtyDraftGuard ===
+  [[nodiscard]] Core::UserFeedback::DraftGuardScope
+  guardScope() const noexcept override {
+    return Core::UserFeedback::DraftGuardScope::SessionScoped;
+  }
+  [[nodiscard]] std::optional<Core::UserFeedback::DirtyDraftInfo>
+  inspectDirtyDraft(std::optional<uint64_t> session_id_filter) const override;
+  void saveDirtyDraft(std::optional<uint64_t> session_id_filter,
+                      std::function<void(bool saved)> on_done) override;
+  void discardDirtyDraft(std::optional<uint64_t> session_id_filter) override;
+
 private:
   class SelectionChangeForwarder final
       : public Services::Selection::ISelectionObserver {
@@ -134,8 +150,6 @@ private:
     ReplaceMediator &owner_;
   };
 
-  [[nodiscard]] AppLogic::EditorSession *
-  findSessionById(Controllers::SessionID sid) const noexcept;
   [[nodiscard]] AppLogic::EditorSession *prepareActiveSession();
   [[nodiscard]] Controllers::ReplaceSessionBinding
   resolveSessionBinding(Controllers::SessionID sid) const;
@@ -150,6 +164,9 @@ private:
   void bindSelectionObserver(Core::IEditorSessionView *session);
   void handleObservedSelectionChanged();
   void syncCanvasHotkeyBlock() const noexcept;
+  [[nodiscard]] std::vector<Controllers::SessionID>
+  collectDirtyRuleSessions(
+      std::optional<uint64_t> session_id_filter) const;
   void syncOklabPrefsToAppSettings(
       const Domain::Replace::OklabTuningParams &params);
   void flushDeferredSettingsSave();

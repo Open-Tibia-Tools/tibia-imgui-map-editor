@@ -6,6 +6,7 @@
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <format>
 #include <imgui.h>
 #include <utility>
@@ -33,13 +34,6 @@ splitTargetLabel(BulkSpawnSizeTarget target) noexcept {
 } // namespace
 
 void BulkSpawnValueDialog::open(Options options) {
-  if (is_open_ && !options_.title.empty() && options_.title != options.title) {
-    pending_close_title_ = std::move(options_.title);
-  }
-  if (pending_close_title_ == options.title) {
-    pending_close_title_.clear();
-  }
-
   options.min_value = std::max<int32_t>(1, options.min_value);
   options.max_value = std::max(options.min_value, options.max_value);
   options.initial_value =
@@ -65,14 +59,12 @@ void BulkSpawnValueDialog::open(Options options) {
     alternatives_checkbox_label_.clear();
   }
 
+  escape_guard_.reset();
   should_open_ = true;
   focus_input_on_open_ = true;
 }
 
 void BulkSpawnValueDialog::reset() noexcept {
-  if (is_open_ && !options_.title.empty()) {
-    pending_close_title_ = std::move(options_.title);
-  }
   should_open_ = false;
   is_open_ = false;
   focus_input_on_open_ = false;
@@ -82,6 +74,7 @@ void BulkSpawnValueDialog::reset() noexcept {
   size_target_ = BulkSpawnSizeTarget::Both;
   include_alternatives_ = false;
   alternatives_checkbox_label_.clear();
+  escape_guard_.reset();
 }
 
 void BulkSpawnValueDialog::setSizeTarget(BulkSpawnSizeTarget target) noexcept {
@@ -132,6 +125,13 @@ void BulkSpawnValueDialog::renderSplitTargetOption(
       setSizeTarget(target);
     }
   }
+  if (!enabled) {
+    Utils::SetActionTooltip(
+        false, {},
+        target == BulkSpawnSizeTarget::MonsterOnly
+            ? "No monster spawns in selection"
+            : "No NPC spawns in selection");
+  }
   if (selected) {
     ImGui::SetItemDefaultFocus();
   }
@@ -144,63 +144,47 @@ void BulkSpawnValueDialog::renderFooterButtons(
   ImGui::Spacing();
 
   // Pattern A right-aligned equal-width/height cluster: [Apply] [Cancel]
-  const ImGuiStyle &style = ImGui::GetStyle();
-  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-  constexpr const char *kApplyLabel = ICON_FA_CHECK " Apply";
-  constexpr const char *kCancelLabel = ICON_FA_XMARK " Cancel";
-  const float button_width = std::max(
-      Config::UI::DIALOG_BUTTON_WIDTH,
-      std::max(ImGui::CalcTextSize(kApplyLabel).x,
-               ImGui::CalcTextSize(kCancelLabel).x) +
-          pad_x);
-  const float button_height = ImGui::GetFrameHeight();
-  const float total_width = button_width * 2.0f + style.ItemSpacing.x;
-  const float start_x =
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
-
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
-
-  const ImVec4 accent = SC::INFO;
-  ImGui::PushStyleColor(ImGuiCol_Button, accent);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(accent));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(accent));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(accent));
-  apply_clicked =
-      ImGui::Button(kApplyLabel, ImVec2(button_width, button_height));
-  ImGui::PopStyleColor(4);
-  Utils::SetTooltipOnHover("Apply value to selection (Enter)");
-
-  ImGui::SameLine();
-
-  cancel_clicked =
-      ImGui::Button(kCancelLabel, ImVec2(button_width, button_height));
-  Utils::SetTooltipOnHover("Cancel without changes (Esc)");
+  const std::array<Utils::ModalButtonSpec, 2> buttons{{
+      {
+          .label = ICON_FA_CHECK " Apply",
+          .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+          .enabled_tooltip = "Apply value to selection (Enter)",
+      },
+      {
+          .label = ICON_FA_XMARK " Cancel",
+          .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+          .enabled_tooltip = "Cancel without changes (Esc)",
+      },
+  }};
+  const int clicked = Utils::renderPatternAFooter(
+      buttons, nullptr, Config::UI::DIALOG_BUTTON_WIDTH);
+  apply_clicked = (clicked == 0);
+  cancel_clicked = (clicked == 1);
 }
 
 BulkSpawnValueDialog::Result BulkSpawnValueDialog::render() {
-  Utils::drainPendingPopupModalClose(pending_close_title_);
-
   if (!should_open_ && !is_open_) {
     return Result::None;
   }
 
   Result result = Result::None;
-
+  const bool just_opened = should_open_;
   if (should_open_) {
-    ImGui::OpenPopup(options_.title.c_str());
     should_open_ = false;
     is_open_ = true;
     focus_input_on_open_ = true;
   }
 
-  const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f, 0.0f),
-                                      ImVec2(560.0f, 420.0f));
+  const float dpi = std::max(1.0f, ImGui::GetStyle().FontScaleDpi);
+  Utils::prepareCenteredDialogWindow(ImVec2(0.0f, 0.0f), just_opened,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(320.0f * dpi, 0.0f),
+                                      ImVec2(560.0f * dpi, 420.0f * dpi));
 
-  if (ImGui::BeginPopupModal(options_.title.c_str(), nullptr,
-                             ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoResize)) {
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoResize;
+  if (ImGui::Begin(options_.title.c_str(), nullptr, kFlags)) {
     ImGui::TextUnformatted(options_.summary.c_str());
 
     if (current_values_differ_) {
@@ -239,9 +223,8 @@ BulkSpawnValueDialog::Result BulkSpawnValueDialog::render() {
       focus_input_on_open_ = false;
     }
 
-    const bool enter_key = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-                           ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
-    const bool esc_key = ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool enter_key = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                           ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
 
     ImGui::SetNextItemWidth(140.0f);
     int input_val = static_cast<int>(value_);
@@ -282,10 +265,13 @@ BulkSpawnValueDialog::Result BulkSpawnValueDialog::render() {
 
     const bool focused =
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    const bool popup_blocking =
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const bool enter_pressed =
-        input_enter_submitted ||
-        (focused && !combo_open && !ImGui::IsAnyItemActive() && enter_key);
-    const bool esc_pressed = focused && !combo_open && esc_key;
+        !ImGui::IsWindowAppearing() && !popup_blocking &&
+        (input_enter_submitted ||
+         (focused && !combo_open && !ImGui::IsAnyItemActive() && enter_key));
+    const bool esc_pressed = escape_guard_.consumeEscapeIfSafe(combo_open);
 
     if (apply_clicked) {
       result = Result::Confirmed;
@@ -298,15 +284,11 @@ BulkSpawnValueDialog::Result BulkSpawnValueDialog::render() {
     }
 
     if (result != Result::None) {
-      ImGui::CloseCurrentPopup();
       is_open_ = false;
+      escape_guard_.reset();
     }
-
-    ImGui::EndPopup();
-  } else if (is_open_) {
-    is_open_ = false;
-    result = Result::Cancelled;
   }
+  ImGui::End();
 
   return result;
 }

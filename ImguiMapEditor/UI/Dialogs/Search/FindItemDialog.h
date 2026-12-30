@@ -11,6 +11,7 @@
 #include "Domain/Search/SearchTypes.h"
 #include "Services/AppSettings.h"
 #include "Services/Search/ItemCatalogService.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/Search/FindItemResultsView.h"
 
 namespace MapEditor::Brushes {
@@ -172,6 +173,7 @@ private:
   bool pending_tab_sync_ = false;
   bool catalog_dirty_ = true;
   bool settings_dirty_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
 
   Domain::Search::FindItemOpenOptions options_{};
   Domain::Search::FindItemQuery query_{};

@@ -25,10 +25,6 @@ IGNORED_RULE_DIRS = {".git", "ext", "build", "build-ninja", "build-release", "bu
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
 LAYER_NS_GROUP = r'(Domain|IO|Services|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)'
-OUTER_LAYER_NS_GROUP = r'(Services|IO|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)'
-FWD_NAMESPACE_RE = re.compile(
-    rf'\bnamespace\s+(?:MapEditor::)?{LAYER_NS_GROUP}\b'
-)
 USING_NAMESPACE_RE = re.compile(
     rf'\busing\s+namespace\s+(?:::)?(?:MapEditor::)?{LAYER_NS_GROUP}\b'
 )
@@ -38,7 +34,12 @@ NAMESPACE_ALIAS_RE = re.compile(
 # Match top-level or MapEditor::-qualified layer namespaces without false-positiving
 # on nested sub-namespaces such as Config::Rendering::TILE_SIZE.
 QUALIFIED_OUTER_LAYER_RE = re.compile(
-    rf'(?:(?<![:\w])|(?<=MapEditor::))(?:MapEditor::)?{OUTER_LAYER_NS_GROUP}::'
+    rf'(?:(?<![:\w])|(?<=MapEditor::))(?:MapEditor::)?{LAYER_NS_GROUP}::'
+)
+NAMESPACE_OPEN_TOKEN_RE = re.compile(
+    r'(?:\binline\s+)?\bnamespace\s+((?:(?:inline\s+)?[A-Za-z_][A-Za-z0-9_]*)(?:\s*::\s*(?:inline\s+)?[A-Za-z_][A-Za-z0-9_]*)*)\s*\{'
+    r'|\{'
+    r'|\}'
 )
 FWD_TYPE_DECL_RE = re.compile(r'\b(?:class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
 CONTROLLERS_NS_OPEN_RE = re.compile(r'\bnamespace\s+(?:MapEditor::)?Controllers\s*\{')
@@ -61,6 +62,33 @@ CPP_NON_CODE_RE = re.compile(
 NARROW_PATH_STRING_RE = re.compile(
     r"(?<!\.)(?:\.|->)\s*(generic_)?string\s*(?:<[^>]*>)?\s*\(\s*\)"
 )
+FORMAT_MESSAGE_A_RE = re.compile(r"\bFormatMessageA\b")
+BARE_EC_MESSAGE_RE = re.compile(
+    r"(?:\b(?:[A-Za-z0-9_]*_)?ec\b|\bstd::generic_category\s*\(\s*\))\s*\.\s*message\s*\("
+)
+READ_STRING_TO_PATH_RE = re.compile(
+    r"\bset(?:Client|CustomItemsDb|CustomItemsXml)Path\s*\(\s*readString\b"
+)
+RESOLVE_VERSION_DATA_DIR_CALL_RE = re.compile(
+    r"(?:\.|->)\s*resolveVersionDataDir\s*\("
+)
+STRING_EXPR_RE = re.compile(
+    r"(?:\.|->)\s*(?:c_str|data|generic_string|string|getDataDirectory)\s*\("
+    r"|(?:\.|->)\s*data_directory\b"
+    r"|\bstd::(?:string|string_view)\s*\("
+    r"|\breadString\s*\("
+)
+SAFE_PATH_ARG_PREFIX_RE = re.compile(
+    r"^(?:(?:MapEditor::)?Utils::toUtf8Path\s*\("
+    r"|(?:std::filesystem|fs)::path\s*[\(\{]"
+    r"|std::u8string\b"
+    r"|u8\""
+    r"|\{\s*\})"
+)
+NARROW_STR_LITERAL_RE = re.compile(
+    r'^"(?:\\.|[^"\\])*"$|^R"([^\s()\\]{0,16})\([\s\S]*?\)\1"$'
+)
+BARE_IDENT_ARG_RE = re.compile(r"^\*?\s*([A-Za-z_][A-Za-z0-9_]*)$")
 
 FORBIDDEN_LEGACY_INCLUDE_SUFFIXES = (
     "glad/glad.h",
@@ -79,20 +107,60 @@ SDL_GPU_RAW_RE = re.compile(
 )
 LEGACY_GL_SYMBOL_RE = re.compile(r"\b(GLuint|SDL_WINDOW_OPENGL|SDL_GL_[A-Za-z0-9_]*)\b")
 
+ALL_OUTER_LAYERS: set[str] = {
+    "Domain",
+    "IO",
+    "Services",
+    "Rendering",
+    "UI",
+    "Presentation",
+    "Controllers",
+    "Application",
+    "Brushes",
+}
+
 FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
+    "Core": set(ALL_OUTER_LAYERS),
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
     "IO": {"Services", "Rendering", "UI", "Presentation", "Controllers", "Application"},
+    "Platform": {"UI", "Presentation", "Controllers", "Application", "Services", "Brushes"},
+    "Brushes": {"UI", "Presentation", "Controllers", "Application", "Rendering", "Platform"},
     "Services": {"UI", "Rendering", "Presentation", "Controllers", "Application"},
     "Rendering": {"UI", "Presentation", "Controllers", "Application"},
     "UI": {"Application", "Presentation"},
+    "Presentation": {"Application"},
 }
 
 FORBIDDEN_FWD_LAYER_EDGES: dict[str, set[str]] = {
+    "Core": set(ALL_OUTER_LAYERS),
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
     "IO": {"Services", "Rendering", "UI", "Presentation", "Controllers", "Application"},
+    "Platform": {"UI", "Presentation", "Controllers", "Application", "Services", "Brushes"},
+    "Brushes": {"UI", "Presentation", "Controllers", "Application", "Rendering", "Platform"},
     "Services": {"UI", "Rendering", "Presentation", "Controllers", "Application"},
     "Rendering": {"UI", "Presentation", "Controllers", "Application"},
     "UI": {"Application", "Presentation"},
+    "Presentation": {"Application"},
+}
+
+# Frozen pre-branch ratchet for legacy Core/ dependency-inversion headers that
+# forward-declare outer-layer types (never #include, `using namespace`, or alias).
+# Do NOT add new entries: all new Core/ contracts (e.g. Core/Feedback/, Core/Jobs/)
+# must maintain 100% strict zero-outer-layer isolation.
+PRE_EXISTING_CORE_FWD_ALLOWLIST: dict[str, set[str]] = {
+    "Core/BrushId.h": {"Brushes"},
+    "Core/BrushModeKey.h": {"Application"},
+    "Core/OutfitColors.h": {"Rendering"},
+    "Core/IActiveSessionProvider.h": {"Services"},
+    "Core/ICanvasModeService.h": {"Brushes", "Domain"},
+    "Core/IMapBrushFeedbackCoordinator.h": {"Brushes", "Domain", "Services"},
+    "Core/IMapDocumentView.h": {"Brushes", "Domain", "Services"},
+    "Core/IMapInputHandler.h": {"Domain", "Services"},
+    "Core/ISessionHistoryView.h": {"Domain", "Services"},
+    "Core/ISessionPasteView.h": {"Domain"},
+    "Core/ISessionUiState.h": {"Domain", "Services"},
+    "Core/IStartupMapOperations.h": {"Domain"},
+    "Core/TeleportPreviewTypes.h": {"Domain"},
 }
 
 
@@ -149,6 +217,125 @@ def iter_namespace_block_bodies(code_only: str, open_re: re.Pattern[str]) -> lis
     return bodies
 
 
+def strip_comments_preserving_strings(text: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token.startswith(("//", "/*")):
+            return " " + ("\n" * token.count("\n"))
+        return token
+
+    return CPP_NON_CODE_RE.sub(_replace, text)
+
+
+def _extract_balanced_call_arg(text: str, open_paren_end: int) -> str:
+    depth = 1
+    idx = open_paren_end
+    length = len(text)
+    in_str = False
+    in_char = False
+    escaped = False
+    while idx < length and depth > 0:
+        ch = text[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        elif in_char:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "'":
+                in_char = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "'":
+                in_char = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return text[open_paren_end:idx].strip()
+        idx += 1
+    return text[open_paren_end:].strip()
+
+
+def _check_resolve_version_data_dir(
+    raw_no_comments: str,
+    code_only: str,
+    rel: str,
+    utf8_path_violations: list[str],
+) -> None:
+    for match in RESOLVE_VERSION_DATA_DIR_CALL_RE.finditer(raw_no_comments):
+        arg = _extract_balanced_call_arg(raw_no_comments, match.end())
+        if not arg or SAFE_PATH_ARG_PREFIX_RE.match(arg):
+            continue
+        line_no = raw_no_comments.count("\n", 0, match.start()) + 1
+        if NARROW_STR_LITERAL_RE.match(arg):
+            has_non_ascii = any(ord(ch) >= 128 for ch in arg) or bool(
+                re.search(r"\\(?:x[0-9A-Fa-f]|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})", arg)
+            )
+            if has_non_ascii:
+                utf8_path_violations.append(
+                    f"{rel}:{line_no} (wrap non-ASCII string literal in Utils::toUtf8Path(...) or u8\"...\" when calling resolveVersionDataDir)"
+                )
+            continue
+        if STRING_EXPR_RE.search(arg):
+            utf8_path_violations.append(
+                f"{rel}:{line_no} (wrap string argument in Utils::toUtf8Path(...) when calling resolveVersionDataDir)"
+            )
+            continue
+        ident_match = BARE_IDENT_ARG_RE.match(arg)
+        if ident_match:
+            ident = ident_match.group(1)
+            string_decl_re = re.compile(
+                rf"(?:\bstd::(?:string|string_view)\b"
+                rf"|\bstd::optional\s*<\s*std::(?:string|string_view)\s*>"
+                rf"|\bchar\s*\*)"
+                rf"\s*(?:const\s*)?[&*]?\s*\b{re.escape(ident)}\b"
+            )
+            if string_decl_re.search(code_only):
+                utf8_path_violations.append(
+                    f"{rel}:{line_no} (wrap string variable '{ident}' in Utils::toUtf8Path(...) when calling resolveVersionDataDir)"
+                )
+
+
+def iter_declared_layer_namespaces(code_only: str) -> list[str]:
+    """Return top-level layer namespace tokens declared in code_only, ignoring
+    nested sub-namespaces like MapEditor::Config::Rendering."""
+    found: list[str] = []
+    brace_stack: list[list[str] | None] = []
+    for match in NAMESPACE_OPEN_TOKEN_RE.finditer(code_only):
+        ns_spec = match.group(1)
+        if ns_spec is not None:
+            parts = [
+                re.sub(r"^inline\s+", "", part.strip())
+                for part in ns_spec.split("::")
+                if part.strip()
+            ]
+            enclosing: list[str] = []
+            for frame in brace_stack:
+                if frame:
+                    enclosing.extend(frame)
+            full_parts = enclosing + parts
+            brace_stack.append(parts)
+            if not full_parts:
+                continue
+            top = full_parts[1] if (full_parts[0] == "MapEditor" and len(full_parts) >= 2) else full_parts[0]
+            if top in ALL_OUTER_LAYERS or top in FWD_NAMESPACE_LAYER_MAP:
+                found.append(top)
+        elif match.group(0) == "{":
+            brace_stack.append(None)
+        elif brace_stack:
+            brace_stack.pop()
+    return found
+
+
 def _check_layer_references(
     rel: str,
     layer: str,
@@ -157,21 +344,45 @@ def _check_layer_references(
     controller_header_stems: set[str],
     forbidden_includes: list[str],
 ) -> None:
+    core_fwd_allow = PRE_EXISTING_CORE_FWD_ALLOWLIST.get(rel, set()) if layer == "Core" else set()
+
     if layer in FORBIDDEN_FWD_LAYER_EDGES:
         allowed_forbidden_fwd = FORBIDDEN_FWD_LAYER_EDGES[layer]
-        for ns_match in FWD_NAMESPACE_RE.finditer(code_only):
-            raw_ns = ns_match.group(1)
+        for raw_ns in iter_declared_layer_namespaces(code_only):
             target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
-            if target_layer in allowed_forbidden_fwd:
+            if target_layer in allowed_forbidden_fwd and target_layer not in core_fwd_allow:
                 forbidden_includes.append(f"{rel} -> namespace {raw_ns}")
 
     if layer in FORBIDDEN_LAYER_EDGES:
         forbidden_targets = FORBIDDEN_LAYER_EDGES[layer]
+        fwd_declared_types = (
+            {
+                m.group(1)
+                for m in re.finditer(
+                    r"\b(?:class|struct|enum(?:\s+(?:class|struct))?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^;{]+)?;",
+                    code_only,
+                )
+            }
+            if core_fwd_allow
+            else set()
+        )
         for q_match in QUALIFIED_OUTER_LAYER_RE.finditer(code_only):
             raw_ns = q_match.group(1)
             target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
             if target_layer in forbidden_targets:
+                if target_layer in core_fwd_allow:
+                    prefix = code_only[max(0, q_match.start() - 32):q_match.start()]
+                    if re.search(r"\bnamespace\s+(?:inline\s+)?$", prefix):
+                        continue
+                    tail = code_only[q_match.end():]
+                    sym_match = re.match(
+                        r"(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)",
+                        tail,
+                    )
+                    if sym_match and sym_match.group(1) in fwd_declared_types:
+                        continue
                 forbidden_includes.append(f"{rel} -> {raw_ns}::")
+
         for rx, kind in (
             (USING_NAMESPACE_RE, "using namespace"),
             (NAMESPACE_ALIAS_RE, "namespace alias"),
@@ -230,6 +441,7 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
     hpp_files: list[str] = []
     untracked_todos: list[str] = []
     narrow_path_string: list[str] = []
+    utf8_path_violations: list[str] = []
     rule_size_errors: list[str] = []
     codegen_errors: list[str] = []
 
@@ -280,6 +492,29 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
                 method = "generic_string" if match.group(1) else "string"
                 narrow_path_string.append(
                     f"{rel}:{line_no} (narrow .{method}(); use Utils::fromUtf8Path / Utils::toGenericUtf8Path)"
+                )
+            for match in FORMAT_MESSAGE_A_RE.finditer(code_only):
+                line_no = code_only.count("\n", 0, match.start()) + 1
+                utf8_path_violations.append(
+                    f"{rel}:{line_no} (use FormatMessageW + WideCharToMultiByte(CP_UTF8) instead of FormatMessageA)"
+                )
+            if rel != "Utils/PathUtf8.cpp":
+                for match in BARE_EC_MESSAGE_RE.finditer(code_only):
+                    line_no = code_only.count("\n", 0, match.start()) + 1
+                    utf8_path_violations.append(
+                        f"{rel}:{line_no} (use Utils::formatErrorCode(ec) instead of narrow ec.message())"
+                    )
+            for match in READ_STRING_TO_PATH_RE.finditer(code_only):
+                line_no = code_only.count("\n", 0, match.start()) + 1
+                utf8_path_violations.append(
+                    f"{rel}:{line_no} (wrap readString(...) in Utils::toUtf8Path(...) before passing to path setter)"
+                )
+            if "resolveVersionDataDir" in code_only:
+                _check_resolve_version_data_dir(
+                    strip_comments_preserving_strings(raw),
+                    code_only,
+                    rel,
+                    utf8_path_violations,
                 )
             _check_layer_references(
                 rel, layer, path.stem, code_only, controller_header_stems, forbidden_includes
@@ -399,6 +634,7 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
         "hpp_files": sorted(set(hpp_files)),
         "untracked_todos": sorted(set(untracked_todos)),
         "narrow_path_string": sorted(set(narrow_path_string)),
+        "utf8_path_violations": sorted(set(utf8_path_violations)),
         "rule_size_errors": rule_size_errors,
         "codegen_errors": codegen_errors,
     }
@@ -424,6 +660,7 @@ def main() -> int:
         "hpp_files",
         "untracked_todos",
         "narrow_path_string",
+        "utf8_path_violations",
     ):
         for item in found[key]:  # type: ignore[index]
             errors.append(f"[{key}] {item}")

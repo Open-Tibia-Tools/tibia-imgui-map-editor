@@ -35,8 +35,8 @@ bool SpriteAsyncLoader::initialize(size_t worker_threads, DataLoader loader) {
     return true;
   }
 
-  load_queue_ = std::make_unique<SpriteLoadQueue>(worker_threads);
-  load_queue_->setLoader(std::move(loader));
+  load_queue_ =
+      std::make_unique<SpriteLoadQueue>(worker_threads, std::move(loader));
 
   if (gpu_device_ != nullptr && gpu_device_->isValid() &&
       !stager_.isInitialized()) {
@@ -121,6 +121,24 @@ bool SpriteAsyncLoader::flushTransfers(Rendering::SpriteAtlasLUT *sprite_lut,
   return true;
 }
 
+void SpriteAsyncLoader::rollbackStagedBatch(
+    Rendering::AtlasManager &atlas_manager,
+    Rendering::SpriteAtlasLUT *sprite_lut, bool mark_failed) {
+  if (staged_batch_ids_.empty()) {
+    return;
+  }
+  if (sprite_lut != nullptr && sprite_lut->isInitialized()) {
+    sprite_lut->discardStagedIds(staged_batch_ids_);
+  }
+  for (uint32_t id : staged_batch_ids_) {
+    atlas_manager.evictSprite(id);
+    if (mark_failed) {
+      failed_loads_.insert(id);
+    }
+  }
+  staged_batch_ids_.clear();
+}
+
 size_t SpriteAsyncLoader::process(
     Rendering::AtlasManager &atlas_manager,
     Rendering::SpriteAtlasLUT *sprite_lut,
@@ -141,14 +159,27 @@ size_t SpriteAsyncLoader::process(
     return 0;
   }
 
-  const uint64_t current_generation = load_queue_->getGeneration();
+  const uint64_t clear_generation = load_queue_->getClearGeneration();
+  auto isResultStale = [&](const SpriteLoadQueue::LoadResult &r) noexcept {
+    if (r.generation < clear_generation) {
+      return true;
+    }
+    if (range_fence_.min_generation > 0u &&
+        r.sprite_id >= range_fence_.min_id &&
+        r.sprite_id < range_fence_.max_id_exclusive &&
+        r.generation < range_fence_.min_generation) {
+      return true;
+    }
+    return false;
+  };
+
   const bool batch_ready =
       (atlas_manager.isInitialized() ||
        atlas_manager.initialize(*gpu_device_)) &&
       stager_.beginBatch(true);
   if (!batch_ready) {
     for (const auto &result : completed_scratch_) {
-      if (result.generation == current_generation) {
+      if (!isResultStale(result)) {
         pending_loads_.erase(result.sprite_id);
       }
     }
@@ -156,9 +187,13 @@ size_t SpriteAsyncLoader::process(
     return 0;
   }
 
+  staged_batch_ids_.clear();
   size_t batch_uploaded = 0u;
-  for (auto &result : completed_scratch_) {
-    if (result.generation != current_generation) {
+  bool aborted = false;
+
+  for (size_t i = 0; i < completed_scratch_.size(); ++i) {
+    auto &result = completed_scratch_[i];
+    if (isResultStale(result)) {
       continue;
     }
     if (result.success && !result.rgba_data.empty()) {
@@ -186,13 +221,33 @@ size_t SpriteAsyncLoader::process(
         if (sprite_lut != nullptr && sprite_lut->isInitialized()) {
           sprite_lut->stageUpdate(result.sprite_id, *region);
         }
-        ++batch_uploaded;
+        staged_batch_ids_.push_back(result.sprite_id);
 
         if (stager_.pendingCount() >=
             static_cast<size_t>(Config::Performance::MAX_SPRITES_PER_UPLOAD)) {
-          if (flushTransfers(sprite_lut, copy_pass, false) &&
-              !stager_.beginBatch(true)) {
+          if (!flushTransfers(sprite_lut, copy_pass, false)) {
+            rollbackStagedBatch(atlas_manager, sprite_lut, true);
+            pending_loads_.erase(result.sprite_id);
+            for (size_t rem = i + 1u; rem < completed_scratch_.size(); ++rem) {
+              if (!isResultStale(completed_scratch_[rem])) {
+                pending_loads_.erase(completed_scratch_[rem].sprite_id);
+              }
+            }
+            aborted = true;
+            break;
+          }
+          batch_uploaded += staged_batch_ids_.size();
+          staged_batch_ids_.clear();
+          if (!stager_.beginBatch(true)) {
             spdlog::error("SpriteAsyncLoader: failed to reopen stager batch");
+            pending_loads_.erase(result.sprite_id);
+            for (size_t rem = i + 1u; rem < completed_scratch_.size(); ++rem) {
+              if (!isResultStale(completed_scratch_[rem])) {
+                pending_loads_.erase(completed_scratch_[rem].sprite_id);
+              }
+            }
+            aborted = true;
+            break;
           }
         }
       }
@@ -204,7 +259,17 @@ size_t SpriteAsyncLoader::process(
   }
 
   completed_scratch_.clear();
-  (void)flushTransfers(sprite_lut, copy_pass, true);
+  if (!aborted) {
+    if (flushTransfers(sprite_lut, copy_pass, true)) {
+      batch_uploaded += staged_batch_ids_.size();
+      staged_batch_ids_.clear();
+    } else {
+      rollbackStagedBatch(atlas_manager, sprite_lut, true);
+    }
+  } else if (batch_uploaded > 0u) {
+    // Flush LUT updates for earlier batches that already succeeded before abort.
+    (void)flushTransfers(sprite_lut, copy_pass, true);
+  }
   return batch_uploaded;
 }
 
@@ -255,15 +320,52 @@ size_t SpriteAsyncLoader::getPendingCount() const {
   return pending_loads_.size();
 }
 
+size_t SpriteAsyncLoader::getFailedCount() const {
+  return failed_loads_.size();
+}
+
 void SpriteAsyncLoader::clear() {
   pending_loads_.clear();
   failed_loads_.clear();
   request_scratch_.clear();
   completed_scratch_.clear();
+  staged_batch_ids_.clear();
+  range_fence_ = {};
   if (load_queue_) {
     load_queue_->clearPending();
   }
   stager_.reset();
+}
+
+void SpriteAsyncLoader::clearRange(uint32_t min_id, uint32_t max_id_exclusive) {
+  if (min_id >= max_id_exclusive) {
+    return;
+  }
+  auto eraseRange = [min_id, max_id_exclusive](Core::FlatHashSet<uint32_t> &set) {
+    if (set.empty()) {
+      return;
+    }
+    std::vector<uint32_t> to_erase;
+    set.forEach([&](uint32_t id) {
+      if (id >= min_id && id < max_id_exclusive) {
+        to_erase.push_back(id);
+      }
+    });
+    for (uint32_t id : to_erase) {
+      set.erase(id);
+    }
+  };
+  eraseRange(pending_loads_);
+  eraseRange(failed_loads_);
+  if (load_queue_) {
+    const uint64_t next_gen =
+        load_queue_->cancelRangeAndBumpGeneration(min_id, max_id_exclusive);
+    range_fence_ = RangeGenerationFence{
+        .min_id = min_id,
+        .max_id_exclusive = max_id_exclusive,
+        .min_generation = next_gen,
+    };
+  }
 }
 
 } // namespace MapEditor::Services

@@ -18,6 +18,9 @@ class ICanvasModeService;
 class IMapDocumentView;
 class ISessionHistoryView;
 class ISessionPasteView;
+namespace UserFeedback {
+class IFeedbackSink;
+}
 } // namespace Core
 
 namespace Services {
@@ -33,7 +36,6 @@ namespace UI {
 class BrowseFieldDialog;
 class BrowseTileWindow;
 class BulkSpawnValueDialog;
-class ConfirmationDialog;
 class EntityPropertiesWindow;
 class MapPanel;
 class PaletteWindowManager;
@@ -75,7 +77,6 @@ public:
 
     EntityPropertiesController *entity_properties_controller = nullptr;
     UI::EntityPropertiesWindow *entity_properties_window = nullptr;
-    UI::ConfirmationDialog *properties_confirm = nullptr;
     UI::Dialogs::FindItemDialog *find_item_dialog = nullptr;
 
     BrowseFieldController *browse_field_controller = nullptr;
@@ -90,6 +91,7 @@ public:
     std::function<void(const Domain::Position &)> on_jump_to_pos;
 
     bool show_notifications = true;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
   static bool dispatch(const UI::MapContextAction &action, const Context &ctx);

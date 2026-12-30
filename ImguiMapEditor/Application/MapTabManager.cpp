@@ -1,7 +1,9 @@
 #include "MapTabManager.h"
 #include "Domain/MapInstance.h"
 #include "Rendering/Frame/RenderingManager.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor::AppLogic {
 
@@ -25,6 +27,7 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   auto document = std::make_unique<Domain::MapInstance>(std::move(map));
   if (!path.empty()) {
     document->setFilePath(path);
+    document->refreshDiskMtimeFromPath();
   }
 
   // 2. Generate Session ID
@@ -39,13 +42,30 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   auto session = std::make_unique<EditorSession>(std::move(document),
                                                  session_id, client_data_);
 
-  // Wire up modification callback for cache invalidation
-  if (on_session_modified_) {
-    session->setOnModifiedCallback(on_session_modified_);
-  }
-  if (on_session_tiles_mutated_) {
-    session->setOnTilesMutatedCallback(on_session_tiles_mutated_);
-  }
+  // Wire SessionID-tagged callbacks dynamically so late callback registration
+  // works and background tabs always attribute mutations to their own ID.
+  session->setOnModifiedCallback([this, session_id](bool modified) {
+    if (on_session_modified_) {
+      on_session_modified_(session_id, modified);
+    }
+  });
+  session->setOnTilesMutatedCallback(
+      [this, session_id](std::span<const Domain::Position> positions) {
+        if (on_session_tiles_mutated_) {
+          on_session_tiles_mutated_(session_id, positions);
+        }
+      });
+  session->setOnFormatProfileChangedCallback([this, session_id]() {
+    if (on_session_format_profile_changed_) {
+      on_session_format_profile_changed_(session_id);
+    }
+  });
+  session->setOnMapBoundsChangedCallback(
+      [this, session_id](uint16_t width, uint16_t height) {
+        if (on_session_map_bounds_changed_) {
+          on_session_map_bounds_changed_(session_id, width, height);
+        }
+      });
 
   sessions_.push_back(std::move(session));
   int new_index = static_cast<int>(sessions_.size()) - 1;
@@ -163,6 +183,58 @@ const EditorSession *MapTabManager::getSession(int index) const {
     return nullptr;
   }
   return sessions_[index].get();
+}
+
+EditorSession *MapTabManager::findSessionById(
+    EditorSession::SessionID session_id, int *out_index) noexcept {
+  return const_cast<EditorSession *>(
+      std::as_const(*this).findSessionById(session_id, out_index));
+}
+
+const EditorSession *MapTabManager::findSessionById(
+    EditorSession::SessionID session_id, int *out_index) const noexcept {
+  if (out_index) {
+    *out_index = -1;
+  }
+  if (session_id == 0u) {
+    return nullptr;
+  }
+  for (size_t i = 0; i < sessions_.size(); ++i) {
+    if (sessions_[i] && sessions_[i]->getID() == session_id) {
+      if (out_index) {
+        *out_index = static_cast<int>(i);
+      }
+      return sessions_[i].get();
+    }
+  }
+  return nullptr;
+}
+
+int MapTabManager::findSessionByPath(const std::filesystem::path &path) const {
+  if (path.empty()) {
+    return -1;
+  }
+  const std::string target_key = Utils::pathComparisonKey(path);
+  if (target_key.empty()) {
+    return -1;
+  }
+  for (size_t i = 0; i < sessions_.size(); ++i) {
+    if (!sessions_[i]) {
+      continue;
+    }
+    const auto &existing = sessions_[i]->getFilePath();
+    if (existing.empty()) {
+      continue;
+    }
+    std::error_code ec;
+    if (std::filesystem::equivalent(existing, path, ec) && !ec) {
+      return static_cast<int>(i);
+    }
+    if (Utils::pathComparisonKey(existing) == target_key) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
 }
 
 bool MapTabManager::hasUnsavedChanges() const {

@@ -4,77 +4,25 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientData.h"
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
-#include <spdlog/spdlog.h>
 #include <string>
 
-// Forward declarations
 namespace MapEditor {
-class AppStateManager;
+namespace Core::UserFeedback {
+class IFeedbackSink;
+}
 namespace Services {
 class ClientVersionRegistry;
 }
-namespace Rendering {
-class RenderingManager;
-}
-namespace AppLogic {
-class MapTabManager;
-class MapOperationHandler;
-class SessionLifecycleManager;
-class StartupController;
-} // namespace AppLogic
-namespace Presentation {
-class WorkspaceController;
-} // namespace Presentation
-namespace UI {
-class UnsavedChangesModal;
-class PreferencesDialog;
-} // namespace UI
-} // namespace MapEditor
-
-namespace MapEditor {
 
 /**
- * Callbacks for external cleanup actions during version switch.
- * Allows ClientVersionManager to orchestrate without direct dependencies.
- */
-struct VersionSwitchCallbacks {
-  std::function<void()> on_release_renderer; // RenderingManager::release()
-  std::function<void()> on_destroy_sessions; // SessionLifecycleManager::destroyPendingSessions()
-  std::function<void()> on_unbind_ui; // WorkspaceController::unbindSession()
-  std::function<void()>
-      on_clear_map_operations; // MapOperationHandler::setExistingResources(nullptr,...)
-  std::function<void()> on_transition_to_welcome; // StateManager transition
-  std::function<void(uint32_t)> on_select_target_client; // Refresh Startup & select target
-};
-
-/**
- * Dependencies for building version switch callbacks.
- * Allows Application to pass pointers instead of lambda closures.
- */
-struct VersionSwitchDependencies {
-  Rendering::RenderingManager *rendering_manager = nullptr;
-  AppLogic::SessionLifecycleManager *session_lifecycle = nullptr;
-  Presentation::WorkspaceController *workspace_controller = nullptr;
-  AppLogic::MapOperationHandler *map_operations = nullptr;
-  UI::PreferencesDialog *preferences = nullptr;
-  AppStateManager *state_manager = nullptr;
-  AppLogic::StartupController *startup_controller = nullptr;
-};
-
-/**
- * Factory function to build standard version switch callbacks from
- * dependencies.
- */
-VersionSwitchCallbacks
-buildVersionSwitchCallbacks(const VersionSwitchDependencies &deps);
-
-/**
- * Manages client data resources and version switching.
- * Owns: ClientDataService, SpriteManager, SecondaryClientData
+ * Owns loaded client data resources (ClientDataService, SpriteManager,
+ * SecondaryClientData), workspace mapping intent, and target-client preflight.
+ * Switch/close flow orchestration lives in AppLogic::CloseFlowCoordinator.
  */
 class ClientVersionManager {
 public:
@@ -109,9 +57,6 @@ public:
     return workspace_mapping_intent_.has_value();
   }
 
-  // Pending target client index for two-phase switch/reload
-  void clearPendingSwitchTarget() { pending_switch_target_index_ = 0; }
-
   // Accessors (non-owning pointers for external use)
   Services::ClientDataService *getClientData() const {
     return client_data_.get();
@@ -128,15 +73,15 @@ public:
   bool hasSecondaryClient() const { return secondary_client_ != nullptr; }
 
   /**
-   * Update resources per frame.
-   * Drives async loading and other resource maintenance tasks.
+   * Update resources per frame (drives async sprite loading and posts
+   * debounced sprite-load failure telemetry when a feedback sink is provided).
    */
-  void update();
+  void update(Core::UserFeedback::IFeedbackSink *feedback = nullptr);
 
   // Clear secondary client
   void clearSecondaryClient();
 
-  // Version switch - releases all resources and clears loaded snapshot
+  // Release all owned client resources and reset loaded snapshot & intent
   void releaseAll();
 
   /**
@@ -148,48 +93,6 @@ public:
                         uint32_t target_client_index,
                         std::string *out_error = nullptr);
 
-  /**
-   * Two-phase non-destructive switch to a specific client profile.
-   * Phase 1: validates target client profile; on failure notifies error and
-   * leaves open maps & current client untouched.
-   * Phase 2: prompts UnsavedChangesModal if dirty; if clean performs switch
-   * immediately (or defers if pending_switch_execution is provided).
-   * @return true if awaiting user confirmation in UnsavedChangesModal.
-   */
-  [[nodiscard]] bool
-  initiateSwitchToClient(uint32_t target_client_index,
-                         const Services::ClientVersionRegistry &registry,
-                         AppLogic::MapTabManager &tab_manager,
-                         AppLogic::SessionLifecycleManager *lifecycle,
-                         UI::UnsavedChangesModal &unsaved_modal,
-                         AppLogic::MapOperationHandler &map_ops,
-                         const VersionSwitchCallbacks &callbacks,
-                         bool *out_preflight_ok = nullptr,
-                         bool *pending_switch_execution = nullptr);
-
-  /**
-   * Initiate client version switch.
-   * If unsaved changes exist, shows modal and returns true (pending user
-   * input). Otherwise performs switch immediately (or defers via
-   * pending_switch_execution) and returns false.
-   * @return true if operation is pending user decision, false if completed/deferred
-   */
-  [[nodiscard]] bool
-  initiateVersionSwitch(AppLogic::MapTabManager &tab_manager,
-                        AppLogic::SessionLifecycleManager *lifecycle,
-                        UI::UnsavedChangesModal &unsaved_modal,
-                        AppLogic::MapOperationHandler &map_ops,
-                        const VersionSwitchCallbacks &callbacks,
-                        bool *pending_switch_execution = nullptr);
-
-  /**
-   * Perform the actual version switch cleanup.
-   * Called post-render (or directly in tests) once confirmed or when clean.
-   */
-  void performVersionSwitch(AppLogic::MapTabManager &tab_manager,
-                            AppLogic::SessionLifecycleManager *lifecycle,
-                            const VersionSwitchCallbacks &callbacks);
-
 private:
   std::unique_ptr<Services::ClientDataService> client_data_;
   std::unique_ptr<Services::SpriteManager> sprite_manager_;
@@ -197,7 +100,9 @@ private:
   std::optional<Domain::ClientVersion> loaded_client_snapshot_;
   std::optional<Domain::MapFormatProfile> workspace_mapping_intent_;
   uint32_t loaded_client_index_ = 0;
-  uint32_t pending_switch_target_index_ = 0;
+  size_t last_reported_failed_sprites_ = 0;
+  std::chrono::steady_clock::time_point last_sprite_error_report_time_{};
+  bool has_reported_sprite_errors_ = false;
 };
 
 } // namespace MapEditor

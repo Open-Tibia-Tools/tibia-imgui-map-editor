@@ -37,7 +37,7 @@ void renderSpawnContextMenu(const Domain::Spawn &spawn,
                             const TileStackRenderContext &ctx,
                             TileStackAction &action);
 
-void renderMarkerContextMenu(const char *name_toast_subject,
+void renderMarkerContextMenu(const char *name_status_subject,
                              const std::string &name,
                              const Domain::Position &tile_pos,
                              TileStackAction &action);

@@ -62,6 +62,21 @@ std::function<bool()> MenuBarActionRegistrar::selectionPredicate() const {
     return [this]() { return hasSelection(); };
 }
 
+std::function<std::string_view()> MenuBarActionRegistrar::sessionDisabledReason() const {
+    return []() -> std::string_view { return "Open or create a map first."; };
+}
+
+std::function<std::string_view()> MenuBarActionRegistrar::anyTabsDisabledReason() const {
+    return []() -> std::string_view { return "No open maps to close."; };
+}
+
+std::function<std::string_view()> MenuBarActionRegistrar::selectionDisabledReason() const {
+    return [this]() -> std::string_view {
+        return hasActiveSession() ? "Select one or more tiles first."
+                                  : "Open or create a map first.";
+    };
+}
+
 void MenuBarActionRegistrar::syncFloorScopeAfterVisibilityChange() noexcept {
     if (!view_settings_.show_all_floors) {
         selection_settings_.floor_scope = Domain::SelectionFloorScope::CurrentFloor;
@@ -71,11 +86,13 @@ void MenuBarActionRegistrar::syncFloorScopeAfterVisibilityChange() noexcept {
 void MenuBarActionRegistrar::bindAction(const char* id,
                                         std::function<void()> execute,
                                         std::function<bool()> is_enabled,
-                                        const char* hotkey_id) {
+                                        const char* hotkey_id,
+                                        std::function<std::string_view()> disabled_reason) {
     actions_[id] = MenuActionBinding{
         .execute = std::move(execute),
         .is_enabled = std::move(is_enabled),
         .is_checked = {},
+        .disabled_reason = std::move(disabled_reason),
         .hotkey_action_id = hotkey_id,
     };
 }
@@ -83,18 +100,22 @@ void MenuBarActionRegistrar::bindAction(const char* id,
 void MenuBarActionRegistrar::bindCallback(const char* id,
                                           const MenuBarCallbacks::ActionCallback& cb,
                                           std::function<bool()> is_enabled,
-                                          const char* hotkey_id) {
-    bindAction(id, [&cb]() { if (cb) cb(); }, std::move(is_enabled), hotkey_id);
+                                          const char* hotkey_id,
+                                          std::function<std::string_view()> disabled_reason) {
+    bindAction(id, [&cb]() { if (cb) cb(); }, std::move(is_enabled), hotkey_id,
+               std::move(disabled_reason));
 }
 
 void MenuBarActionRegistrar::bindToggle(const char* id,
                                         bool& flag,
                                         const char* hotkey_id,
-                                        std::function<bool()> is_enabled) {
+                                        std::function<bool()> is_enabled,
+                                        std::function<std::string_view()> disabled_reason) {
     actions_[id] = MenuActionBinding{
         .execute = [&flag]() { flag = !flag; },
         .is_enabled = std::move(is_enabled),
         .is_checked = [&flag]() { return flag; },
+        .disabled_reason = std::move(disabled_reason),
         .hotkey_action_id = hotkey_id,
     };
 }
@@ -102,11 +123,13 @@ void MenuBarActionRegistrar::bindToggle(const char* id,
 void MenuBarActionRegistrar::bindRadio(const char* id,
                                        std::function<void()> execute,
                                        std::function<bool()> is_checked,
-                                       std::function<bool()> is_enabled) {
+                                       std::function<bool()> is_enabled,
+                                       std::function<std::string_view()> disabled_reason) {
     actions_[id] = MenuActionBinding{
         .execute = std::move(execute),
         .is_enabled = std::move(is_enabled),
         .is_checked = std::move(is_checked),
+        .disabled_reason = std::move(disabled_reason),
         .hotkey_action_id = nullptr,
     };
 }
@@ -114,7 +137,8 @@ void MenuBarActionRegistrar::bindRadio(const char* id,
 void MenuBarActionRegistrar::bindCategorySearchActions(
     std::span<const std::pair<const char*, Domain::Search::SearchCategory>> entries,
     Domain::Search::SearchScope scope,
-    const std::function<bool()>& is_enabled) {
+    const std::function<bool()>& is_enabled,
+    const std::function<std::string_view()>& disabled_reason) {
     for (const auto& [action_id, category] : entries) {
         bindAction(
             action_id,
@@ -123,7 +147,7 @@ void MenuBarActionRegistrar::bindCategorySearchActions(
                     callbacks_.on_search_category(category, scope);
                 }
             },
-            is_enabled);
+            is_enabled, nullptr, disabled_reason);
     }
 }
 
@@ -144,14 +168,16 @@ void MenuBarActionRegistrar::registerAll() {
 void MenuBarActionRegistrar::registerFileActions() {
     using namespace Domain::Actions;
     const auto has_session = sessionPredicate();
+    const auto no_session = sessionDisabledReason();
 
     bindCallback("NEW", callbacks_.on_new_map, {}, NEW_MAP);
     bindCallback("OPEN", callbacks_.on_open_map, {}, OPEN_MAP);
     bindCallback("OPEN_SEC_MAP", callbacks_.on_open_sec_map);
-    bindCallback("SAVE", callbacks_.on_save_map, has_session, SAVE);
-    bindCallback("SAVE_AS", callbacks_.on_save_as_map, has_session, SAVE_AS);
-    bindCallback("CLOSE", callbacks_.on_close_map, has_session, CLOSE_MAP);
-    bindCallback("CLOSE_ALL", callbacks_.on_close_all, anyTabsPredicate());
+    bindCallback("SAVE", callbacks_.on_save_map, has_session, SAVE, no_session);
+    bindCallback("SAVE_AS", callbacks_.on_save_as_map, has_session, SAVE_AS, no_session);
+    bindCallback("CLOSE", callbacks_.on_close_map, has_session, CLOSE_MAP, no_session);
+    bindCallback("CLOSE_ALL", callbacks_.on_close_all, anyTabsPredicate(), nullptr,
+                 anyTabsDisabledReason());
     bindAction("SWITCH_CLIENT", [this]() {
         if (callbacks_.on_switch_client) {
             callbacks_.on_switch_client();
@@ -159,9 +185,9 @@ void MenuBarActionRegistrar::registerFileActions() {
             callbacks_.on_close_all();
         }
     });
-    bindCallback("IMPORT_MAP", callbacks_.on_import_map, has_session);
-    bindCallback("IMPORT_MONSTERS", callbacks_.on_import_monsters, has_session);
-    bindCallback("EXPORT_MINIMAP", callbacks_.on_export_minimap, has_session);
+    bindCallback("IMPORT_MAP", callbacks_.on_import_map, has_session, nullptr, no_session);
+    bindCallback("IMPORT_MONSTERS", callbacks_.on_import_monsters, has_session, nullptr, no_session);
+    bindCallback("EXPORT_MINIMAP", callbacks_.on_export_minimap, has_session, nullptr, no_session);
     bindCallback("PREFERENCES", callbacks_.on_preferences);
     bindCallback("CLIENT_CONFIG", callbacks_.on_client_config);
     bindCallback("EXIT", callbacks_.on_quit);
@@ -171,6 +197,8 @@ void MenuBarActionRegistrar::registerEditActions() {
     using namespace Domain::Actions;
     const auto has_session = sessionPredicate();
     const auto has_selection = selectionPredicate();
+    const auto no_session = sessionDisabledReason();
+    const auto no_selection = selectionDisabledReason();
 
     bindAction("UNDO", [this]() {
         if (auto* s = activeSession()) {
@@ -179,7 +207,9 @@ void MenuBarActionRegistrar::registerEditActions() {
     }, [this]() {
         auto* s = activeSession();
         return s && s->canUndo();
-    }, UNDO);
+    }, UNDO, [this]() -> std::string_view {
+        return hasActiveSession() ? "Nothing to undo." : "Open or create a map first.";
+    });
 
     bindAction("REDO", [this]() {
         if (auto* s = activeSession()) {
@@ -188,7 +218,9 @@ void MenuBarActionRegistrar::registerEditActions() {
     }, [this]() {
         auto* s = activeSession();
         return s && s->canRedo();
-    }, REDO);
+    }, REDO, [this]() -> std::string_view {
+        return hasActiveSession() ? "Nothing to redo." : "Open or create a map first.";
+    });
 
     actions_["AUTOMAGIC"] = MenuActionBinding{
         .execute = [this]() {
@@ -198,13 +230,16 @@ void MenuBarActionRegistrar::registerEditActions() {
         },
         .is_enabled = [this]() { return brush_settings_ != nullptr; },
         .is_checked = [this]() { return brush_settings_ && brush_settings_->getAutoBorder(); },
+        .disabled_reason = []() -> std::string_view {
+            return "Brush settings service is unavailable.";
+        },
         .hotkey_action_id = TOGGLE_AUTOBORDER,
     };
 
-    bindCallback("CLEAR_INVALID_HOUSES", callbacks_.on_clear_invalid_houses, has_session);
-    bindCallback("BORDERIZE_MAP", callbacks_.on_borderize_map, has_session);
-    bindCallback("RANDOMIZE_MAP", callbacks_.on_randomize_map, has_session);
-    bindCallback("REPLACE_ITEMS", callbacks_.on_replace_items, has_session, REPLACE_ITEMS);
+    bindCallback("CLEAR_INVALID_HOUSES", callbacks_.on_clear_invalid_houses, has_session, nullptr, no_session);
+    bindCallback("BORDERIZE_MAP", callbacks_.on_borderize_map, has_session, nullptr, no_session);
+    bindCallback("RANDOMIZE_MAP", callbacks_.on_randomize_map, has_session, nullptr, no_session);
+    bindCallback("REPLACE_ITEMS", callbacks_.on_replace_items, has_session, REPLACE_ITEMS, no_session);
 
     bindAction("CUT", [this]() {
         if (auto* s = activeSession()) {
@@ -212,7 +247,7 @@ void MenuBarActionRegistrar::registerEditActions() {
                 clipboard->cut(*s);
             }
         }
-    }, has_selection, CUT);
+    }, has_selection, CUT, no_selection);
 
     bindAction("COPY", [this]() {
         if (auto* s = activeSession()) {
@@ -220,7 +255,7 @@ void MenuBarActionRegistrar::registerEditActions() {
                 clipboard->copy(*s);
             }
         }
-    }, has_selection, COPY);
+    }, has_selection, COPY, no_selection);
 
     bindAction("PASTE", [this]() {
         if (auto* s = activeSession()) {
@@ -230,20 +265,22 @@ void MenuBarActionRegistrar::registerEditActions() {
         }
     }, [this]() {
         const auto* clipboard = tab_manager_ ? tab_manager_->getClipboardService() : nullptr;
-        return clipboard && clipboard->canPaste();
-    }, PASTE);
+        return hasActiveSession() && clipboard && clipboard->canPaste();
+    }, PASTE, [this]() -> std::string_view {
+        return hasActiveSession() ? "Clipboard is empty." : "Open or create a map first.";
+    });
 
     bindAction("CLEAR_SELECTION", [this]() {
         if (auto* s = activeSession()) {
             s->clearSelection();
         }
-    }, has_selection, DESELECT);
+    }, has_selection, DESELECT, no_selection);
 
     bindAction("DELETE_SELECTION", [this]() {
         if (auto* s = activeSession()) {
             s->deleteSelection();
         }
-    }, has_selection, DELETE_SEL);
+    }, has_selection, DELETE_SEL, no_selection);
 }
 
 void MenuBarActionRegistrar::registerEditorActions() {
@@ -261,12 +298,13 @@ void MenuBarActionRegistrar::registerSearchActions() {
     using FindItemDefaultAction = Domain::Search::FindItemDefaultAction;
 
     const auto has_session = sessionPredicate();
+    const auto no_session = sessionDisabledReason();
 
     bindAction("FIND_ITEM", [this]() {
         if (callbacks_.on_find_item) {
             callbacks_.on_find_item(SearchScope::Map, FindItemDefaultAction::SearchMap);
         }
-    }, has_session, FIND_ITEM);
+    }, has_session, FIND_ITEM, no_session);
 
     constexpr std::array<std::pair<const char*, SearchCategory>, 9> kMapSearchActions{{
         {"SEARCH_ON_MAP_UNIQUE", SearchCategory::UniqueId},
@@ -279,24 +317,25 @@ void MenuBarActionRegistrar::registerSearchActions() {
         {"SEARCH_ON_MAP_MISSING_GROUND", SearchCategory::MissingGround},
         {"SEARCH_ON_MAP_EVERYTHING", SearchCategory::Everything},
     }};
-    bindCategorySearchActions(kMapSearchActions, SearchScope::Map, has_session);
+    bindCategorySearchActions(kMapSearchActions, SearchScope::Map, has_session, no_session);
 }
 
 void MenuBarActionRegistrar::registerMapActions() {
     using namespace Domain::Actions;
     const auto has_session = sessionPredicate();
+    const auto no_session = sessionDisabledReason();
 
-    bindCallback("EDIT_TOWNS", callbacks_.on_edit_towns, has_session, EDIT_TOWNS);
-    bindCallback("MAP_CLEANUP", callbacks_.on_clean_invalid_items, has_session);
-    bindCallback("MAP_CLEAN_INVALID_ZONES", callbacks_.on_clean_invalid_zones, has_session);
-    bindCallback("MAP_PROPERTIES", callbacks_.on_map_properties, has_session, MAP_PROPERTIES);
-    bindCallback("MAP_VALIDATE_SPAWNS", callbacks_.on_validate_spawns, has_session);
-    bindCallback("MAP_PARITY_VALIDATOR", callbacks_.on_parity_validator, has_session);
-    bindCallback("CLEAN_HOUSE_ITEMS", callbacks_.on_clean_house_items, has_session);
-    bindCallback("CONVERT_TO_SERVER_ID", callbacks_.on_convert_to_server_id, has_session);
-    bindCallback("CONVERT_TO_CLIENT_ID", callbacks_.on_convert_to_client_id, has_session);
+    bindCallback("EDIT_TOWNS", callbacks_.on_edit_towns, has_session, EDIT_TOWNS, no_session);
+    bindCallback("MAP_CLEANUP", callbacks_.on_clean_invalid_items, has_session, nullptr, no_session);
+    bindCallback("MAP_CLEAN_INVALID_ZONES", callbacks_.on_clean_invalid_zones, has_session, nullptr, no_session);
+    bindCallback("MAP_PROPERTIES", callbacks_.on_map_properties, has_session, MAP_PROPERTIES, no_session);
+    bindCallback("MAP_VALIDATE_SPAWNS", callbacks_.on_validate_spawns, has_session, nullptr, no_session);
+    bindCallback("MAP_PARITY_VALIDATOR", callbacks_.on_parity_validator, has_session, nullptr, no_session);
+    bindCallback("CLEAN_HOUSE_ITEMS", callbacks_.on_clean_house_items, has_session, nullptr, no_session);
+    bindCallback("CONVERT_TO_SERVER_ID", callbacks_.on_convert_to_server_id, has_session, nullptr, no_session);
+    bindCallback("CONVERT_TO_CLIENT_ID", callbacks_.on_convert_to_client_id, has_session, nullptr, no_session);
     bindToggle("HIGHLIGHT_INVALID_ITEMS", view_settings_.show_invalid_items,
-               nullptr, has_session);
+               nullptr, has_session, no_session);
 }
 
 void MenuBarActionRegistrar::registerSelectionActions() {
@@ -306,15 +345,19 @@ void MenuBarActionRegistrar::registerSelectionActions() {
     using SearchScope = Domain::Search::SearchScope;
     using FindItemDefaultAction = Domain::Search::FindItemDefaultAction;
 
-    const auto has_session = sessionPredicate();
     const auto has_selection = selectionPredicate();
+    const auto no_selection = selectionDisabledReason();
+    const auto multi_floor_disabled = []() -> std::string_view {
+        return "Enable Show all Floors (Ctrl+W) to select across multiple floors.";
+    };
 
-    bindCallback("REPLACE_ON_SELECTION_ITEMS", callbacks_.on_replace_on_selection, has_selection);
+    bindCallback("REPLACE_ON_SELECTION_ITEMS", callbacks_.on_replace_on_selection,
+                 has_selection, nullptr, no_selection);
     bindAction("SEARCH_ON_SELECTION_ITEM", [this]() {
         if (callbacks_.on_find_item) {
             callbacks_.on_find_item(SearchScope::Selection, FindItemDefaultAction::SelectItem);
         }
-    }, has_selection);
+    }, has_selection, nullptr, no_selection);
 
     constexpr std::array<std::pair<const char*, SearchCategory>, 9> kSelectionSearchActions{{
         {"SEARCH_ON_SELECTION_EVERYTHING", SearchCategory::Everything},
@@ -327,23 +370,29 @@ void MenuBarActionRegistrar::registerSelectionActions() {
         {"SEARCH_ON_SELECTION_PICKUPABLE", SearchCategory::Pickupable},
         {"SEARCH_ON_SELECTION_MISSING_GROUND", SearchCategory::MissingGround},
     }};
-    bindCategorySearchActions(kSelectionSearchActions, SearchScope::Selection, has_selection);
+    bindCategorySearchActions(kSelectionSearchActions, SearchScope::Selection,
+                              has_selection, no_selection);
 
     bindToggle("SELECT_MODE_COMPENSATE", selection_settings_.compensated);
     bindToggle("BORDER_IS_GROUND", selection_settings_.border_is_ground,
                nullptr,
-               [this]() { return !selection_settings_.use_pixel_perfect; });
+               [this]() { return !selection_settings_.use_pixel_perfect; },
+               []() -> std::string_view {
+                   return "Only available in Standard selection mode (disabled in Pixel Perfect mode).";
+               });
     bindRadio("SELECT_MODE_CURRENT",
               [this]() { selection_settings_.floor_scope = Scope::CurrentFloor; },
               [this]() { return selection_settings_.floor_scope == Scope::CurrentFloor; });
     bindRadio("SELECT_MODE_LOWER",
               [this]() { selection_settings_.floor_scope = Scope::AllFloors; },
               [this]() { return selection_settings_.floor_scope == Scope::AllFloors; },
-              [this]() { return view_settings_.show_all_floors; });
+              [this]() { return view_settings_.show_all_floors; },
+              multi_floor_disabled);
     bindRadio("SELECT_MODE_VISIBLE",
               [this]() { selection_settings_.floor_scope = Scope::VisibleFloors; },
               [this]() { return selection_settings_.floor_scope == Scope::VisibleFloors; },
-              [this]() { return view_settings_.show_all_floors; });
+              [this]() { return view_settings_.show_all_floors; },
+              multi_floor_disabled);
     bindRadio("SELECT_METHOD_STANDARD",
               [this]() { selection_settings_.use_pixel_perfect = false; },
               [this]() { return !selection_settings_.use_pixel_perfect; });
@@ -373,22 +422,22 @@ void MenuBarActionRegistrar::registerSelectionActions() {
         if (auto* s = activeSession()) {
             s->borderizeSelection();
         }
-    }, has_selection);
+    }, has_selection, nullptr, no_selection);
     bindAction("RANDOMIZE_SELECTION", [this]() {
         if (auto* s = activeSession()) {
             s->randomizeSelection();
         }
-    }, has_selection);
+    }, has_selection, nullptr, no_selection);
     bindAction("ROTATE_SELECTION", [this]() {
         if (auto* s = activeSession()) {
             s->rotateSelection();
         }
-    }, has_selection, BRUSH_VARIATION_NEXT);
+    }, has_selection, BRUSH_VARIATION_NEXT, no_selection);
     bindAction("DESELECT", [this]() {
         if (auto* s = activeSession()) {
             s->clearSelection();
         }
-    }, has_session, DESELECT);
+    }, has_selection, DESELECT, no_selection);
 }
 
 void MenuBarActionRegistrar::registerViewActions() {
@@ -449,7 +498,8 @@ void MenuBarActionRegistrar::registerShowActions() {
                       }
                   },
                   [this, mode]() { return app_settings_ && app_settings_->uiAnimationMode == mode; },
-                  [this]() { return app_settings_ != nullptr; });
+                  [this]() { return app_settings_ != nullptr; },
+                  []() -> std::string_view { return "Application settings are unavailable."; });
     };
     bind_ui_anim("UI_TILE_ANIMATION_ALWAYS", UiAnimationMode::Always);
     bind_ui_anim("UI_TILE_ANIMATION_ON_HOVER", UiAnimationMode::OnHover);
@@ -474,7 +524,12 @@ void MenuBarActionRegistrar::registerShowActions() {
         auto* s = activeSession();
         return s && s->getMap() && s->getMap()->getFormatProfile().hasZones();
     };
-    bindToggle("SHOW_ZONES", view_settings_.show_zones, SHOW_ZONES, has_zone_system);
+    bindToggle("SHOW_ZONES", view_settings_.show_zones, SHOW_ZONES, has_zone_system,
+               [this]() -> std::string_view {
+                   return hasActiveSession()
+                              ? "Requires a map with a zone system (Canary or TFS)."
+                              : "Open or create a map first.";
+               });
     bindToggle("ALWAYS_SHOW_ZONES", view_settings_.always_show_zones);
     bindToggle("SHOW_PATHING", view_settings_.show_blocking, SHOW_BLOCKING);
     bindToggle("SHOW_TOWNS", view_settings_.show_towns, SHOW_TOWNS);
@@ -489,12 +544,13 @@ void MenuBarActionRegistrar::registerNavigateActions() {
     using FindItemDefaultAction = Domain::Search::FindItemDefaultAction;
 
     const auto has_session = sessionPredicate();
+    const auto no_session = sessionDisabledReason();
 
     bindAction("JUMP_TO_ITEM_BRUSH", [this]() {
         if (callbacks_.on_find_item) {
             callbacks_.on_find_item(SearchScope::Map, FindItemDefaultAction::SelectItem);
         }
-    }, has_session, JUMP_TO_ITEM);
+    }, has_session, JUMP_TO_ITEM, no_session);
 
     for (int floor = 0; floor < 16; ++floor) {
         const std::string action_id = std::format("FLOOR_{}", floor);
@@ -511,6 +567,7 @@ void MenuBarActionRegistrar::registerNavigateActions() {
                                                     : view_settings_.current_floor;
                 return active_floor == floor;
             },
+            .disabled_reason = no_session,
             .hotkey_action_id = nullptr,
         };
     }
@@ -522,7 +579,8 @@ void MenuBarActionRegistrar::registerWindowActions() {
     bindToggle("WIN_MINIMAP", view_settings_.show_minimap_window, SHOW_MINIMAP);
     bindToggle("WIN_TOOL_OPTIONS", view_settings_.show_brush_settings);
     bindToggle("WIN_TILE_PROPERTIES", view_settings_.show_browse_tile, SHOW_BROWSE_TILE);
-    bindCallback("WIN_SEARCH_RESULTS", callbacks_.on_show_search_results, sessionPredicate());
+    bindCallback("WIN_SEARCH_RESULTS", callbacks_.on_show_search_results,
+                 sessionPredicate(), nullptr, sessionDisabledReason());
     bindToggle("WIN_INGAME_PREVIEW", view_settings_.show_ingame_box, SHOW_INGAME_BOX);
     bindCallback("NEW_PALETTE", callbacks_.on_new_palette);
 }

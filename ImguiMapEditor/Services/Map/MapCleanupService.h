@@ -1,12 +1,20 @@
 #pragma once
+#include "Core/Jobs/ITimeSlicedTask.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
 #include "Services/ClientDataService.h"
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace MapEditor {
+
+namespace Domain::History {
+class HistoryManager;
+} // namespace Domain::History
+
 namespace Services {
 
 /**
@@ -25,6 +33,24 @@ struct CleanupResult {
  * @param progress Value from 0.0 to 1.0 indicating completion percentage.
  */
 using ProgressCallback = std::function<void(float progress)>;
+
+enum class MapCleanupKind : uint8_t {
+    InvalidItems = 0,
+    HouseItems = 1,
+    InvalidZones = 2,
+    InvalidHouses = 3,
+};
+
+struct MapCleanupTaskRequest {
+    MapCleanupKind kind = MapCleanupKind::InvalidItems;
+    Domain::ChunkedMap* map = nullptr;
+    const ClientDataService* client_data = nullptr;
+    Domain::History::HistoryManager* history = nullptr;
+    bool remove_deprecated = true;
+    std::optional<Domain::HouseTilePolicy> house_policy_override = std::nullopt;
+    std::shared_ptr<CleanupResult> result;
+    ProgressCallback on_progress = nullptr;
+};
 
 /**
  * Service for map cleanup operations.
@@ -105,14 +131,12 @@ public:
     );
 
     /**
-     * Clear orphan house tile IDs (pointing to non-existent houses), stale
-     * house exit references, invalid House::tiles entries, and 0-tile houses
-     * while preserving valid non-empty houses with town_id == 0.
+     * Chunk-sliced Track B task for all 4 non-undoable cleanup modes.
+     * Reports progress to both IProgressReporter and optional on_progress,
+     * and clears HistoryManager on commit() when mutations occurred.
      */
-    static CleanupResult clearInvalidHouses(
-        Domain::ChunkedMap& map,
-        ProgressCallback on_progress = nullptr
-    );
+    [[nodiscard]] static std::unique_ptr<Core::Jobs::ITimeSlicedTask>
+    createCleanupTask(MapCleanupTaskRequest request);
 };
 
 } // namespace Services

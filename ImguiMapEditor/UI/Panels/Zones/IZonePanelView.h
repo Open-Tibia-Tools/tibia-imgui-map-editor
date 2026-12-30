@@ -17,7 +17,10 @@ class HistoryManager;
 
 namespace Core {
 class ICanvasModeService;
+namespace UserFeedback {
+class IFeedbackSink;
 }
+} // namespace Core
 
 namespace Brushes {
 class BrushController;
@@ -30,6 +33,7 @@ struct ZonePanelContext {
   Domain::History::HistoryManager *history = nullptr;
   Brushes::BrushController *brushController = nullptr;
   Core::ICanvasModeService *modeCoordinator = nullptr;
+  Core::UserFeedback::IFeedbackSink *feedbackSink = nullptr;
   std::function<void(const Domain::Position &)> onNavigateToPosition;
   std::function<void()> onMapModified;
   std::function<void(uint16_t)> onActiveZoneChanged;

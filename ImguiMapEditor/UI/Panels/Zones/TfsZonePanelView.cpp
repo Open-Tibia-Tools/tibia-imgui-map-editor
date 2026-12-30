@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/ZoneBrush.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -9,6 +10,7 @@
 #include "Domain/Zones/TfsZoneStore.h"
 #include "Domain/Zones/TileZoneStoreBase.h"
 #include "UI/Panels/Zones/ZoneClusterHelpers.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/PaletteEntityCard.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 #include "Utils/AsciiStringUtils.h"
@@ -39,8 +41,7 @@ std::unique_ptr<IZonePanelView> TfsZonePanelView::clone() const {
 void TfsZonePanelView::onSessionUnbound() {
   expandedZones_.clear();
   selectedClusterIndex_ = -1;
-  pendingClearZoneId_ = 0;
-  clearConfirm_.reset();
+  feedbackOwner_.cancelPending();
 }
 
 void TfsZonePanelView::selectZoneId(const ZonePanelContext &ctx,
@@ -69,18 +70,56 @@ void TfsZonePanelView::selectZoneId(const ZonePanelContext &ctx,
 
 void TfsZonePanelView::requestClearZone(const ZonePanelContext &ctx,
                                         uint16_t zoneId) {
-  if (!ctx.map || zoneId == 0) {
+  if (!ctx.map || zoneId == 0 || !ctx.feedbackSink) {
     return;
   }
   const auto *store = ctx.map->getTfsZoneStore();
   if (!store) {
     return;
   }
-  pendingClearZoneId_ = zoneId;
-  const std::string msg =
-      std::format("Remove Zone #{} from all {} tile(s)?", zoneId,
-                  store->getTileCount(zoneId));
-  clearConfirm_.show("Clear TFS Zone", msg, ICON_FA_TRASH " Clear");
+  feedbackOwner_.cancelPending();
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedbackSink,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = Core::UserFeedback::Severity::Warning,
+          .title = "Clear TFS Zone",
+          .message = std::format("Remove Zone #{} from all {} tile(s)?",
+                                 zoneId, store->getTileCount(zoneId)),
+          .source = "TfsZones",
+          .owner_token = feedbackOwner_.token(),
+          .confirm_label = "Clear",
+          .confirm_icon = ICON_FA_TRASH,
+          .confirm_emphasis =
+              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+          .on_confirm =
+              [this, ctx, zoneId]() { executeClearZone(ctx, zoneId); },
+          .cancel_icon = ICON_FA_XMARK,
+      });
+}
+
+void TfsZonePanelView::executeClearZone(const ZonePanelContext &ctx,
+                                        uint16_t delId) {
+  if (!ctx.map || delId == 0) {
+    return;
+  }
+  if (auto *store = ctx.map->getTfsZoneStore()) {
+    if (ctx.history) {
+      ctx.history->beginOperation("Clear TFS zone",
+                                  Domain::History::ActionType::Delete);
+      const auto &posSet = store->getPositionsForZone(delId);
+      std::vector<Domain::Position> affected(posSet.begin(), posSet.end());
+      ctx.history->recordZonePositionsBefore(ctx.map, affected);
+    }
+    if (store->removeZoneFromAllTiles(delId) > 0) {
+      ctx.map->markChanged();
+      expandedZones_.erase(delId);
+      selectedClusterIndex_ = -1;
+      if (ctx.history) ctx.history->endOperation(ctx.map);
+      if (ctx.onMapModified) ctx.onMapModified();
+    } else if (ctx.history) {
+      ctx.history->cancelOperation();
+    }
+  }
 }
 
 void TfsZonePanelView::renderControls(const ZonePanelContext &ctx,
@@ -98,16 +137,20 @@ void TfsZonePanelView::renderControls(const ZonePanelContext &ctx,
   ImGui::SameLine(0.0f, 4.0f);
   const char *btnIcon =
       (activeZoneId == 0) ? ICON_FA_ERASER "##tfs_act" : ICON_FA_PAINTBRUSH "##tfs_act";
-  ImGui::BeginDisabled(!ctx.brushController || !ctx.modeCoordinator);
+  const bool canActivate =
+      ctx.brushController != nullptr && ctx.modeCoordinator != nullptr;
+  ImGui::BeginDisabled(!canActivate);
   if (ImGui::Button(btnIcon, ImVec2(h, h))) {
     selectZoneId(ctx, activeZoneId, activeZoneId, true);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip(activeZoneId == 0
-                          ? "Activate Zone Eraser brush (clears all zone IDs)"
-                          : "Activate Zone Brush for selected ID");
-  }
+  Utils::SetTooltipOnHover(
+      canActivate
+          ? (activeZoneId == 0
+                 ? "Activate Zone Eraser brush (clears all zone IDs)"
+                 : "Activate Zone Brush for selected ID")
+          : "Brush controller unavailable",
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   const auto tb = renderEntityListToolbar(
       "##tfs_zone_tb", sortMode_, filterBuffer_.data(), filterBuffer_.size(),
@@ -385,27 +428,34 @@ void TfsZonePanelView::renderFooter(const ZonePanelContext &ctx,
 
   ImGui::Separator();
 
-  ImGui::BeginDisabled(!ctx.brushController || !ctx.modeCoordinator ||
-                       store == nullptr);
+  const bool canBrush =
+      ctx.brushController != nullptr && ctx.modeCoordinator != nullptr &&
+      store != nullptr;
+
+  ImGui::BeginDisabled(!canBrush);
   if (ImGui::Button(ICON_FA_PAINTBRUSH " Paint", ImVec2(btnW, 0))) {
     const uint16_t paintId = (activeZoneId == 0) ? 1 : activeZoneId;
     selectZoneId(ctx, activeZoneId, paintId, true);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Paint the selected TFS zone ID");
-  }
+  Utils::SetTooltipOnHover(
+      canBrush ? "Paint the selected TFS zone ID"
+               : (store == nullptr ? "TFS zone store is not active on this map"
+                                   : "Brush controller unavailable"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
-  ImGui::BeginDisabled(!ctx.brushController || !ctx.modeCoordinator ||
-                       store == nullptr);
+  ImGui::BeginDisabled(!canBrush);
   if (ImGui::Button(ICON_FA_ERASER " Erase (0)", ImVec2(btnW, 0))) {
     selectZoneId(ctx, activeZoneId, 0, true);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Activate zone eraser (clears all zone IDs from painted tiles)");
-  }
+  Utils::SetTooltipOnHover(
+      canBrush
+          ? "Activate zone eraser (clears all zone IDs from painted tiles)"
+          : (store == nullptr ? "TFS zone store is not active on this map"
+                              : "Brush controller unavailable"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasZone);
@@ -413,38 +463,18 @@ void TfsZonePanelView::renderFooter(const ZonePanelContext &ctx,
     requestClearZone(ctx, activeZoneId);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Remove selected zone ID from all tiles");
-  }
+  Utils::SetTooltipOnHover(
+      hasZone
+          ? "Remove selected zone ID from all tiles"
+          : (store == nullptr
+                 ? "TFS zone store is not active on this map"
+                 : (activeZoneId == 0
+                        ? "Select a non-zero zone ID with painted tiles to clear"
+                        : "Selected zone has no painted tiles to clear")),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 }
 
-void TfsZonePanelView::renderModals(const ZonePanelContext &ctx,
-                                    uint16_t &activeZoneId) {
-  if (clearConfirm_.render() == ConfirmationDialog::Result::Confirmed &&
-      ctx.map && pendingClearZoneId_ != 0) {
-    const uint16_t delId = pendingClearZoneId_;
-    pendingClearZoneId_ = 0;
-    if (auto *store = ctx.map->getTfsZoneStore()) {
-      if (ctx.history) {
-        ctx.history->beginOperation("Clear TFS zone",
-                                    Domain::History::ActionType::Delete);
-        const auto &posSet = store->getPositionsForZone(delId);
-        std::vector<Domain::Position> affected(posSet.begin(), posSet.end());
-        ctx.history->recordZonePositionsBefore(ctx.map, affected);
-      }
-      if (store->removeZoneFromAllTiles(delId) > 0) {
-        ctx.map->markChanged();
-        expandedZones_.erase(delId);
-        if (activeZoneId == delId) {
-          selectedClusterIndex_ = -1;
-        }
-        if (ctx.history) ctx.history->endOperation(ctx.map);
-        if (ctx.onMapModified) ctx.onMapModified();
-      } else if (ctx.history) {
-        ctx.history->cancelOperation();
-      }
-    }
-  }
-}
+void TfsZonePanelView::renderModals(const ZonePanelContext & /*ctx*/,
+                                    uint16_t & /*activeZoneId*/) {}
 
 } // namespace MapEditor::UI

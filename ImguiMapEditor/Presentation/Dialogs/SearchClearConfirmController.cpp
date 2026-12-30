@@ -1,19 +1,18 @@
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <spdlog/spdlog.h>
 
 namespace MapEditor::Presentation {
 namespace {
 
 constexpr const char *kDialogTitle = "Clear Item Properties";
-constexpr const char *kConfirmButtonLabel = ICON_FA_ERASER " Clear Properties";
 
 [[nodiscard]] constexpr const char *pluralize(size_t count,
                                               const char *singular,
@@ -99,7 +98,7 @@ std::string SearchClearConfirmController::formatWarningMessage(
 
 ClearRequestStatus
 SearchClearConfirmController::requestClear(const RequestContext &ctx) {
-  if (!ctx.dialog || !ctx.map || ctx.targets.empty()) {
+  if (!ctx.feedback || !ctx.map || ctx.targets.empty()) {
     return ClearRequestStatus::InvalidContext;
   }
 
@@ -110,6 +109,8 @@ SearchClearConfirmController::requestClear(const RequestContext &ctx) {
                                          : ClearRequestStatus::TargetsMissing;
   }
 
+  cancel();
+
   pending_.session_id = ctx.session_id;
   pending_.targets = ctx.targets;
   pending_.scope_label = ctx.scope_label;
@@ -118,79 +119,91 @@ SearchClearConfirmController::requestClear(const RequestContext &ctx) {
                                  : ctx.operation_label;
   pending_.is_single_item = ctx.is_single_item;
   pending_.active = true;
-  active_dialog_ = ctx.dialog;
 
   const Domain::Position *single_pos =
       (ctx.is_single_item && ctx.targets.size() == 1u) ? &ctx.targets[0].first
                                                        : nullptr;
   const std::string message = formatWarningMessage(
       summary, pending_.scope_label, pending_.is_single_item, single_pos);
-  ctx.dialog->show(kDialogTitle, message, kConfirmButtonLabel,
-                   /*destructive=*/true);
+
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedback,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = Core::UserFeedback::Severity::Warning,
+          .title = kDialogTitle,
+          .message = message,
+          .source = "SearchClear",
+          .scope_session_id = ctx.session_id != 0u
+                                  ? std::optional<uint64_t>(ctx.session_id)
+                                  : std::nullopt,
+          .owner_token = owner_.token(),
+          .confirm_label = "Clear Properties",
+          .confirm_icon = ICON_FA_ERASER,
+          .confirm_emphasis =
+              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+          .on_confirm =
+              [this, map = ctx.map, history = ctx.history,
+               on_mutated = ctx.on_mutated,
+               show_notifications = ctx.show_notifications,
+               feedback = ctx.feedback]() {
+                executePendingClear(map, history, on_mutated,
+                                    show_notifications, feedback);
+              },
+          .cancel_icon = ICON_FA_XMARK,
+          .on_cancel = [this]() { pending_ = {}; },
+      });
   return ClearRequestStatus::OpenedDialog;
 }
 
-void SearchClearConfirmController::cancel(
-    UI::ConfirmationDialog *dialog) noexcept {
-  UI::ConfirmationDialog *target = dialog ? dialog : active_dialog_;
-  if (target) {
-    target->reset();
-  }
+void SearchClearConfirmController::cancel() noexcept {
+  owner_.cancelPending();
   pending_ = {};
-  active_dialog_ = nullptr;
 }
 
 void SearchClearConfirmController::cancelIfSession(
-    SessionID session_id, UI::ConfirmationDialog *dialog) noexcept {
+    SessionID session_id) noexcept {
   if (pending_.active && pending_.session_id == session_id) {
-    cancel(dialog);
+    cancel();
   }
 }
 
-void SearchClearConfirmController::processFrame(const ProcessContext &ctx) {
-  if (!ctx.dialog) {
-    return;
-  }
-
-  const UI::ConfirmationDialog::Result result = ctx.dialog->render();
-  if (result == UI::ConfirmationDialog::Result::None) {
-    return;
-  }
-
+void SearchClearConfirmController::executePendingClear(
+    Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
+    const MutatedCallback &on_mutated, bool show_notifications,
+    Core::UserFeedback::IFeedbackSink *feedback) {
   PendingClearRequest req = std::exchange(pending_, {});
-  active_dialog_ = nullptr;
-
-  if (result != UI::ConfirmationDialog::Result::Confirmed || !req.active ||
-      !ctx.map || ctx.active_session_id != req.session_id ||
-      req.targets.empty()) {
+  if (!req.active || !map || req.targets.empty()) {
     return;
   }
 
   Services::Map::ItemPropertyClearResult clear_result{};
   if (req.targets.size() == 1u) {
     clear_result = Services::Map::clearSingleItemProperties(
-        *ctx.map, ctx.history, req.targets[0].first, req.targets[0].second);
+        *map, history, req.targets[0].first, req.targets[0].second);
   } else {
     clear_result = Services::Map::clearBatchItemProperties(
-        *ctx.map, ctx.history, req.targets, req.operation_label);
+        *map, history, req.targets, req.operation_label);
   }
 
   if (clear_result.items_cleared > 0u) {
-    if (ctx.on_mutated) {
-      ctx.on_mutated(clear_result.mutated_positions,
-                     clear_result.items_cleared);
+    if (on_mutated) {
+      on_mutated(clear_result.mutated_positions, clear_result.items_cleared);
     }
-    if (ctx.show_notifications) {
-      if (req.is_single_item) {
-        spdlog::info("Cleared item properties");
-      } else {
-        spdlog::info("Cleared properties on {} {}", clear_result.items_cleared,
-                     pluralize(clear_result.items_cleared, "item", "items"));
-      }
-    }
-  } else if (ctx.show_notifications) {
-    spdlog::warn(
-        "Targets no longer have clearable properties - refresh search results");
+    std::string msg =
+        req.is_single_item
+            ? std::string("Cleared item properties.")
+            : std::format("Cleared properties on {} {}.",
+                          clear_result.items_cleared,
+                          pluralize(clear_result.items_cleared, "item",
+                                    "items"));
+    Core::UserFeedback::postStatusOrLog(
+        feedback, Core::UserFeedback::Severity::Success, "SearchClear",
+        std::move(msg), show_notifications);
+  } else {
+    Core::UserFeedback::postStatusOrLog(
+        feedback, Core::UserFeedback::Severity::Warning, "SearchClear",
+        "Targets no longer have clearable properties - refresh search results.",
+        show_notifications);
   }
 }
 

@@ -120,6 +120,7 @@ public:
   bool refreshCurrentSearch(SessionID session_id);
 
   void cancelActiveSearch(SessionID session_id);
+  void cancelAllActiveScans();
 
   /**
    * Advances active scans using kFirstFrameBudget (28 ms) when the prioritized
@@ -159,7 +160,6 @@ private:
   };
 
   void recycleScanner(Services::Search::MapSearchJob &&job);
-  void cancelAllActiveScans();
   void buildScanOrder();
 
   SessionResolver session_resolver_;

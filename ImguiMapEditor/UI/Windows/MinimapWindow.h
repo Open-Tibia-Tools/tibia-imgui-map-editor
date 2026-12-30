@@ -82,6 +82,7 @@ public:
   [[nodiscard]] Rendering::MinimapRenderer &getRenderer() noexcept {
     return renderer_;
   }
+  void forceRefresh() noexcept { renderer_.forceRefresh(); }
 
 private:
   void renderToolbar();

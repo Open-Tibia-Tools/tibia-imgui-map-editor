@@ -9,6 +9,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -36,6 +37,7 @@ struct MenuActionBinding {
     std::function<void()> execute;
     std::function<bool()> is_enabled;
     std::function<bool()> is_checked;
+    std::function<std::string_view()> disabled_reason;
     const char* hotkey_action_id = nullptr;
 };
 
@@ -151,29 +153,37 @@ private:
     [[nodiscard]] std::function<bool()> sessionPredicate() const;
     [[nodiscard]] std::function<bool()> anyTabsPredicate() const;
     [[nodiscard]] std::function<bool()> selectionPredicate() const;
+    [[nodiscard]] std::function<std::string_view()> sessionDisabledReason() const;
+    [[nodiscard]] std::function<std::string_view()> anyTabsDisabledReason() const;
+    [[nodiscard]] std::function<std::string_view()> selectionDisabledReason() const;
 
     void syncFloorScopeAfterVisibilityChange() noexcept;
 
     void bindAction(const char* id,
                     std::function<void()> execute,
                     std::function<bool()> is_enabled = {},
-                    const char* hotkey_id = nullptr);
+                    const char* hotkey_id = nullptr,
+                    std::function<std::string_view()> disabled_reason = {});
     void bindCallback(const char* id,
                       const MenuBarCallbacks::ActionCallback& cb,
                       std::function<bool()> is_enabled = {},
-                      const char* hotkey_id = nullptr);
+                      const char* hotkey_id = nullptr,
+                      std::function<std::string_view()> disabled_reason = {});
     void bindToggle(const char* id,
                     bool& flag,
                     const char* hotkey_id = nullptr,
-                    std::function<bool()> is_enabled = {});
+                    std::function<bool()> is_enabled = {},
+                    std::function<std::string_view()> disabled_reason = {});
     void bindRadio(const char* id,
                    std::function<void()> execute,
                    std::function<bool()> is_checked,
-                   std::function<bool()> is_enabled = {});
+                   std::function<bool()> is_enabled = {},
+                   std::function<std::string_view()> disabled_reason = {});
     void bindCategorySearchActions(
         std::span<const std::pair<const char*, Domain::Search::SearchCategory>> entries,
         Domain::Search::SearchScope scope,
-        const std::function<bool()>& is_enabled);
+        const std::function<bool()>& is_enabled,
+        const std::function<std::string_view()>& disabled_reason = {});
 
     Services::ViewSettings& view_settings_;
     Domain::SelectionSettings& selection_settings_;

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "Core/BrushId.h"
+#include "Core/Feedback/IFeedbackSink.h"
+#include "Core/Feedback/IOperationRunner.h"
+#include "Core/ScopedOwnerToken.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "IO/AtomicFile.h"
@@ -73,6 +76,8 @@ struct ReplaceSessionBinding {
   uint64_t map_mutation_epoch = 0;
   std::function<Domain::Replace::ViewportRegion()> build_viewport_region;
   std::function<void(std::span<const Domain::Position>)> notify_tiles_mutated;
+  std::function<void(std::span<const Domain::Position>)>
+      notify_tiles_visual_rollback;
 
   [[nodiscard]] bool isValid() const noexcept {
     return map != nullptr && item_store != nullptr;
@@ -126,6 +131,23 @@ public:
   void setOnAutoMatchFeedback(AutoMatchFeedbackCallback cb) {
     on_auto_match_feedback_ = std::move(cb);
   }
+  void setFeedbackSink(Core::UserFeedback::IFeedbackSink *sink) noexcept {
+    feedback_sink_ = sink;
+  }
+  void
+  setOperationRunner(Core::UserFeedback::IOperationRunner *runner) noexcept {
+    operation_runner_ = runner;
+  }
+  void setSessionBanner(SessionID session_id,
+                        Core::UserFeedback::Severity severity,
+                        std::string message) {
+    getOrCreateSession(session_id).setBanner(severity, std::move(message));
+  }
+  void dismissSessionBanner(SessionID session_id) noexcept {
+    if (auto it = sessions_.find(session_id); it != sessions_.end()) {
+      it->second.clearBanner();
+    }
+  }
   void setDefaultPreferences(
       Domain::Replace::OklabSortMode oklab_sort_mode,
       Domain::Replace::SuggestionFilterMode oklab_hard_filter,
@@ -153,6 +175,9 @@ public:
 
   bool requestExecute(SessionID session_id);
   void cancelActivePlan();
+  void cancelActivePlanForSession(SessionID session_id) {
+    plan_coordinator_.cancelForSession(session_id);
+  }
   Domain::Replace::ReplaceApplyResult confirmPendingExecute();
   void dismissPendingExecute() noexcept {
     plan_coordinator_.dismissPendingExecute();
@@ -265,6 +290,7 @@ public:
       return true;
     });
   }
+  void resetRulesToEmpty(SessionID session_id);
   [[nodiscard]] bool hasCompleteRule(SessionID session_id) const noexcept {
     const SessionState *s = findSessionState(session_id);
     return s != nullptr && s->hasCompleteRule();
@@ -277,7 +303,9 @@ public:
   void selectSuggestionSourceItem(SessionID session_id, uint16_t item_id);
   void setOklabTuningParams(SessionID session_id,
                             const Domain::Replace::OklabTuningParams &params);
-  void triggerManualDryRunCount(SessionID session_id);
+  void triggerManualDryRunCount(
+      SessionID session_id,
+      std::chrono::microseconds initial_budget = kContinuationBudget);
 
   void setLivePreviewEnabled(SessionID session_id, bool enabled) {
     getOrCreateSession(session_id).setLivePreview(enabled);
@@ -359,6 +387,13 @@ public:
   [[nodiscard]] bool isPlanRunning() const noexcept {
     return plan_coordinator_.isPlanRunning();
   }
+  [[nodiscard]] bool isTelemetryRunning() const noexcept {
+    return plan_coordinator_.isTelemetryRunning();
+  }
+  [[nodiscard]] Services::Replace::ReplacePlanProgress
+  getTelemetryProgress() const noexcept {
+    return plan_coordinator_.getTelemetryProgress();
+  }
   [[nodiscard]] Services::Replace::ReplacePlanProgress
   getPlanProgress() const noexcept {
     return plan_coordinator_.getPlanProgress();
@@ -434,11 +469,19 @@ private:
                                 const ReplaceSessionBinding &binding,
                                 bool mark_dirty);
   void stepActivePlan(std::chrono::microseconds budget);
-  void processActiveSessionFrame(SessionID session_id, SessionState &state);
+  void processActiveSessionFrame(SessionID session_id, SessionState &state,
+                                 std::chrono::microseconds telemetry_budget);
+  void finalizeApplyResult(SessionID session_id,
+                           const Domain::Replace::ReplaceApplyResult &res,
+                           bool cancelled, bool alert_already_posted);
 
   SessionResolver session_resolver_;
   ConfirmExecuteCallback on_confirm_execute_requested_;
   AutoMatchFeedbackCallback on_auto_match_feedback_;
+  Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
+  Core::UserFeedback::IOperationRunner *operation_runner_ = nullptr;
+  Core::ScopedOwner async_owner_;
+  std::string initial_rules_load_error_;
 
   Services::Replace::ReplaceRulesStore rules_store_;
   Services::Replace::VisualSimilarityService visual_similarity_;

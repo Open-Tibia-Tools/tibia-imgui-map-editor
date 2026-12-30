@@ -462,7 +462,6 @@ set(UI_SOURCES
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
     UI/Dialogs/ClientConfiguration/ClientAssetPathsSection.cpp
     UI/Dialogs/BulkSpawnValueDialog.cpp
-    UI/Dialogs/ConfirmationDialog.cpp
     UI/Dialogs/FeedbackLogDrawer.cpp
     UI/Dialogs/FeedbackModalHost.cpp
     UI/Dialogs/ProgressModal.cpp
@@ -482,7 +481,6 @@ set(UI_SOURCES
     UI/Dialogs/MapParityValidatorDialog.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
-    UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
     UI/Dialogs/Replace/ReplaceBrushSplitPane.cpp
@@ -622,13 +620,13 @@ set(PLATFORM_SOURCES
 set(APPLICATION_SOURCES
     Application/AppStateManager.cpp
     Application/CallbackMediator.cpp
+    Application/ClientDataWorkerLoader.cpp
     Application/ClientVersionManager.cpp
     Application/DialogCallbackWiring.cpp
     Application/EditorSession.cpp
     Application/MapCallbackWiring.cpp
     Application/MapClientDataSynchronizer.cpp
     Application/MapLoadingService.cpp
-    Application/MapSidecarLoader.cpp
     Application/NewMapFactory.cpp
     Application/ZoneSystemSetup.cpp
     Application/MapTabManager.cpp
@@ -647,8 +645,9 @@ set(APPLICATION_SOURCES
     Application/UiCallbackWiring.cpp
     Application/UIFactory.cpp
     Application/Coordination/CanvasModeCoordinator.cpp
+    Application/Coordination/CloseFlowCoordinator.cpp
     Application/Coordination/MapBrushFeedbackCoordinator.cpp
-    Application/Coordination/VersionSwitchCoordinator.cpp
+    Application/Coordination/OperationCoordinator.cpp
     Application/Frame/RenderOrchestrator.cpp
 )
 

@@ -2,6 +2,8 @@
 
 #include "Domain/Position.h"
 #include "Services/Map/MapParityTypes.h"
+#include "Services/Map/MapParityValidator.h"
+#include "UI/Utils/UIUtils.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -25,10 +27,12 @@ struct ParityValidatorViewModel {
   std::string map_name;
   std::string format_summary;
   const Services::ParityScanReport *report = nullptr;
+  Services::ParityScanProgress scan_progress{};
 };
 
 struct ParityValidatorCallbacks {
   std::function<void()> on_rescan;
+  std::function<void()> on_stop_scan;
   std::function<void(uint32_t issue_id)> on_fix_issue;
   std::function<void()> on_fix_all_safe;
   std::function<void(const Domain::Position &)> on_jump_to_pos;
@@ -74,6 +78,7 @@ private:
     std::optional<Domain::Position> jump_to_pos;
     bool fix_all_safe = false;
     bool rescan = false;
+    bool stop_scan = false;
     bool close_requested = false;
   };
 
@@ -81,6 +86,8 @@ private:
   void rebuildFilteredIndices(const Services::ParityScanReport *report);
   void sortFilteredIndices(const Services::ParityScanReport &report);
   void renderTopBar(const ParityValidatorViewModel &view);
+  void renderScanProgressBar(const Services::ParityScanProgress &progress,
+                             PendingActions &pending);
   void renderFilterBar(const ParityValidatorViewModel &view);
   void renderResultsTable(const ParityValidatorViewModel &view, float height,
                           PendingActions &pending);
@@ -107,6 +114,7 @@ private:
   std::string cached_search_text_;
   int cached_sort_column_ = 0;
   bool cached_sort_ascending_ = false;
+  Utils::DialogEscapeGuard escape_guard_{};
 };
 
 } // namespace MapEditor::UI

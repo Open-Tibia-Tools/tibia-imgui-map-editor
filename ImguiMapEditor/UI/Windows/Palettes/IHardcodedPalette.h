@@ -26,7 +26,10 @@ struct AppSettings;
 
 namespace Core {
 class ICanvasModeService;
+namespace UserFeedback {
+class IFeedbackSink;
 }
+} // namespace Core
 
 namespace Brushes {
 class BrushController;
@@ -49,6 +52,7 @@ struct HardcodedPaletteContext {
   Services::AppSettings *appSettings = nullptr;
   const Services::TechnicalItemRegistry *technicalItems = nullptr;
   ZonePanelRegistry *zonePanelRegistry = nullptr;
+  Core::UserFeedback::IFeedbackSink *feedbackSink = nullptr;
   const std::unordered_set<const Brushes::IBrush *> *assignedTilesetBrushes =
       nullptr;
   uint64_t assignedTilesetBrushesVersion = 0;

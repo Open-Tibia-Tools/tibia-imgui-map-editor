@@ -1,5 +1,6 @@
 #include "Presentation/Dialogs/MapPropertiesController.h"
 
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
@@ -10,13 +11,19 @@
 #include "Services/Properties/MapPropertyService.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Panels/MapPropertiesPanel.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <format>
-#include <spdlog/spdlog.h>
+#include <string>
 #include <utility>
 
 namespace MapEditor::Presentation {
 
 namespace MapProps = Services::Properties::MapPropertyService;
+
+bool MapPropertiesController::hasDirtyDraft() const noexcept {
+  return open_ && active_dialog_ != nullptr && active_dialog_->isOpen() &&
+         active_dialog_->isSupported() && active_dialog_->hasPendingChanges();
+}
 
 const Domain::ClientVersion *MapPropertiesController::resolveClientVersion(
     const Domain::ChunkedMap &map,
@@ -98,10 +105,15 @@ bool MapPropertiesController::open(const OpenContext &ctx) {
   const auto metadata = MapProps::readMapMetadata(*ctx.map, ctx.versions);
   const auto edit = MapProps::readMapProperties(*ctx.map);
 
+  dirty_guard_.reset(/*clear_last_feedback=*/false);
+  dirty_guard_.setLastFeedback(ctx.feedback);
+  converted_copy_dialog_pending_ = false;
   session_id_ = ctx.session_id;
   open_ = true;
   active_dialog_ = ctx.dialog;
   versions_ = ctx.versions;
+  bound_document_ = ctx.document;
+  bound_history_ = ctx.history;
 
   ctx.dialog->open(edit, metadata, supported);
   syncFormatContext(*ctx.dialog, *ctx.map, ctx.client_data, ctx.client_version);
@@ -109,6 +121,9 @@ bool MapPropertiesController::open(const OpenContext &ctx) {
 }
 
 void MapPropertiesController::cancel(UI::MapPropertiesDialog *dialog) noexcept {
+  dirty_guard_.reset();
+  converted_copy_dialog_pending_ = false;
+  auto draft_save_cb = std::exchange(pending_draft_save_cb_, nullptr);
   UI::MapPropertiesDialog *target = dialog ? dialog : active_dialog_;
   if (target) {
     target->reset();
@@ -117,6 +132,11 @@ void MapPropertiesController::cancel(UI::MapPropertiesDialog *dialog) noexcept {
   session_id_ = 0u;
   active_dialog_ = nullptr;
   versions_ = nullptr;
+  bound_document_ = nullptr;
+  bound_history_ = nullptr;
+  if (draft_save_cb) {
+    draft_save_cb(false);
+  }
 }
 
 void MapPropertiesController::cancelIfSession(
@@ -126,30 +146,33 @@ void MapPropertiesController::cancelIfSession(
   }
 }
 
-void MapPropertiesController::commitEdit(const ProcessContext &ctx,
-                                         bool close_after_commit) {
-  if (!ctx.dialog || !ctx.document || !ctx.history) {
-    return;
+bool MapPropertiesController::commitEdit(
+    UI::MapPropertiesDialog &dialog, Core::IMapDocumentView *document,
+    Core::ISessionHistoryView *history, bool show_notifications,
+    Core::UserFeedback::IFeedbackSink *feedback, bool close_after_commit) {
+  if (!document || !history) {
+    return false;
   }
-  Domain::ChunkedMap *map = ctx.document->getMap();
+  Domain::ChunkedMap *map = document->getMap();
   if (!map) {
-    return;
+    return false;
   }
 
   const Services::ClientDataService *live_client_data =
-      ctx.document->getClientData();
-  const CatalogSnapshot catalog_snap = resolveCatalog(ctx.document);
-  const bool remap_requested = ctx.dialog->shouldRemapFluidSubtypes();
-  const Domain::FluidMapping prev_fluid = map->getFormatProfile().fluid_mapping;
-  const auto plan = MapProps::planMapProperties(*map, ctx.dialog->getEdit());
+      document->getClientData();
+  const CatalogSnapshot catalog_snap = resolveCatalog(document);
+  const bool remap_requested = dialog.shouldRemapFluidSubtypes();
+  const Domain::MapFormatProfile prev_profile = map->getFormatProfile();
+  const Domain::FluidMapping prev_fluid = prev_profile.fluid_mapping;
+  const auto plan = MapProps::planMapProperties(*map, dialog.getEdit());
 
   if (!plan.supported) {
-    return;
+    return false;
   }
 
   // Never bypass an ID-space or workspace-intent conversion requirement in-place.
-  if (ctx.dialog->requiresConvertedCopy()) {
-    return;
+  if (dialog.requiresConvertedCopy()) {
+    return false;
   }
 
   const Domain::FluidMapping next_fluid =
@@ -167,23 +190,217 @@ void MapPropertiesController::commitEdit(const ProcessContext &ctx,
       .zone_codecs = zone_codecs_,
   };
   const auto apply_result = MapProps::applyMapProperties(
-      *ctx.document, *ctx.history, plan, apply_options);
+      *document, *history, plan, apply_options);
+  if (map->getFormatProfile() != prev_profile && on_format_profile_changed_) {
+    on_format_profile_changed_(session_id_);
+  }
 
-  if (ctx.show_notifications && apply_result.anyChanged()) {
-    if (apply_result.fluid_items_remapped > 0u) {
-      spdlog::info("Map properties updated ({} fluid item(s) remapped).",
-                   apply_result.fluid_items_remapped);
-    } else {
-      spdlog::info("Map properties updated!");
-    }
+  if (apply_result.anyChanged()) {
+    std::string msg =
+        (apply_result.fluid_items_remapped > 0u)
+            ? std::format("Map properties updated ({} fluid item(s) remapped).",
+                          apply_result.fluid_items_remapped)
+            : std::string("Map properties updated.");
+    Core::UserFeedback::postStatusOrLog(
+        feedback, Core::UserFeedback::Severity::Success, "MapProperties",
+        std::move(msg), show_notifications);
   }
 
   if (!close_after_commit) {
     const auto updated_meta = MapProps::readMapMetadata(*map, versions_);
     const auto updated_edit = MapProps::readMapProperties(*map);
-    ctx.dialog->syncCommittedState(updated_edit, updated_meta);
-    syncFormatContext(*ctx.dialog, *map, live_client_data);
+    dialog.syncCommittedState(updated_edit, updated_meta);
+    syncFormatContext(dialog, *map, live_client_data);
   }
+  return true;
+}
+
+void MapPropertiesController::triggerSaveConvertedCopy(
+    UI::MapPropertiesDialog &dialog, Core::IMapDocumentView *document,
+    bool show_notifications, Core::UserFeedback::IFeedbackSink *feedback,
+    std::function<void(bool accepted)> on_finished) {
+  if (!document || !document->getMap()) {
+    cancel(&dialog);
+    if (on_finished) {
+      on_finished(false);
+    }
+    return;
+  }
+  const auto plan =
+      MapProps::planMapProperties(*document->getMap(), dialog.getEdit());
+  const Domain::MapFormatProfile proposed =
+      plan.supported
+          ? plan.next_format_profile
+          : UI::MapPropertiesPanel::buildProfileFromEdit(dialog.getEdit());
+  const uint32_t next_major =
+      plan.supported ? plan.next_items_major : dialog.getEdit().items_major;
+  const uint32_t next_minor =
+      plan.supported ? plan.next_items_minor : dialog.getEdit().items_minor;
+  const bool remap_fluid = dialog.shouldRemapFluidSubtypes();
+
+  const SessionID target_sid = session_id_;
+  const auto tok = dirty_guard_.ownerToken();
+  if (on_save_converted_copy_) {
+    if (auto prev_cb = std::exchange(pending_draft_save_cb_, nullptr)) {
+      prev_cb(false);
+    }
+    pending_draft_save_cb_ = std::move(on_finished);
+    converted_copy_dialog_pending_ = true;
+    UI::MapPropertiesDialog *dlg_ptr = &dialog;
+    on_save_converted_copy_(
+        target_sid, proposed, next_major, next_minor, remap_fluid,
+        [this, tok, dlg_ptr, target_sid](bool accepted) {
+          if (!tok.isAlive()) {
+            return;
+          }
+          converted_copy_dialog_pending_ = false;
+          auto finish_cb = std::exchange(pending_draft_save_cb_, nullptr);
+          if (accepted) {
+            cancel(dlg_ptr);
+          } else {
+            dirty_guard_.focusSession(target_sid);
+          }
+          if (finish_cb) {
+            finish_cb(accepted);
+          }
+        });
+  } else {
+    cancel(&dialog);
+    if (show_notifications) {
+      Core::UserFeedback::postAlertOrLog(
+          feedback, Core::UserFeedback::Severity::Warning, "MapProperties",
+          "Save Converted Copy Unavailable",
+          "Save Converted Copy is not wired for this session.");
+    }
+    if (on_finished) {
+      on_finished(false);
+    }
+  }
+}
+
+void MapPropertiesController::requestDirtyChoice(
+    DirtyPromptReason reason, SessionID mismatched_session_id,
+    Core::UserFeedback::IFeedbackSink &sink) {
+  if (!hasDirtyDraft()) {
+    return;
+  }
+  const bool requires_converted = active_dialog_->requiresConvertedCopy();
+  std::string message;
+  if (requires_converted) {
+    message =
+        "Map Properties has format changes that require saving a converted "
+        "copy.\n\nSave a converted copy or discard your changes?";
+  } else if (reason == DirtyPromptReason::TabSwitch) {
+    message =
+        "Map Properties has unsaved changes.\n\nApply changes before "
+        "switching tabs?";
+  } else {
+    message =
+        "Map Properties has unsaved changes.\n\nApply changes before closing?";
+  }
+
+  dirty_guard_.requestChoice(
+      sink,
+      DirtyDialogGuardHelper::ChoiceSpec{
+          .message = std::move(message),
+          .source = "MapProperties",
+          .session_id = session_id_,
+          .mismatched_session_id = mismatched_session_id,
+          .is_tab_switch = (reason == DirtyPromptReason::TabSwitch),
+          .save_label =
+              requires_converted ? "Save Converted Copy..." : "Apply",
+          .save_icon = requires_converted ? ICON_FA_ARROW_RIGHT_ARROW_LEFT
+                                          : ICON_FA_FLOPPY_DISK,
+          .on_save =
+              [this]() {
+                if (!open_ || !active_dialog_) {
+                  return;
+                }
+                if (active_dialog_->requiresConvertedCopy()) {
+                  triggerSaveConvertedCopy(*active_dialog_, bound_document_,
+                                           last_show_notifications_,
+                                           dirty_guard_.effectiveFeedback());
+                  return;
+                }
+                if (commitEdit(*active_dialog_, bound_document_, bound_history_,
+                               last_show_notifications_,
+                               dirty_guard_.effectiveFeedback(), true)) {
+                  cancel(active_dialog_);
+                }
+              },
+          .on_discard = [this]() { cancel(active_dialog_); },
+      });
+}
+
+std::optional<Core::UserFeedback::DirtyDraftInfo>
+MapPropertiesController::inspectDirtyDraft(
+    std::optional<uint64_t> session_id_filter) const {
+  if (!hasDirtyDraft()) {
+    return std::nullopt;
+  }
+  if (session_id_filter.has_value() && *session_id_filter != session_id_) {
+    return std::nullopt;
+  }
+  const bool converted_copy = active_dialog_->requiresConvertedCopy();
+  return Core::UserFeedback::DirtyDraftInfo{
+      .display_name = "Map Properties",
+      .detail_line = converted_copy
+                         ? std::string("Unsaved format changes require saving "
+                                       "a converted copy.")
+                         : std::string("Unsaved map properties changes."),
+      .save_label = converted_copy ? "Save Converted Copy..." : "Apply",
+  };
+}
+
+void MapPropertiesController::saveDirtyDraft(
+    std::optional<uint64_t> session_id_filter,
+    std::function<void(bool saved)> on_done) {
+  if (!open_ ||
+      (session_id_filter.has_value() && *session_id_filter != session_id_)) {
+    if (on_done) {
+      on_done(true);
+    }
+    return;
+  }
+  if (!active_dialog_ || !active_dialog_->isOpen() ||
+      !active_dialog_->isSupported()) {
+    if (on_done) {
+      on_done(true);
+    }
+    return;
+  }
+  if (!active_dialog_->hasPendingChanges()) {
+    cancel(active_dialog_);
+    if (on_done) {
+      on_done(true);
+    }
+    return;
+  }
+  if (active_dialog_->requiresConvertedCopy()) {
+    triggerSaveConvertedCopy(*active_dialog_, bound_document_,
+                             last_show_notifications_,
+                             dirty_guard_.effectiveFeedback(),
+                             std::move(on_done));
+    return;
+  }
+  const bool ok = commitEdit(*active_dialog_, bound_document_, bound_history_,
+                             last_show_notifications_,
+                             dirty_guard_.effectiveFeedback(), true);
+  if (ok) {
+    cancel(active_dialog_);
+  }
+  if (on_done) {
+    on_done(ok);
+  }
+}
+
+void MapPropertiesController::discardDirtyDraft(
+    std::optional<uint64_t> session_id_filter) {
+  if (!open_ ||
+      (session_id_filter.has_value() && *session_id_filter != session_id_)) {
+    return;
+  }
+  cancel(active_dialog_);
 }
 
 void MapPropertiesController::processFrame(const ProcessContext &ctx) {
@@ -191,9 +408,34 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
     return;
   }
 
+  Core::UserFeedback::IFeedbackSink *sink =
+      dirty_guard_.effectiveFeedback(ctx.feedback);
+
   if (open_ && ctx.active_session_id != session_id_) {
+    if (ctx.suppress_tab_switch_prompt) {
+      return;
+    }
+    if (hasDirtyDraft() && sink != nullptr) {
+      if (dirty_guard_.canPromptTabSwitch(ctx.active_session_id,
+                                          converted_copy_dialog_pending_)) {
+        requestDirtyChoice(DirtyPromptReason::TabSwitch, ctx.active_session_id,
+                           *sink);
+      }
+      return;
+    }
     cancel(ctx.dialog);
     return;
+  }
+
+  if (open_) {
+    dirty_guard_.clearSuppressedMismatch();
+    active_dialog_ = ctx.dialog;
+    bound_document_ = ctx.document;
+    bound_history_ = ctx.history;
+    last_show_notifications_ = ctx.show_notifications;
+    if (ctx.feedback) {
+      dirty_guard_.setLastFeedback(ctx.feedback);
+    }
   }
 
   const Services::ClientDataService *live_client_data =
@@ -207,62 +449,48 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
     ctx.dialog->setFormatContext(nullptr, std::nullopt, false);
   }
 
-  const UI::MapPropertiesDialog::Result result = ctx.dialog->render();
+  const UI::MapPropertiesDialog::Result result =
+      ctx.dialog->render(dirty_guard_.isChoicePending() ||
+                         converted_copy_dialog_pending_);
 
   if (result == UI::MapPropertiesDialog::Result::None) {
     return;
   }
 
-  if (result == UI::MapPropertiesDialog::Result::Applied) {
-    if (open_ && ctx.active_session_id == session_id_) {
-      commitEdit(ctx, false);
+  if (result == UI::MapPropertiesDialog::Result::CloseRequested) {
+    if (open_ && hasDirtyDraft() && sink != nullptr) {
+      requestDirtyChoice(DirtyPromptReason::DialogClose, 0u, *sink);
+    } else {
+      cancel(ctx.dialog);
     }
     return;
   }
 
-  const bool was_open = open_;
-  const SessionID bound_session = session_id_;
-  open_ = false;
-  session_id_ = 0u;
-  active_dialog_ = nullptr;
+  if (result == UI::MapPropertiesDialog::Result::Applied) {
+    if (open_ && ctx.active_session_id == session_id_) {
+      (void)commitEdit(*ctx.dialog, ctx.document, ctx.history,
+                       ctx.show_notifications, sink, false);
+    }
+    return;
+  }
 
-  auto clearOpenRefs = [&]() noexcept { versions_ = nullptr; };
-
-  if (!was_open || !ctx.document || !ctx.document->getMap() ||
-      ctx.active_session_id != bound_session) {
-    clearOpenRefs();
+  if (!open_ || !ctx.document || !ctx.document->getMap() ||
+      ctx.active_session_id != session_id_) {
+    cancel(ctx.dialog);
     return;
   }
 
   if (result == UI::MapPropertiesDialog::Result::SaveConvertedCopy) {
-    const auto plan =
-        MapProps::planMapProperties(*ctx.document->getMap(),
-                                    ctx.dialog->getEdit());
-    const Domain::MapFormatProfile proposed =
-        plan.supported
-            ? plan.next_format_profile
-            : UI::MapPropertiesPanel::buildProfileFromEdit(
-                  ctx.dialog->getEdit());
-    const uint32_t next_major = plan.supported
-                                    ? plan.next_items_major
-                                    : ctx.dialog->getEdit().items_major;
-    const uint32_t next_minor = plan.supported
-                                    ? plan.next_items_minor
-                                    : ctx.dialog->getEdit().items_minor;
-    const bool remap_fluid = ctx.dialog->shouldRemapFluidSubtypes();
-    clearOpenRefs();
-    if (on_save_converted_copy_) {
-      on_save_converted_copy_(proposed, next_major, next_minor, remap_fluid);
-    } else if (ctx.show_notifications) {
-      spdlog::warn("Save Converted Copy is not wired for this session.");
-    }
+    triggerSaveConvertedCopy(*ctx.dialog, ctx.document, ctx.show_notifications,
+                             sink);
     return;
   }
 
   if (result == UI::MapPropertiesDialog::Result::Confirmed) {
-    commitEdit(ctx, true);
+    (void)commitEdit(*ctx.dialog, ctx.document, ctx.history,
+                     ctx.show_notifications, sink, true);
   }
-  clearOpenRefs();
+  cancel(ctx.dialog);
 }
 
 } // namespace MapEditor::Presentation

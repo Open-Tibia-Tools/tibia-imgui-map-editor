@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/ZoneBrush.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -41,18 +42,14 @@ std::unique_ptr<IZonePanelView> CanaryZonePanelView::clone() const {
 }
 
 void CanaryZonePanelView::onSessionUnbound() {
-  if (nameModalOpen_) {
-    pendingCloseNameModalTitle_ = nameModalIsRename_
-                                      ? "Rename Zone###CanaryZoneModal"
-                                      : "Add Zone###CanaryZoneModal";
-  }
   expandedZones_.clear();
   selectedZoneId_ = 0;
   selectedClusterIndex_ = -1;
-  pendingDeleteZoneId_ = 0;
+  deletedActiveZoneId_ = 0;
   shouldOpenNameModal_ = false;
   nameModalOpen_ = false;
-  deleteConfirm_.reset();
+  name_modal_escape_guard_.reset();
+  feedbackOwner_.cancelPending();
 }
 
 void CanaryZonePanelView::selectZone(const ZonePanelContext &ctx,
@@ -270,6 +267,10 @@ void CanaryZonePanelView::renderZoneRow(
 
 void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
                                      uint16_t &activeZoneId) {
+  if (deletedActiveZoneId_ != 0 && activeZoneId == deletedActiveZoneId_) {
+    activeZoneId = 0;
+    deletedActiveZoneId_ = 0;
+  }
   auto *store = ctx.map ? ctx.map->getCanaryZoneStore() : nullptr;
   if (!store) {
     ImGui::TextDisabled("Canary zone store is not active on this map.");
@@ -366,6 +367,10 @@ void CanaryZonePanelView::openAddZoneModal() noexcept {
 
 void CanaryZonePanelView::renderFooter(const ZonePanelContext &ctx,
                                        uint16_t &activeZoneId) {
+  if (deletedActiveZoneId_ != 0 && activeZoneId == deletedActiveZoneId_) {
+    activeZoneId = 0;
+    deletedActiveZoneId_ = 0;
+  }
   auto *store = ctx.map ? ctx.map->getCanaryZoneStore() : nullptr;
   const bool hasZone =
       store != nullptr && activeZoneId != 0 &&
@@ -381,9 +386,10 @@ void CanaryZonePanelView::renderFooter(const ZonePanelContext &ctx,
     openAddZoneModal();
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Create a new named zone");
-  }
+  Utils::SetTooltipOnHover(
+      store != nullptr ? "Create a new named zone"
+                       : "Canary zone store is not active on this map",
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasZone);
@@ -395,9 +401,11 @@ void CanaryZonePanelView::renderFooter(const ZonePanelContext &ctx,
     shouldOpenNameModal_ = true;
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Rename selected zone");
-  }
+  Utils::SetTooltipOnHover(
+      hasZone ? "Rename selected zone"
+              : (store != nullptr ? "Select a zone to rename"
+                                  : "Canary zone store is not active on this map"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasZone);
@@ -405,14 +413,16 @@ void CanaryZonePanelView::renderFooter(const ZonePanelContext &ctx,
     requestDeleteZone(ctx, activeZoneId);
   }
   ImGui::EndDisabled();
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Delete selected zone and clear its tiles");
-  }
+  Utils::SetTooltipOnHover(
+      hasZone ? "Delete selected zone and clear its tiles"
+              : (store != nullptr ? "Select a zone to remove"
+                                  : "Canary zone store is not active on this map"),
+      ImGuiHoveredFlags_AllowWhenDisabled);
 }
 
 void CanaryZonePanelView::requestDeleteZone(const ZonePanelContext &ctx,
                                             uint16_t zoneId) {
-  if (!ctx.map) {
+  if (!ctx.map || !ctx.feedbackSink) {
     return;
   }
   const auto *store = ctx.map->getCanaryZoneStore();
@@ -423,38 +433,101 @@ void CanaryZonePanelView::requestDeleteZone(const ZonePanelContext &ctx,
   if (name.empty()) {
     return;
   }
-  pendingDeleteZoneId_ = zoneId;
+  feedbackOwner_.cancelPending();
   const size_t tileCount = store->getTileCount(zoneId);
-  const std::string msg = std::format(
-      "Delete zone '{}' (#{})?\nThis will clear {} painted tile(s).", name,
-      zoneId, tileCount);
-  deleteConfirm_.show("Delete Zone", msg, ICON_FA_TRASH " Delete", true);
+  Core::UserFeedback::requestConfirmChoice(
+      *ctx.feedbackSink,
+      Core::UserFeedback::ConfirmChoiceSpec{
+          .severity = Core::UserFeedback::Severity::Warning,
+          .title = "Delete Zone",
+          .message = std::format(
+              "Delete zone '{}' (#{})?\nThis will clear {} painted tile(s).",
+              name, zoneId, tileCount),
+          .source = "CanaryZones",
+          .owner_token = feedbackOwner_.token(),
+          .confirm_label = "Delete",
+          .confirm_icon = ICON_FA_TRASH,
+          .confirm_emphasis =
+              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+          .on_confirm =
+              [this, ctx, zoneId]() { executeDeleteZone(ctx, zoneId); },
+          .cancel_icon = ICON_FA_XMARK,
+      });
+}
+
+void CanaryZonePanelView::executeDeleteZone(const ZonePanelContext &ctx,
+                                            uint16_t delId) {
+  if (!ctx.map || delId == 0) {
+    return;
+  }
+  auto *store = ctx.map->getCanaryZoneStore();
+  if (!store) {
+    return;
+  }
+  if (ctx.history) {
+    ctx.history->beginOperation("Delete Canary zone",
+                                Domain::History::ActionType::Delete);
+    ctx.history->recordZoneMetadataBefore(ctx.map);
+    const auto &posSet = store->getPositionsForZone(delId);
+    std::vector<Domain::Position> affected(posSet.begin(), posSet.end());
+    ctx.history->recordZonePositionsBefore(ctx.map, affected);
+  }
+  if (store->removeZone(delId)) {
+    ctx.map->markChanged();
+    expandedZones_.erase(delId);
+    deletedActiveZoneId_ = delId;
+    if (selectedZoneId_ == delId) {
+      selectedZoneId_ = 0;
+      selectedClusterIndex_ = -1;
+      if (ctx.onActiveZoneChanged) ctx.onActiveZoneChanged(0);
+    }
+    if (ctx.brushController) {
+      if (auto *zb = ctx.brushController->getZoneBrush();
+          zb && zb->getZoneId() == delId) {
+        zb->setZoneId(0, {});
+        if (ctx.brushController->getSelectedBrush() == zb) {
+          if (ctx.modeCoordinator) {
+            ctx.modeCoordinator->forgetSelectedBrush();
+          }
+        } else {
+          ctx.brushController->refreshPreviewProvider();
+        }
+      }
+    }
+    if (ctx.history) ctx.history->endOperation(ctx.map);
+    if (ctx.onMapModified) ctx.onMapModified();
+  } else if (ctx.history) {
+    ctx.history->cancelOperation();
+  }
 }
 
 void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
                                           uint16_t &activeZoneId) {
   const char *popupId = nameModalIsRename_ ? "Rename Zone###CanaryZoneModal"
                                            : "Add Zone###CanaryZoneModal";
+  const bool justOpened = shouldOpenNameModal_;
   if (shouldOpenNameModal_) {
-    ImGui::OpenPopup(popupId);
     shouldOpenNameModal_ = false;
     nameModalOpen_ = true;
+    name_modal_escape_guard_.reset();
   }
   if (!nameModalOpen_) {
     return;
   }
 
-  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  if (ImGui::BeginPopupModal(popupId, nullptr,
-                             ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoResize)) {
+  const float dpi = std::max(1.0f, ImGui::GetStyle().FontScaleDpi);
+  Utils::prepareCenteredDialogWindow(ImVec2(0.0f, 0.0f), justOpened,
+                                     ImGuiCond_Appearing, ImGuiCond_Appearing);
+  constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
+                                      ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoResize;
+  if (ImGui::Begin(popupId, nullptr, kFlags)) {
     {
       Typography::ScopedFont body_font(Typography::Role::Body);
       auto *store = ctx.map ? ctx.map->getCanaryZoneStore() : nullptr;
       ImGui::TextUnformatted("Zone name:");
-      ImGui::SetNextItemWidth(260.0f);
-      if (ImGui::IsWindowAppearing()) {
+      ImGui::SetNextItemWidth(260.0f * dpi);
+      if (justOpened || ImGui::IsWindowAppearing()) {
         ImGui::SetKeyboardFocusHere();
       }
       ImGui::InputText("##canary_zone_name", nameBuf_.data(), nameBuf_.size());
@@ -486,39 +559,30 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
       const char *okLbl = nameModalIsRename_ ? ICON_FA_CHECK " Rename"
                                              : ICON_FA_PLUS " Create";
       const char *cancelLbl = ICON_FA_XMARK " Cancel";
-      const ImGuiStyle &style = ImGui::GetStyle();
-      const float btnW = std::max(
-          92.0f, std::max(ImGui::CalcTextSize(okLbl).x,
-                          ImGui::CalcTextSize(cancelLbl).x) +
-                     style.FramePadding.x * 2.0f + 16.0f);
+      const float btnW = Utils::computeClusterButtonWidth({okLbl, cancelLbl});
       const ImVec2 btnSize(btnW, ImGui::GetFrameHeight());
-      const float totalW = btnW * 2.0f + style.ItemSpacing.x;
-      ImGui::SetCursorPosX(
-          ImGui::GetCursorPosX() +
-          std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+      Utils::alignRightCluster(2u, btnW);
 
-      const ImVec4 accent = SemanticColors::INFO;
-      ImGui::BeginDisabled(!valid);
-      ImGui::PushStyleColor(ImGuiCol_Button, accent);
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
-      ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
-      const bool pressedOk = ImGui::Button(okLbl, btnSize);
-      ImGui::PopStyleColor(4);
-      ImGui::EndDisabled();
-      if (!valid) {
-        const char *disTip =
-            reservedDefault
-                ? "'default' is reserved by Canary and cannot be used as a zone name"
-                : (duplicate ? "A zone with this name already exists"
-                             : "Enter a zone name");
-        Utils::SetTooltipOnHover(disTip, ImGuiHoveredFlags_AllowWhenDisabled);
-      }
+      const bool pressedOk = Utils::renderAccentButton(
+          okLbl, SemanticColors::INFO, btnSize, !valid);
+      const char *okTip =
+          valid
+              ? (nameModalIsRename_ ? "Rename zone (Enter)"
+                                    : "Create zone (Enter)")
+              : (reservedDefault
+                     ? "'default' is reserved by Canary and cannot be used as a zone name"
+                     : (duplicate ? "A zone with this name already exists"
+                                  : (store == nullptr
+                                         ? "Canary zone store is not active on this map"
+                                         : "Enter a zone name")));
+      Utils::SetTooltipOnHover(okTip, ImGuiHoveredFlags_AllowWhenDisabled);
 
       const bool pressedEnter =
-          valid && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-          (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-           ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+          valid && !justOpened && !ImGui::IsWindowAppearing() &&
+          !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+          (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+           ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
       if (pressedOk || pressedEnter) {
         if (ctx.history) {
           ctx.history->beginOperation(nameModalIsRename_ ? "Rename Canary zone"
@@ -546,75 +610,30 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
             ctx.history->cancelOperation();
           }
         }
-        ImGui::CloseCurrentPopup();
         nameModalOpen_ = false;
+        name_modal_escape_guard_.reset();
       }
 
       ImGui::SameLine();
-      if (ImGui::Button(cancelLbl, btnSize) ||
-          (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-           ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-        ImGui::CloseCurrentPopup();
+      const bool escCancel = name_modal_escape_guard_.consumeEscapeIfSafe();
+      if (Utils::renderSubtleDismissButton(cancelLbl, btnSize) || escCancel) {
         nameModalOpen_ = false;
+        name_modal_escape_guard_.reset();
       }
+      Utils::SetTooltipOnHover("Cancel (Esc)");
     }
-    ImGui::EndPopup();
-  } else {
-    nameModalOpen_ = false;
   }
+  ImGui::End();
 }
 
 void CanaryZonePanelView::renderModals(const ZonePanelContext &ctx,
                                        uint16_t &activeZoneId) {
-  if (shouldOpenNameModal_) {
-    pendingCloseNameModalTitle_.clear();
+  if (deletedActiveZoneId_ != 0 && activeZoneId == deletedActiveZoneId_) {
+    activeZoneId = 0;
+    deletedActiveZoneId_ = 0;
   }
-  Utils::drainPendingPopupModalClose(pendingCloseNameModalTitle_);
   if (ctx.map) {
     renderNameModal(ctx, activeZoneId);
-  }
-
-  if (deleteConfirm_.render() == ConfirmationDialog::Result::Confirmed &&
-      ctx.map && pendingDeleteZoneId_ != 0) {
-    const uint16_t delId = pendingDeleteZoneId_;
-    pendingDeleteZoneId_ = 0;
-    if (auto *store = ctx.map->getCanaryZoneStore()) {
-      if (ctx.history) {
-        ctx.history->beginOperation("Delete Canary zone",
-                                    Domain::History::ActionType::Delete);
-        ctx.history->recordZoneMetadataBefore(ctx.map);
-        const auto &posSet = store->getPositionsForZone(delId);
-        std::vector<Domain::Position> affected(posSet.begin(), posSet.end());
-        ctx.history->recordZonePositionsBefore(ctx.map, affected);
-      }
-      if (store->removeZone(delId)) {
-        ctx.map->markChanged();
-        expandedZones_.erase(delId);
-        if (activeZoneId == delId) {
-          activeZoneId = 0;
-          selectedZoneId_ = 0;
-          selectedClusterIndex_ = -1;
-          if (ctx.onActiveZoneChanged) ctx.onActiveZoneChanged(0);
-        }
-        if (ctx.brushController) {
-          if (auto *zb = ctx.brushController->getZoneBrush();
-              zb && zb->getZoneId() == delId) {
-            zb->setZoneId(0, {});
-            if (ctx.brushController->getSelectedBrush() == zb) {
-              if (ctx.modeCoordinator) {
-                ctx.modeCoordinator->forgetSelectedBrush();
-              }
-            } else {
-              ctx.brushController->refreshPreviewProvider();
-            }
-          }
-        }
-        if (ctx.history) ctx.history->endOperation(ctx.map);
-        if (ctx.onMapModified) ctx.onMapModified();
-      } else if (ctx.history) {
-        ctx.history->cancelOperation();
-      }
-    }
   }
 }
 

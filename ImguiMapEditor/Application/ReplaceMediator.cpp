@@ -1,19 +1,23 @@
 #include "Application/ReplaceMediator.h"
 
 #include "Application/ClientVersionManager.h"
+#include "Application/DialogContainer.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
+#include "Application/UIComponentContainer.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/WorkspaceController.h"
 #include "Core/BrushId.h"
 #include "Core/Config.h"
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Core/FloorIterator.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Presentation/MenuBar.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/Replace/OklabTuningDialog.h"
@@ -22,8 +26,10 @@
 #include "UI/Ribbon/Panels/EditPanel.h"
 
 #include <algorithm>
+#include <format>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -42,6 +48,31 @@ ReplaceMediator::ReplaceMediator()
 
 ReplaceMediator::~ReplaceMediator() { selection_observer_.reset(); }
 
+void ReplaceMediator::wire(const AppWiringContext &ctx) {
+  auto *sr = ctx.settings_registry;
+  auto *ui = ctx.ui;
+  auto *dlgs = ctx.dialogs;
+  wire(Context{
+      .tab_manager = ctx.tab_manager,
+      .version_manager = ctx.version_manager,
+      .app_settings = sr ? &sr->getAppSettings() : nullptr,
+      .settings_registry = sr,
+      .view_settings = sr ? &sr->getViewSettings() : nullptr,
+      .technical_items = sr ? &sr->getTechnicalItems() : nullptr,
+      .brush_system = ctx.brush_system,
+      .map_panel = ui ? ui->map_panel.get() : nullptr,
+      .menu_bar = ui ? ui->menu_bar.get() : nullptr,
+      .edit_panel = ui ? ui->edit_panel_ptr : nullptr,
+      .hotkey = ui ? ui->hotkey_controller.get() : nullptr,
+      .workspace_controller = ui ? ui->workspace_controller.get() : nullptr,
+      .replace_controller = ui ? ui->replace_controller.get() : nullptr,
+      .replace_dialog = dlgs ? &dlgs->replace_dialog : nullptr,
+      .oklab_tuning_dialog = dlgs ? &dlgs->oklab_tuning_dialog : nullptr,
+      .rule_name_dialog = dlgs ? &dlgs->rule_name_dialog : nullptr,
+      .feedback_sink = ctx.feedback_service,
+  });
+}
+
 void ReplaceMediator::wire(const Context &ctx) {
   ctx_ = ctx;
   modals_.bind(ReplaceModalCoordinator::Refs{
@@ -49,8 +80,7 @@ void ReplaceMediator::wire(const Context &ctx) {
       .replace_dialog = ctx_.replace_dialog,
       .oklab_tuning_dialog = ctx_.oklab_tuning_dialog,
       .rule_name_dialog = ctx_.rule_name_dialog,
-      .replace_confirm = ctx_.replace_confirm,
-      .replace_unsaved_rules = ctx_.replace_unsaved_rules,
+      .feedback_sink = ctx_.feedback_sink,
   });
 
   auto *ctrl = ctx_.replace_controller;
@@ -73,6 +103,7 @@ void ReplaceMediator::wire(const Context &ctx) {
   }
 
   if (ctrl) {
+    ctrl->setFeedbackSink(ctx_.feedback_sink);
     ctrl->setSessionResolver(
         [this](Controllers::SessionID sid) { return resolveSessionBinding(sid); });
     ctrl->setOnConfirmExecuteRequested(
@@ -80,8 +111,24 @@ void ReplaceMediator::wire(const Context &ctx) {
           modals_.confirmExecuteReplace(sid, std::move(title), std::move(msg));
         });
     ctrl->setOnAutoMatchFeedback(
-        [](std::string /*title*/, std::string msg, bool has_warnings) {
-          if (has_warnings) {
+        [this](std::string /*title*/, std::string msg, bool has_warnings) {
+          const auto sev = has_warnings
+                               ? Core::UserFeedback::Severity::Warning
+                               : Core::UserFeedback::Severity::Info;
+          if (ctx_.replace_controller) {
+            if (const auto active_sid =
+                    ctx_.replace_controller->getActiveSessionId()) {
+              ctx_.replace_controller->setSessionBanner(*active_sid, sev, msg);
+            }
+          }
+          if (ctx_.feedback_sink) {
+            ctx_.feedback_sink->postStatus({
+                .severity = sev,
+                .summary = std::move(msg),
+                .source = "Replace",
+                .record_in_log = has_warnings,
+            });
+          } else if (has_warnings) {
             spdlog::warn("{}", msg);
           } else {
             spdlog::info("{}", msg);
@@ -119,23 +166,10 @@ bool ReplaceMediator::isReplaceUiFocused() const noexcept {
   return replace_focused || tuning_focused;
 }
 
-AppLogic::EditorSession *
-ReplaceMediator::findSessionById(Controllers::SessionID sid) const noexcept {
-  if (!ctx_.tab_manager) {
-    return nullptr;
-  }
-  for (int i = 0; i < ctx_.tab_manager->getTabCount(); ++i) {
-    if (auto *cand = ctx_.tab_manager->getSession(i);
-        cand && cand->getID() == sid) {
-      return cand;
-    }
-  }
-  return nullptr;
-}
-
 Controllers::ReplaceSessionBinding
 ReplaceMediator::resolveSessionBinding(Controllers::SessionID sid) const {
-  auto *session = findSessionById(sid);
+  auto *session =
+      ctx_.tab_manager ? ctx_.tab_manager->findSessionById(sid) : nullptr;
   if (!session) {
     return {};
   }
@@ -158,10 +192,20 @@ ReplaceMediator::resolveSessionBinding(Controllers::SessionID sid) const {
       .map_mutation_epoch = session->getMapMutationEpoch(),
       .build_viewport_region = [this]() { return buildViewportRegion(); },
       .notify_tiles_mutated =
-          [this, sid](std::span<const Domain::Position> positions) {
-            if (!positions.empty()) {
-              if (auto *s = findSessionById(sid)) {
+          [tabs = ctx_.tab_manager,
+           sid](std::span<const Domain::Position> positions) {
+            if (!positions.empty() && tabs) {
+              if (auto *s = tabs->findSessionById(sid)) {
                 s->notifyTilesMutated(positions);
+              }
+            }
+          },
+      .notify_tiles_visual_rollback =
+          [tabs = ctx_.tab_manager,
+           sid](std::span<const Domain::Position> positions) {
+            if (!positions.empty() && tabs) {
+              if (auto *s = tabs->findSessionById(sid)) {
+                s->notifyTilesVisualRollback(positions);
               }
             }
           },
@@ -375,6 +419,9 @@ void ReplaceMediator::renderEditorWindow(
       .planning_progress = plan_progress.fraction(),
       .planning_done_units = plan_progress.completed_units,
       .planning_total_units = plan_progress.total_units,
+      .banner_visible = state->banner_visible,
+      .banner_severity = state->banner_severity,
+      .banner_message = state->banner_message,
       .selected_suggestion_item_id = state->selected_suggestion_item_id,
       .view_settings = app ? &ctx_.app_settings->replaceTool : nullptr,
       .settings_dirty_out = &settings_dirty,
@@ -497,6 +544,7 @@ void ReplaceMediator::dispatchAction(
           [&](const CancelPlanningAction &) { ctrl->cancelActivePlan(); },
           [&](const ExecuteReplaceAction &) { (void)ctrl->requestExecute(sid); },
           [&](const RequestCloseAction &) { modals_.requestClose(sid); },
+          [&](const DismissBannerAction &) { ctrl->dismissSessionBanner(sid); },
       },
       action);
 }
@@ -591,6 +639,76 @@ void ReplaceMediator::onClientLoaded() {
   if (ctx_.replace_controller) {
     ctx_.replace_controller->onClientLoaded();
   }
+}
+
+std::vector<Controllers::SessionID> ReplaceMediator::collectDirtyRuleSessions(
+    std::optional<uint64_t> session_id_filter) const {
+  std::vector<Controllers::SessionID> out;
+  if (!ctx_.replace_controller) return out;
+  auto tryPush = [&](Controllers::SessionID sid) {
+    if (sid == 0u || std::find(out.begin(), out.end(), sid) != out.end()) {
+      return;
+    }
+    if (const auto *st = ctx_.replace_controller->findSessionState(sid);
+        st && st->rules_dirty) {
+      out.push_back(sid);
+    }
+  };
+  if (session_id_filter.has_value()) {
+    tryPush(*session_id_filter);
+    return out;
+  }
+  if (ctx_.tab_manager) {
+    for (int i = 0; i < ctx_.tab_manager->getTabCount(); ++i) {
+      if (const auto *s = ctx_.tab_manager->getSession(i)) tryPush(s->getID());
+    }
+  }
+  if (const auto active = ctx_.replace_controller->getActiveSessionId()) {
+    tryPush(*active);
+  }
+  return out;
+}
+
+std::optional<Core::UserFeedback::DirtyDraftInfo>
+ReplaceMediator::inspectDirtyDraft(
+    std::optional<uint64_t> session_id_filter) const {
+  const auto dirty_sids = collectDirtyRuleSessions(session_id_filter);
+  if (dirty_sids.empty()) return std::nullopt;
+  std::string detail;
+  if (dirty_sids.size() == 1u) {
+    const auto *st = ctx_.replace_controller->findSessionState(dirty_sids[0]);
+    const size_t n = st ? st->rule_model.getRuleCount() : 0u;
+    detail = (st && !st->active_rule_set_name.empty())
+                 ? std::format("Rule set '{}' has unsaved changes ({} rule(s)).",
+                               st->active_rule_set_name, n)
+                 : std::format("Unsaved replace rules ({} rule(s)).", n);
+  } else {
+    detail = std::format("{} tab(s) have unsaved replace rules.", dirty_sids.size());
+  }
+  return Core::UserFeedback::DirtyDraftInfo{
+      .display_name = "Replace Rules",
+      .detail_line = std::move(detail),
+      .save_label = "Save",
+  };
+}
+
+void ReplaceMediator::saveDirtyDraft(std::optional<uint64_t> session_id_filter,
+                                     std::function<void(bool saved)> on_done) {
+  auto dirty_sids = collectDirtyRuleSessions(session_id_filter);
+  if (dirty_sids.empty()) {
+    if (on_done) on_done(true);
+    return;
+  }
+  modals_.saveDirtySessions(std::move(dirty_sids), std::move(on_done));
+}
+
+void ReplaceMediator::discardDirtyDraft(
+    std::optional<uint64_t> session_id_filter) {
+  for (const auto sid : collectDirtyRuleSessions(session_id_filter)) {
+    modals_.discardDirtyRulesForSession(sid);
+  }
+  syncPreviewFromController();
+  syncCanvasHotkeyBlock();
 }
 
 void ReplaceMediator::bindSelectionObserver(Core::IEditorSessionView *session) {

@@ -97,6 +97,11 @@ public:
   FrameAction render(const RenderContext &ctx, bool *p_visible = nullptr);
 
   void reset() noexcept;
+  [[nodiscard]] bool hasUncommittedEdit() const noexcept {
+    return inspector_.hasUncommittedEdit(selected_target_);
+  }
+  bool flushPendingEdit(
+      const std::function<void(const FrameAction &)> &on_action);
 
   [[nodiscard]] bool isVisible() const noexcept { return visible_; }
   void setVisible(bool visible) noexcept { visible_ = visible; }
@@ -172,6 +177,12 @@ public:
 
 private:
   void resetInspectorState() noexcept;
+  [[nodiscard]] bool
+  willSelectionSwitch(const RenderContext &ctx) const noexcept;
+  [[nodiscard]] FrameAction buildFlushAction() const noexcept;
+  void flushPendingEditForCurrentTarget(
+      const RenderContext &ctx,
+      const std::function<void(FrameAction &&)> &emit_action);
   [[nodiscard]] const Domain::Tile *
   refreshFromSelection(const RenderContext &ctx);
   [[nodiscard]] const Domain::Tile *
@@ -190,9 +201,10 @@ private:
       const RenderContext &ctx, const Domain::Tile *tile, float width,
       float height, float hdr_h,
       const std::function<void(FrameAction &&)> &emit_action);
-  void handleLocalStackSelection(const RenderContext &ctx,
-                                 const Domain::Tile *tile,
-                                 const Properties::TileStackAction &action);
+  void handleLocalStackSelection(
+      const RenderContext &ctx, const Domain::Tile *tile,
+      const Properties::TileStackAction &action,
+      const std::function<void(FrameAction &&)> &emit_action);
 
   Domain::Position current_pos_{-1, -1, -1};
   Services::Properties::PropertyTarget selected_target_{};
@@ -206,6 +218,7 @@ private:
 
   bool visible_ = true;
   bool focus_requested_ = false;
+  bool inspector_had_active_input_ = false;
   bool is_wide_layout_ = false;
   float split_ratio_h_ = 0.44f;
   float split_ratio_v_ = 0.45f;

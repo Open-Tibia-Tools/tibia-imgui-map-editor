@@ -4,6 +4,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -63,6 +64,10 @@ public:
               SDL_GPUCopyPass *copy_pass = nullptr);
 
   void stageUpdate(uint32_t sprite_id, const AtlasRegion &region);
+  void discardStagedIds(std::span<const uint32_t> sprite_ids);
+  void invalidateRange(uint32_t start_id, uint32_t end_id_exclusive,
+                       std::span<const uint32_t> evicted_ids,
+                       SDL_GPUCopyPass *copy_pass = nullptr);
 
   void flushDirty(GpuDevice &device, SDL_GPUCopyPass *copy_pass = nullptr,
                   GpuStagingRing *staging = nullptr);

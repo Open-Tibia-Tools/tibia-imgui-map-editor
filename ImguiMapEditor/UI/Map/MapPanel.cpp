@@ -634,4 +634,36 @@ void MapPanel::renderBackground() {
                            Config::Colors::MAP_BACKGROUND);
 }
 
+void MapPanel::renderFrozenViewport(Rendering::MapRenderer *renderer) {
+  const ImVec2 cursor_pos = ImGui::GetCursorScreenPos();
+  const ImVec2 avail_size = ImGui::GetContentRegionAvail();
+
+  const float x = std::floor(cursor_pos.x);
+  const float y = std::floor(cursor_pos.y);
+  const float w = std::max(1.0f, std::floor(avail_size.x));
+  const float h = std::max(1.0f, std::floor(avail_size.y));
+
+  camera_.setViewport(glm::vec2(x, y), glm::vec2(w, h));
+  is_hovered_ = false;
+  is_focused_ = false;
+  wants_crosshair_cursor_ = false;
+
+  if (renderer) {
+    if (const Core::TextureHandle tex_handle = renderer->getTextureHandle();
+        tex_handle.isValid()) {
+      ImGui::SetCursorScreenPos(ImVec2(x, y));
+      UI::imageNearest(tex_handle, ImVec2(w, h), ImVec2(0.0f, 0.0f),
+                       ImVec2(1.0f, 1.0f));
+    } else {
+      renderBackground();
+    }
+  } else {
+    renderBackground();
+  }
+
+  ImDrawList *draw_list = ImGui::GetWindowDrawList();
+  draw_list->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h),
+                           IM_COL32(0, 0, 0, 72));
+}
+
 } // namespace MapEditor::UI

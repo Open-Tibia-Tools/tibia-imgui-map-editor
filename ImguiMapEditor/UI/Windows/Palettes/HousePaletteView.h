@@ -1,6 +1,6 @@
 #pragma once
 
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "Core/ScopedOwnerToken.h"
 #include "UI/Dialogs/EditHouseDialog.h"
 #include "UI/Widgets/EntityListToolbar.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
@@ -58,6 +58,7 @@ private:
                    bool activateBrush, bool exitMode = false);
   void addHouse(const HardcodedPaletteContext &ctx);
   void requestDeleteHouse(const HardcodedPaletteContext &ctx, uint32_t houseId);
+  void executeDeleteHouse(const HardcodedPaletteContext &ctx, uint32_t delId);
   void renderHouseTooltip(const Domain::ChunkedMap &map,
                           const Domain::House &house, size_t walkableSqm,
                           const std::string &formattedRent) const;
@@ -73,12 +74,11 @@ private:
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   int32_t selectedTownFilter_ = -1; // -1 = All Towns, 0 = No Town, >0 = Town ID
   uint32_t selectedHouseId_ = 0;
-  uint32_t pendingDeleteHouseId_ = 0;
   bool houseExitMode_ = false;
   bool pendingActiveHouseReset_ = false;
 
   EditHouseDialog editDialog_;
-  ConfirmationDialog deleteConfirm_;
+  Core::ScopedOwner feedbackOwner_;
 
   mutable const Domain::ChunkedMap *cachedMap_ = nullptr;
   mutable uint32_t cachedRevision_ = 0;

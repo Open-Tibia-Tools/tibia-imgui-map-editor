@@ -186,10 +186,23 @@ void EditorSession::notifyTilesMutated(
   ++map_mutation_epoch_;
   reconcileSearchResults(positions);
   updateUniquenessIndexForTiles(positions);
+  if (document_) {
+    document_->setModified(true);
+  }
   if (on_tiles_mutated_callback_) {
     on_tiles_mutated_callback_(positions);
-  } else if (document_) {
-    document_->setModified(true);
+  }
+}
+
+void EditorSession::notifyTilesVisualRollback(
+    std::span<const Domain::Position> positions) {
+  if (positions.empty()) {
+    return;
+  }
+  reconcileSearchResults(positions);
+  updateUniquenessIndexForTiles(positions);
+  if (on_tiles_mutated_callback_) {
+    on_tiles_mutated_callback_(positions);
   }
 }
 
@@ -328,9 +341,10 @@ size_t EditorSession::rotateSelection(bool clockwise) {
 std::string EditorSession::undo() {
   const auto *store =
       client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
+  const uint64_t rev_before = document_->getHistoryManager().currentRevisionId();
   std::vector<Domain::Position> affected;
   std::string desc = document_->undo(store, selection_service_.get(), &affected);
-  if (!desc.empty()) {
+  if (document_->getHistoryManager().currentRevisionId() != rev_before) {
     ++map_mutation_epoch_;
     if (!affected.empty()) {
       reconcileSearchResults(affected);
@@ -343,9 +357,10 @@ std::string EditorSession::undo() {
 std::string EditorSession::redo() {
   const auto *store =
       client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
+  const uint64_t rev_before = document_->getHistoryManager().currentRevisionId();
   std::vector<Domain::Position> affected;
   std::string desc = document_->redo(store, selection_service_.get(), &affected);
-  if (!desc.empty()) {
+  if (document_->getHistoryManager().currentRevisionId() != rev_before) {
     ++map_mutation_epoch_;
     if (!affected.empty()) {
       reconcileSearchResults(affected);

@@ -18,6 +18,9 @@ class BrushRegistry;
 namespace Core {
 class IMapDocumentView;
 class ISessionHistoryView;
+namespace UserFeedback {
+class IFeedbackSink;
+}
 } // namespace Core
 
 namespace Services {
@@ -59,6 +62,7 @@ struct Context {
 
   bool show_notifications = true;
   bool notify_noop_actions = false;
+  Core::UserFeedback::IFeedbackSink *feedback = nullptr;
 };
 
 struct Result {

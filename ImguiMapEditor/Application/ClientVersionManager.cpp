@@ -1,63 +1,11 @@
 #include "ClientVersionManager.h"
-#include "Application/AppStateManager.h"
-#include "Controllers/StartupController.h"
-#include "Controllers/WorkspaceController.h"
-#include "MapOperationHandler.h"
-#include "MapTabManager.h"
-#include "Rendering/Frame/RenderingManager.h"
+#include "Core/Feedback/IFeedbackSink.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/StoragePaths.h"
-#include "SessionLifecycleManager.h"
-#include "UI/Dialogs/UnsavedChangesModal.h"
-#include "UI/PreferencesDialog.h"
 #include <format>
+#include <spdlog/spdlog.h>
 
 namespace MapEditor {
-
-VersionSwitchCallbacks
-buildVersionSwitchCallbacks(const VersionSwitchDependencies &deps) {
-  return {.on_release_renderer =
-              [rm = deps.rendering_manager]() {
-                if (rm)
-                  rm->release();
-              },
-          .on_destroy_sessions =
-              [sl = deps.session_lifecycle, rm = deps.rendering_manager]() {
-                if (sl && rm)
-                  sl->destroyPendingSessions(*rm);
-              },
-          .on_unbind_ui =
-              [wc = deps.workspace_controller, prefs = deps.preferences]() {
-                if (wc) {
-                  wc->unbindSession();
-                }
-                if (prefs) {
-                  prefs->setSecondaryClientProvider(nullptr);
-                }
-              },
-          .on_clear_map_operations =
-              [ops = deps.map_operations]() {
-                if (ops) {
-                  ops->setExistingResources(nullptr, nullptr);
-                }
-              },
-          .on_transition_to_welcome =
-              [sm = deps.state_manager]() {
-                if (sm) {
-                  sm->transition(AppStateManager::State::Startup);
-                }
-              },
-          .on_select_target_client =
-              [sc = deps.startup_controller](uint32_t target_index) {
-                if (!sc) {
-                  return;
-                }
-                sc->refreshCaches();
-                if (target_index != 0) {
-                  sc->selectClientForSwitch(target_index);
-                }
-              }};
-}
 
 void ClientVersionManager::setClientData(
     std::unique_ptr<Services::ClientDataService> data) {
@@ -69,6 +17,9 @@ void ClientVersionManager::setClientData(
 void ClientVersionManager::setSpriteManager(
     std::unique_ptr<Services::SpriteManager> sprites) {
   sprite_manager_ = std::move(sprites);
+  last_reported_failed_sprites_ = 0u;
+  last_sprite_error_report_time_ = {};
+  has_reported_sprite_errors_ = false;
   spdlog::info("ClientVersionManager: Sprite manager set ({})",
                sprite_manager_ ? "valid" : "null");
 }
@@ -98,14 +49,50 @@ void ClientVersionManager::setWorkspaceMappingIntent(
       intent.zone_system_id.empty() ? "none" : intent.zone_system_id);
 }
 
-void ClientVersionManager::update() {
-  // Drive async sprite loading
-  if (sprite_manager_) {
-    sprite_manager_->processAsyncLoads();
+void ClientVersionManager::update(Core::UserFeedback::IFeedbackSink *feedback) {
+  if (!sprite_manager_) {
+    return;
   }
+  sprite_manager_->processAsyncLoads();
+  if (!feedback) {
+    return;
+  }
+
+  const size_t failed = sprite_manager_->getFailedLoadCount();
+  if (failed <= last_reported_failed_sprites_) {
+    return;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  constexpr auto kSpriteErrorReportDebounce = std::chrono::seconds{2};
+  if (has_reported_sprite_errors_ &&
+      (now - last_sprite_error_report_time_) < kSpriteErrorReportDebounce) {
+    return;
+  }
+
+  const size_t delta = failed - last_reported_failed_sprites_;
+  last_reported_failed_sprites_ = failed;
+  last_sprite_error_report_time_ = now;
+  has_reported_sprite_errors_ = true;
+
+  feedback->postStatus({
+      .severity = Core::UserFeedback::Severity::Warning,
+      .summary =
+          (delta == failed)
+              ? std::format(
+                    "{} client sprite{} failed to load (open log for details).",
+                    failed, failed == 1u ? "" : "s")
+              : std::format("{} client sprite{} failed to load (+{} new).",
+                            failed, failed == 1u ? "" : "s", delta),
+      .source = "Sprites",
+      .record_in_log = true,
+  });
 }
 
 void ClientVersionManager::clearSecondaryClient() {
+  if (sprite_manager_) {
+    sprite_manager_->setSecondarySpriteSource(nullptr);
+  }
   if (secondary_client_) {
     spdlog::info("ClientVersionManager: Clearing secondary client");
     secondary_client_->clear();
@@ -116,12 +103,13 @@ void ClientVersionManager::clearSecondaryClient() {
 void ClientVersionManager::releaseAll() {
   spdlog::info("ClientVersionManager: Releasing all resources");
 
-  // Release in reverse order of typical usage
+  if (sprite_manager_) {
+    sprite_manager_->setSecondarySpriteSource(nullptr);
+  }
   clearSecondaryClient();
 
   // Destroy client data first, as it contains ItemTypes that hold raw pointers
   // (cached_sprite_region) to resources owned by SpriteManager (AtlasManager).
-  // This ensures ItemTypes are destroyed before the memory they point to is invalid.
   if (client_data_) {
     client_data_.reset();
   }
@@ -133,6 +121,9 @@ void ClientVersionManager::releaseAll() {
   loaded_client_snapshot_.reset();
   workspace_mapping_intent_.reset();
   loaded_client_index_ = 0;
+  last_reported_failed_sprites_ = 0u;
+  last_sprite_error_report_time_ = {};
+  has_reported_sprite_errors_ = false;
 
   spdlog::info("ClientVersionManager: All resources released");
 }
@@ -166,112 +157,6 @@ bool ClientVersionManager::preflightTargetClient(
   }
 
   return true;
-}
-
-bool ClientVersionManager::initiateSwitchToClient(
-    uint32_t target_client_index,
-    const Services::ClientVersionRegistry &registry,
-    AppLogic::MapTabManager &tab_manager,
-    AppLogic::SessionLifecycleManager *lifecycle,
-    UI::UnsavedChangesModal &unsaved_modal,
-    AppLogic::MapOperationHandler &map_ops,
-    const VersionSwitchCallbacks &callbacks,
-    bool *out_preflight_ok,
-    bool *pending_switch_execution) {
-  // Phase 1 (Preflight): validate target BEFORE prompting or closing any session
-  std::string error;
-  if (!preflightTargetClient(registry, target_client_index, &error)) {
-    spdlog::error("ClientVersionManager: Preflight failed for client #{}: {}",
-                  target_client_index, error);
-    if (out_preflight_ok) {
-      *out_preflight_ok = false;
-    }
-    return false;
-  }
-
-  if (out_preflight_ok) {
-    *out_preflight_ok = true;
-  }
-  pending_switch_target_index_ = target_client_index;
-
-  // Phase 2: prompt if any tab is dirty; defer or execute switch only when safe
-  return initiateVersionSwitch(tab_manager, lifecycle, unsaved_modal, map_ops,
-                               callbacks, pending_switch_execution);
-}
-
-bool ClientVersionManager::initiateVersionSwitch(
-    AppLogic::MapTabManager &tab_manager,
-    AppLogic::SessionLifecycleManager *lifecycle,
-    UI::UnsavedChangesModal &unsaved_modal,
-    AppLogic::MapOperationHandler &map_ops,
-    const VersionSwitchCallbacks &callbacks,
-    bool *pending_switch_execution) {
-  // Check for unsaved changes
-  if (tab_manager.hasUnsavedChanges()) {
-    // Set up modal with save callback and clear any stale single-tab discard callback
-    unsaved_modal.setSaveCallback(
-        [&map_ops]() { map_ops.handleSaveAllMaps(); });
-    unsaved_modal.setDiscardCallback(nullptr);
-
-    // Show the modal - user will choose Save/Discard/Cancel
-    unsaved_modal.show("All open maps");
-    return true; // Pending user decision
-  }
-
-  // No unsaved changes - defer execution to post-render when requested
-  if (pending_switch_execution) {
-    *pending_switch_execution = true;
-    return false;
-  }
-
-  performVersionSwitch(tab_manager, lifecycle, callbacks);
-  return false; // Switch completed
-}
-
-void ClientVersionManager::performVersionSwitch(
-    AppLogic::MapTabManager &tab_manager,
-    AppLogic::SessionLifecycleManager *lifecycle,
-    const VersionSwitchCallbacks &callbacks) {
-  spdlog::info("Switching client version...");
-
-  const uint32_t target_index = pending_switch_target_index_;
-  pending_switch_target_index_ = 0;
-
-  if (callbacks.on_unbind_ui) {
-    callbacks.on_unbind_ui();
-  }
-
-  // Close all tabs by moving them to the deferred destruction queue
-  if (lifecycle) {
-    lifecycle->queueSessionsForDestruction(tab_manager.extractAllSessions());
-  }
-
-  // Destroy queued sessions before releasing renderer & client data
-  if (callbacks.on_destroy_sessions) {
-    callbacks.on_destroy_sessions();
-  }
-
-  // Execute cleanup callbacks in order
-  if (callbacks.on_release_renderer) {
-    callbacks.on_release_renderer();
-  }
-
-  // Release all owned resources (also clears loaded snapshot)
-  releaseAll();
-
-  if (callbacks.on_clear_map_operations) {
-    callbacks.on_clear_map_operations();
-  }
-
-  if (callbacks.on_transition_to_welcome) {
-    callbacks.on_transition_to_welcome();
-  }
-
-  if (callbacks.on_select_target_client) {
-    callbacks.on_select_target_client(target_index);
-  }
-
-  spdlog::info("Client version resources unloaded, ready for new version");
 }
 
 } // namespace MapEditor

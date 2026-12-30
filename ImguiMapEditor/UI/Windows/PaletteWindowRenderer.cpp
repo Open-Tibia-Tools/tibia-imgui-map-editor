@@ -33,17 +33,19 @@ void PaletteWindowRenderer::rebuildTilesetLabels(
 
   for (size_t i = 0; i < tilesetNames.size(); ++i) {
     const auto &name = tilesetNames[i];
+    const std::string safeName = Utils::escapeImGuiLabel(name);
     if (nameCounts[name] <= 1) {
-      tilesetDisplayLabels_.push_back(std::format("{}##tileset_{}", name, i));
+      tilesetDisplayLabels_.push_back(std::format("{}##tileset_{}", safeName, i));
       continue;
     }
     const auto *ts = palette ? palette->getTilesetAt(i) : nullptr;
     const auto stem =
         (ts && !ts->getSourceFile().empty())
-            ? MapEditor::Utils::fromUtf8Path(ts->getSourceFile().stem())
+            ? Utils::escapeImGuiLabel(
+                  MapEditor::Utils::fromUtf8Path(ts->getSourceFile().stem()))
             : std::format("{}", i);
     tilesetDisplayLabels_.push_back(
-        std::format("{} [{}]##tileset_{}", name, stem, i));
+        std::format("{} [{}]##tileset_{}", safeName, stem, i));
   }
 }
 
@@ -71,11 +73,12 @@ std::string PaletteWindowRenderer::formatWindowTitle(
     icon = activeHardcoded->icon();
     label = std::string(activeHardcoded->displayName());
   }
+  const std::string safeLabel = Utils::escapeImGuiLabel(label);
   if (instanceId > 1) {
-    return std::format("{} {} ({})###PaletteWindow_{}", icon, label, instanceId,
-                       instanceId);
+    return std::format("{} {} ({})###PaletteWindow_{}", icon, safeLabel,
+                       instanceId, instanceId);
   }
-  return std::format("{} {}###PaletteWindow_1", icon, label);
+  return std::format("{} {}###PaletteWindow_1", icon, safeLabel);
 }
 
 void PaletteWindowRenderer::renderPaletteSwitcher(
@@ -100,7 +103,8 @@ void PaletteWindowRenderer::renderPaletteSwitcher(
         ImGui::PushID(idx++);
         const bool isSel =
             view.activeHardcodedId.empty() && view.activeDynamicName == name;
-        const std::string itemLbl = std::format("{} {}", ICON_FA_PALETTE, name);
+        const std::string itemLbl =
+            std::format("{} {}", ICON_FA_PALETTE, Utils::escapeImGuiLabel(name));
         if (ImGui::Selectable(itemLbl.c_str(), isSel)) {
           action.selectDynamicPalette = name;
         }

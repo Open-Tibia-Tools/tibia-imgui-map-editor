@@ -6,6 +6,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/ImGuiTexture.h"
+#include "UI/Widgets/PickModeBanner.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "Utils/PositionUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -371,41 +372,13 @@ renderTeleportActionButtons(bool picking_active, bool can_go_to,
 }
 
 bool renderTeleportPickBanner(bool modal_popup_open) {
-  namespace SC = SemanticColors;
-  const ImGuiViewport *vp = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(
-      ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 14.0f),
-      ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, SC::BadgeBg(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_Border, SC::INFO);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
-
-  bool cancel_requested = false;
-  const ImGuiWindowFlags flags =
-      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
-  if (ImGui::Begin("##TeleportPickBanner", nullptr, flags)) {
-    Typography::ScopedFont body_font(Typography::Role::Body);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(
-        SC::InfoText(),
-        ICON_FA_CROSSHAIRS
-        " Pick Teleport Destination: Click any tile (PageUp/PageDown floor, Esc to cancel)");
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) cancel_requested = true;
-  }
-  ImGui::End();
-  ImGui::PopStyleVar(2);
-  ImGui::PopStyleColor(2);
-
-  if (!cancel_requested && !modal_popup_open &&
-      !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
-      ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-    cancel_requested = true;
-  }
-  return cancel_requested;
+  return Widgets::renderPickModeBanner(Widgets::PickModeBannerOptions{
+      .window_id = "##TeleportPickBanner",
+      .prompt = "Pick Teleport Destination: Click any tile "
+                "(PageUp/PageDown floor, Esc to cancel)",
+      .modal_popup_open = modal_popup_open,
+      .handle_escape_key = true,
+  });
 }
 
 } // namespace MapEditor::UI::Properties

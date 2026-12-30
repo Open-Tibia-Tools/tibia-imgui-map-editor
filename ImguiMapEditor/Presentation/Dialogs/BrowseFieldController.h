@@ -17,6 +17,9 @@ class BrushRegistry;
 namespace Core {
 class IMapDocumentView;
 class ISessionHistoryView;
+namespace UserFeedback {
+class IFeedbackSink;
+}
 } // namespace Core
 
 namespace Domain {
@@ -68,6 +71,7 @@ public:
     SelectRawCallback on_select_raw;
     DispatchContextActionCallback on_context_action;
     bool show_notifications = true;
+    Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
   [[nodiscard]] bool openForTile(const Domain::Position &pos,

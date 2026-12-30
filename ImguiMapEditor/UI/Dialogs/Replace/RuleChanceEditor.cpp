@@ -352,6 +352,8 @@ void RuleChanceEditor::renderPopoverTargetRow(
     }
   }
   ImGui::EndDisabled();
+  Utils::SetActionTooltip(!locked, "Drag to adjust target probability",
+                          "Target is locked (unlock to edit probability)");
 
   ImGui::SameLine(0.0f, 6.0f);
   {
@@ -412,12 +414,11 @@ void RuleChanceEditor::renderPopoverFooter(
     });
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover(
-      !any_unlocked
-          ? "Unlock at least one target to split evenly"
-          : (any_locked ? "Split remaining chance evenly across unlocked targets"
-                        : "Split 100% evenly across all targets"),
-      ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetActionTooltip(
+      any_unlocked,
+      any_locked ? "Split remaining chance evenly across unlocked targets"
+                 : "Split 100% evenly across all targets",
+      "Unlock at least one target to split evenly");
 
   ImGui::SameLine(0.0f, 6.0f);
   ImGui::BeginDisabled(!has_brush_weights);
@@ -425,11 +426,9 @@ void RuleChanceEditor::renderPopoverFooter(
     actions_out.push_back(ApplyBrushWeightsAction{popover_row_});
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover(
-      has_brush_weights
-          ? "Restore XML probabilities from the owning brush"
-          : "All targets must belong to the same brush bucket to restore XML weights",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetActionTooltip(
+      has_brush_weights, "Restore XML probabilities from the owning brush",
+      "All targets must belong to the same brush bucket to restore XML weights");
 
   ImGui::SameLine(0.0f, 6.0f);
   ImGui::BeginDisabled(!can_fill);
@@ -439,21 +438,25 @@ void RuleChanceEditor::renderPopoverFooter(
         CommitChancePopoverAction{.row = popover_row_, .probs = std::move(filled)});
   }
   ImGui::EndDisabled();
-  Utils::SetTooltipOnHover("Expand unlocked targets to reach 100% total",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
+  Utils::SetActionTooltip(
+      can_fill, "Expand unlocked targets to reach 100% total",
+      !any_unlocked ? "Unlock at least one target to fill remaining budget"
+                    : "Chance budget is already at 100%");
 
   ImGui::Spacing();
   ImGui::Separator();
   ImGui::Spacing();
 
-  constexpr const char *kCloseLabel = ICON_FA_XMARK " Close";
-  const float close_w = std::max(
-      92.0f, ImGui::CalcTextSize(kCloseLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f + 16.0f);
-  if (const float avail_x = ImGui::GetContentRegionAvail().x; avail_x > close_w) {
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail_x - close_w));
-  }
-  if (ImGui::Button(kCloseLabel, ImVec2(close_w, 0.0f)) ||
-      (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+  const std::array<Utils::ModalButtonSpec, 1> close_buttons{{
+      {
+          .label = ICON_FA_XMARK " Close",
+          .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+          .enabled_tooltip = "Close chance editor (Esc)",
+      },
+  }};
+  if (Utils::renderPatternAFooter(close_buttons, nullptr, 92.0f) == 0 ||
+      (!ImGui::IsWindowAppearing() &&
+       ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
     ImGui::CloseCurrentPopup();
   }

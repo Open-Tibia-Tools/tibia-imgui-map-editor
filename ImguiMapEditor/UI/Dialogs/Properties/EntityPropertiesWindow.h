@@ -6,9 +6,11 @@
 #include "Services/Properties/ContainerEditSession.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Map/MapContextAction.h"
+#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
 #include "UI/Widgets/Properties/ContainerGridWidget.h"
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -82,6 +84,7 @@ public:
     bool suppress_escape_close = false;
     bool use_large_container_icons = true;
     bool modal_popup_open = false;
+    bool has_unsaved_changes = false;
   };
 
   struct WindowAction {
@@ -110,7 +113,9 @@ public:
     just_opened_ = true;
     focus_requested_ = true;
     initial_field_focus_pending_ = true;
+    has_unsaved_changes_ = false;
     batch_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
+    escape_guard_.reset();
     outfit_picker_.reset();
     teleport_preview_state_.reset();
   }
@@ -120,6 +125,8 @@ public:
     just_opened_ = false;
     focus_requested_ = false;
     initial_field_focus_pending_ = false;
+    has_unsaved_changes_ = false;
+    escape_guard_.reset();
   }
 
   void requestFocus() noexcept { focus_requested_ = true; }
@@ -128,6 +135,12 @@ public:
   }
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
+  [[nodiscard]] bool hasUnsavedChanges() const noexcept {
+    return has_unsaved_changes_;
+  }
+  [[nodiscard]] std::string_view currentWindowTitle() const noexcept {
+    return title_buf_.data();
+  }
   void setBatchSpawnTime(int32_t seconds) noexcept {
     batch_spawn_time_ = seconds;
   }
@@ -148,13 +161,16 @@ private:
                                 bool &multiline_text_active);
   void renderContainerStackColumn(const RenderContext &ctx,
                                   WindowAction &action);
-  void renderFooter(WindowAction &action);
+  void renderFooter(WindowAction &action, bool has_unsaved_changes);
 
   bool is_open_ = false;
   bool just_opened_ = false;
   bool focus_requested_ = false;
   bool initial_field_focus_pending_ = false;
+  bool has_unsaved_changes_ = false;
   int32_t batch_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
+  Utils::DialogEscapeGuard escape_guard_{};
+  std::array<char, 128> title_buf_{};
   OutfitPickerWidget outfit_picker_{};
   Properties::TeleportPreviewState teleport_preview_state_{};
 };

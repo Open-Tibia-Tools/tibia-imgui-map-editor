@@ -1,65 +1,38 @@
 #pragma once
+
 #include "Application/AppStateManager.h"
-#include "Application/CallbackMediator.h"
+#include "Application/AppWiringContext.h"
 #include "Application/ClientVersionManager.h"
 #include "Application/Coordination/CanvasModeCoordinator.h"
-#include "Application/Coordination/VersionSwitchCoordinator.h"
+#include "Application/Coordination/CloseFlowCoordinator.h"
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/DialogContainer.h"
-#include "Application/MapOperationHandler.h"
+#include "Application/Frame/RenderOrchestrator.h"
 #include "Application/MapTabManager.h"
-#include "Application/PersistenceManager.h"
 #include "Application/PlatformManager.h"
 #include "Application/ReplaceMediator.h"
 #include "Application/SearchMediator.h"
 #include "Application/SessionLifecycleManager.h"
-#include "Application/UIComponentContainer.h"
-#include "Brushes/BrushController.h"
-#include "Brushes/BrushRegistry.h"
-#include "Brushes/BrushSystem.h"
-#include "Controllers/HotkeyController.h"
-#include "Controllers/MapInputController.h"
-#include "Controllers/StartupController.h"
-#include "Controllers/WindowController.h"
-#include "Controllers/WorkspaceController.h"
-#include "Domain/SelectionSettings.h"
-#include "Application/Frame/RenderOrchestrator.h"
-#include "Rendering/Frame/RenderingManager.h"
 #include "Application/SessionWiringService.h"
+#include "Application/UIComponentContainer.h"
+#include "Brushes/BrushSystem.h"
+#include "Rendering/Frame/RenderingManager.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/SettingsRegistry.h"
-#include "UI/Core/ImGuiContextData.h"
-#include "UI/Windows/BrowseTile/BrowseTileWindow.h"
-#include "UI/Windows/IngameBoxWindow.h"
-#include "UI/Windows/MinimapWindow.h"
-#include "UI/Windows/PaletteWindowManager.h"
-#include <filesystem>
 #include <memory>
-
-
-// Forward declarations to reduce compilation dependencies
-namespace MapEditor {
-namespace Domain {
-class ChunkedMap;
-struct Position;
-} // namespace Domain
-
-namespace Services {
-class ClientDataService;
-class SpriteManager;
-} // namespace Services
-} // namespace MapEditor
 
 namespace MapEditor {
 
 /**
- * Main application class - orchestrates components
- * Manages application lifecycle, services, and UI flow
+ * Main application composition root and main-loop host.
+ * Owns top-level lifecycle ordering; delegates wiring, persistence, rendering,
+ * close/exit flows, and workspace transitions to dedicated collaborators.
  */
 class Application {
 public:
   Application();
   ~Application();
 
-  // No copy/move
   Application(const Application &) = delete;
   Application &operator=(const Application &) = delete;
 
@@ -68,89 +41,50 @@ public:
   void quit();
 
 private:
-  // === Initialization ===
+  // === Initialization phases ===
   bool initializePlatform();
-  void initializeLifecycleManagers();
-  void initializeUIComponents();
-  void wireCallbacks();
+  void initializeServices();
+  void initializeWorkspace();
+  void wireCollaborators();
 
-  // === Configuration ===
-  void shutdown();
-
-  // Main loop
+  // === Main loop & lifecycle ===
+  [[nodiscard]] AppWiringContext makeWiringContext() noexcept;
   void update();
   void render();
+  void processDeferredActions();
+  void shutdown();
 
-  // State-specific update handlers (registered with AppStateManager)
-  void onUpdateStartup();
-  void onUpdateEditor();
-
-  // Map loaded callback - renderer is created via
-  // RenderingManager::createRenderer()
-  void onMapLoaded(std::unique_ptr<Domain::ChunkedMap> map,
-                   std::unique_ptr<Services::ClientDataService> client_data,
-                   std::unique_ptr<Services::SpriteManager> sprite_manager,
-                   const Domain::Position &camera_center);
-
-  PersistenceManager persistence_manager_;
+  // Platform & services
   PlatformManager platform_manager_;
-  UI::ImGuiContextData imgui_context_data_;
-
   bool should_quit_ = false;
-
-  // Services
+  bool shutdown_complete_ = false;
   std::unique_ptr<Services::SettingsRegistry> settings_registry_;
+  Services::UserFeedback::FeedbackService feedback_service_;
 
-  // Client version resources
+  // Client version & rendering state
   ClientVersionManager version_manager_;
-
-  // State
   AppStateManager state_manager_;
   Rendering::RenderingManager rendering_manager_;
   AppLogic::MapTabManager tab_manager_;
-  CallbackMediator callback_mediator_;
   RenderOrchestrator render_orchestrator_;
 
   // Brush system & canvas mode authority (must outlive ui_ and dialogs_)
   std::unique_ptr<Brushes::BrushSystem> brush_system_;
   std::unique_ptr<AppLogic::CanvasModeCoordinator> mode_coordinator_;
 
-  // UI components & controllers
+  // UI components & dialogs
   UIComponentContainer ui_;
-
-  // Dialogs & controllers
   DialogContainer dialogs_;
 
-  // Replace Tool mediator (declared after ui_ & dialogs_ so observer detaches first)
+  // Search & Replace mediators (declared after ui_ & dialogs_ so observers detach first)
+  SearchMediator search_mediator_;
   ReplaceMediator replace_mediator_;
 
-  // Lifecycle Management
-  std::unique_ptr<AppLogic::SessionLifecycleManager> session_lifecycle_;
+  // Session lifecycle, workspace wiring & unified close/exit coordinator
+  AppLogic::SessionLifecycleManager session_lifecycle_;
   std::unique_ptr<SessionWiringService> session_wiring_;
-
-  // Deferred version switch tracking
-  bool pending_version_switch_ = false;
-  std::filesystem::path shader_directory_;
-
-  void openClientConfiguration();
-  void armPendingVersionSwitchModal();
-
-  /**
-   * Process deferred actions (session destruction) at end of frame.
-   * Called after render() to ensure GPU resources are destroyed safely.
-   */
-  void processDeferredActions();
-
-  /**
-   * Request closing a tab by index. Defers destruction to
-   * processDeferredActions. Safe to call during render loop.
-   */
-  void requestCloseTab(int index);
-
-  // Helper to create the coordinator
-  Coordination::VersionSwitchCoordinator createVersionCoordinator();
-  [[nodiscard]] SearchMediator::Context buildSearchMediatorContext() noexcept;
-  [[nodiscard]] ReplaceMediator::Context buildReplaceMediatorContext() noexcept;
+  std::unique_ptr<AppLogic::CloseFlowCoordinator> close_flow_;
+  AppLogic::OperationCoordinator operation_coordinator_;
 };
 
 } // namespace MapEditor

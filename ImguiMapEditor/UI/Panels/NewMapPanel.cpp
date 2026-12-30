@@ -145,30 +145,37 @@ bool NewMapPanel::render(State &state) {
 
     ImGui::TextColored(label, ICON_FA_CODE_BRANCH " Client Version");
     applyGlow(ver_glow);
-    ImGui::BeginDisabled(state.map_name.empty());
+    const bool has_name = !state.map_name.empty();
+    ImGui::BeginDisabled(!has_name);
     if (renderClientVersionCombo(state)) {
       active_cv = resolveSelectedClient(state);
       active_tpl = resolveSelectedTemplate(state);
       changed = true;
     }
     ImGui::EndDisabled();
+    Utils::SetActionTooltip(
+        has_name, "Choose a configured client or template version",
+        "Enter a map name first");
     popGlow(ver_glow);
     ImGui::Spacing();
 
     ImGui::TextColored(label, ICON_FA_SERVER " Server Family");
     ImGui::BeginDisabled(!has_version);
-    if (renderServerFamilyCombo(state, active_cv, active_tpl)) changed = true;
+    if (renderServerFamilyCombo(state, active_cv, active_tpl, has_version)) changed = true;
     ImGui::EndDisabled();
     ImGui::Spacing();
 
     const auto rules = Domain::resolveFormatRules(
         state.format_profile, active_cv, state.items_major, state.items_minor);
+    const std::string_view version_disabled_tip =
+        has_version ? std::string_view{} : std::string_view("Select a client version first");
 
     ImGui::TextColored(label, ICON_FA_LAYER_GROUP " Zones");
     ImGui::BeginDisabled(!has_version);
     if (MapFormatOptionsWidget::renderZoneSystemCombo(
             state.format_profile, rules, nullptr,
-            state.lock_format_to_workspace, "##NewMapZones")) {
+            state.lock_format_to_workspace, "##NewMapZones", 0.0f,
+            version_disabled_tip)) {
       changed = true;
     }
     ImGui::EndDisabled();
@@ -178,7 +185,8 @@ bool NewMapPanel::render(State &state) {
     ImGui::BeginDisabled(!has_version);
     if (MapFormatOptionsWidget::renderCompressionCheckbox(
             state.format_profile, rules,
-            "GZIP compressed OTBM##NewMapGzip")) {
+            "GZIP compressed OTBM##NewMapGzip", 0.0f,
+            version_disabled_tip)) {
       changed = true;
     }
     ImGui::EndDisabled();
@@ -230,7 +238,8 @@ bool NewMapPanel::render(State &state) {
 }
 
 bool NewMapPanel::renderServerFamilyCombo(State &state, const Domain::ClientVersion *cv,
-                                          const Domain::ClientTemplate *tpl) {
+                                          const Domain::ClientTemplate *tpl,
+                                          bool has_version) {
   bool changed = false;
   const auto recommended = recommendedFamilyForSelection(cv, tpl);
   auto familyLabel = [&](Domain::ServerFamily fam) {
@@ -255,9 +264,10 @@ bool NewMapPanel::renderServerFamilyCombo(State &state, const Domain::ClientVers
     }
     ImGui::EndCombo();
   }
-  Utils::SetTooltipOnHover(
+  Utils::SetActionTooltip(
+      has_version,
       "Server engine family (TFS, Canary/Crystal, or SRV). Selecting a client version auto-selects its recommended family.",
-      ImGuiHoveredFlags_AllowWhenDisabled);
+      "Select a client version first");
   return changed;
 }
 
@@ -300,8 +310,10 @@ bool NewMapPanel::renderSizeRow(State &state, bool has_version) {
     }
     ImGui::EndCombo();
   }
+  Utils::SetActionTooltip(has_version, "Choose a map dimension preset",
+                          "Select a client version first");
 
-  auto drawDim = [&](const char *id, uint16_t &dim) {
+  auto drawDim = [&](const char *id, uint16_t &dim, const char *enabled_tip) {
     ImGui::SameLine(0.0f, 8.0f);
     ImGui::SetNextItemWidth(80.0f);
     int val = dim;
@@ -310,9 +322,11 @@ bool NewMapPanel::renderSizeRow(State &state, bool has_version) {
       state.size_preset_index = -1;
       size_touched_ = changed = true;
     }
+    Utils::SetActionTooltip(has_version, enabled_tip,
+                            "Select a client version first");
   };
-  drawDim("##w", state.map_width);
-  drawDim("##h", state.map_height);
+  drawDim("##w", state.map_width, "Map width in tiles (X)");
+  drawDim("##h", state.map_height, "Map height in tiles (Y)");
   ImGui::EndDisabled();
   return changed;
 }
@@ -351,7 +365,8 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
       ImGui::PushID("ConfiguredClients");
       for (const auto &opt : cached_clients_) {
         ImGui::PushID(static_cast<int>(opt.index));
-        const std::string item_label = formatOption(opt);
+        const std::string item_label =
+            Utils::escapeImGuiLabel(formatOption(opt));
         ImGui::PushStyleColor(ImGuiCol_Text, opt.files_valid ? SC::SuccessText() : SC::WarningText());
         if (ImGui::Selectable(item_label.c_str(), state.selected_client_index == opt.index)) {
           if (const auto *cv = registry_->getVersion(opt.index)) {
@@ -369,7 +384,8 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
     ImGui::PushID("Templates");
     for (size_t i = 0; i < tpls.size(); ++i) {
       ImGui::PushID(static_cast<int>(i));
-      const std::string item_label = std::format("{} ({}) [Requires setup]", tpls[i].name, tpls[i].version);
+      const std::string item_label = Utils::escapeImGuiLabel(
+          std::format("{} ({}) [Requires setup]", tpls[i].name, tpls[i].version));
       if (ImGui::Selectable(item_label.c_str(), state.selected_client_index == 0 &&
                                                     state.selected_template_index == static_cast<int>(i))) {
         applyTemplate(state, static_cast<int>(i), tpls[i]);
