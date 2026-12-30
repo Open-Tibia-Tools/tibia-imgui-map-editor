@@ -133,6 +133,7 @@ private:
                     Rendering::RenderingManager *rendering_manager,
                     Rendering::MapRenderer *map_renderer,
                     const Rendering::AnimationTicks *anim_ticks,
+                    uint32_t map_dock_id, bool focus_active_this_frame,
                     UI::MapContextAction &out_context_action);
   void renderIngamePreview(Domain::ChunkedMap *current_map,
                            Rendering::MapRenderer *map_renderer,
@@ -156,6 +157,7 @@ private:
   bool visual_indexing_active_ = false;
   float visual_indexing_progress_ = 0.0f;
   std::optional<int> pending_active_tab_index_;
+  std::optional<uint64_t> last_rendered_active_session_id_;
   std::optional<uint64_t> locked_session_id_;
 
   UI::MapContextMenu context_menu_;

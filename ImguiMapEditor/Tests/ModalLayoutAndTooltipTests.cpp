@@ -8,6 +8,7 @@
 #include "Domain/SelectionSettings.h"
 #include "IO/MenuBarTomlReader.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
 #include "Presentation/MenuBarIcons.h"
 #include "Services/ClientConfig/IClientConfigEditorModel.h"
@@ -980,6 +981,157 @@ void testModalStackingOverWorkDialogsAndPreferencesEscape() {
   std::cout << "[PASS] Modal stacking over ExportMinimap / ClientConfig / Preferences+HotkeyEditor / RuleName / EditHouse\n";
 }
 
+void testMainWindowMapTabsAlwaysDockInCentralNodeAndFocusNewTab() {
+  TestHarness::ScopedHeadlessImGui ctx(ImVec2(1600.0f, 900.0f));
+  ImGuiIO &io = ImGui::GetIO();
+  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+  // Poisoned imgui.ini matching the real user crash/float regression:
+  // LeftSidebar occupies the left split (0x00000007), MapSession1 has
+  // CentralNode DockId (0x00000013), while MapSession5..8 are saved floating
+  // at (60,60) with no DockId (and MapSession8 is Collapsed=1).
+  static constexpr const char *kPoisonedIni = R"(
+[Window][LeftSidebar]
+Pos=0,23
+Size=350,850
+Collapsed=0
+DockId=0x00000007,0
+
+[Window][MapSession1]
+Pos=352,23
+Size=1248,850
+Collapsed=0
+DockId=0x00000013,0
+
+[Window][MapSession5]
+Pos=60,60
+Size=1016,527
+Collapsed=0
+
+[Window][MapSession8]
+Pos=60,60
+Size=1362,1101
+Collapsed=1
+
+[Docking][Data]
+DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
+  DockNode      ID=0x00000007 Parent=0x08BD597D SizeRef=350,850 Selected=0x2F5A234D
+  DockNode      ID=0x00000013 Parent=0x08BD597D SizeRef=1250,850 CentralNode=1 Selected=0xCEE4FA08
+)";
+  ImGui::LoadIniSettingsFromMemory(kPoisonedIni);
+
+  Services::ViewSettings view_settings;
+  Domain::SelectionSettings sel_settings;
+  AppLogic::MapTabManager tabs;
+  UI::MapPanel map_panel;
+  UI::IngameBoxWindow ingame_box;
+  Presentation::MenuBar menu_bar(view_settings, sel_settings, &map_panel, &tabs);
+  Presentation::MainWindow main_window(view_settings, map_panel, ingame_box,
+                                       menu_bar, &tabs);
+
+  auto makeMap = [](const std::string &name) {
+    auto m = std::make_unique<Domain::ChunkedMap>();
+    m->createNew(64, 64, 1098);
+    m->setName(name);
+    return m;
+  };
+
+  auto stepFrames = [&](int count) {
+    for (int f = 0; f < count; ++f) {
+      TestHarness::runImGuiFrame([&]() {
+        auto *active = tabs.getActiveSession();
+        (void)main_window.renderEditor(active ? active->getMap() : nullptr,
+                                       nullptr, nullptr, "Ready");
+        if (ImGui::Begin("LeftSidebar")) {
+          ImGui::TextUnformatted("Palette");
+        }
+        ImGui::End();
+      });
+      if (const auto pending = main_window.consumePendingActiveTab();
+          pending.has_value()) {
+        tabs.setActiveTab(*pending);
+      }
+    }
+  };
+
+  // Open maps 1..4 so next_session_id_ advances to 5, then close all tabs
+  // (simulating a client switch).
+  for (int i = 1; i <= 4; ++i) {
+    tabs.openMap(makeMap("old_" + std::to_string(i)),
+                 Utils::toUtf8Path("old_" + std::to_string(i) + ".otbm"));
+  }
+  stepFrames(3);
+  (void)tabs.extractAllSessions();
+  stepFrames(2);
+
+  // Open MapSession5 ("qwe 8.0") after client switch -> must dock into the
+  // central node (0x00000013), NEVER float at (60,60).
+  tabs.openMap(makeMap("qwe 8.0"), Utils::toUtf8Path("qwe 8.0.otbm"));
+  stepFrames(3);
+
+  ImGuiWindow *win5 = findWindowContaining("###MapSession5");
+  require(win5 != nullptr && win5->DockIsActive && win5->DockId != 0 &&
+              !win5->Collapsed,
+          "MapSession5 after client switch must be docked, uncollapsed, and active");
+  const ImGuiID central_id = win5->DockId;
+  require(central_id == 0x00000013U,
+          std::format("MapSession5 must dock in CentralNode 0x00000013, got 0x{:08X}",
+                      central_id));
+  require(win5->Pos.x >= 300.0f,
+          std::format("MapSession5 must dock right of LeftSidebar, got Pos=({:.1f},{:.1f})",
+                      win5->Pos.x, win5->Pos.y));
+
+  // Open MapSession6, 7, 8 while previous tabs remain open & focused.
+  tabs.openMap(makeMap("map_6"), Utils::toUtf8Path("map_6.otbm"));
+  stepFrames(3);
+  require(tabs.getActiveTabIndex() == 1,
+          "Opening MapSession6 while MapSession5 is focused must keep MapSession6 active");
+
+  tabs.openMap(makeMap("map_7"), Utils::toUtf8Path("map_7.otbm"));
+  stepFrames(3);
+  tabs.openMap(makeMap("map_8"), Utils::toUtf8Path("map_8.otbm"));
+  stepFrames(4);
+
+  require(tabs.getActiveTabIndex() == 3,
+          "Opening MapSession8 while MapSession7 is focused must NOT snap back active tab");
+
+  for (int id : {5, 6, 7, 8}) {
+    const std::string needle = "###MapSession" + std::to_string(id);
+    ImGuiWindow *w = findWindowContaining(needle);
+    require(w != nullptr && w->DockIsActive && w->DockId == central_id &&
+                !w->Collapsed,
+            "All MapSession tabs (" + needle +
+                ") must stay docked in the shared central DockSpace tab bar and uncollapsed");
+  }
+
+  ImGuiWindow *win8 = findWindowContaining("###MapSession8");
+  require(win8 != nullptr && win8->DockNode != nullptr &&
+              win8->DockNode->VisibleWindow == win8,
+          "Newly opened MapSession8 must be the selected visible tab in the central DockNode");
+
+  // User manually focusing an earlier tab (MapSession5) must still switch the
+  // active tab cleanly without snapping back to MapSession8.
+  TestHarness::runImGuiFrame([&]() {
+    ImGui::SetWindowFocus(win5->Name);
+    auto *active = tabs.getActiveSession();
+    (void)main_window.renderEditor(active ? active->getMap() : nullptr,
+                                   nullptr, nullptr, "Ready");
+    if (ImGui::Begin("LeftSidebar")) {
+      ImGui::TextUnformatted("Palette");
+    }
+    ImGui::End();
+  });
+  if (const auto pending = main_window.consumePendingActiveTab();
+      pending.has_value()) {
+    tabs.setActiveTab(*pending);
+  }
+  stepFrames(2);
+  require(tabs.getActiveTabIndex() == 0,
+          "User focusing MapSession5 tab must switch active tab back to index 0");
+
+  std::cout << "[PASS] MainWindow always docks MapSession1..8 in central DockNode and focuses newly opened tab\n";
+}
+
 } // namespace
 
 int main() {
@@ -991,7 +1143,8 @@ int main() {
     testFilePanelTooltipsAndCloseShortcut();
     testResetAllHotkeysConfirmation();
     testModalStackingOverWorkDialogsAndPreferencesEscape();
-    std::cout << "ALL ModalLayoutAndTooltipTests PASSED (7 tests)\n";
+    testMainWindowMapTabsAlwaysDockInCentralNodeAndFocusNewTab();
+    std::cout << "ALL ModalLayoutAndTooltipTests PASSED (8 tests)\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "ModalLayoutAndTooltipTests FAILED: " << e.what() << "\n";

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <spdlog/spdlog.h>
 #include <string>
 
@@ -37,6 +38,45 @@ ImVec4 computeTabColor(bool is_modified, bool is_active) {
     return ImVec4(SC::GOLD.x, SC::GOLD.y, SC::GOLD.z, 0.7f);
   }
   return ImVec4(SC::SAVED.x, SC::SAVED.y, SC::SAVED.z, 0.7f);
+}
+
+[[nodiscard]] ImGuiID
+resolveMapTabDockNodeId(ImGuiID dockspace_id,
+                        Core::ISessionTabProvider *tab_manager) {
+  if (dockspace_id == 0) {
+    return 0;
+  }
+  if (ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace_id);
+      central != nullptr && central->ID != 0) {
+    return central->ID;
+  }
+  if (tab_manager != nullptr) {
+    for (int i = 0; i < tab_manager->getTabCount(); ++i) {
+      const auto *session = tab_manager->getSession(i);
+      if (!session) {
+        continue;
+      }
+      const std::string escaped_name =
+          UI::Utils::escapeImGuiLabel(session->getDisplayName());
+      const std::string window_name =
+          std::format("{}###MapSession{}", escaped_name, session->getID());
+      if (ImGuiWindow *win = ImGui::FindWindowByName(window_name.c_str());
+          win != nullptr && win->DockIsActive && win->DockId != 0) {
+        return win->DockId;
+      }
+    }
+  }
+  return dockspace_id;
+}
+
+void prepareCentralMapWindow(ImGuiID map_dock_id) {
+  ImGuiWindowClass map_window_class{};
+  map_window_class.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoUndocking;
+  ImGui::SetNextWindowClass(&map_window_class);
+  if (map_dock_id != 0) {
+    ImGui::SetNextWindowDockID(map_dock_id, ImGuiCond_Always);
+  }
+  ImGui::SetNextWindowCollapsed(false, ImGuiCond_Always);
 }
 
 } // namespace
@@ -78,6 +118,8 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
                               Rendering::RenderingManager *rendering_manager,
                               Rendering::MapRenderer *map_renderer,
                               const Rendering::AnimationTicks *anim_ticks,
+                              uint32_t map_dock_id,
+                              bool focus_active_this_frame,
                               UI::MapContextAction &out_context_action) {
   const std::string escaped_name =
       UI::Utils::escapeImGuiLabel(session.getDisplayName());
@@ -86,7 +128,8 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
 
   bool is_open = true;
   const ImGuiWindowFlags window_flags =
-      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNavInputs;
+      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNavInputs |
+      ImGuiWindowFlags_NoSavedSettings;
 
   const bool is_modified = session.isModified();
   const bool is_active = (tab_manager_->getActiveTabIndex() == tab_index);
@@ -104,14 +147,14 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
   const bool session_locked =
       locked_session_id_.has_value() && session.getID() == *locked_session_id_;
 
-  if (is_active && focus_active_tab_requested_) {
+  prepareCentralMapWindow(static_cast<ImGuiID>(map_dock_id));
+  if (is_active && focus_active_this_frame) {
     ImGui::SetNextWindowFocus();
-    focus_active_tab_requested_ = false;
   }
 
   if (ImGui::Begin(window_name.c_str(), tabs_frozen ? nullptr : &is_open,
                    window_flags)) {
-    if (!tabs_frozen &&
+    if (!tabs_frozen && !focus_active_this_frame &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
         tab_manager_->getActiveTabIndex() != tab_index) {
       pending_active_tab_index_ = tab_index;
@@ -244,7 +287,24 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
     on_open_feedback_log_();
   }
 
-  ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+  const ImGuiID dockspace_id =
+      ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+  const ImGuiID map_dock_id =
+      resolveMapTabDockNodeId(dockspace_id, tab_manager_);
+
+  std::optional<uint64_t> current_active_id;
+  if (tab_manager_) {
+    if (const auto *active_session = tab_manager_->getActiveSession()) {
+      current_active_id = active_session->getID();
+    }
+  }
+  const bool active_changed =
+      (current_active_id != last_rendered_active_session_id_);
+  last_rendered_active_session_id_ = current_active_id;
+  const bool focus_active_this_frame =
+      focus_active_tab_requested_ ||
+      (active_changed && current_active_id.has_value());
+  focus_active_tab_requested_ = false;
 
   UI::MapContextAction context_action{};
   if (tab_manager_ && tab_manager_->getTabCount() > 0) {
@@ -254,18 +314,21 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
         continue;
       }
       if (!renderMapTab(i, *session, rendering_manager, map_renderer,
-                        anim_ticks, context_action)) {
+                        anim_ticks, static_cast<uint32_t>(map_dock_id),
+                        focus_active_this_frame, context_action)) {
         break;
       }
     }
   } else {
-    if (ImGui::Begin("Map")) {
+    prepareCentralMapWindow(map_dock_id);
+    if (ImGui::Begin("Map", nullptr,
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNavInputs |
+                         ImGuiWindowFlags_NoSavedSettings)) {
       ImGui::TextDisabled("No maps open. Use File > New or File > Open.");
     }
     ImGui::End();
   }
 
-  focus_active_tab_requested_ = false;
   renderIngamePreview(current_map, map_renderer, anim_ticks);
   return context_action;
 }
