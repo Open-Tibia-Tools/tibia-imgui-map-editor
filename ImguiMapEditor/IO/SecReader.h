@@ -18,6 +18,7 @@ namespace IO {
  */
 struct SecResult {
     bool success = false;
+    bool cancelled = false;
     std::string error;
     
     size_t sector_count = 0;
@@ -60,7 +61,8 @@ public:
         const std::filesystem::path& directory,
         Domain::ChunkedMap& map,
         const Domain::ItemDefinitionStore* client_data,
-        SecProgressCallback progress = nullptr);
+        SecProgressCallback progress = nullptr,
+        std::function<bool()> is_cancelled = nullptr);
 
 private:
     SecReader() = delete;

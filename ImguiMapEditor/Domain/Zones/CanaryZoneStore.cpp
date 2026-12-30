@@ -232,6 +232,26 @@ bool CanaryZoneStore::applyClipboardPayload(const IZoneClipboardPayload &payload
                                             const Position &target_origin,
                                             bool replace_existing,
                                             int32_t max_x, int32_t max_y) {
+  return applyClipboardPayloadImpl(payload, target_origin, replace_existing,
+                                   max_x, max_y, nullptr);
+}
+
+size_t CanaryZoneStore::applyClipboardPayloadCounted(
+    const IZoneClipboardPayload &payload, const Position &target_origin,
+    bool replace_existing, int32_t max_x, int32_t max_y) {
+  size_t mutated_tiles = 0u;
+  (void)applyClipboardPayloadImpl(payload, target_origin, replace_existing,
+                                  max_x, max_y, &mutated_tiles);
+  return mutated_tiles;
+}
+
+bool CanaryZoneStore::applyClipboardPayloadImpl(
+    const IZoneClipboardPayload &payload, const Position &target_origin,
+    bool replace_existing, int32_t max_x, int32_t max_y,
+    size_t *out_mutated_tiles) {
+  if (out_mutated_tiles) {
+    *out_mutated_tiles = 0u;
+  }
   if (payload.systemId() != ZoneSystems::kCanary) {
     return false;
   }
@@ -284,7 +304,7 @@ bool CanaryZoneStore::applyClipboardPayload(const IZoneClipboardPayload &payload
     return false;
   }
   return index_.applyRelative(remapped, target_origin, replace_existing, max_x,
-                              max_y) ||
+                              max_y, out_mutated_tiles) ||
          defs_changed;
 }
 

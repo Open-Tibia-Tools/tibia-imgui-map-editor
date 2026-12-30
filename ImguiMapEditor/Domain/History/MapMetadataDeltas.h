@@ -56,7 +56,7 @@ struct HouseSnapshot {
   uint32_t town_id = 0;
   bool is_guildhall = false;
   uint32_t client_id = 0;
-  int32_t beds = -1;
+  std::optional<int32_t> beds;
 
   bool operator==(const HouseSnapshot &) const = default;
 };
@@ -109,6 +109,18 @@ struct MapPropertiesDelta {
   [[nodiscard]] size_t memsize() const noexcept {
     return sizeof(*this) + before.memsize() + after.memsize();
   }
+};
+
+struct MapSizeDelta {
+  uint16_t before_width = 0;
+  uint16_t before_height = 0;
+  uint16_t after_width = 0;
+  uint16_t after_height = 0;
+
+  [[nodiscard]] bool changed() const noexcept {
+    return before_width != after_width || before_height != after_height;
+  }
+  [[nodiscard]] size_t memsize() const noexcept { return sizeof(*this); }
 };
 
 } // namespace MapEditor::Domain::History

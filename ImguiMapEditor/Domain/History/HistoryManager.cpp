@@ -18,7 +18,8 @@ HouseSnapshot snapshotHouse(const House &house) {
       .town_id = house.town_id,
       .is_guildhall = house.is_guildhall,
       .client_id = house.client_id,
-      .beds = house.beds,
+      .beds = (house.beds >= 0) ? std::optional<int32_t>(house.beds)
+                                : std::nullopt,
   };
 }
 
@@ -66,6 +67,7 @@ void HistoryManager::beginOperation(
   before_house_exits_.clear();
   before_houses_.clear();
   before_map_properties_.reset();
+  before_map_size_.reset();
   recording_zone_store_ = nullptr;
   pending_zone_deltas_.clear();
 
@@ -190,6 +192,11 @@ void HistoryManager::recordMapPropertiesBefore(const ChunkedMap *map) {
   before_map_properties_ = snapshotMapProperties(*map);
 }
 
+void HistoryManager::recordMapSizeBefore(const ChunkedMap *map) {
+  if (!operation_active_ || !map || before_map_size_.has_value()) return;
+  before_map_size_ = std::pair<uint16_t, uint16_t>{map->getWidth(), map->getHeight()};
+}
+
 void HistoryManager::recordZonePositionBefore(ChunkedMap *map,
                                               const Position &pos) {
   recordZonePositionsBefore(map, std::span{&pos, 1});
@@ -261,6 +268,15 @@ void HistoryManager::appendPendingMetadataDeltas(
   if (before_map_properties_.has_value() && map) {
     MapPropertiesDelta delta{*before_map_properties_, snapshotMapProperties(*map)};
     if (delta.changed()) entry.setMapPropertiesDelta(std::move(delta));
+  }
+  if (before_map_size_.has_value() && map) {
+    MapSizeDelta delta{
+        before_map_size_->first,
+        before_map_size_->second,
+        map->getWidth(),
+        map->getHeight(),
+    };
+    if (delta.changed()) entry.setMapSizeDelta(delta);
   }
 
   if (recording_zone_store_) {
@@ -341,6 +357,7 @@ void HistoryManager::clearPendingOperationState() {
   before_house_exits_.clear();
   before_houses_.clear();
   before_map_properties_.reset();
+  before_map_size_.reset();
   pending_zone_deltas_.clear();
   selection_before_.reset();
 }
@@ -382,7 +399,7 @@ void HistoryManager::endOperation(
   }
   auto entry = buildPendingEntry(map, selection);
   clearPendingOperationState();
-  if (!entry->hasChanges() && !entry->hasSelectionChange()) return;
+  if (!entry->hasChanges()) return;
   buffer_.push(std::move(entry));
   spdlog::debug("[History] End operation: {}", current_description_);
 }

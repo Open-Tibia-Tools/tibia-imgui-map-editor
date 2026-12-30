@@ -272,6 +272,7 @@ uint64_t MapParityValidator::computeFormatRulesHash(
 }
 
 void MapParityValidator::clearCache() noexcept {
+  cancelScan();
   cached_map_instance_id_ = 0;
   cached_format_rules_hash_ = 0;
   cached_catalog_epoch_ = 0;
@@ -279,6 +280,17 @@ void MapParityValidator::clearCache() noexcept {
   chunk_cache_.clear();
   last_report_ = ParityScanReport{};
   last_report_.revision = next_report_revision_++;
+}
+
+void MapParityValidator::cancelScan() noexcept { active_scan_ = {}; }
+
+ParityScanProgress MapParityValidator::getScanProgress() const noexcept {
+  return ParityScanProgress{
+      .chunks_scanned = active_scan_.cursor,
+      .chunks_total = active_scan_.chunks.size(),
+      .issues_found = active_scan_.issues_found_so_far,
+      .active = active_scan_.active,
+  };
 }
 
 void MapParityValidator::scanChunk(const Domain::Chunk &chunk, int16_t floor,
@@ -365,64 +377,42 @@ void MapParityValidator::appendGlobalAndEntityIssues(
   appendZoneIssues(map, profile, rules, out_issues);
 }
 
-const ParityScanReport &MapParityValidator::scan(
-    const Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
-    uint64_t catalog_epoch, const Domain::ClientVersion *client) {
-  const auto &ver = map.getVersion();
-  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
-      map.getFormatProfile(), client, ver.items_major_version, ver.items_minor_version);
-  return scanWithRules(map, rules, catalog, catalog_epoch);
-}
+size_t MapParityValidator::scanOrReuseChunk(
+    const Domain::Chunk &chunk, int16_t z,
+    const Domain::MapFormatProfile &profile,
+    const Domain::EffectiveFormatRules &rules,
+    const Domain::ItemDefinitionStore *catalog, bool catalog_available,
+    uint64_t rules_hash, uint64_t catalog_epoch, uint64_t gen,
+    ParityScanStats &stats) {
+  stats.chunks_total++;
+  const uint64_t key = Domain::packChunkKey(
+      Domain::floorDivChunk(chunk.world_x),
+      Domain::floorDivChunk(chunk.world_y), z);
+  const uint32_t version = chunk.getContentVersion();
+  auto [it, inserted] = chunk_cache_.try_emplace(key);
+  ChunkParitySummary &entry = it->second;
 
-const ParityScanReport &MapParityValidator::scanWithRules(
-    const Domain::ChunkedMap &map, const Domain::EffectiveFormatRules &rules,
-    const Domain::ItemDefinitionStore *catalog, uint64_t catalog_epoch) {
-  const auto start_clock = std::chrono::steady_clock::now();
-
-  const Domain::MapFormatProfile &profile = map.getFormatProfile();
-  const bool catalog_available = catalog != nullptr && !catalog->getItemTypes().empty();
-  const uint64_t rules_hash = computeFormatRulesHash(profile, rules, catalog_available);
-  const uint64_t map_instance_id = map.getInstanceId();
-
-  const bool first_scan_for_map =
-      (cached_map_instance_id_ != map_instance_id) ||
-      (cached_format_rules_hash_ != rules_hash) ||
-      (cached_catalog_epoch_ != catalog_epoch);
-  if (first_scan_for_map) {
-    chunk_cache_.clear();
-    cached_map_instance_id_ = map_instance_id;
-    cached_format_rules_hash_ = rules_hash;
-    cached_catalog_epoch_ = catalog_epoch;
+  if (!inserted && entry.content_version == version &&
+      entry.format_rules_hash == rules_hash &&
+      entry.catalog_epoch == catalog_epoch) {
+    entry.last_seen_scan_gen = gen;
+    stats.chunks_reused++;
+    return entry.issues.size();
   }
 
-  const uint64_t gen = ++scan_generation_;
-  ParityScanStats stats;
+  scanChunk(chunk, z, profile, rules, catalog, catalog_available, entry);
+  entry.content_version = version;
+  entry.format_rules_hash = rules_hash;
+  entry.catalog_epoch = catalog_epoch;
+  entry.last_seen_scan_gen = gen;
+  stats.chunks_rescanned++;
+  return entry.issues.size();
+}
 
-  map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
-    if (!chunk || chunk->isEmpty()) return;
-    stats.chunks_total++;
-    const uint64_t key = Domain::packChunkKey(
-        Domain::floorDivChunk(chunk->world_x),
-        Domain::floorDivChunk(chunk->world_y), z);
-    const uint32_t version = chunk->getContentVersion();
-    auto [it, inserted] = chunk_cache_.try_emplace(key);
-    ChunkParitySummary &entry = it->second;
-
-    if (!inserted && entry.content_version == version &&
-        entry.format_rules_hash == rules_hash && entry.catalog_epoch == catalog_epoch) {
-      entry.last_seen_scan_gen = gen;
-      stats.chunks_reused++;
-      return;
-    }
-
-    scanChunk(*chunk, z, profile, rules, catalog, catalog_available, entry);
-    entry.content_version = version;
-    entry.format_rules_hash = rules_hash;
-    entry.catalog_epoch = catalog_epoch;
-    entry.last_seen_scan_gen = gen;
-    stats.chunks_rescanned++;
-  });
-
+void MapParityValidator::finalizeScanReport(
+    const Domain::ChunkedMap &map, const Domain::MapFormatProfile &profile,
+    const Domain::EffectiveFormatRules &rules, uint64_t gen,
+    ParityScanStats stats, std::chrono::steady_clock::time_point start_clock) {
   if (chunk_cache_.size() > stats.chunks_total) {
     for (auto it = chunk_cache_.begin(); it != chunk_cache_.end();) {
       if (it->second.last_seen_scan_gen != gen) {
@@ -439,7 +429,8 @@ const ParityScanReport &MapParityValidator::scanWithRules(
 
   for (const auto &[key, summary] : chunk_cache_) {
     (void)key;
-    report.issues.insert(report.issues.end(), summary.issues.begin(), summary.issues.end());
+    report.issues.insert(report.issues.end(), summary.issues.begin(),
+                         summary.issues.end());
   }
 
   uint32_t next_id = 1u;
@@ -460,7 +451,151 @@ const ParityScanReport &MapParityValidator::scanWithRules(
   report.revision = next_report_revision_++;
 
   last_report_ = std::move(report);
+}
+
+const ParityScanReport &MapParityValidator::scan(
+    const Domain::ChunkedMap &map, const Domain::ItemDefinitionStore *catalog,
+    uint64_t catalog_epoch, const Domain::ClientVersion *client) {
+  const auto &ver = map.getVersion();
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      map.getFormatProfile(), client, ver.items_major_version, ver.items_minor_version);
+  return scanWithRules(map, rules, catalog, catalog_epoch);
+}
+
+const ParityScanReport &MapParityValidator::scanWithRules(
+    const Domain::ChunkedMap &map, const Domain::EffectiveFormatRules &rules,
+    const Domain::ItemDefinitionStore *catalog, uint64_t catalog_epoch) {
+  cancelScan();
+  const auto start_clock = std::chrono::steady_clock::now();
+
+  const Domain::MapFormatProfile &profile = map.getFormatProfile();
+  const bool catalog_available =
+      catalog != nullptr && !catalog->getItemTypes().empty();
+  const uint64_t rules_hash =
+      computeFormatRulesHash(profile, rules, catalog_available);
+  const uint64_t map_instance_id = map.getInstanceId();
+
+  const bool first_scan_for_map =
+      (cached_map_instance_id_ != map_instance_id) ||
+      (cached_format_rules_hash_ != rules_hash) ||
+      (cached_catalog_epoch_ != catalog_epoch);
+  if (first_scan_for_map) {
+    chunk_cache_.clear();
+    cached_map_instance_id_ = map_instance_id;
+    cached_format_rules_hash_ = rules_hash;
+    cached_catalog_epoch_ = catalog_epoch;
+  }
+
+  const uint64_t gen = ++scan_generation_;
+  ParityScanStats stats;
+
+  map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
+    if (!chunk || chunk->isEmpty()) return;
+    (void)scanOrReuseChunk(*chunk, z, profile, rules, catalog,
+                           catalog_available, rules_hash, catalog_epoch, gen,
+                           stats);
+  });
+
+  finalizeScanReport(map, profile, rules, gen, stats, start_clock);
   return last_report_;
+}
+
+void MapParityValidator::startScan(const Domain::ChunkedMap &map,
+                                   const Domain::ItemDefinitionStore *catalog,
+                                   uint64_t catalog_epoch,
+                                   const Domain::ClientVersion *client) {
+  const auto &ver = map.getVersion();
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      map.getFormatProfile(), client, ver.items_major_version,
+      ver.items_minor_version);
+  startScanWithRules(map, rules, catalog, catalog_epoch);
+}
+
+void MapParityValidator::startScanWithRules(
+    const Domain::ChunkedMap &map, const Domain::EffectiveFormatRules &rules,
+    const Domain::ItemDefinitionStore *catalog, uint64_t catalog_epoch) {
+  cancelScan();
+
+  const Domain::MapFormatProfile &profile = map.getFormatProfile();
+  const bool catalog_available =
+      catalog != nullptr && !catalog->getItemTypes().empty();
+  const uint64_t rules_hash =
+      computeFormatRulesHash(profile, rules, catalog_available);
+  const uint64_t map_instance_id = map.getInstanceId();
+
+  const bool cache_invalid =
+      (cached_map_instance_id_ != map_instance_id) ||
+      (cached_format_rules_hash_ != rules_hash) ||
+      (cached_catalog_epoch_ != catalog_epoch);
+  if (cache_invalid) {
+    chunk_cache_.clear();
+    cached_map_instance_id_ = map_instance_id;
+    cached_format_rules_hash_ = rules_hash;
+    cached_catalog_epoch_ = catalog_epoch;
+  }
+
+  active_scan_.active = true;
+  active_scan_.map = &map;
+  active_scan_.catalog = catalog;
+  active_scan_.catalog_available = catalog_available;
+  active_scan_.profile = profile;
+  active_scan_.rules = rules;
+  active_scan_.rules_hash = rules_hash;
+  active_scan_.catalog_epoch = catalog_epoch;
+  active_scan_.scan_gen = ++scan_generation_;
+  active_scan_.start_clock = std::chrono::steady_clock::now();
+  active_scan_.cursor = 0u;
+  active_scan_.stats = {};
+  active_scan_.issues_found_so_far = 0u;
+  active_scan_.chunks.clear();
+
+  map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
+    if (!chunk || chunk->isEmpty()) return;
+    active_scan_.chunks.push_back(Domain::ChunkCoord{
+        Domain::floorDivChunk(chunk->world_x),
+        Domain::floorDivChunk(chunk->world_y),
+        z,
+    });
+  });
+}
+
+bool MapParityValidator::step(std::chrono::steady_clock::duration budget) {
+  if (!active_scan_.active) {
+    return true;
+  }
+  if (!active_scan_.map) {
+    cancelScan();
+    return true;
+  }
+
+  using Clock = std::chrono::steady_clock;
+  const auto deadline = Clock::now() + budget;
+
+  while (active_scan_.cursor < active_scan_.chunks.size()) {
+    const Domain::ChunkCoord coord = active_scan_.chunks[active_scan_.cursor++];
+    if (const Domain::Chunk *chunk =
+            active_scan_.map->getChunk(coord.x, coord.y, coord.z);
+        chunk && !chunk->isEmpty()) {
+      active_scan_.issues_found_so_far += scanOrReuseChunk(
+          *chunk, coord.z, active_scan_.profile, active_scan_.rules,
+          active_scan_.catalog, active_scan_.catalog_available,
+          active_scan_.rules_hash, active_scan_.catalog_epoch,
+          active_scan_.scan_gen, active_scan_.stats);
+    }
+    if (budget <= Clock::duration::zero() || Clock::now() >= deadline) {
+      break;
+    }
+  }
+
+  if (active_scan_.cursor < active_scan_.chunks.size()) {
+    return false;
+  }
+
+  finalizeScanReport(*active_scan_.map, active_scan_.profile,
+                     active_scan_.rules, active_scan_.scan_gen,
+                     active_scan_.stats, active_scan_.start_clock);
+  active_scan_ = {};
+  return true;
 }
 
 ParityFixResult MapParityValidator::fixIssue(

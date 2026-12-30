@@ -60,10 +60,10 @@ public:
   bool wantsSidecarWrite(const Domain::ChunkedMap &map,
                          const Domain::IZoneStore &store) const override;
   std::string defaultSidecarFilename(const std::string &stem) const override;
-  bool writeSidecar(const std::filesystem::path &target_path,
-                    const Domain::ChunkedMap &map,
-                    const Domain::IZoneStore &store,
-                    std::string &error_out) const override;
+  bool writeSidecar(
+      const std::filesystem::path &target_path, const Domain::ChunkedMap &map,
+      const Domain::IZoneStore &store, std::string &error_out,
+      const std::function<bool()> &is_cancelled = nullptr) const override;
 
   static void synthesizeOrphanZones(Domain::CanaryZoneStore &store,
                                     std::vector<std::string> &warnings);

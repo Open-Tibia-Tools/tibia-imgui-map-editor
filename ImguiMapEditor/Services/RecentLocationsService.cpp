@@ -13,9 +13,15 @@ namespace MapEditor {
 namespace Services {
 
 void RecentLocationsService::addRecentMap(const std::filesystem::path& path, uint32_t index) {
+    const std::string target_key = Utils::pathComparisonKey(path);
     recent_maps_.erase(
         std::remove_if(recent_maps_.begin(), recent_maps_.end(),
-            [&path](const RecentEntry& e) { return e.path == path; }),
+            [&path, &target_key](const RecentEntry& e) {
+                if (!target_key.empty()) {
+                    return Utils::pathComparisonKey(e.path) == target_key;
+                }
+                return e.path == path;
+            }),
         recent_maps_.end());
 
     RecentEntry entry;

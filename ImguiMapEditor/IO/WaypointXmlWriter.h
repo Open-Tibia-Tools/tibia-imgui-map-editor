@@ -1,6 +1,7 @@
 #pragma once
 #include "Domain/ChunkedMap.h"
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace MapEditor::IO {
@@ -16,12 +17,14 @@ public:
      * @param path Output file path
      * @param map Map containing waypoint data
      * @param error_out Optional output error message on failure
+     * @param is_cancelled Optional cooperative cancellation predicate
      * @return true on success
      */
     static bool write(
         const std::filesystem::path& path,
         const Domain::ChunkedMap& map,
-        std::string* error_out = nullptr
+        std::string* error_out = nullptr,
+        const std::function<bool()>& is_cancelled = {}
     );
 
 private:

@@ -13,8 +13,18 @@ namespace MapEditor::Services {
 ProtobufClientLoadResult ClientProtobufLoader::load(
     const std::filesystem::path &client_path,
     const Domain::ClientVersion &client_version,
-    ProgressCallback progress) {
+    ProgressCallback progress,
+    const std::function<bool()> &is_cancelled) {
   ProtobufClientLoadResult result;
+  auto cancelled = [&]() noexcept {
+    return is_cancelled && is_cancelled();
+  };
+
+  if (cancelled()) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
+    return result;
+  }
 
   if (progress) progress(10, "Locating catalog-content.json...");
   const std::filesystem::path catalog_path =
@@ -28,6 +38,11 @@ ProtobufClientLoadResult ClientProtobufLoader::load(
   IO::CatalogContentDocument catalog_doc;
   if (!IO::CatalogContentCodec::loadFromFile(catalog_path, catalog_doc, err)) {
     result.error = "Failed to load catalog-content.json: " + err;
+    return result;
+  }
+  if (cancelled()) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
     return result;
   }
 
@@ -46,6 +61,11 @@ ProtobufClientLoadResult ClientProtobufLoader::load(
     result.error = "Failed to load appearances DAT: " + err;
     return result;
   }
+  if (cancelled()) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
+    return result;
+  }
 
   if (progress) progress(55, "Converting appearances...");
   std::vector<std::string> warnings;
@@ -56,6 +76,11 @@ ProtobufClientLoadResult ClientProtobufLoader::load(
   }
   for (const auto &w : warnings) {
     spdlog::debug("ProtobufToDatConverter: {}", w);
+  }
+  if (cancelled()) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
+    return result;
   }
 
   if (progress) progress(75, "Initializing Protobuf sprite store...");

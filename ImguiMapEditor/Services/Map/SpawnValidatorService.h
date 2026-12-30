@@ -7,10 +7,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+struct Spawn;
 namespace History {
 class HistoryManager;
 } // namespace History
@@ -59,6 +62,28 @@ struct SpawnIssue {
   [[nodiscard]] std::string_view kindLabel() const noexcept;
 };
 
+struct SpawnVisitedCreatureKey {
+  Domain::Position pos;
+  bool is_npc = false;
+  bool operator==(const SpawnVisitedCreatureKey &) const noexcept = default;
+};
+
+struct SpawnVisitedCreatureKeyHash {
+  size_t operator()(const SpawnVisitedCreatureKey &k) const noexcept {
+    const size_t h = k.pos.hash();
+    return h ^
+           (static_cast<size_t>(k.is_npc ? 0x9E3779B97F4A7C15ULL : 0ULL) +
+            (h << 6) + (h >> 2));
+  }
+};
+
+struct SpawnScanAccumulator {
+  uint32_t next_id = 1;
+  std::vector<SpawnIssue> issues;
+  std::unordered_set<SpawnVisitedCreatureKey, SpawnVisitedCreatureKeyHash>
+      visited_creatures;
+};
+
 /**
  * Pure map-service validator matching RME Redux SpawnValidator (7 issue types)
  * with EffectiveFormatRules-driven min_spawn_time_sec and single/bulk
@@ -68,6 +93,18 @@ class SpawnValidatorService {
 public:
   [[nodiscard]] static SpawnValidationSettings
   defaultSettingsForRules(const Domain::EffectiveFormatRules &rules) noexcept;
+
+  [[nodiscard]] static std::pair<int32_t, int32_t>
+  resolveSpawntimeRange(const Domain::EffectiveFormatRules &rules,
+                        const SpawnValidationSettings &settings) noexcept;
+
+  static void inspectSpawnArea(const Domain::ChunkedMap &map,
+                               const ClientDataService *client_data,
+                               const SpawnValidationSettings &settings,
+                               int32_t min_time, int32_t max_time,
+                               const Domain::Position &spawn_pos,
+                               const Domain::Spawn &spawn,
+                               SpawnScanAccumulator &accum);
 
   [[nodiscard]] static std::vector<SpawnIssue>
   scanMap(const Domain::ChunkedMap &map, const ClientDataService *client_data,

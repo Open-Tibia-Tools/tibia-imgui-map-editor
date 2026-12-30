@@ -10,7 +10,14 @@ namespace MapEditor::IO {
 
 bool ZonesXmlWriter::write(const std::filesystem::path &path,
                            const Domain::ChunkedMap &map,
-                           std::string *error_out) {
+                           std::string *error_out,
+                           const std::function<bool()> &is_cancelled) {
+  if (is_cancelled && is_cancelled()) {
+    if (error_out) {
+      *error_out = "Cancelled";
+    }
+    return false;
+  }
   if (path.empty()) {
     if (error_out) {
       *error_out = "Zones XML output path is empty";
@@ -25,7 +32,7 @@ bool ZonesXmlWriter::write(const std::filesystem::path &path,
     if (ec) {
       if (error_out) {
         *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
-                     "': " + ec.message();
+                     "': " + Utils::formatErrorCode(ec);
       }
       return false;
     }
@@ -59,10 +66,24 @@ bool ZonesXmlWriter::write(const std::filesystem::path &path,
   std::sort(sorted.begin(), sorted.end(),
             [](const auto &a, const auto &b) { return a.first < b.first; });
 
+  size_t zone_iter = 0u;
   for (const auto &[id, name] : sorted) {
+    if ((zone_iter++ & 0x3Fu) == 0u && is_cancelled && is_cancelled()) {
+      if (error_out) {
+        *error_out = "Cancelled";
+      }
+      return false;
+    }
     pugi::xml_node zoneNode = root.append_child("zone");
     zoneNode.append_attribute("name") = name.c_str();
     zoneNode.append_attribute("zoneid") = id;
+  }
+
+  if (is_cancelled && is_cancelled()) {
+    if (error_out) {
+      *error_out = "Cancelled";
+    }
+    return false;
   }
 
   if (!doc.save_file(path.c_str(), "\t", pugi::format_default,

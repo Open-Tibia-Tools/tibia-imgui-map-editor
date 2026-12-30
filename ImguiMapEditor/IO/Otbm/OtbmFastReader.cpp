@@ -5,6 +5,7 @@
 #include "IO/Otbm/OtbmFastMetaParser.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <spdlog/spdlog.h>
@@ -25,8 +26,10 @@ struct AreaSlice {
   const uint8_t *end = nullptr;
 };
 
-OtbmReadResult failRead(OtbmReadResult &result, std::string error) {
+OtbmReadResult failRead(OtbmReadResult &result, std::string error,
+                        bool cancelled = false) {
   result.success = false;
+  result.cancelled = cancelled;
   result.error = std::move(error);
   result.map.reset();
   return std::move(result);
@@ -45,11 +48,19 @@ uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
 bool indexMapDataChildren(const uint8_t *&cur, const uint8_t *end,
                           std::vector<uint8_t> &scratch,
                           Domain::ChunkedMap &map, OtbmReadResult &result,
-                          std::vector<AreaSlice> &areas, std::string &error) {
+                          std::vector<AreaSlice> &areas, std::string &error,
+                          const std::function<bool()> &is_cancelled,
+                          bool &out_cancelled) {
   areas.reserve(2048);
   std::unordered_set<std::string> seen_waypoints;
+  size_t visited = 0u;
 
   while (cur < end && *cur == kNodeStart) {
+    if ((visited++ & 0xFFu) == 0u && is_cancelled && is_cancelled()) {
+      out_cancelled = true;
+      error = "Map loading cancelled";
+      return false;
+    }
     const uint8_t *node_start = cur;
     ++cur;
     const uint8_t child_type = peekFirstUnescapedByte(cur, end);
@@ -99,7 +110,9 @@ size_t parseTileAreasInParallel(
     const Domain::ItemDefinitionStore *client_data,
     const ZoneCodecRegistry &effective_codecs,
     const Domain::EffectiveFormatRules &effective_rules,
-    std::vector<OtbmWorkerBatch> &batches) {
+    const OtbmProgressCallback &progress,
+    const std::function<bool()> &is_cancelled,
+    std::vector<OtbmWorkerBatch> &batches, bool &out_cancelled) {
   const size_t hw = std::max<size_t>(1u, std::thread::hardware_concurrency());
   const size_t num_workers =
       (areas.size() >= 16u)
@@ -138,6 +151,11 @@ size_t parseTileAreasInParallel(
   }
 
   batches.resize(num_workers);
+  std::atomic<bool> cancel_flag{false};
+  std::atomic<size_t> areas_completed{0u};
+  const size_t total_areas = areas.size();
+  int last_reported_pct = 20;
+
   auto workerFn = [&](size_t worker_id) {
     auto &batch = batches[worker_id];
     const auto [begin_idx, stop_idx] = ranges[worker_id];
@@ -146,6 +164,13 @@ size_t parseTileAreasInParallel(
     }
     batch.scratch.reserve(512);
     for (size_t i = begin_idx; i < stop_idx; ++i) {
+      if (cancel_flag.load(std::memory_order_relaxed)) {
+        return;
+      }
+      if (((i - begin_idx) & 0xFu) == 0u && is_cancelled && is_cancelled()) {
+        cancel_flag.store(true, std::memory_order_relaxed);
+        return;
+      }
       if (!OtbmFastDetail::parseTileAreaSlice(
               areas[i].start, areas[i].end, otbm_ver, client_data,
               &effective_codecs, effective_rules, batch)) {
@@ -153,7 +178,19 @@ size_t parseTileAreasInParallel(
         if (batch.error.empty()) {
           batch.error = "Failed to parse OTBM_TILE_AREA slice";
         }
+        cancel_flag.store(true, std::memory_order_relaxed);
         return;
+      }
+      const size_t done =
+          areas_completed.fetch_add(1u, std::memory_order_relaxed) + 1u;
+      if (worker_id == 0u && progress && total_areas > 0u) {
+        const int pct =
+            20 + static_cast<int>((65.0 * static_cast<double>(done)) /
+                                  static_cast<double>(total_areas));
+        if (pct > last_reported_pct) {
+          last_reported_pct = std::min(85, pct);
+          progress(last_reported_pct, "Loading tiles...");
+        }
       }
     }
   };
@@ -171,6 +208,9 @@ size_t parseTileAreasInParallel(
       t.join();
     }
   }
+  out_cancelled =
+      cancel_flag.load(std::memory_order_relaxed) &&
+      (is_cancelled && is_cancelled());
   return num_workers;
 }
 
@@ -352,8 +392,13 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
   std::string err;
   bool is_compressed = false;
   if (!OtbmFastDetail::loadRawOtbmBytes(path, raw_bytes, is_compressed, err,
-                                        progress)) {
-    return failRead(result, std::move(err));
+                                        progress, options.is_cancelled)) {
+    const bool cancelled = options.is_cancelled && options.is_cancelled();
+    return failRead(result, cancelled ? "Map loading cancelled" : std::move(err),
+                    cancelled);
+  }
+  if (options.is_cancelled && options.is_cancelled()) {
+    return failRead(result, "Map loading cancelled", true);
   }
   result.is_compressed = is_compressed;
   result.version.is_compressed = is_compressed;
@@ -383,8 +428,10 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
   }
 
   std::vector<AreaSlice> areas;
-  if (!indexMapDataChildren(cur, end, scratch, map, result, areas, err)) {
-    return failRead(result, std::move(err));
+  bool cancelled = false;
+  if (!indexMapDataChildren(cur, end, scratch, map, result, areas, err,
+                            options.is_cancelled, cancelled)) {
+    return failRead(result, std::move(err), cancelled);
   }
 
   if (progress) {
@@ -394,12 +441,17 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
   std::vector<OtbmWorkerBatch> batches;
   const size_t num_workers = parseTileAreasInParallel(
       areas, Domain::otbmVersionFromRaw(result.version.raw_version),
-      options.client_data, effective_codecs, effective_rules, batches);
+      options.client_data, effective_codecs, effective_rules, progress,
+      options.is_cancelled, batches, cancelled);
 
   areas.clear();
   areas.shrink_to_fit();
   raw_bytes.clear();
   raw_bytes.shrink_to_fit();
+
+  if (cancelled || (options.is_cancelled && options.is_cancelled())) {
+    return failRead(result, "Map loading cancelled", true);
+  }
 
   for (const auto &batch : batches) {
     if (batch.failed) {
@@ -418,6 +470,9 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
 
   OtbmFastDetail::MergedZoneEntries merged_zones;
   for (auto &batch : batches) {
+    if (options.is_cancelled && options.is_cancelled()) {
+      return failRead(result, "Map loading cancelled", true);
+    }
     OtbmFastDetail::mergeBatchIntoMap(batch, map, result, merged_zones,
                                       last_duplicate_tile_wins);
   }

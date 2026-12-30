@@ -101,6 +101,10 @@ public:
                              const Position &target_origin,
                              bool replace_existing,
                              int32_t max_x, int32_t max_y) override;
+  size_t applyClipboardPayloadCounted(const IZoneClipboardPayload &payload,
+                                      const Position &target_origin,
+                                      bool replace_existing, int32_t max_x,
+                                      int32_t max_y) override;
   void clearPositions(std::span<const Position> positions) override;
   size_t cleanInvalidEntries(const ChunkedMap &map) override;
 

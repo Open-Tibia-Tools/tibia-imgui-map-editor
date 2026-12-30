@@ -29,6 +29,7 @@ enum class ActionType {
   Reorder,
   Properties,
   Spawn,
+  ImportMap,
   Other
 };
 
@@ -69,6 +70,10 @@ public:
 
   const std::string &getDescription() const { return description_; }
   ActionType getType() const { return type_; }
+  [[nodiscard]] uint64_t getRevisionId() const noexcept { return revision_id_; }
+  void setRevisionId(uint64_t revision_id) noexcept {
+    revision_id_ = revision_id;
+  }
   size_t memsize() const;
 
   void addWaypointDelta(WaypointDelta delta);
@@ -77,12 +82,13 @@ public:
   void addHouseLifecycleDelta(HouseLifecycleDelta delta);
   void addZoneDelta(std::unique_ptr<IZoneDelta> delta);
   void setMapPropertiesDelta(MapPropertiesDelta delta);
+  void setMapSizeDelta(MapSizeDelta delta);
 
   bool hasChanges() const {
     return !records_.empty() || !waypoint_deltas_.empty() ||
            !town_deltas_.empty() || !house_exit_deltas_.empty() ||
            !house_lifecycle_deltas_.empty() || !zone_deltas_.empty() ||
-           map_properties_delta_.has_value();
+           map_properties_delta_.has_value() || map_size_delta_.has_value();
   }
 
   size_t tileCount() const { return records_.size(); }
@@ -125,6 +131,7 @@ private:
 
   std::string description_;
   ActionType type_;
+  uint64_t revision_id_ = 0u;
 
   std::vector<TileDeltaRecord> records_;
   BlockArena before_arena_;
@@ -140,6 +147,7 @@ private:
   std::vector<HouseLifecycleDelta> house_lifecycle_deltas_;
   std::vector<std::unique_ptr<IZoneDelta>> zone_deltas_;
   std::optional<MapPropertiesDelta> map_properties_delta_;
+  std::optional<MapSizeDelta> map_size_delta_;
 };
 
 } // namespace MapEditor::Domain::History

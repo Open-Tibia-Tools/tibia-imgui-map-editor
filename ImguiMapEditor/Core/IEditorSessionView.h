@@ -34,6 +34,7 @@ public:
   // Session-level search/index maintenance after bulk map mutations
   virtual void reconcileTrackedSearchResults() = 0;
   virtual void invalidateUniquenessIndex() noexcept = 0;
+  virtual void notifyFormatProfileChanged() {}
 
   // Session-level selection transforms
   virtual size_t borderizeSelection() = 0;

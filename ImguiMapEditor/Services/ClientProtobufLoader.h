@@ -13,6 +13,7 @@ namespace MapEditor::Services {
 
 struct ProtobufClientLoadResult {
   bool success = false;
+  bool cancelled = false;
   std::string error;
   IO::DatResult dat_result;
   std::shared_ptr<IO::ProtobufSpriteStore> sprite_store;
@@ -30,7 +31,8 @@ public:
   [[nodiscard]] static ProtobufClientLoadResult load(
       const std::filesystem::path &client_path,
       const Domain::ClientVersion &client_version,
-      ProgressCallback progress = nullptr);
+      ProgressCallback progress = nullptr,
+      const std::function<bool()> &is_cancelled = {});
 };
 
 } // namespace MapEditor::Services

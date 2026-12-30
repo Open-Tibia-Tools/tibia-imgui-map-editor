@@ -36,16 +36,27 @@ BrushStrokeSession::BrushStrokeSession(
 
 void BrushStrokeSession::bindContext(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *historyManager,
-    Domain::IClientDataProvider *clientData) noexcept {
+    Domain::IClientDataProvider *clientData, uint64_t sessionId) noexcept {
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
+  sessionId_ = sessionId;
   executor_.bindContext(map, historyManager, clientData);
 }
 
 void BrushStrokeSession::notifyTilesMutated(
     const std::vector<Domain::Position> &positions) const {
   if (onTilesMutated_ && !positions.empty()) onTilesMutated_(positions);
+}
+
+void BrushStrokeSession::notifyTilesVisualRollback(
+    const std::vector<Domain::Position> &positions) const {
+  if (positions.empty()) return;
+  if (onTilesVisualRollback_) {
+    onTilesVisualRollback_(positions);
+  } else {
+    notifyTilesMutated(positions);
+  }
 }
 
 void BrushStrokeSession::clearStrokeScratch() noexcept {
@@ -555,7 +566,7 @@ void BrushStrokeSession::cancelStroke() {
     const Domain::ItemDefinitionStore *store =
         clientData_ ? &clientData_->getItemDefinitionStore() : nullptr;
     historyManager_->rollbackOperation(map_, store, &restored);
-    notifyTilesMutated(restored);
+    notifyTilesVisualRollback(restored);
   }
   resetStrokeState();
 }
@@ -605,8 +616,11 @@ bool BrushStrokeSession::endStroke(std::optional<bool> releaseEraseMode) {
   }
 
   const bool committed = !paintedMask_.empty();
+  bool historyPushed = false;
   if (committed) {
+    const uint64_t revBefore = historyManager_->currentRevisionId();
     historyManager_->endOperation(map_, nullptr);
+    historyPushed = (historyManager_->currentRevisionId() != revBefore);
     OrganicBorderStroke::maybeRerollFeatheringSeed(
         selection_.activeBrush(), selection_.getPreviewService(),
         selection_.getBrushSettingsService(), strokeFlags_.eraseMode,
@@ -615,6 +629,9 @@ bool BrushStrokeSession::endStroke(std::optional<bool> releaseEraseMode) {
     historyManager_->cancelOperation();
   }
   resetStrokeState();
+  if (historyPushed && onStrokeCommitted_) {
+    onStrokeCommitted_();
+  }
   return committed;
 }
 

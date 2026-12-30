@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -23,7 +24,8 @@ public:
 
     [[nodiscard]] static bool decompressFile(const std::filesystem::path& path,
                                              std::vector<uint8_t>& out,
-                                             std::string& error);
+                                             std::string& error,
+                                             const std::function<bool()>& is_cancelled = {});
 
     [[nodiscard]] static bool decompressPrefix(const std::filesystem::path& path,
                                                size_t max_bytes,

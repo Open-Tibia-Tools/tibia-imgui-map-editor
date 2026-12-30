@@ -10,15 +10,15 @@ namespace MapEditor {
 namespace IO {
 namespace {
 
-[[nodiscard]] std::string detectSpawnRootTag(const std::filesystem::path &path,
-                                             std::string &error) {
-  pugi::xml_document doc;
+[[nodiscard]] pugi::xml_node loadSpawnRootNode(const std::filesystem::path &path,
+                                               pugi::xml_document &doc,
+                                               std::string &error) {
   if (!SpawnDetail::loadXmlFileChecked(path, doc, error)) {
     return {};
   }
   for (const pugi::xml_node child : doc.children()) {
     if (child.type() == pugi::node_element) {
-      return std::string(child.name());
+      return child;
     }
   }
   error = "Invalid root node: expected <spawns>, <monsters>, <npcs>";
@@ -74,17 +74,26 @@ ParsedSpawnFile SpawnXmlReader::parseFile(const std::filesystem::path &path,
 ParsedSpawnFile SpawnXmlReader::parseFile(const std::filesystem::path &path,
                                           const SpawnReadOptions &options) {
   ParsedSpawnFile out;
-  const std::string root_tag = detectSpawnRootTag(path, out.error);
-  if (root_tag.empty()) {
+  if (options.is_cancelled && options.is_cancelled()) {
+    out.error = "Spawn XML loading cancelled";
+    return out;
+  }
+  pugi::xml_document doc;
+  const pugi::xml_node root = loadSpawnRootNode(path, doc, out.error);
+  if (!root) {
+    return out;
+  }
+  if (options.is_cancelled && options.is_cancelled()) {
+    out.error = "Spawn XML loading cancelled";
     return out;
   }
   const auto registry = SpawnCodecRegistry::createDefault();
-  const ISpawnCodec *codec = registry.findForRootTag(root_tag);
+  const ISpawnCodec *codec = registry.findForRootTag(root.name());
   if (!codec) {
     out.error = "Invalid root node: expected <spawns>, <monsters>, <npcs>";
     return out;
   }
-  return codec->parseFile(path, options);
+  return codec->parseRoot(root, path, options);
 }
 
 SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path &path,
@@ -99,18 +108,49 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path &path,
 SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path &path,
                                             Domain::ChunkedMap &map,
                                             const SpawnReadOptions &options) {
+  return read(path, map, options, {});
+}
+
+SpawnXmlReader::Result
+SpawnXmlReader::read(const std::filesystem::path &path, Domain::ChunkedMap &map,
+                     const SpawnReadOptions &options,
+                     const std::function<bool()> &is_cancelled) {
   Result result;
-  const std::string root_tag = detectSpawnRootTag(path, result.error);
-  if (root_tag.empty()) {
+  SpawnReadOptions effective_options = options;
+  if (is_cancelled) {
+    if (effective_options.is_cancelled) {
+      auto prev = std::move(effective_options.is_cancelled);
+      effective_options.is_cancelled = [prev = std::move(prev), is_cancelled]() {
+        return prev() || is_cancelled();
+      };
+    } else {
+      effective_options.is_cancelled = is_cancelled;
+    }
+  }
+  auto cancelled = [&]() {
+    return effective_options.is_cancelled && effective_options.is_cancelled();
+  };
+  if (cancelled()) {
+    result.error = "Spawn XML loading cancelled";
+    return result;
+  }
+  pugi::xml_document doc;
+  const pugi::xml_node root = loadSpawnRootNode(path, doc, result.error);
+  if (!root) {
+    return result;
+  }
+  if (cancelled()) {
+    result.error = "Spawn XML loading cancelled";
     return result;
   }
   const auto registry = SpawnCodecRegistry::createDefault();
-  const ISpawnCodec *codec = registry.findForRootTag(root_tag);
+  const ISpawnCodec *codec = registry.findForRootTag(root.name());
   if (!codec) {
     result.error = "Invalid root node: expected <spawns>, <monsters>, <npcs>";
     return result;
   }
-  const SpawnReadResult codec_res = codec->read(path, map, options);
+  const SpawnReadResult codec_res =
+      codec->readRoot(root, path, map, effective_options);
   result.success = codec_res.success;
   result.error = codec_res.error;
   result.warnings = codec_res.warnings;

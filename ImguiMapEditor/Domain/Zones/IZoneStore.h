@@ -49,6 +49,14 @@ public:
     (void)max_y;
     return applyClipboardPayload(payload, target_origin, replace_existing);
   }
+  virtual size_t applyClipboardPayloadCounted(
+      const IZoneClipboardPayload &payload, const Position &target_origin,
+      bool replace_existing, int32_t max_x, int32_t max_y) {
+    return applyClipboardPayload(payload, target_origin, replace_existing,
+                                 max_x, max_y)
+               ? 1u
+               : 0u;
+  }
   virtual void clearPositions(std::span<const Position> positions) = 0;
 
   // Cleanup hook (open-closed: each zone system defines its own validity rules)

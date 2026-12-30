@@ -1,7 +1,11 @@
 #pragma once
 
 #include "Domain/FormatRules.h"
+#include "IO/AtomicFile.h"
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,62 +17,70 @@ class ItemDefinitionStore;
 namespace IO {
 class ZoneCodecRegistry;
 
+using OtbmConvertProgressCallback =
+    std::function<void(int percent, const std::string &status)>;
+
 /**
  * ID conversion mode
  */
 enum class ConversionDirection {
-    ServerToClient,  // Server ID -> Client ID
-    ClientToServer   // Client ID -> Server ID
+  ServerToClient, // Server ID -> Client ID
+  ClientToServer  // Client ID -> Server ID
 };
 
 /**
  * Result of binary OTBM conversion
  */
 struct OtbmConvertResult {
-    bool success = false;
-    std::string error;
-    std::vector<std::string> warnings;
+  bool success = false;
+  bool cancelled = false;
+  std::string error;
+  std::vector<std::string> warnings;
 
-    size_t items_converted = 0;
-    size_t items_skipped = 0;
-    size_t ambiguous_client_to_server_count = 0;
+  size_t items_converted = 0;
+  size_t items_skipped = 0;
+  size_t ambiguous_client_to_server_count = 0;
 };
 
 struct OtbmConvertTarget {
-    Domain::MapFormatProfile profile{};
-    uint32_t items_major = 0; // 0 = use target rules default
-    uint32_t items_minor = 0;
+  Domain::MapFormatProfile profile{};
+  uint32_t items_major = 0; // 0 = use target rules default
+  uint32_t items_minor = 0;
+};
+
+struct OtbmConvertOptions {
+  const ZoneCodecRegistry *zone_codecs = nullptr;
+  std::optional<Domain::EffectiveFormatRules> rules;
+  std::optional<OtbmConvertTarget> target;
+  std::filesystem::path crash_marker_path;
+  AtomicFileTransaction::CrashMarkerBuilder crash_marker_builder;
+  OtbmConvertProgressCallback progress;
+  std::function<bool()> is_cancelled;
 };
 
 /**
  * Binary-level OTBM ID converter.
  *
- * Reads an OTBM file, swaps item IDs in-place, writes to output.
- * Does NOT load items into domain objects - just swaps the raw bytes.
+ * Reads an OTBM file, swaps item IDs via OtbmIdNodeRewriter, and writes output
+ * atomically (supporting progress reporting and cooperative cancellation).
  */
 class OtbmIdConverter {
 public:
-    /**
-     * Convert item IDs in an OTBM file.
-     *
-     * @param input_path Source OTBM file
-     * @param output_path Destination OTBM file
-     * @param direction Conversion direction (server->client or client->server)
-     * @param client_data Client data for ID lookups
-     * @param zone_codecs Optional zone codec registry for tile-flag trailing bytes
-     * @param rules Optional target format rules (enables target header/zone filtering)
-     * @param target Optional target format profile & items version override
-     * @return Conversion result with statistics
-     */
-    static OtbmConvertResult convert(
-        const std::filesystem::path& input_path,
-        const std::filesystem::path& output_path,
-        ConversionDirection direction,
-        const Domain::ItemDefinitionStore* client_data,
-        const ZoneCodecRegistry* zone_codecs = nullptr,
-        const std::optional<Domain::EffectiveFormatRules>& rules = std::nullopt,
-        const std::optional<OtbmConvertTarget>& target = std::nullopt
-    );
+  static OtbmConvertResult convert(
+      const std::filesystem::path &input_path,
+      const std::filesystem::path &output_path,
+      ConversionDirection direction,
+      const Domain::ItemDefinitionStore *client_data,
+      const OtbmConvertOptions &options);
+
+  static OtbmConvertResult convert(
+      const std::filesystem::path &input_path,
+      const std::filesystem::path &output_path,
+      ConversionDirection direction,
+      const Domain::ItemDefinitionStore *client_data,
+      const ZoneCodecRegistry *zone_codecs = nullptr,
+      const std::optional<Domain::EffectiveFormatRules> &rules = std::nullopt,
+      const std::optional<OtbmConvertTarget> &target = std::nullopt);
 };
 
 } // namespace IO

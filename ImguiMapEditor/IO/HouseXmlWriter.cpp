@@ -1,4 +1,5 @@
 #include "HouseXmlWriter.h"
+#include "Domain/Chunk.h"
 #include "Domain/HouseMetrics.h"
 #include "Domain/Tile.h"
 #include "IO/SidecarPathUtils.h"
@@ -21,13 +22,18 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
     return result;
   }
 
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Cancelled";
+    return result;
+  }
+
   const auto parent = path.parent_path();
   if (!parent.empty()) {
     std::error_code ec;
     std::filesystem::create_directories(parent, ec);
     if (ec) {
       result.error = "Failed to create directory '" + fromUtf8Path(parent) +
-                     "': " + ec.message();
+                     "': " + Utils::formatErrorCode(ec);
       return result;
     }
   }
@@ -69,19 +75,39 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
   // (servers abort loadHousesXML on 0-tile houses) and walkable fallback size.
   std::unordered_map<uint32_t, size_t> actual_tile_counts;
   std::unordered_map<uint32_t, size_t> fallback_walkable_sizes;
+  bool cancelled = false;
   if (options.omit_zero_tile_houses || any_empty_tile_list) {
-    map.forEachTile([&](const Domain::Tile *tile) {
-      if (!tile) return;
-      const uint32_t hid = tile->getHouseId();
-      if (hid == 0) return;
-      ++actual_tile_counts[hid];
-      if (!Domain::isHouseTileBlocking(tile)) {
-        ++fallback_walkable_sizes[hid];
+    size_t chunk_iter = 0u;
+    map.forEachChunk([&](const Domain::Chunk *chunk, int16_t) {
+      if (cancelled || !chunk || chunk->isEmpty()) return;
+      if ((chunk_iter++ & 0xFu) == 0u && options.is_cancelled &&
+          options.is_cancelled()) {
+        cancelled = true;
+        return;
       }
+      chunk->forEachTile([&](const Domain::Tile *tile) {
+        if (!tile) return;
+        const uint32_t hid = tile->getHouseId();
+        if (hid == 0) return;
+        ++actual_tile_counts[hid];
+        if (!Domain::isHouseTileBlocking(tile)) {
+          ++fallback_walkable_sizes[hid];
+        }
+      });
     });
   }
+  if (cancelled || (options.is_cancelled && options.is_cancelled())) {
+    result.error = "Cancelled";
+    return result;
+  }
 
+  size_t house_iter = 0u;
   for (const Domain::House *house : sorted_houses) {
+    if ((house_iter++ & 0x3Fu) == 0u && options.is_cancelled &&
+        options.is_cancelled()) {
+      result.error = "Cancelled";
+      return result;
+    }
     if (options.omit_zero_tile_houses) {
       const auto it = actual_tile_counts.find(house->id);
       const size_t tile_count = (it != actual_tile_counts.end()) ? it->second : 0u;
@@ -118,6 +144,11 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
       node.append_attribute("beds") = house->beds;
     }
     ++result.houses_written;
+  }
+
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Cancelled";
+    return result;
   }
 
   if (!doc.save_file(path.c_str(), "\t", pugi::format_default,

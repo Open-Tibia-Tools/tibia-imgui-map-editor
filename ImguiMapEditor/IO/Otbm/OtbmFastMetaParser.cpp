@@ -32,11 +32,12 @@ struct FileCloser {
 using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
 
 bool readFileToVector(const std::filesystem::path &path,
-                      std::vector<uint8_t> &out, std::string &error) {
+                      std::vector<uint8_t> &out, std::string &error,
+                      const std::function<bool()> &is_cancelled = {}) {
   std::error_code ec;
   const uintmax_t fsize = std::filesystem::file_size(path, ec);
   if (ec) {
-    error = "Failed to stat file: " + ec.message();
+    error = "Failed to stat file: " + Utils::formatErrorCode(ec);
     return false;
   }
   if (fsize < 4u) {
@@ -64,10 +65,23 @@ bool readFileToVector(const std::filesystem::path &path,
   }
 
   out.resize(static_cast<size_t>(fsize));
-  const size_t got = std::fread(out.data(), 1, out.size(), file.get());
-  if (got != out.size()) {
-    error = "Failed to read complete OTBM file";
-    return false;
+  constexpr size_t kReadChunkBytes = 4u * 1024u * 1024u;
+  size_t total_read = 0u;
+  while (total_read < out.size()) {
+    if (is_cancelled && is_cancelled()) {
+      error = "Cancelled";
+      out.clear();
+      return false;
+    }
+    const size_t chunk = std::min(kReadChunkBytes, out.size() - total_read);
+    const size_t got =
+        std::fread(out.data() + total_read, 1, chunk, file.get());
+    if (got == 0u) {
+      error = "Failed to read complete OTBM file";
+      out.clear();
+      return false;
+    }
+    total_read += got;
   }
   return true;
 }
@@ -88,17 +102,22 @@ bool isValidOtbmMagicBytes(const uint8_t *data, size_t size) noexcept {
 bool loadRawOtbmBytes(const std::filesystem::path &path,
                       std::vector<uint8_t> &raw_bytes, bool &out_is_compressed,
                       std::string &error,
-                      const OtbmProgressCallback &progress) {
+                      const OtbmProgressCallback &progress,
+                      const std::function<bool()> &is_cancelled) {
   out_is_compressed = false;
+  if (is_cancelled && is_cancelled()) {
+    error = "Cancelled";
+    return false;
+  }
   if (GzipCodec::isGzipFile(path)) {
     out_is_compressed = true;
     if (progress) {
       progress(2, "Decompressing GZIP OTBM...");
     }
-    if (!GzipCodec::decompressFile(path, raw_bytes, error)) {
+    if (!GzipCodec::decompressFile(path, raw_bytes, error, is_cancelled)) {
       return false;
     }
-  } else if (!readFileToVector(path, raw_bytes, error)) {
+  } else if (!readFileToVector(path, raw_bytes, error, is_cancelled)) {
     return false;
   }
 
@@ -219,7 +238,7 @@ bool parseOtbmHeaderAndMapData(const uint8_t *&cur, const uint8_t *end,
     map->setVersion(map_ver);
   }
 
-  if (*cur != kNodeStart) {
+  if (cur >= end || *cur != kNodeStart) {
     out.error = "No map data node found";
     return false;
   }

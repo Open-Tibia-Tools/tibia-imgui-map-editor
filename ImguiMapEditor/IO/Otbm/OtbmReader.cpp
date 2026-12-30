@@ -39,7 +39,7 @@ bool readFilePrefix(const std::filesystem::path &path, size_t max_bytes,
   std::error_code ec;
   const uintmax_t fsize = std::filesystem::file_size(path, ec);
   if (ec) {
-    error = "Failed to open file: " + ec.message();
+    error = "Failed to open file: " + Utils::formatErrorCode(ec);
     return false;
   }
 

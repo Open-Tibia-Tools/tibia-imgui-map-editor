@@ -51,21 +51,17 @@ bool SplitCanarySpawnCodec::canReadRootTag(
 ParsedSpawnFile SplitCanarySpawnCodec::parseFile(
     const std::filesystem::path &path, const SpawnReadOptions &options) const {
   ParsedSpawnFile out;
+  if (options.is_cancelled && options.is_cancelled()) {
+    out.error = "Spawn XML loading cancelled";
+    return out;
+  }
   pugi::xml_document doc;
   if (!loadXmlFileChecked(path, doc, out.error)) return out;
 
   pugi::xml_node root;
-  bool is_npcs_root = false;
   for (const pugi::xml_node child : doc.children()) {
-    if (child.type() != pugi::node_element) continue;
-    if (Utils::equalsIgnoreCaseAscii(child.name(), "monsters")) {
+    if (child.type() == pugi::node_element && canReadRootTag(child.name())) {
       root = child;
-      is_npcs_root = false;
-      break;
-    }
-    if (Utils::equalsIgnoreCaseAscii(child.name(), "npcs")) {
-      root = child;
-      is_npcs_root = true;
       break;
     }
   }
@@ -73,7 +69,19 @@ ParsedSpawnFile SplitCanarySpawnCodec::parseFile(
     out.error = "Invalid root node: expected <monsters> or <npcs>";
     return out;
   }
+  return parseRoot(root, path, options);
+}
 
+ParsedSpawnFile SplitCanarySpawnCodec::parseRoot(
+    const pugi::xml_node &root, const std::filesystem::path &path,
+    const SpawnReadOptions &options) const {
+  ParsedSpawnFile out;
+  if (!root || !canReadRootTag(root.name())) {
+    out.error = "Invalid root node: expected <monsters> or <npcs>";
+    return out;
+  }
+
+  const bool is_npcs_root = Utils::equalsIgnoreCaseAscii(root.name(), "npcs");
   const char *expected_tag = is_npcs_root ? "npc" : "monster";
   out.incoming_kind =
       (options.filter == SpawnKindFilter::NpcsOnly || is_npcs_root)
@@ -83,7 +91,13 @@ ParsedSpawnFile SplitCanarySpawnCodec::parseFile(
       (options.filter == SpawnKindFilter::NpcsOnly || is_npcs_root);
 
   const std::string path_utf8 = Utils::fromUtf8Path(path);
+  size_t node_iter = 0u;
   for (const pugi::xml_node spawn_node : root.children()) {
+    if ((node_iter++ & 0x3Fu) == 0u && options.is_cancelled &&
+        options.is_cancelled()) {
+      out.error = "Spawn XML loading cancelled";
+      return out;
+    }
     if (spawn_node.type() != pugi::node_element) continue;
     const std::string_view child_tag = spawn_node.name();
     const bool matches_expected =
@@ -110,6 +124,10 @@ ParsedSpawnFile SplitCanarySpawnCodec::parseFile(
     }
     out.spawns.push_back(std::move(entry));
   }
+  if (options.is_cancelled && options.is_cancelled()) {
+    out.error = "Spawn XML loading cancelled";
+    return out;
+  }
   out.success = true;
   return out;
 }
@@ -118,14 +136,45 @@ SpawnReadResult SplitCanarySpawnCodec::read(
     const std::filesystem::path &path, Domain::ChunkedMap &map,
     const SpawnReadOptions &options) const {
   SpawnReadResult result;
-  const ParsedSpawnFile parsed = parseFile(path, options);
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Spawn XML loading cancelled";
+    return result;
+  }
+  pugi::xml_document doc;
+  if (!loadXmlFileChecked(path, doc, result.error)) return result;
+
+  pugi::xml_node root;
+  for (const pugi::xml_node child : doc.children()) {
+    if (child.type() == pugi::node_element && canReadRootTag(child.name())) {
+      root = child;
+      break;
+    }
+  }
+  if (!root) {
+    result.error = "Invalid root node: expected <monsters> or <npcs>";
+    return result;
+  }
+  return readRoot(root, path, map, options);
+}
+
+SpawnReadResult SplitCanarySpawnCodec::readRoot(
+    const pugi::xml_node &root, const std::filesystem::path &path,
+    Domain::ChunkedMap &map, const SpawnReadOptions &options) const {
+  SpawnReadResult result;
+  const ParsedSpawnFile parsed = parseRoot(root, path, options);
   result.warnings = parsed.warnings;
   if (!parsed.success) {
     result.error = parsed.error;
     return result;
   }
 
+  size_t spawn_iter = 0u;
   for (const auto &spawn_entry : parsed.spawns) {
+    if ((spawn_iter++ & 0x3Fu) == 0u && options.is_cancelled &&
+        options.is_cancelled()) {
+      result.error = "Spawn XML loading cancelled";
+      return result;
+    }
     Domain::Tile *center_tile =
         ensureSpawnOnMap(map, spawn_entry, result.spawns_loaded);
     if (!center_tile) continue;
@@ -145,6 +194,10 @@ SpawnWriteResult SplitCanarySpawnCodec::write(
     const std::filesystem::path &path, const Domain::ChunkedMap &map,
     const SpawnWriteOptions &options) const {
   SpawnWriteResult result;
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Cancelled";
+    return result;
+  }
   const SpawnKindFilter effective_filter =
       (options.filter == SpawnKindFilter::NpcsOnly)
           ? SpawnKindFilter::NpcsOnly
@@ -164,7 +217,13 @@ SpawnWriteResult SplitCanarySpawnCodec::write(
   const auto assigned =
       assignCreaturesToSpawns(spawn_map, by_floor, effective_filter, {});
 
+  size_t spawn_iter = 0u;
   for (const auto &[pos, spawn] : spawn_map) {
+    if ((spawn_iter++ & 0x3Fu) == 0u && options.is_cancelled &&
+        options.is_cancelled()) {
+      result.error = "Cancelled";
+      return result;
+    }
     if (!spawn) continue;
     const int32_t write_radius = effectiveSpawnRadius(*spawn, effective_filter);
     if (!isValidWriteRadius(write_radius)) continue;
@@ -267,6 +326,10 @@ SpawnWriteResult SplitCanarySpawnCodec::write(
     }
   }
 
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Cancelled";
+    return result;
+  }
   if (!saveWriteDocument(doc, path, result.error)) return result;
   result.success = true;
   return result;

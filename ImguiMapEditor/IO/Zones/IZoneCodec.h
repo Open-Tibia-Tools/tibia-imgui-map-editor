@@ -4,6 +4,7 @@
 #include "Domain/Zones/IZoneStore.h"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -197,14 +198,15 @@ public:
     return {};
   }
 
-  virtual bool writeSidecar(const std::filesystem::path &target_path,
-                            const Domain::ChunkedMap &map,
-                            const Domain::IZoneStore &store,
-                            std::string &error_out) const {
+  virtual bool writeSidecar(
+      const std::filesystem::path &target_path, const Domain::ChunkedMap &map,
+      const Domain::IZoneStore &store, std::string &error_out,
+      const std::function<bool()> &is_cancelled = nullptr) const {
     (void)target_path;
     (void)map;
     (void)store;
     (void)error_out;
+    (void)is_cancelled;
     return true;
   }
 };

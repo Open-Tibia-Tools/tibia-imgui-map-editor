@@ -41,7 +41,7 @@ BrushController::~BrushController() noexcept {
 
 void BrushController::initialize(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *historyManager,
-    Domain::IClientDataProvider *clientData) {
+    Domain::IClientDataProvider *clientData, uint64_t sessionId) {
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
@@ -50,13 +50,14 @@ void BrushController::initialize(
       !mapUsesSplitSpawns()) {
     selection_.setBrush(builtins_->spawn());
   }
-  stroke_.bindContext(map, historyManager, clientData);
+  stroke_.bindContext(map, historyManager, clientData, sessionId);
   stroke_.cancelWallPushPull();
   bucket_.cancelBucketMode(selection_);
   builtins_->syncEraserContext(selection_.getRegistry(),
                                selection_.getBrushSettingsService());
   spdlog::debug("[BrushController] Initialized with map, history manager, and "
-                "client data");
+                "client data (session={})",
+                sessionId);
 }
 
 void BrushController::setBrushRegistry(BrushRegistry *registry) {

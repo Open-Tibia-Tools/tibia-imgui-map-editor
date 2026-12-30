@@ -281,10 +281,12 @@ TileZoneStoreBase::extractRelative(std::span<const Position> positions,
 bool TileZoneStoreBase::applyRelative(std::span<const RelativeZoneEntry> entries,
                                       const Position &target_origin,
                                       bool replace_existing, int32_t max_x,
-                                      int32_t max_y) {
+                                      int32_t max_y,
+                                      size_t *out_mutated_tiles) {
   const int64_t bound_x = std::clamp<int64_t>(max_x, 0, 65535);
   const int64_t bound_y = std::clamp<int64_t>(max_y, 0, 65535);
   bool modified = false;
+  size_t mutated_tiles = 0u;
   for (const auto &[rel, ids] : entries) {
     const int64_t wx = static_cast<int64_t>(target_origin.x) + rel.x;
     const int64_t wy = static_cast<int64_t>(target_origin.y) + rel.y;
@@ -294,17 +296,23 @@ bool TileZoneStoreBase::applyRelative(std::span<const RelativeZoneEntry> entries
     }
     const Position world_pos{static_cast<int32_t>(wx), static_cast<int32_t>(wy),
                              static_cast<int16_t>(wz)};
+    bool tile_modified = false;
     if (replace_existing) {
-      if (setZoneIds(world_pos, ids)) {
-        modified = true;
-      }
+      tile_modified = setZoneIds(world_pos, ids);
     } else {
       for (uint16_t zid : ids) {
         if (addZoneId(world_pos, zid)) {
-          modified = true;
+          tile_modified = true;
         }
       }
     }
+    if (tile_modified) {
+      modified = true;
+      ++mutated_tiles;
+    }
+  }
+  if (out_mutated_tiles) {
+    *out_mutated_tiles = mutated_tiles;
   }
   return modified;
 }

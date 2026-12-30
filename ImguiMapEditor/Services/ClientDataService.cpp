@@ -37,7 +37,7 @@ namespace {
     return configured_path;
   }
   if (!configured_name.empty() && !client_path.empty()) {
-    auto rel = client_path / configured_name;
+    auto rel = client_path / Utils::toUtf8Path(configured_name);
     if (isRegularFile(rel)) {
       return rel;
     }
@@ -234,9 +234,16 @@ void ClientDataService::indexFragmentsAndStore(
 ClientDataResult ClientDataService::loadProtobuf(
     const std::filesystem::path &client_path,
     const Domain::ClientVersion &client_version,
-    LoadProgressCallback progress) {
+    LoadProgressCallback progress,
+    const std::function<bool()> &is_cancelled) {
   ClientDataResult result;
-  auto loaded = ClientProtobufLoader::load(client_path, client_version, progress);
+  auto loaded = ClientProtobufLoader::load(client_path, client_version,
+                                           progress, is_cancelled);
+  if (loaded.cancelled || (is_cancelled && is_cancelled())) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
+    return result;
+  }
   if (!loaded.success) {
     result.error = std::move(loaded.error);
     return result;
@@ -272,13 +279,24 @@ ClientDataResult ClientDataService::load(
     const Domain::ClientVersion &client_version,
     Domain::ItemDataSource data_source,
     LoadProgressCallback progress,
-    bool ignore_signatures) {
+    bool ignore_signatures,
+    const std::function<bool()> &is_cancelled) {
   ClientDataResult result;
   clear();
   data_source_ = data_source;
 
+  auto cancelled = [&]() noexcept {
+    return is_cancelled && is_cancelled();
+  };
+  if (cancelled()) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
+    return result;
+  }
+
   if (data_source == Domain::ItemDataSource::Protobuf) {
-    return loadProtobuf(client_path, client_version, std::move(progress));
+    return loadProtobuf(client_path, client_version, std::move(progress),
+                        is_cancelled);
   }
 
   const uint32_t version_num = client_version.getVersion();
@@ -287,6 +305,11 @@ ClientDataResult ClientDataService::load(
   std::vector<IO::ServerItemFragment> item_definitions;
   if (!loadServerItemFragments(data_source, item_metadata_path,
                                item_definitions, result)) {
+    return result;
+  }
+  if (cancelled()) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
     return result;
   }
 
@@ -310,6 +333,11 @@ ClientDataResult ClientDataService::load(
 
   const uint32_t expected_dat_sig = ignore_signatures ? 0 : client_version.getDatSignature();
   IO::DatResult dat_result = dat_reader->read(dat_path, expected_dat_sig);
+  if (cancelled()) {
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
+    return result;
+  }
   if (!dat_result.success) {
     result.error = "Failed to read DAT file: " + dat_result.error;
     return result;
@@ -328,6 +356,12 @@ ClientDataResult ClientDataService::load(
 
   if (progress) progress(60, "Merging data...");
   indexFragmentsAndStore(item_definitions, dat_result, data_source);
+  if (cancelled()) {
+    clear();
+    result.cancelled = true;
+    result.error = "Client loading cancelled";
+    return result;
+  }
 
   if (progress) progress(80, "Initializing Sprites...");
   const std::filesystem::path spr_path = resolveLegacyFile(
@@ -370,6 +404,13 @@ bool ClientDataService::loadItemData(
     const std::filesystem::path &items_xml_path) {
   if (!loaded_) {
     spdlog::warn("Cannot load items.xml before OTB/DAT/Protobuf data");
+    return false;
+  }
+  if (item_store_.isCatalogSealed()) {
+    spdlog::error(
+        "Refusing to load '{}' into sealed item catalog (would risk "
+        "invalidating live ItemType* pointers).",
+        Utils::fromUtf8Path(items_xml_path));
     return false;
   }
 

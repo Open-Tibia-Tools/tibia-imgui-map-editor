@@ -39,6 +39,7 @@ class TechnicalItemRegistry;
  */
 struct ClientDataResult {
     bool success = false;
+    bool cancelled = false;
     std::string error;
 
     // Version info
@@ -89,7 +90,8 @@ public:
                           const Domain::ClientVersion& client_version,
                           Domain::ItemDataSource data_source = Domain::ItemDataSource::OTB,
                           LoadProgressCallback progress = nullptr,
-                          bool ignore_signatures = false);
+                          bool ignore_signatures = false,
+                          const std::function<bool()>& is_cancelled = {});
 
     /**
      * Load creature data from creatures.xml.
@@ -250,7 +252,8 @@ public:
 private:
     ClientDataResult loadProtobuf(const std::filesystem::path& client_path,
                                   const Domain::ClientVersion& client_version,
-                                  LoadProgressCallback progress);
+                                  LoadProgressCallback progress,
+                                  const std::function<bool()>& is_cancelled);
 
     void indexFragmentsAndStore(const std::vector<IO::ServerItemFragment>& server_items,
                                 const IO::DatResult& dat_result,

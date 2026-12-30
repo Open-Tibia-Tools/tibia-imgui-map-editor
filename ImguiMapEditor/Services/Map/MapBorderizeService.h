@@ -1,7 +1,11 @@
 #pragma once
 
+#include "Core/Jobs/ITimeSlicedTask.h"
 #include "Domain/Position.h"
 #include <cstddef>
+#include <functional>
+#include <memory>
+#include <span>
 #include <vector>
 
 namespace MapEditor {
@@ -21,6 +25,33 @@ namespace Services {
 
 class BrushSettingsService;
 class ClientDataService;
+
+struct MapBorderizeTaskResult {
+  size_t mutated_tiles = 0;
+  std::vector<Domain::Position> mutated_positions;
+  std::vector<Domain::Position> restored_positions;
+};
+
+struct BorderizeMapTaskRequest {
+  Domain::ChunkedMap *map = nullptr;
+  Domain::History::HistoryManager *history = nullptr;
+  MapEditor::Brushes::BrushRegistry *registry = nullptr;
+  const ClientDataService *client_data = nullptr;
+  const BrushSettingsService *brush_settings = nullptr;
+  std::shared_ptr<MapBorderizeTaskResult> result;
+  std::function<void(std::span<const Domain::Position>)>
+      on_positions_invalidated;
+};
+
+struct RandomizeMapTaskRequest {
+  Domain::ChunkedMap *map = nullptr;
+  Domain::History::HistoryManager *history = nullptr;
+  MapEditor::Brushes::BrushRegistry *registry = nullptr;
+  const ClientDataService *client_data = nullptr;
+  std::shared_ptr<MapBorderizeTaskResult> result;
+  std::function<void(std::span<const Domain::Position>)>
+      on_positions_invalidated;
+};
 
 /**
  * Map-wide ground borderize and ground randomize utility service.
@@ -55,6 +86,22 @@ public:
       MapEditor::Brushes::BrushRegistry &registry,
       const ClientDataService *client_data = nullptr,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr);
+
+  /**
+   * Chunk-sliced Track B task wrapping map-wide borderize in a single
+   * HistoryManager operation; cancel() rolls back via rollbackOperation() and
+   * invalidates restored positions.
+   */
+  [[nodiscard]] static std::unique_ptr<Core::Jobs::ITimeSlicedTask>
+  createBorderizeMapTask(BorderizeMapTaskRequest request);
+
+  /**
+   * Chunk-sliced Track B task wrapping map-wide randomize in a single
+   * HistoryManager operation; cancel() rolls back via rollbackOperation() and
+   * invalidates restored positions.
+   */
+  [[nodiscard]] static std::unique_ptr<Core::Jobs::ITimeSlicedTask>
+  createRandomizeMapTask(RandomizeMapTaskRequest request);
 };
 
 } // namespace Services

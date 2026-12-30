@@ -48,6 +48,7 @@ public:
   void recordHouseExitBefore(ChunkedMap *map, uint32_t houseId);
   void recordHouseBefore(ChunkedMap *map, uint32_t houseId);
   void recordMapPropertiesBefore(const ChunkedMap *map);
+  void recordMapSizeBefore(const ChunkedMap *map);
   void recordZonePositionBefore(ChunkedMap *map, const Position &pos);
   void recordZonePositionsBefore(ChunkedMap *map,
                                  std::span<const Position> positions);
@@ -103,6 +104,18 @@ public:
   }
   std::string getRedoDescription() const { return buffer_.getRedoDescription(); }
 
+  void markSavePoint() noexcept { buffer_.markSavePoint(); }
+  [[nodiscard]] bool isAtSavePoint() const noexcept {
+    return buffer_.isAtSavePoint();
+  }
+  void invalidateSavePoint() noexcept { buffer_.invalidateSavePoint(); }
+  [[nodiscard]] uint64_t currentRevisionId() const noexcept {
+    return buffer_.currentRevisionId();
+  }
+  [[nodiscard]] uint64_t nextRevisionId() const noexcept {
+    return buffer_.nextRevisionId();
+  }
+
   void clear() { buffer_.clear(); }
 
 private:
@@ -145,6 +158,7 @@ private:
   std::unordered_map<uint32_t, Position> before_house_exits_;
   std::unordered_map<uint32_t, std::optional<HouseSnapshot>> before_houses_;
   std::optional<MapPropertiesSnapshot> before_map_properties_;
+  std::optional<std::pair<uint16_t, uint16_t>> before_map_size_;
   IZoneStore *recording_zone_store_ = nullptr;
   std::vector<std::unique_ptr<IZoneDelta>> pending_zone_deltas_;
 

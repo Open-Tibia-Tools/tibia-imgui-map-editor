@@ -37,7 +37,8 @@ struct OtbmHeaderParseOut {
 bool loadRawOtbmBytes(const std::filesystem::path &path,
                       std::vector<uint8_t> &raw_bytes, bool &out_is_compressed,
                       std::string &error,
-                      const OtbmProgressCallback &progress = nullptr);
+                      const OtbmProgressCallback &progress = nullptr,
+                      const std::function<bool()> &is_cancelled = {});
 
 /**
  * Resolve input EffectiveFormatRules from OTBM header facts (or return

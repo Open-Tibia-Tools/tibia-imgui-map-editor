@@ -25,16 +25,39 @@ namespace {
 
 } // namespace
 
+SecondaryClientRegistrySnapshot SecondaryClientRegistrySnapshot::capture(
+    const ClientVersionRegistry& registry) {
+    SecondaryClientRegistrySnapshot snap;
+    snap.versions = registry.getVersionsMap();
+    snap.bundled_data_dir = registry.getStoragePaths().getBundledDataDir();
+    return snap;
+}
+
 SecondaryClientResult SecondaryClientData::loadProtobufFromFolder(
     const std::filesystem::path& folder_path,
     const std::filesystem::path& catalog_path,
-    const ClientVersionRegistry& registry) {
+    const SecondaryClientRegistrySnapshot& registry_snapshot,
+    const std::function<bool()>& is_cancelled) {
     SecondaryClientResult result;
+    auto cancelled = [&]() noexcept {
+        return is_cancelled && is_cancelled();
+    };
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
+        return result;
+    }
+
     std::string err;
 
     IO::CatalogContentDocument catalog_doc;
     if (!IO::CatalogContentCodec::loadFromFile(catalog_path, catalog_doc, err)) {
         result.error = "Failed to load catalog-content.json: " + err;
+        return result;
+    }
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
         return result;
     }
 
@@ -50,10 +73,20 @@ SecondaryClientResult SecondaryClientData::loadProtobufFromFolder(
         result.error = "Failed to load appearances DAT: " + err;
         return result;
     }
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
+        return result;
+    }
 
     auto store = IO::ProtobufSpriteStore::createFromCatalogFile(catalog_path, err);
     if (!store) {
         result.error = "Failed to open Protobuf sprite store: " + err;
+        return result;
+    }
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
         return result;
     }
 
@@ -62,10 +95,10 @@ SecondaryClientResult SecondaryClientData::loadProtobufFromFolder(
         Domain::ItemDataSource::Protobuf, {}, dat_result));
 
     uint32_t proto_version = 1525;
-    for (const auto* cv : registry.getAllVersions()) {
-        if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf) {
-            proto_version = cv->getVersion();
-            if (cv->isDefault()) break;
+    for (const auto& [_, cv] : registry_snapshot.versions) {
+        if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
+            proto_version = cv.getVersion();
+            if (cv.isDefault()) break;
         }
     }
 
@@ -88,8 +121,25 @@ SecondaryClientResult SecondaryClientData::loadProtobufFromFolder(
 SecondaryClientResult SecondaryClientData::loadFromFolder(
     const std::filesystem::path& folder_path,
     const ClientVersionRegistry& registry) {
+    return loadFromFolder(
+        folder_path, SecondaryClientRegistrySnapshot::capture(registry));
+}
+
+SecondaryClientResult SecondaryClientData::loadFromFolder(
+    const std::filesystem::path& folder_path,
+    const SecondaryClientRegistrySnapshot& registry_snapshot,
+    const std::function<bool()>& is_cancelled) {
     SecondaryClientResult result;
     clear();
+
+    auto cancelled = [&]() noexcept {
+        return is_cancelled && is_cancelled();
+    };
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
+        return result;
+    }
 
     spdlog::info("SecondaryClientData: Loading from folder {}", Utils::fromUtf8Path(folder_path));
 
@@ -101,7 +151,8 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
 
     const auto catalog_path = IO::CatalogContentCodec::findCatalogPath(folder_path);
     if (!pathExists(dat_path) && !catalog_path.empty()) {
-        return loadProtobufFromFolder(folder_path, catalog_path, registry);
+        return loadProtobufFromFolder(folder_path, catalog_path,
+                                      registry_snapshot, is_cancelled);
     }
 
     if (!pathExists(dat_path)) {
@@ -115,9 +166,9 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         return result;
     }
     const Domain::ClientVersion* profile =
-        ClientSignatureDetector::detectBestProfile(folder_path, registry.getVersionsMap());
+        ClientSignatureDetector::detectBestProfile(folder_path, registry_snapshot.versions);
     const uint32_t detected_version = profile ? profile->getVersion()
-        : ClientSignatureDetector::detectFromFolder(folder_path, registry.getVersionsMap());
+        : ClientSignatureDetector::detectFromFolder(folder_path, registry_snapshot.versions);
     if (detected_version == 0) {
         result.error = "Could not detect client version from DAT/SPR signatures";
         spdlog::error("{}", result.error);
@@ -127,7 +178,7 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
     if (!pathExists(otb_path) && profile) {
         const auto fallback_otb = profile->getItemMetadataPath(
             Domain::ItemDataSource::OTB,
-            registry.getStoragePaths().getBundledDataDir());
+            registry_snapshot.bundled_data_dir);
         if (!fallback_otb.empty() && pathExists(fallback_otb)) {
             otb_path = fallback_otb;
         }
@@ -137,11 +188,21 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         spdlog::error("{}", result.error);
         return result;
     }
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
+        return result;
+    }
 
     result.client_version = detected_version;
     spdlog::info("SecondaryClientData: Auto-detected version v{}", detected_version);
 
     auto otb_result = IO::OtbReader::read(otb_path);
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
+        return result;
+    }
     if (!otb_result.success) {
         result.error = "Failed to load OTB: " + otb_result.error;
         spdlog::error("{}", result.error);
@@ -158,6 +219,11 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
             profile->getFrameGroupsOverride());
     }
     auto dat_result = dat_reader->read(dat_path);
+    if (cancelled()) {
+        result.cancelled = true;
+        result.error = "Secondary client loading cancelled";
+        return result;
+    }
     if (!dat_result.success) {
         result.error = "Failed to load DAT: " + dat_result.error;
         spdlog::error("{}", result.error);

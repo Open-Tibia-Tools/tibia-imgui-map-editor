@@ -8,8 +8,15 @@ namespace MapEditor::IO {
 bool WaypointXmlWriter::write(
     const std::filesystem::path& path,
     const Domain::ChunkedMap& map,
-    std::string* error_out
+    std::string* error_out,
+    const std::function<bool()>& is_cancelled
 ) {
+    if (is_cancelled && is_cancelled()) {
+        if (error_out) {
+            *error_out = "Cancelled";
+        }
+        return false;
+    }
     if (path.empty()) {
         if (error_out) {
             *error_out = "Waypoint XML output path is empty";
@@ -24,7 +31,7 @@ bool WaypointXmlWriter::write(
         if (ec) {
             if (error_out) {
                 *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
-                             "': " + ec.message();
+                             "': " + Utils::formatErrorCode(ec);
             }
             return false;
         }
@@ -49,7 +56,14 @@ bool WaypointXmlWriter::write(
         return false;
     }
 
+    size_t wp_iter = 0u;
     for (const auto& wp : map.getWaypoints()) {
+        if ((wp_iter++ & 0x3Fu) == 0u && is_cancelled && is_cancelled()) {
+            if (error_out) {
+                *error_out = "Cancelled";
+            }
+            return false;
+        }
         if (wp.position.x <= 0 || wp.position.y <= 0) {
             continue;
         }
@@ -60,6 +74,12 @@ bool WaypointXmlWriter::write(
         wpNode.append_attribute("z") = static_cast<int>(wp.position.z);
     }
 
+    if (is_cancelled && is_cancelled()) {
+        if (error_out) {
+            *error_out = "Cancelled";
+        }
+        return false;
+    }
     if (!doc.save_file(path.c_str(), "\t", pugi::format_default, pugi::encoding_utf8)) {
         if (error_out) {
             *error_out = "Failed to write waypoints XML to '" + fromUtf8Path(path) + "'";

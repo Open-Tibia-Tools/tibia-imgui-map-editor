@@ -76,7 +76,8 @@ public:
                   const Position &origin) const;
   bool applyRelative(std::span<const RelativeZoneEntry> entries,
                      const Position &target_origin, bool replace_existing,
-                     int32_t max_x = 65535, int32_t max_y = 65535);
+                     int32_t max_x = 65535, int32_t max_y = 65535,
+                     size_t *out_mutated_tiles = nullptr);
 
   void collectVisibleTiles(
       int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,

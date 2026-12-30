@@ -7,6 +7,7 @@
 #include "IO/Spawns/ISpawnCodec.h"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,10 @@ public:
 
   static Result read(const std::filesystem::path &path,
                      Domain::ChunkedMap &map, const SpawnReadOptions &options);
+
+  static Result read(const std::filesystem::path &path,
+                     Domain::ChunkedMap &map, const SpawnReadOptions &options,
+                     const std::function<bool()> &is_cancelled);
 };
 
 } // namespace IO

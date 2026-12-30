@@ -1,8 +1,10 @@
 #include "MinimapExportService.h"
 #include "Core/Config.h"
+#include "Core/Feedback/ProgressTypes.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/MinimapColorTable.h"
+#include "IO/AtomicFile.h"
 #include "Services/Map/MinimapTileColor.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
@@ -28,13 +30,43 @@ void writeToStream(void *context, void *data, int size) {
   }
 }
 
-bool writeRgbImage(const std::filesystem::path &path,
-                   MinimapExportFormat format, const uint8_t *rgb, int width,
-                   int height, int jpg_quality, std::string *error) {
-  std::ofstream out(path, std::ios::binary);
+[[nodiscard]] std::filesystem::path
+makeStagedTempPath(const std::filesystem::path &target) {
+  return Utils::appendUtf8Suffix(
+      target, std::format(".tmp.{}.{}", IO::currentProcessId(),
+                          IO::nextTempSequence()));
+}
+
+void removeTempQuietly(const std::filesystem::path &path) noexcept {
+  if (path.empty()) {
+    return;
+  }
+  std::error_code ec;
+  (void)std::filesystem::remove(path, ec);
+}
+
+struct StagedOutputFile {
+  std::filesystem::path temp_path;
+  std::filesystem::path final_path;
+};
+
+void cleanupStagedOutputs(std::vector<StagedOutputFile> &staged) noexcept {
+  for (const auto &entry : staged) {
+    removeTempQuietly(entry.temp_path);
+  }
+  staged.clear();
+}
+
+bool writeStagedRgbImage(const std::filesystem::path &target_path,
+                         MinimapExportFormat format, const uint8_t *rgb,
+                         int width, int height, int jpg_quality,
+                         std::filesystem::path &out_temp_path,
+                         std::string *error) {
+  const std::filesystem::path temp_path = makeStagedTempPath(target_path);
+  std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
   if (!out.is_open()) {
     if (error) {
-      *error = "Unable to open output file: " + Utils::fromUtf8Path(path);
+      *error = "Unable to open output file: " + Utils::fromUtf8Path(target_path);
     }
     return false;
   }
@@ -48,12 +80,16 @@ bool writeRgbImage(const std::filesystem::path &path,
                                 std::clamp(jpg_quality, 1, 100));
   }
   out.flush();
-  if (!ok || !out.good()) {
+  const bool good = ok != 0 && out.good();
+  out.close();
+  if (!good || out.fail()) {
+    removeTempQuietly(temp_path);
     if (error) {
-      *error = "Failed writing image file: " + Utils::fromUtf8Path(path);
+      *error = "Failed writing image file: " + Utils::fromUtf8Path(target_path);
     }
     return false;
   }
+  out_temp_path = temp_path;
   return true;
 }
 
@@ -67,11 +103,12 @@ int floorRangeStart(int target_z, bool show_all_floors) {
   return std::min(static_cast<int>(Config::Map::MAX_FLOOR), target_z + 2);
 }
 
-void renderRegionRgb(const Domain::ChunkedMap &map,
+bool renderRegionRgb(const Domain::ChunkedMap &map,
                      const ClientDataService *client_data, int target_z,
                      bool show_all_floors, bool shade_adjacent, int32_t min_x,
                      int32_t min_y, int width, int height,
-                     std::vector<uint8_t> &rgb_out, bool &any_pixel_written) {
+                     std::vector<uint8_t> &rgb_out, bool &any_pixel_written,
+                     Core::UserFeedback::IProgressReporter *progress) {
   const size_t px_count = static_cast<size_t>(width) * height;
   rgb_out.assign(px_count * 3u, 0);
 
@@ -83,6 +120,9 @@ void renderRegionRgb(const Domain::ChunkedMap &map,
   const int32_t max_y = min_y + height - 1;
 
   for (int z = start_z; z >= target_z; --z) {
+    if (progress && progress->isCancelled()) {
+      return false;
+    }
     if (z == target_z && show_all_floors && shade_adjacent &&
         target_z < start_z && any_pixel_written) {
       for (uint8_t &channel : rgb_out) {
@@ -95,7 +135,11 @@ void renderRegionRgb(const Domain::ChunkedMap &map,
     chunks.clear();
     map.getVisibleChunks(min_x, min_y, max_x, max_y, static_cast<int16_t>(z),
                          chunks);
+    size_t chunk_iter = 0u;
     for (const Domain::Chunk *chunk : chunks) {
+      if ((chunk_iter++ & 0xFu) == 0u && progress && progress->isCancelled()) {
+        return false;
+      }
       if (!chunk || chunk->getNonEmptyCount() == 0) {
         continue;
       }
@@ -123,6 +167,7 @@ void renderRegionRgb(const Domain::ChunkedMap &map,
       });
     }
   }
+  return true;
 }
 
 } // namespace
@@ -136,19 +181,36 @@ bool MinimapExportService::saveCleanPng(const std::filesystem::path &path,
     }
     return false;
   }
-  std::ofstream out(path, std::ios::binary);
-  if (!out.is_open()) {
-    if (error) {
-      *error = "Unable to open output file: " + Utils::fromUtf8Path(path);
+  const std::filesystem::path temp_path = makeStagedTempPath(path);
+  {
+    std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      if (error) {
+        *error = "Unable to open output file: " + Utils::fromUtf8Path(path);
+      }
+      return false;
     }
-    return false;
+    const int ok = stbi_write_png_to_func(writeToStream, &out, width, height, 4,
+                                          rgba, width * 4);
+    out.flush();
+    const bool good = ok != 0 && out.good();
+    out.close();
+    if (!good || out.fail()) {
+      removeTempQuietly(temp_path);
+      if (error) {
+        *error = "Failed writing PNG snapshot: " + Utils::fromUtf8Path(path);
+      }
+      return false;
+    }
   }
-  const int ok = stbi_write_png_to_func(writeToStream, &out, width, height, 4,
-                                        rgba, width * 4);
-  out.flush();
-  if (!ok || !out.good()) {
+
+  std::string move_err;
+  if (!IO::moveFileReplace(temp_path, path, &move_err)) {
+    removeTempQuietly(temp_path);
     if (error) {
-      *error = "Failed writing PNG snapshot: " + Utils::fromUtf8Path(path);
+      *error = move_err.empty()
+                   ? ("Failed committing PNG snapshot: " + Utils::fromUtf8Path(path))
+                   : move_err;
     }
     return false;
   }
@@ -197,11 +259,101 @@ MinimapExportService::computeBounds(const Domain::ChunkedMap &map,
   return bounds;
 }
 
+std::vector<std::filesystem::path>
+MinimapExportService::collectExistingOutputPaths(
+    const Domain::ChunkedMap &map, const MinimapExportOptions &opts) {
+  std::vector<std::filesystem::path> existing;
+  if (opts.output_dir.empty()) {
+    return existing;
+  }
+  const std::string base = opts.base_name.empty() ? "minimap" : opts.base_name;
+
+  auto checkAndPush = [&existing](const std::filesystem::path &candidate) {
+    std::error_code ec;
+    if (std::filesystem::exists(candidate, ec) && !ec) {
+      existing.push_back(candidate);
+    }
+  };
+
+  if (opts.format == MinimapExportFormat::Otmm) {
+    checkAndPush(opts.output_dir / Utils::toUtf8Path(base + ".otmm"));
+    return existing;
+  }
+
+  const int chunk_sz =
+      std::clamp(opts.chunk_size, MIN_CHUNK_SIZE, MAX_CHUNK_SIZE);
+  const char *ext = (opts.format == MinimapExportFormat::Png) ? ".png" : ".jpg";
+  std::vector<Domain::Chunk *> chunks;
+
+  auto regionHasAnyNonEmptyChunk = [&](int target_z, int32_t cx, int32_t cy,
+                                       int32_t max_x, int32_t max_y) -> bool {
+    const int start_z = floorRangeStart(target_z, opts.show_all_floors);
+    for (int z = start_z; z >= target_z; --z) {
+      chunks.clear();
+      map.getVisibleChunks(cx, cy, max_x, max_y, static_cast<int16_t>(z),
+                           chunks);
+      for (const Domain::Chunk *c : chunks) {
+        if (c && c->getNonEmptyCount() > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  for (int z = 0; z < 16; ++z) {
+    if (!opts.floors[z]) {
+      continue;
+    }
+    std::array<bool, 16> single{};
+    single[z] = true;
+    const MinimapExportBounds b =
+        computeBounds(map, single, opts.show_all_floors);
+    if (!b.valid) {
+      continue;
+    }
+
+    if (opts.export_chunks) {
+      for (int32_t cy = b.min_y; cy <= b.max_y; cy += chunk_sz) {
+        const int32_t max_y = static_cast<int32_t>(
+            std::min<int64_t>(b.max_y, static_cast<int64_t>(cy) + chunk_sz - 1));
+        for (int32_t cx = b.min_x; cx <= b.max_x; cx += chunk_sz) {
+          const int32_t max_x = static_cast<int32_t>(
+              std::min<int64_t>(b.max_x, static_cast<int64_t>(cx) + chunk_sz - 1));
+          if (!regionHasAnyNonEmptyChunk(z, cx, cy, max_x, max_y)) {
+            continue;
+          }
+          checkAndPush(opts.output_dir /
+                       Utils::toUtf8Path(
+                           std::format("{}_z{}_x{}_y{}{}", base, z, cx, cy, ext)));
+        }
+      }
+    }
+
+    if (opts.export_full_image) {
+      checkAndPush(opts.output_dir /
+                   Utils::toUtf8Path(std::format("{}_z{}{}", base, z, ext)));
+    }
+  }
+
+  return existing;
+}
+
 MinimapExportResult
 MinimapExportService::exportMap(const Domain::ChunkedMap &map,
                                 const ClientDataService *client_data,
-                                const MinimapExportOptions &opts) {
+                                const MinimapExportOptions &opts,
+                                Core::UserFeedback::IProgressReporter *progress) {
   MinimapExportResult result;
+  auto isCancelled = [progress]() noexcept {
+    return progress && progress->isCancelled();
+  };
+  if (isCancelled()) {
+    result.cancelled = true;
+    result.error = "Minimap export cancelled";
+    return result;
+  }
+
   if (opts.output_dir.empty()) {
     result.error = "Output directory is empty.";
     return result;
@@ -220,12 +372,13 @@ MinimapExportService::exportMap(const Domain::ChunkedMap &map,
   std::error_code ec;
   std::filesystem::create_directories(opts.output_dir, ec);
   if (ec) {
-    result.error = "Failed to create output directory: " + ec.message();
+    result.error =
+        "Failed to create output directory: " + Utils::formatErrorCode(ec);
     return result;
   }
 
   if (opts.format == MinimapExportFormat::Otmm) {
-    return exportMinimapOtmm(map, client_data, opts);
+    return exportMinimapOtmm(map, client_data, opts, progress);
   }
 
   if (!opts.export_chunks && !opts.export_full_image) {
@@ -236,8 +389,14 @@ MinimapExportService::exportMap(const Domain::ChunkedMap &map,
   const int chunk_sz =
       std::clamp(opts.chunk_size, MIN_CHUNK_SIZE, MAX_CHUNK_SIZE);
   const char *ext = (opts.format == MinimapExportFormat::Png) ? ".png" : ".jpg";
-  std::vector<uint8_t> rgb;
 
+  struct FloorPlan {
+    int z = 0;
+    MinimapExportBounds bounds;
+    size_t work_units = 0;
+  };
+  std::vector<FloorPlan> floor_plans;
+  size_t total_work_units = 0u;
   for (int z = 0; z < 16; ++z) {
     if (!opts.floors[z]) {
       continue;
@@ -249,18 +408,79 @@ MinimapExportService::exportMap(const Domain::ChunkedMap &map,
     if (!b.valid) {
       continue;
     }
+    size_t units = 0u;
+    if (opts.export_chunks) {
+      const size_t nx = static_cast<size_t>((b.width() + chunk_sz - 1) / chunk_sz);
+      const size_t ny = static_cast<size_t>((b.height() + chunk_sz - 1) / chunk_sz);
+      units += nx * ny;
+    }
+    if (opts.export_full_image) {
+      ++units;
+    }
+    total_work_units += std::max<size_t>(1u, units);
+    floor_plans.push_back(FloorPlan{z, b, units});
+  }
+
+  std::vector<StagedOutputFile> staged_files;
+  struct StagedCleanupGuard {
+    std::vector<StagedOutputFile> &files;
+    bool committed = false;
+    ~StagedCleanupGuard() {
+      if (!committed) {
+        cleanupStagedOutputs(files);
+      }
+    }
+  } staged_guard{staged_files, false};
+
+  std::vector<uint8_t> rgb;
+  size_t completed_units = 0u;
+
+  auto reportStep = [&](int floor_z) {
+    if (!progress) {
+      return;
+    }
+    const float frac =
+        total_work_units > 0u
+            ? (0.95f * static_cast<float>(completed_units) /
+               static_cast<float>(total_work_units))
+            : 0.95f;
+    progress->report(frac, std::format("Exporting floor {}...", floor_z),
+                     std::format("{} / {} step(s)", completed_units,
+                                 total_work_units));
+  };
+
+  for (const auto &fp : floor_plans) {
+    if (isCancelled()) {
+      result.cancelled = true;
+      result.error = "Minimap export cancelled";
+      return result;
+    }
+    const int z = fp.z;
+    const MinimapExportBounds &b = fp.bounds;
+    reportStep(z);
 
     if (opts.export_chunks) {
       for (int32_t cy = b.min_y; cy <= b.max_y; cy += chunk_sz) {
         const int cw_h = static_cast<int>(
             std::min<int64_t>(chunk_sz, static_cast<int64_t>(b.max_y) - cy + 1));
         for (int32_t cx = b.min_x; cx <= b.max_x; cx += chunk_sz) {
+          if (isCancelled()) {
+            result.cancelled = true;
+            result.error = "Minimap export cancelled";
+            return result;
+          }
           const int cw_w = static_cast<int>(std::min<int64_t>(
               chunk_sz, static_cast<int64_t>(b.max_x) - cx + 1));
           bool has_px = false;
-          renderRegionRgb(map, client_data, z, opts.show_all_floors,
-                          opts.shade_adjacent_floors, cx, cy, cw_w, cw_h, rgb,
-                          has_px);
+          if (!renderRegionRgb(map, client_data, z, opts.show_all_floors,
+                               opts.shade_adjacent_floors, cx, cy, cw_w, cw_h,
+                               rgb, has_px, progress)) {
+            result.cancelled = true;
+            result.error = "Minimap export cancelled";
+            return result;
+          }
+          ++completed_units;
+          reportStep(z);
           if (!has_px) {
             continue;
           }
@@ -268,17 +488,22 @@ MinimapExportService::exportMap(const Domain::ChunkedMap &map,
               opts.output_dir /
               Utils::toUtf8Path(
                   std::format("{}_z{}_x{}_y{}{}", base, z, cx, cy, ext));
-          if (!writeRgbImage(out_path, opts.format, rgb.data(), cw_w, cw_h,
-                             opts.jpg_quality, &result.error)) {
+          std::filesystem::path temp_path;
+          if (!writeStagedRgbImage(out_path, opts.format, rgb.data(), cw_w, cw_h,
+                                   opts.jpg_quality, temp_path, &result.error)) {
             return result;
           }
-          result.written_paths.push_back(out_path);
-          ++result.files_written;
+          staged_files.push_back(StagedOutputFile{temp_path, out_path});
         }
       }
     }
 
     if (opts.export_full_image) {
+      if (isCancelled()) {
+        result.cancelled = true;
+        result.error = "Minimap export cancelled";
+        return result;
+      }
       const uint64_t full_w = static_cast<uint64_t>(b.width());
       const uint64_t full_h = static_cast<uint64_t>(b.height());
       const uint64_t est_bytes = full_w * full_h * 3ULL;
@@ -292,25 +517,63 @@ MinimapExportService::exportMap(const Domain::ChunkedMap &map,
         return result;
       }
       bool has_px = false;
-      renderRegionRgb(map, client_data, z, opts.show_all_floors,
-                      opts.shade_adjacent_floors, b.min_x, b.min_y,
-                      static_cast<int>(full_w), static_cast<int>(full_h), rgb,
-                      has_px);
+      if (!renderRegionRgb(map, client_data, z, opts.show_all_floors,
+                           opts.shade_adjacent_floors, b.min_x, b.min_y,
+                           static_cast<int>(full_w), static_cast<int>(full_h),
+                           rgb, has_px, progress)) {
+        result.cancelled = true;
+        result.error = "Minimap export cancelled";
+        return result;
+      }
+      ++completed_units;
+      reportStep(z);
       if (has_px) {
         const std::filesystem::path out_path =
             opts.output_dir /
             Utils::toUtf8Path(std::format("{}_z{}{}", base, z, ext));
-        if (!writeRgbImage(out_path, opts.format, rgb.data(),
-                           static_cast<int>(full_w), static_cast<int>(full_h),
-                           opts.jpg_quality, &result.error)) {
+        std::filesystem::path temp_path;
+        if (!writeStagedRgbImage(out_path, opts.format, rgb.data(),
+                                 static_cast<int>(full_w),
+                                 static_cast<int>(full_h), opts.jpg_quality,
+                                 temp_path, &result.error)) {
           return result;
         }
-        result.written_paths.push_back(out_path);
-        ++result.files_written;
+        staged_files.push_back(StagedOutputFile{temp_path, out_path});
       }
     }
   }
 
+  if (isCancelled()) {
+    result.cancelled = true;
+    result.error = "Minimap export cancelled";
+    return result;
+  }
+
+  if (progress) {
+    progress->report(0.96f, "Finalizing exported files...");
+  }
+
+  IO::AtomicFileTransaction tx;
+  for (const auto &entry : staged_files) {
+    tx.registerTarget(entry.final_path, entry.temp_path);
+  }
+  const auto commit_res = tx.commit(/*keep_backups=*/false);
+  if (!commit_res.ok) {
+    result.error = commit_res.error.empty()
+                       ? "Failed committing exported minimap files."
+                       : commit_res.error;
+    return result;
+  }
+  staged_guard.committed = true;
+
+  for (const auto &entry : staged_files) {
+    result.written_paths.push_back(entry.final_path);
+    ++result.files_written;
+  }
+
+  if (progress) {
+    progress->report(1.0f, "Minimap export complete");
+  }
   result.success = true;
   return result;
 }

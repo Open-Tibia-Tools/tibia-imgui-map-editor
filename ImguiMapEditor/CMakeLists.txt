@@ -254,6 +254,7 @@ set(IO_SOURCES
     IO/Otbm/OtbmItemAttrCodec.cpp
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
+    IO/Otbm/OtbmIdNodeRewriter.cpp
     IO/CreatureXmlReader.cpp
     IO/OtCreatureXmlReader.cpp
     IO/MountXmlReader.cpp
@@ -367,13 +368,18 @@ set(SERVICES_SOURCES
     Services/Preview/SpawnPreviewProvider.cpp
     Services/Preview/ZoneBrushPreviewProvider.cpp
     Services/Preview/WallPushPullPreviewProvider.cpp
+    Services/Map/MapBackupService.cpp
     Services/Map/MapSavingService.cpp
+    Services/Map/MapSidecarLoader.cpp
+    Services/Map/MapOtbmLoadService.cpp
+    Services/Map/MapMergeEntities.cpp
     Services/Map/MapCleanupService.cpp
     Services/Map/MapParityRules.cpp
     Services/Map/MapParityFixer.cpp
     Services/Map/MapParityValidator.cpp
     Services/Map/MixedSpawnExtractor.cpp
     Services/Map/SpawnValidatorService.cpp
+    Services/Map/SpawnValidatorTask.cpp
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
     Services/ClipboardService.cpp

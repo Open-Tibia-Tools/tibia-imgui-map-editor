@@ -8,6 +8,7 @@
 #include "IO/SidecarPathUtils.h"
 #include "IO/ZonesXmlReader.h"
 #include "IO/ZonesXmlWriter.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <cstring>
 #include <format>
@@ -21,7 +22,7 @@ namespace {
 
 bool isRegularFile(const std::filesystem::path &p) {
   std::error_code ec;
-  return !p.empty() && std::filesystem::is_regular_file(p, ec);
+  return !p.empty() && std::filesystem::is_regular_file(p, ec) && !ec;
 }
 
 bool looksLikeCanaryZonesXml(const std::filesystem::path &p) {
@@ -74,17 +75,11 @@ ProbeConfidence CanaryZoneCodec::probe(const ZoneProbeContext &ctx,
 
   const auto dir = ctx.otbm_path.parent_path();
   if (!ctx.header_zone_file.empty() && isSafeSidecarPath(ctx.header_zone_file)) {
-    const auto cand = dir / toUtf8Path(ctx.header_zone_file);
-    if (looksLikeCanaryZonesXml(cand)) {
-      if (out_sidecar_rel) {
-        *out_sidecar_rel = ctx.header_zone_file;
-      }
-      return ProbeConfidence::DeclaredInHeader;
-    }
-    // Even if sidecar XML is temporarily missing, an explicit ExtZoneFile header
-    // declares Canary intent.
+    const auto resolved_zone = resolveSidecarFilePath(dir, ctx.header_zone_file);
+    // An explicit ExtZoneFile header declares Canary intent even if the sidecar
+    // XML is temporarily absent; avoid parsing the XML during format probing.
     if (out_sidecar_rel) {
-      *out_sidecar_rel = ctx.header_zone_file;
+      *out_sidecar_rel = resolved_zone.utf8_relative;
     }
     return ProbeConfidence::DeclaredInHeader;
   }
@@ -166,9 +161,12 @@ bool CanaryZoneCodec::writeOtbmHeaderAttrs(
   if (zone_file.empty()) {
     return false;
   }
-  const std::string safe_rel = serializeSafeRelativeSidecar(zone_file);
+  const std::string utf8_zone_file = Utils::isValidUtf8(zone_file)
+                                         ? zone_file
+                                         : Utils::win1252ToUtf8(zone_file);
+  const std::string safe_rel = serializeSafeRelativeSidecar(utf8_zone_file);
   if (safe_rel.empty()) {
-    warnings.push_back("Omitted unsafe zone file path '" + zone_file + "'");
+    warnings.push_back("Omitted unsafe zone file path '" + utf8_zone_file + "'");
     return false;
   }
   if (safe_rel.size() > 0xFFFFu) {
@@ -234,11 +232,17 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
   bool used_fallback = false;
   std::string rel_name;
 
-  if (!map.getZoneFile().empty() && isSafeSidecarPath(map.getZoneFile())) {
-    const auto cand = map_dir / toUtf8Path(map.getZoneFile());
-    if (isRegularFile(cand)) {
-      resolved = cand;
-      rel_name = map.getZoneFile();
+  const std::string header_zone = map.getZoneFile();
+  if (!header_zone.empty() && isSafeSidecarPath(header_zone)) {
+    const auto cand = resolveSidecarFilePath(map_dir, header_zone);
+    if (((cand.exists && cand.utf8_relative != header_zone) ||
+         !Utils::isValidUtf8(header_zone)) &&
+        !cand.utf8_relative.empty()) {
+      map.setZoneFile(cand.utf8_relative);
+    }
+    if (cand.exists) {
+      resolved = cand.path;
+      rel_name = cand.utf8_relative;
     }
   }
   if (resolved.empty()) {
@@ -258,6 +262,7 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
       map.setZoneFile(rel_name);
     }
     const auto res = ZonesXmlReader::read(resolved, map);
+    Utils::appendUniqueStrings(warnings, res.warnings);
     if (!res.success) {
       const std::string msg = std::format(
           "Failed to load zones XML '{}': {}", fromUtf8Path(resolved), res.error);
@@ -281,11 +286,11 @@ CanaryZoneCodec::defaultSidecarFilename(const std::string &stem) const {
   return stem + "-zones.xml";
 }
 
-bool CanaryZoneCodec::writeSidecar(const std::filesystem::path &target_path,
-                                   const Domain::ChunkedMap &map,
-                                   const Domain::IZoneStore & /*store*/,
-                                   std::string &error_out) const {
-  return ZonesXmlWriter::write(target_path, map, &error_out);
+bool CanaryZoneCodec::writeSidecar(
+    const std::filesystem::path &target_path, const Domain::ChunkedMap &map,
+    const Domain::IZoneStore & /*store*/, std::string &error_out,
+    const std::function<bool()> &is_cancelled) const {
+  return ZonesXmlWriter::write(target_path, map, &error_out, is_cancelled);
 }
 
 void CanaryZoneCodec::synthesizeOrphanZones(Domain::CanaryZoneStore &store,

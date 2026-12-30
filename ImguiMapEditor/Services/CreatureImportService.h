@@ -1,5 +1,6 @@
 #pragma once
 
+#include "IO/OtCreatureXmlReader.h"
 #include <cstddef>
 #include <filesystem>
 #include <span>
@@ -48,8 +49,19 @@ public:
   [[nodiscard]] static CreatureImportResult
   importFromXml(const std::filesystem::path &path, const Context &ctx);
 
+  [[nodiscard]] static CreatureImportResult
+  applyParsedDefinitions(IO::OtCreatureXmlResult parsed,
+                         const std::filesystem::path &source_path,
+                         const Context &ctx);
+
   static size_t restampMapCreatures(Domain::ChunkedMap &map,
                                     const ClientDataService &client_data);
+
+  static size_t syncCreatureBrushesAndTilesets(
+      const ClientDataService &client_data,
+      Brushes::BrushRegistry *brush_registry,
+      TilesetService *tileset_service,
+      bool ensure_imported_tileset = true);
 };
 
 } // namespace MapEditor::Services

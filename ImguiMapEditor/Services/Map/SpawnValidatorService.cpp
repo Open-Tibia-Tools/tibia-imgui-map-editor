@@ -30,21 +30,6 @@ struct TileRemovalPlan {
   std::vector<uint32_t> npc_alt_indices;
 };
 
-struct VisitedCreatureKey {
-  Domain::Position pos;
-  bool is_npc = false;
-  bool operator==(const VisitedCreatureKey &) const noexcept = default;
-};
-
-struct VisitedCreatureKeyHash {
-  size_t operator()(const VisitedCreatureKey &k) const noexcept {
-    const size_t h = k.pos.hash();
-    return h ^
-           (static_cast<size_t>(k.is_npc ? 0x9E3779B97F4A7C15ULL : 0ULL) +
-            (h << 6) + (h >> 2));
-  }
-};
-
 [[nodiscard]] int32_t
 resolveEffectiveSpawnRadius(const Domain::Spawn &spawn) noexcept {
   return std::max<int32_t>(Config::Spawn::MIN_RADIUS, spawn.maxFiniteRadius());
@@ -56,16 +41,14 @@ struct SpawnScanContext {
   const SpawnValidationSettings &settings;
   int32_t min_time = Config::Spawn::MIN_SPAWN_TIME;
   int32_t max_time = Config::Spawn::MAX_SPAWN_TIME;
-  uint32_t next_id = 1;
-  std::vector<SpawnIssue> issues;
-  std::unordered_set<VisitedCreatureKey, VisitedCreatureKeyHash> visited_creatures;
+  SpawnScanAccumulator &accum;
 
   void pushIssue(std::string name, Domain::Position pos,
                  Domain::Position spawn_center, int32_t spawntime, bool is_npc,
                  SpawnIssueType type, std::string desc, bool is_alt = false,
                  uint32_t alt_idx = 0) {
-    issues.push_back(SpawnIssue{
-        .id = next_id++,
+    accum.issues.push_back(SpawnIssue{
+        .id = accum.next_id++,
         .name = std::move(name),
         .pos = pos,
         .spawn_center = spawn_center,
@@ -144,7 +127,8 @@ void inspectSingleCreature(SpawnScanContext &ctx, const Domain::Tile &tile,
                            const Domain::Creature &creature,
                            const Domain::Position &check_pos,
                            const Domain::Position &spawn_pos) {
-  if (!ctx.visited_creatures.insert(VisitedCreatureKey{check_pos, creature.is_npc})
+  if (!ctx.accum.visited_creatures
+           .insert(SpawnVisitedCreatureKey{check_pos, creature.is_npc})
            .second) {
     return;
   }
@@ -360,6 +344,33 @@ SpawnValidationSettings SpawnValidatorService::defaultSettingsForRules(
   return s;
 }
 
+std::pair<int32_t, int32_t> SpawnValidatorService::resolveSpawntimeRange(
+    const Domain::EffectiveFormatRules &rules,
+    const SpawnValidationSettings &settings) noexcept {
+  const int32_t effective_min =
+      settings.use_format_rules_min_spawntime
+          ? std::max(settings.min_spawntime, rules.min_spawn_time_sec)
+          : settings.min_spawntime;
+  return {std::min(effective_min, settings.max_spawntime),
+          std::max(effective_min, settings.max_spawntime)};
+}
+
+void SpawnValidatorService::inspectSpawnArea(
+    const Domain::ChunkedMap &map, const ClientDataService *client_data,
+    const SpawnValidationSettings &settings, int32_t min_time, int32_t max_time,
+    const Domain::Position &spawn_pos, const Domain::Spawn &spawn,
+    SpawnScanAccumulator &accum) {
+  SpawnScanContext ctx{
+      .map = map,
+      .client_data = client_data,
+      .settings = settings,
+      .min_time = min_time,
+      .max_time = max_time,
+      .accum = accum,
+  };
+  scanSpawnArea(ctx, spawn_pos, spawn);
+}
+
 std::vector<SpawnIssue>
 SpawnValidatorService::scanMap(const Domain::ChunkedMap &map,
                                const ClientDataService *client_data,
@@ -375,17 +386,8 @@ SpawnValidatorService::scanMap(const Domain::ChunkedMap &map,
                                const ClientDataService *client_data,
                                const Domain::EffectiveFormatRules &rules,
                                const SpawnValidationSettings &settings) {
-  const int32_t effective_min =
-      settings.use_format_rules_min_spawntime
-          ? std::max(settings.min_spawntime, rules.min_spawn_time_sec)
-          : settings.min_spawntime;
-  SpawnScanContext ctx{
-      .map = map,
-      .client_data = client_data,
-      .settings = settings,
-      .min_time = std::min(effective_min, settings.max_spawntime),
-      .max_time = std::max(effective_min, settings.max_spawntime),
-  };
+  const auto [min_time, max_time] = resolveSpawntimeRange(rules, settings);
+  SpawnScanAccumulator accum;
 
   std::map<Domain::Position, const Domain::Spawn *> spawn_map;
   map.forEachChunk([&](const Domain::Chunk *chunk, int16_t /*z*/) {
@@ -399,10 +401,11 @@ SpawnValidatorService::scanMap(const Domain::ChunkedMap &map,
 
   for (const auto &[spawn_pos, spawn] : spawn_map) {
     if (spawn) {
-      scanSpawnArea(ctx, spawn_pos, *spawn);
+      inspectSpawnArea(map, client_data, settings, min_time, max_time,
+                       spawn_pos, *spawn, accum);
     }
   }
-  return ctx.issues;
+  return std::move(accum.issues);
 }
 
 bool SpawnValidatorService::removeIssue(
@@ -537,15 +540,15 @@ size_t SpawnValidatorService::fixAllSpawntimeIssues(
     bool fix_primary = false;
     std::vector<uint32_t> alt_indices;
   };
-  std::unordered_map<VisitedCreatureKey, SpawntimeFixPlan,
-                     VisitedCreatureKeyHash>
+  std::unordered_map<SpawnVisitedCreatureKey, SpawntimeFixPlan,
+                     SpawnVisitedCreatureKeyHash>
       plans;
   std::unordered_set<Domain::Position> target_positions;
   for (const auto &issue : issues) {
     if (issue.type != SpawnIssueType::InvalidSpawntime) {
       continue;
     }
-    auto &plan = plans[VisitedCreatureKey{issue.pos, issue.is_npc}];
+    auto &plan = plans[SpawnVisitedCreatureKey{issue.pos, issue.is_npc}];
     if (issue.is_alternative) {
       plan.alt_indices.push_back(issue.alternative_index);
     } else {

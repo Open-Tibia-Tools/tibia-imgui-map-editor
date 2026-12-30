@@ -28,7 +28,7 @@ public:
   void setItems(std::vector<ItemType> items);
 
   const std::vector<ItemType> &getItemTypes() const { return items_; }
-  std::vector<ItemType> &getItemTypes() { return items_; }
+  std::vector<ItemType> &getItemTypes();
 
   inline const ItemType *getItemTypeByServerId(uint32_t server_id) const {
     return findByIndex(*this, server_id_flat_, server_id_overflow_, server_id);
@@ -55,6 +55,17 @@ public:
   void setBorderBaseGroundId(uint32_t server_id, uint16_t base_ground_id);
   void ensureMetaItem(uint16_t server_id);
 
+  /**
+   * Seals the item catalog after materials/overrides/border bindings finish.
+   * While sealed, ensureMetaItem() refuses to append to items_ so cached
+   * ItemType* pointers on loaded tiles can never be invalidated.
+   * Reset automatically by setItems() and clear().
+   */
+  void sealCatalog() noexcept { catalog_sealed_ = true; }
+  [[nodiscard]] bool isCatalogSealed() const noexcept {
+    return catalog_sealed_;
+  }
+
   uint32_t getMaxServerId() const { return max_server_id_; }
   uint32_t getMaxClientId() const { return max_client_id_; }
 
@@ -67,16 +78,18 @@ private:
                           uint32_t id)
       -> std::conditional_t<std::is_const_v<Self>, const ItemType *,
                             ItemType *> {
+    uint32_t idx = kInvalidIndex;
     if (id < flat.size()) {
-      const uint32_t idx = flat[id];
-      return (idx != kInvalidIndex) ? &self.items_[idx] : nullptr;
-    }
-    if (!overflow.empty()) {
-      if (const uint32_t *idx = overflow.find(id)) {
-        return &self.items_[*idx];
+      idx = flat[id];
+    } else if (!overflow.empty()) {
+      if (const uint32_t *found = overflow.find(id)) {
+        idx = *found;
       }
     }
-    return nullptr;
+    if (idx == kInvalidIndex) {
+      return nullptr;
+    }
+    return &self.items_[idx];
   }
 
   std::vector<ItemType> items_;
@@ -86,6 +99,7 @@ private:
   Core::FlatHashMap<uint32_t, uint32_t> client_id_overflow_;
   uint32_t max_server_id_ = 0;
   uint32_t max_client_id_ = 0;
+  bool catalog_sealed_ = false;
 };
 
 } // namespace MapEditor::Domain

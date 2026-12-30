@@ -3,6 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@ namespace MapEditor::IO {
 
 struct HouseWriteOptions {
   bool omit_zero_tile_houses = true;
+  std::function<bool()> is_cancelled;
 };
 
 struct HouseWriteResult {

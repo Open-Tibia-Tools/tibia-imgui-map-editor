@@ -4,6 +4,8 @@
 #include "IO/NodeFileWriter.h"
 #include "IO/SidecarPathUtils.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
+#include "Utils/PathUtf8.h"
+#include "Utils/StringCopy.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Tile.h"
 #include <algorithm>
@@ -80,10 +82,11 @@ bool writeSidecarAttr(
     if (raw.empty()) {
         return false;
     }
-    const std::string safe_rel = serializeSafeRelativeSidecar(raw);
+    const std::string normalized_utf8 = Utils::normalizeLegacyBytesToUtf8(raw);
+    const std::string safe_rel = serializeSafeRelativeSidecar(normalized_utf8);
     if (safe_rel.empty()) {
         const std::string msg = std::string("OTBM ") + attr_name +
-            " path '" + raw + "' is not a safe relative path, omitting attribute";
+            " path '" + normalized_utf8 + "' is not a safe relative path, omitting attribute";
         spdlog::warn("{}", msg);
         warnings.push_back(msg);
         return false;
@@ -107,7 +110,7 @@ std::string sanitizeMetadataName(
             "), truncating";
         spdlog::warn("{}", msg);
         warnings.push_back(msg);
-        sanitized.resize(0xFFFFu);
+        sanitized.resize(Utils::utf8PrevCharBoundary(sanitized, 0xFFFFu));
     } else if (check.exceeds_server_limit) {
         ctx.diagnostics.oversized_strings++;
     }

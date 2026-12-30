@@ -431,6 +431,31 @@ std::shared_ptr<std::vector<uint8_t>> ProtobufSpriteStore::getOrDecodeSheet(size
     }
 
     if (own_decode) {
+        struct InFlightCleanup {
+            std::mutex& mutex;
+            std::unordered_map<size_t, std::shared_future<std::shared_ptr<std::vector<uint8_t>>>>& in_flight;
+            size_t idx;
+            std::promise<std::shared_ptr<std::vector<uint8_t>>>* promise;
+            bool committed = false;
+
+            ~InFlightCleanup() {
+                if (committed) {
+                    return;
+                }
+                {
+                    std::scoped_lock lock(mutex);
+                    in_flight.erase(idx);
+                }
+                if (promise) {
+                    try {
+                        promise->set_value(nullptr);
+                    } catch (...) {
+                    }
+                }
+            }
+        };
+        InFlightCleanup cleanup{cache_mutex_, in_flight_decodes_, sheet_index, own_promise.get()};
+
         auto decoded = std::make_shared<std::vector<uint8_t>>();
         CipBmpLzma::DecodeScratch scratch;
         if (!decodeSheetFromDisk(index_->assets_dir, sheet_file, *decoded, scratch)) {
@@ -450,6 +475,7 @@ std::shared_ptr<std::vector<uint8_t>> ProtobufSpriteStore::getOrDecodeSheet(size
                 pruneCacheLocked(sheet_index);
             }
         }
+        cleanup.committed = true;
         own_promise->set_value(pixels);
         return pixels;
     }

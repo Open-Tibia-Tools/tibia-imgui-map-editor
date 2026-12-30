@@ -1,5 +1,6 @@
 #include "HouseXmlReader.h"
 #include "Domain/Tile.h"
+#include "Utils/PathUtf8.h"
 #include "XmlUtils.h"
 #include <format>
 #include <spdlog/spdlog.h>
@@ -16,13 +17,33 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
         return result;
     }
 
-    for (pugi::xml_node houseNode : root.children("house")) {
-        const uint32_t id = houseNode.attribute("houseid").as_uint();
-        if (id == 0) continue;
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
+    auto pushWarn = [&](std::string msg) {
+        spdlog::warn("{}", msg);
+        result.warnings.push_back(std::move(msg));
+    };
 
+    for (pugi::xml_node houseNode : root.children("house")) {
+        const pugi::xml_attribute id_attr = houseNode.attribute("houseid");
+        const auto parsed_id = id_attr ? parseInteger<uint32_t>(id_attr.value()) : std::nullopt;
+        if (!parsed_id || *parsed_id == 0u) {
+            pushWarn(std::format("HouseXmlReader: Skipping house with invalid houseid '{}' in '{}'",
+                                 id_attr ? id_attr.value() : "<missing>", path_utf8));
+            continue;
+        }
+        const uint32_t id = *parsed_id;
+
+        uint32_t town_id = 0u;
         const pugi::xml_attribute town_attr = houseNode.attribute("townid");
-        const uint32_t town_id = town_attr ? town_attr.as_uint() : 0u;
-        if (!town_attr || town_id == 0) {
+        if (town_attr) {
+            if (const auto parsed_town = parseInteger<uint32_t>(town_attr.value())) {
+                town_id = *parsed_town;
+            } else {
+                pushWarn(std::format("HouseXmlReader: House {} has malformed townid '{}' in '{}'; defaulting to 0",
+                                     id, town_attr.value(), path_utf8));
+            }
+        }
+        if (!town_attr || town_id == 0u) {
             // Preserve valid houses with missing/zero townid (e.g., 1098-house.xml)
             // instead of silently dropping them.
             spdlog::warn("House {} has missing or zero townid; preserving XML entry", id);
@@ -41,33 +62,67 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
             house->name = std::format("House #{}", id);
         }
 
-        house->rent = houseNode.attribute("rent").as_uint();
+        uint32_t rent = 0u;
+        if (const pugi::xml_attribute rent_attr = houseNode.attribute("rent")) {
+            if (const auto parsed_rent = parseInteger<uint32_t>(rent_attr.value())) {
+                rent = *parsed_rent;
+            } else {
+                pushWarn(std::format("HouseXmlReader: House {} has malformed rent '{}' in '{}'; defaulting to 0",
+                                     id, rent_attr.value(), path_utf8));
+            }
+        }
+        house->rent = rent;
         house->town_id = town_id;
         house->is_guildhall = houseNode.attribute("guildhall").as_bool();
-        house->client_id = houseNode.attribute("clientid").as_uint();
+
+        uint32_t client_id = 0u;
+        if (const pugi::xml_attribute cid_attr = houseNode.attribute("clientid")) {
+            if (const auto parsed_cid = parseInteger<uint32_t>(cid_attr.value())) {
+                client_id = *parsed_cid;
+            } else {
+                pushWarn(std::format("HouseXmlReader: House {} has malformed clientid '{}' in '{}'; defaulting to 0",
+                                     id, cid_attr.value(), path_utf8));
+            }
+        }
+        house->client_id = client_id;
 
         if (const pugi::xml_attribute beds_attr = houseNode.attribute("beds")) {
-            const int raw_beds = beds_attr.as_int(-1);
-            house->beds = raw_beds >= 0 ? static_cast<int32_t>(raw_beds) : -1;
+            if (const auto parsed_beds = parseInteger<int32_t>(beds_attr.value())) {
+                house->beds = *parsed_beds >= 0 ? *parsed_beds : -1;
+            } else {
+                pushWarn(std::format("HouseXmlReader: House {} has malformed beds '{}' in '{}'; ignoring",
+                                     id, beds_attr.value(), path_utf8));
+                house->beds = -1;
+            }
         } else {
             house->beds = -1;
         }
 
-        const int entry_x = houseNode.attribute("entryx").as_int();
-        const int entry_y = houseNode.attribute("entryy").as_int();
-        const int entry_z = houseNode.attribute("entryz").as_int();
-        if (entry_x > 0 && entry_y > 0 && entry_z >= 0 && entry_z <= 15) {
-            house->entry_position = Domain::Position{
-                static_cast<int32_t>(entry_x),
-                static_cast<int32_t>(entry_y),
-                static_cast<int16_t>(entry_z)
-            };
-            if (Domain::Tile* entry_tile = map.getTile(house->entry_position)) {
-                entry_tile->addHouseExitId(house->id);
-            } else {
-                spdlog::warn("House {} exit at ({}, {}, {}) has no tile in map",
-                             house->id, house->entry_position.x,
-                             house->entry_position.y, house->entry_position.z);
+        const pugi::xml_attribute ex_attr = houseNode.attribute("entryx");
+        const pugi::xml_attribute ey_attr = houseNode.attribute("entryy");
+        const pugi::xml_attribute ez_attr = houseNode.attribute("entryz");
+        if (ex_attr || ey_attr || ez_attr) {
+            const auto ex = ex_attr ? parseInteger<int32_t>(ex_attr.value()) : std::nullopt;
+            const auto ey = ey_attr ? parseInteger<int32_t>(ey_attr.value()) : std::nullopt;
+            const auto ez = ez_attr ? parseInteger<int32_t>(ez_attr.value()) : std::nullopt;
+            if (!ex || !ey || !ez) {
+                pushWarn(std::format("HouseXmlReader: House {} has malformed entry position ('{}','{}','{}') in '{}'",
+                                     id, ex_attr ? ex_attr.value() : "",
+                                     ey_attr ? ey_attr.value() : "",
+                                     ez_attr ? ez_attr.value() : "", path_utf8));
+            } else if (*ex > 0 && *ey > 0 && *ez >= 0 && *ez <= 15) {
+                house->entry_position = Domain::Position{
+                    *ex,
+                    *ey,
+                    static_cast<int16_t>(*ez)
+                };
+                if (Domain::Tile* entry_tile = map.getTile(house->entry_position)) {
+                    entry_tile->addHouseExitId(house->id);
+                } else {
+                    spdlog::warn("House {} exit at ({}, {}, {}) has no tile in map",
+                                 house->id, house->entry_position.x,
+                                 house->entry_position.y, house->entry_position.z);
+                }
             }
         }
 

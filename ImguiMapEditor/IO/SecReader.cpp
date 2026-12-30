@@ -25,12 +25,19 @@ SecResult SecReader::read(
     const std::filesystem::path& directory,
     Domain::ChunkedMap& map,
     const Domain::ItemDefinitionStore* client_data,
-    SecProgressCallback progress) {
+    SecProgressCallback progress,
+    std::function<bool()> is_cancelled) {
     
     SecResult result;
     
     if (!client_data) {
         result.error = "ClientDataService is required for SEC loading";
+        return result;
+    }
+
+    if (is_cancelled && is_cancelled()) {
+        result.cancelled = true;
+        result.error = "SEC loading cancelled";
         return result;
     }
     
@@ -46,8 +53,14 @@ SecResult SecReader::read(
     // Collect all .sec files
     std::vector<SectorFile> sector_files;
     
+    size_t scanned = 0u;
     for (std::filesystem::directory_iterator it(directory, ec), end;
          !ec && it != end; it.increment(ec)) {
+        if ((scanned++ & 0x3Fu) == 0u && is_cancelled && is_cancelled()) {
+            result.cancelled = true;
+            result.error = "SEC loading cancelled";
+            return result;
+        }
         std::error_code entry_ec;
         if (!it->is_regular_file(entry_ec) || entry_ec) continue;
         
@@ -100,18 +113,26 @@ SecResult SecReader::read(
     
     // Load each sector
     size_t loaded = 0;
+    int last_pct = 5;
     for (const auto& sf : sector_files) {
+        if (is_cancelled && is_cancelled()) {
+            result.cancelled = true;
+            result.error = "SEC loading cancelled";
+            return result;
+        }
         if (!readSector(sf.path, sf.x, sf.y, sf.z, map, client_data, result)) {
             spdlog::warn("SecReader: Failed to load sector {}-{}-{}", sf.x, sf.y, sf.z);
         }
         
         ++loaded;
-        if (progress && loaded % 10 == 0) {
-            int percent = 5;
-            if (!sector_files.empty()) {
-                percent += static_cast<int>(90.0 * loaded / sector_files.size());
+        if (progress && !sector_files.empty()) {
+            const int percent = std::min(
+                95, 5 + static_cast<int>(90.0 * static_cast<double>(loaded) /
+                                         static_cast<double>(sector_files.size())));
+            if (percent > last_pct || loaded == sector_files.size()) {
+                last_pct = percent;
+                progress(percent, "Loading sectors...");
             }
-            progress(std::min(95, percent), "Loading sectors...");
         }
     }
     

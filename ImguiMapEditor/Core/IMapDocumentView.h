@@ -58,9 +58,25 @@ public:
     notifyTilesMutatedRange(positions, count);
   }
 
+  template <std::ranges::contiguous_range RangeT>
+    requires std::same_as<
+        std::remove_cv_t<std::ranges::range_value_t<RangeT>>,
+        Domain::Position>
+  void notifyTilesVisualRollback(const RangeT &positions) {
+    notifyTilesVisualRollbackRange(std::ranges::data(positions),
+                                   std::ranges::size(positions));
+  }
+
+  void notifyTilesVisualRollback(const Domain::Position *positions,
+                                 size_t count) {
+    notifyTilesVisualRollbackRange(positions, count);
+  }
+
 protected:
   virtual void notifyTilesMutatedRange(const Domain::Position *positions,
                                        size_t count) = 0;
+  virtual void notifyTilesVisualRollbackRange(
+      const Domain::Position * /*positions*/, size_t /*count*/) {}
 
   IMapDocumentView() = default;
   IMapDocumentView(const IMapDocumentView &) = default;

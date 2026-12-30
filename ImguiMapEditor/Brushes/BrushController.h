@@ -46,6 +46,9 @@ class IPreviewSession;
 
 using TilesMutatedCallback =
     std::function<void(const std::vector<Domain::Position> &)>;
+using SessionTilesMutatedCallback =
+    std::function<void(uint64_t sessionId, const std::vector<Domain::Position> &)>;
+using SessionStrokeCommittedCallback = std::function<void(uint64_t sessionId)>;
 
 /**
  * Lean facade coordinating brush selection, tile resolution, active strokes,
@@ -65,7 +68,11 @@ public:
 
   void initialize(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *historyManager,
-                  Domain::IClientDataProvider *clientData);
+                  Domain::IClientDataProvider *clientData,
+                  uint64_t sessionId = 0);
+  [[nodiscard]] uint64_t boundSessionId() const noexcept {
+    return stroke_.boundSessionId();
+  }
   void setBrushRegistry(BrushRegistry *registry);
   [[nodiscard]] const BrushRegistry *getBrushRegistry() const noexcept {
     return selection_.getRegistry();
@@ -75,6 +82,41 @@ public:
   }
   void setTilesMutatedCallback(TilesMutatedCallback callback) {
     stroke_.setTilesMutatedCallback(std::move(callback));
+  }
+  void setSessionTilesMutatedCallback(SessionTilesMutatedCallback callback) {
+    if (!callback) {
+      stroke_.setTilesMutatedCallback(nullptr);
+      return;
+    }
+    stroke_.setTilesMutatedCallback(
+        [this, cb = std::move(callback)](
+            const std::vector<Domain::Position> &positions) {
+          cb(stroke_.boundSessionId(), positions);
+        });
+  }
+  void setTilesVisualRollbackCallback(TilesMutatedCallback callback) {
+    stroke_.setTilesVisualRollbackCallback(std::move(callback));
+  }
+  void setSessionTilesVisualRollbackCallback(
+      SessionTilesMutatedCallback callback) {
+    if (!callback) {
+      stroke_.setTilesVisualRollbackCallback(nullptr);
+      return;
+    }
+    stroke_.setTilesVisualRollbackCallback(
+        [this, cb = std::move(callback)](
+            const std::vector<Domain::Position> &positions) {
+          cb(stroke_.boundSessionId(), positions);
+        });
+  }
+  void setSessionStrokeCommittedCallback(
+      SessionStrokeCommittedCallback callback) {
+    if (!callback) {
+      stroke_.setStrokeCommittedCallback(nullptr);
+      return;
+    }
+    stroke_.setStrokeCommittedCallback(
+        [this, cb = std::move(callback)]() { cb(stroke_.boundSessionId()); });
   }
   void setPreviewService(IPreviewSession *previewService) {
     selection_.setPreviewService(previewService);

@@ -17,22 +17,51 @@ size_t CreatureImportService::restampMapCreatures(
     Domain::ChunkedMap &map, const ClientDataService &client_data) {
   size_t updated = 0;
   map.forEachTileMutable([&](Domain::Tile *tile) {
-    Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
-    if (!creature) {
+    if (!tile || !tile->hasCreature()) {
       return;
     }
-    const Domain::CreatureType *ct =
-        client_data.getCreatureType(creature->name, creature->is_npc);
-    if (!ct || ct->missing || !Domain::hasAppearance(ct->outfit)) {
-      return;
-    }
-    if (creature->outfit != ct->outfit) {
-      creature->setOutfit(ct->outfit);
+    bool tile_updated = false;
+    tile->forEachCreatureMutable([&](Domain::Creature &creature) {
+      const Domain::CreatureType *ct =
+          client_data.getCreatureType(creature.name, creature.is_npc);
+      if (!ct || ct->missing || !Domain::hasAppearance(ct->outfit)) {
+        return;
+      }
+      if (creature.outfit != ct->outfit) {
+        creature.setOutfit(ct->outfit);
+        tile_updated = true;
+        ++updated;
+      }
+    });
+    if (tile_updated) {
       tile->markDirty();
-      ++updated;
     }
   });
   return updated;
+}
+
+size_t CreatureImportService::syncCreatureBrushesAndTilesets(
+    const ClientDataService &client_data,
+    Brushes::BrushRegistry *brush_registry,
+    TilesetService *tileset_service,
+    bool ensure_imported_tileset) {
+  if (brush_registry) {
+    for (const auto &creature : client_data.getCreatures()) {
+      if (creature) {
+        (void)brush_registry->upsertCreatureBrush(
+            creature->name, creature->outfit, creature->is_npc);
+      }
+    }
+  }
+  if (tileset_service) {
+    (void)tileset_service->resolveAllPlaceholders();
+    if (ensure_imported_tileset) {
+      (void)tileset_service->ensureCreatureTileset("Imported");
+    }
+    return tileset_service->syncUnassignedCreatureBrushes(
+        client_data.getCreatures());
+  }
+  return 0;
 }
 
 CreatureImportResult
@@ -48,7 +77,17 @@ CreatureImportService::importFromXml(const std::filesystem::path &path,
     return result;
   }
 
-  auto parsed = IO::OtCreatureXmlReader::read(path);
+  return applyParsedDefinitions(IO::OtCreatureXmlReader::read(path), path, ctx);
+}
+
+CreatureImportResult CreatureImportService::applyParsedDefinitions(
+    IO::OtCreatureXmlResult parsed, const std::filesystem::path &source_path,
+    const Context &ctx) {
+  CreatureImportResult result;
+  if (!ctx.client_data) {
+    result.error = "Client data service is unavailable";
+    return result;
+  }
   result.warnings = std::move(parsed.warnings);
   if (!parsed.success) {
     result.error = parsed.error;
@@ -84,13 +123,9 @@ CreatureImportService::importFromXml(const std::filesystem::path &path,
     }
   }
 
-  if (ctx.tileset_service) {
-    (void)ctx.tileset_service->resolveAllPlaceholders();
-    (void)ctx.tileset_service->ensureCreatureTileset("Imported");
-    result.tileset_entries_added =
-        ctx.tileset_service->syncUnassignedCreatureBrushes(
-            ctx.client_data->getCreatures());
-  }
+  result.tileset_entries_added = syncCreatureBrushesAndTilesets(
+      *ctx.client_data, nullptr, ctx.tileset_service,
+      /*ensure_imported_tileset=*/true);
 
   for (Domain::ChunkedMap *map : ctx.open_maps) {
     if (map) {
@@ -104,7 +139,7 @@ CreatureImportService::importFromXml(const std::filesystem::path &path,
       "[CreatureImportService] Imported {} definition(s) ({} monster(s), {} NPC(s)) "
       "from '{}': {} placeholder(s) resolved, {} tileset entry(s) added, {} map creature(s) updated",
       result.definitions_imported, result.monsters_imported,
-      result.npcs_imported, Utils::fromUtf8Path(path),
+      result.npcs_imported, Utils::fromUtf8Path(source_path),
       result.placeholders_resolved, result.tileset_entries_added,
       result.map_creatures_updated);
   return result;

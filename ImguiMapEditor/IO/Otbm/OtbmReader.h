@@ -158,6 +158,7 @@ struct OtbmResult {
 struct OtbmReadResult {
   std::unique_ptr<Domain::ChunkedMap> map; // Ownership transferred to caller
   bool success = false;
+  bool cancelled = false;
   std::string error;
   std::vector<std::string> warnings;
 
@@ -192,6 +193,7 @@ struct OtbmReadOptions {
   std::optional<Domain::EffectiveFormatRules> rules;
   const ZoneCodecRegistry *zone_codecs = nullptr;
   OtbmProgressCallback progress;
+  std::function<bool()> is_cancelled;
 };
 
 /**

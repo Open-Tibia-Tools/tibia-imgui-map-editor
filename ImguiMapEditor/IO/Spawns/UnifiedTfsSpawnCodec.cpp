@@ -122,6 +122,10 @@ bool UnifiedTfsSpawnCodec::canReadRootTag(std::string_view root_tag) const noexc
 ParsedSpawnFile UnifiedTfsSpawnCodec::parseFile(
     const std::filesystem::path &path, const SpawnReadOptions &options) const {
   ParsedSpawnFile out;
+  if (options.is_cancelled && options.is_cancelled()) {
+    out.error = "Spawn XML loading cancelled";
+    return out;
+  }
   pugi::xml_document doc;
   if (!loadXmlFileChecked(path, doc, out.error)) return out;
 
@@ -136,6 +140,17 @@ ParsedSpawnFile UnifiedTfsSpawnCodec::parseFile(
     out.error = "Invalid root node: expected <spawns>";
     return out;
   }
+  return parseRoot(root, path, options);
+}
+
+ParsedSpawnFile UnifiedTfsSpawnCodec::parseRoot(
+    const pugi::xml_node &root, const std::filesystem::path &path,
+    const SpawnReadOptions &options) const {
+  ParsedSpawnFile out;
+  if (!root || !canReadRootTag(root.name())) {
+    out.error = "Invalid root node: expected <spawns>";
+    return out;
+  }
 
   out.incoming_kind =
       (options.filter == SpawnKindFilter::MonstersOnly)
@@ -146,7 +161,13 @@ ParsedSpawnFile UnifiedTfsSpawnCodec::parseFile(
   out.npc_split_context = (options.filter == SpawnKindFilter::NpcsOnly);
 
   const std::string path_utf8 = Utils::fromUtf8Path(path);
+  size_t node_iter = 0u;
   for (const pugi::xml_node node : root.children()) {
+    if ((node_iter++ & 0x3Fu) == 0u && options.is_cancelled &&
+        options.is_cancelled()) {
+      out.error = "Spawn XML loading cancelled";
+      return out;
+    }
     if (node.type() != pugi::node_element) continue;
     if (!Utils::equalsIgnoreCaseAscii(node.name(), "spawn")) {
       out.opaque_root_nodes.push_back(serializeXmlNode(node));
@@ -163,7 +184,12 @@ ParsedSpawnFile UnifiedTfsSpawnCodec::parseFile(
       if (child.type() != pugi::node_element) continue;
       const std::string_view tag = child.name();
       if (Utils::equalsIgnoreCaseAscii(tag, "monsters")) {
-        if (options.filter == SpawnKindFilter::NpcsOnly) continue;
+        if (options.filter == SpawnKindFilter::NpcsOnly) {
+          pushWarning(&out.warnings,
+                      std::format("UnifiedTfsSpawnCodec: Skipping <monsters> group at {},{},{} because active filter expects NPCs only",
+                                  header->pos.x, header->pos.y, header->pos.z));
+          continue;
+        }
         if (auto grp = parseTfsMonsterGroup(child, header->pos, options.rules, &out.warnings)) {
           entry.monster_groups.push_back(std::move(*grp));
         }
@@ -182,6 +208,10 @@ ParsedSpawnFile UnifiedTfsSpawnCodec::parseFile(
     }
     out.spawns.push_back(std::move(entry));
   }
+  if (options.is_cancelled && options.is_cancelled()) {
+    out.error = "Spawn XML loading cancelled";
+    return out;
+  }
   out.success = true;
   return out;
 }
@@ -190,7 +220,32 @@ SpawnReadResult UnifiedTfsSpawnCodec::read(
     const std::filesystem::path &path, Domain::ChunkedMap &map,
     const SpawnReadOptions &options) const {
   SpawnReadResult result;
-  const ParsedSpawnFile parsed = parseFile(path, options);
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Spawn XML loading cancelled";
+    return result;
+  }
+  pugi::xml_document doc;
+  if (!loadXmlFileChecked(path, doc, result.error)) return result;
+
+  pugi::xml_node root;
+  for (const pugi::xml_node child : doc.children()) {
+    if (child.type() == pugi::node_element && canReadRootTag(child.name())) {
+      root = child;
+      break;
+    }
+  }
+  if (!root) {
+    result.error = "Invalid root node: expected <spawns>";
+    return result;
+  }
+  return readRoot(root, path, map, options);
+}
+
+SpawnReadResult UnifiedTfsSpawnCodec::readRoot(
+    const pugi::xml_node &root, const std::filesystem::path &path,
+    Domain::ChunkedMap &map, const SpawnReadOptions &options) const {
+  SpawnReadResult result;
+  const ParsedSpawnFile parsed = parseRoot(root, path, options);
   result.warnings = parsed.warnings;
   if (!parsed.success) {
     result.error = parsed.error;
@@ -203,7 +258,13 @@ SpawnReadResult UnifiedTfsSpawnCodec::read(
     ++result.opaque_nodes_preserved;
   }
 
+  size_t spawn_iter = 0u;
   for (const auto &spawn_entry : parsed.spawns) {
+    if ((spawn_iter++ & 0x3Fu) == 0u && options.is_cancelled &&
+        options.is_cancelled()) {
+      result.error = "Spawn XML loading cancelled";
+      return result;
+    }
     Domain::Tile *center_tile =
         ensureSpawnOnMap(map, spawn_entry, result.spawns_loaded);
     if (!center_tile) continue;
@@ -233,6 +294,16 @@ SpawnReadResult UnifiedTfsSpawnCodec::read(
         tile->setMonster(std::move(primary));
         stored.bound_to_tile = true;
         ++result.creatures_loaded;
+      } else if (!tile) {
+        pushWarning(&result.warnings,
+                    std::format("UnifiedTfsSpawnCodec: <monsters> group references missing tile at {},{},{} (preserved unbound)",
+                                group.tile_pos.x, group.tile_pos.y,
+                                group.tile_pos.z));
+      } else if (tile->hasMonster()) {
+        pushWarning(&result.warnings,
+                    std::format("UnifiedTfsSpawnCodec: <monsters> group at {},{},{} overlaps existing monster (preserved unbound)",
+                                group.tile_pos.x, group.tile_pos.y,
+                                group.tile_pos.z));
       }
       opaque.tfs_monster_groups.push_back(std::move(stored));
       ++result.monster_groups_loaded;
@@ -251,6 +322,10 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
     const std::filesystem::path &path, const Domain::ChunkedMap &map,
     const SpawnWriteOptions &options) const {
   SpawnWriteResult result;
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Cancelled";
+    return result;
+  }
   pugi::xml_document doc;
   pugi::xml_node root;
   if (!prepareWriteDocument(path, "spawns", doc, root, result.error)) {
@@ -295,7 +370,13 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
   const auto assigned = assignCreaturesToSpawns(spawn_map, by_floor,
                                                 SpawnKindFilter::All, pre_claimed);
 
+  size_t spawn_iter = 0u;
   for (const auto &[pos, spawn] : spawn_map) {
+    if ((spawn_iter++ & 0x3Fu) == 0u && options.is_cancelled &&
+        options.is_cancelled()) {
+      result.error = "Cancelled";
+      return result;
+    }
     if (!spawn) continue;
     const int32_t write_radius =
         effectiveSpawnRadius(*spawn, SpawnKindFilter::All);
@@ -356,6 +437,10 @@ SpawnWriteResult UnifiedTfsSpawnCodec::write(
   }
   for (const auto &raw_root : opaque.opaque_root_nodes) {
     appendRawXmlFragment(root, raw_root);
+  }
+  if (options.is_cancelled && options.is_cancelled()) {
+    result.error = "Cancelled";
+    return result;
   }
   if (!saveWriteDocument(doc, path, result.error)) return result;
   result.success = true;

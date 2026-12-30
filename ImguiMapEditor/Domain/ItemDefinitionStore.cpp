@@ -1,14 +1,29 @@
 #include "ItemDefinitionStore.h"
 #include <algorithm>
+#include <spdlog/spdlog.h>
+#include <stdexcept>
 
 namespace MapEditor::Domain {
 
+std::vector<ItemType> &ItemDefinitionStore::getItemTypes() {
+  if (catalog_sealed_) {
+    spdlog::error(
+        "ItemDefinitionStore::getItemTypes() mutable access refused: catalog "
+        "is sealed to preserve live ItemType* pointers.");
+    throw std::logic_error(
+        "Mutable access to sealed ItemDefinitionStore is forbidden");
+  }
+  return items_;
+}
+
 void ItemDefinitionStore::setItems(std::vector<ItemType> items) {
+  catalog_sealed_ = false;
   items_ = std::move(items);
   rebuildIndexes();
 }
 
 void ItemDefinitionStore::clear() {
+  catalog_sealed_ = false;
   items_.clear();
   server_id_flat_.clear();
   client_id_flat_.clear();
@@ -44,12 +59,30 @@ void ItemDefinitionStore::ensureMetaItem(uint16_t server_id) {
   if (server_id == 0 || getItemTypeByServerId(server_id) != nullptr) {
     return;
   }
+  if (catalog_sealed_) {
+    spdlog::error(
+        "ItemDefinitionStore::ensureMetaItem({}) refused: catalog is sealed "
+        "to preserve live ItemType* pointers.",
+        server_id);
+    return;
+  }
   ItemType meta;
   meta.server_id = server_id;
   meta.client_id = 0;
   meta.name = "MetaItem " + std::to_string(server_id);
+  const uint32_t idx = static_cast<uint32_t>(items_.size());
   items_.push_back(std::move(meta));
-  rebuildIndexes();
+
+  const uint32_t sid = static_cast<uint32_t>(server_id);
+  max_server_id_ = std::max(max_server_id_, sid);
+  if (sid < kFlatLookupLimit) {
+    if (sid >= server_id_flat_.size()) {
+      server_id_flat_.resize(static_cast<size_t>(sid) + 1u, kInvalidIndex);
+    }
+    server_id_flat_[sid] = idx;
+  } else {
+    server_id_overflow_[sid] = idx;
+  }
 }
 
 std::vector<uint32_t>
@@ -67,6 +100,12 @@ ItemDefinitionStore::findAllByClientId(uint32_t client_id) const {
 }
 
 void ItemDefinitionStore::rebuildIndexes() {
+  if (catalog_sealed_) {
+    spdlog::error(
+        "ItemDefinitionStore::rebuildIndexes() refused: catalog is sealed to "
+        "preserve live ItemType* pointers.");
+    return;
+  }
   server_id_flat_.clear();
   client_id_flat_.clear();
   server_id_overflow_.clear();

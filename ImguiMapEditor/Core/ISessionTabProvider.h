@@ -1,10 +1,10 @@
 #pragma once
 
 #include "Core/IActiveSessionProvider.h"
+#include "Core/IEditorSessionView.h"
+#include <cstdint>
 
 namespace MapEditor::Core {
-
-class IEditorSessionView;
 
 /**
  * Narrow tab & session management interface implemented by
@@ -24,6 +24,46 @@ public:
   [[nodiscard]] virtual const IEditorSessionView *getSession(int index) const = 0;
   [[nodiscard]] virtual int getActiveTabIndex() const = 0;
   virtual void setActiveTab(int index) = 0;
+
+  [[nodiscard]] IEditorSessionView *
+  findSessionById(uint64_t session_id, int *out_tab_index = nullptr) {
+    if (out_tab_index) {
+      *out_tab_index = -1;
+    }
+    if (session_id == 0u) {
+      return nullptr;
+    }
+    const int count = getTabCount();
+    for (int i = 0; i < count; ++i) {
+      if (auto *s = getSession(i); s && s->getID() == session_id) {
+        if (out_tab_index) {
+          *out_tab_index = i;
+        }
+        return s;
+      }
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] const IEditorSessionView *
+  findSessionById(uint64_t session_id, int *out_tab_index = nullptr) const {
+    if (out_tab_index) {
+      *out_tab_index = -1;
+    }
+    if (session_id == 0u) {
+      return nullptr;
+    }
+    const int count = getTabCount();
+    for (int i = 0; i < count; ++i) {
+      if (const auto *s = getSession(i); s && s->getID() == session_id) {
+        if (out_tab_index) {
+          *out_tab_index = i;
+        }
+        return s;
+      }
+    }
+    return nullptr;
+  }
 
 protected:
   ISessionTabProvider() = default;

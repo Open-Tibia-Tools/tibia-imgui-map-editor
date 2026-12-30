@@ -236,7 +236,7 @@ inline bool loadXmlFileChecked(const std::filesystem::path &path,
   std::error_code ec;
   if (!std::filesystem::exists(path, ec) || ec) {
     error = ec ? ("Failed to access file '" + Utils::toGenericUtf8Path(path) +
-                  "': " + ec.message())
+                  "': " + Utils::formatErrorCode(ec))
                : ("File not found: " + Utils::toGenericUtf8Path(path));
     return false;
   }
@@ -264,7 +264,7 @@ inline bool prepareWriteDocument(const std::filesystem::path &path,
     std::filesystem::create_directories(parent, ec);
     if (ec) {
       error = "Failed to create directory '" + Utils::fromUtf8Path(parent) +
-              "': " + ec.message();
+              "': " + Utils::formatErrorCode(ec);
       return false;
     }
   }

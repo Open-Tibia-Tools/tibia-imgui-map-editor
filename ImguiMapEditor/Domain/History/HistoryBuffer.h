@@ -2,6 +2,7 @@
 #include "HistoryEntry.h"
 #include "HistoryConfig.h"
 #include <boost/circular_buffer.hpp>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -71,8 +72,36 @@ public:
      * Clear all history.
      */
     void clear();
+
+    /**
+     * Monotonic revision ID of the current undo/redo position.
+     */
+    [[nodiscard]] uint64_t currentRevisionId() const noexcept;
+
+    /**
+     * Next revision ID that will be assigned on a non-empty push().
+     */
+    [[nodiscard]] uint64_t nextRevisionId() const noexcept {
+        return next_revision_id_;
+    }
+
+    /**
+     * Mark the current undo/redo revision as matching the saved disk state.
+     */
+    void markSavePoint() noexcept;
+
+    /**
+     * True iff the current undo/redo position matches an intact save-point.
+     */
+    [[nodiscard]] bool isAtSavePoint() const noexcept;
+
+    /**
+     * Invalidate the tracked save-point (e.g. after history truncation/eviction).
+     */
+    void invalidateSavePoint() noexcept;
     
 private:
+    void evictOldestEntry();
     void trimToMemoryLimit();
     
     boost::circular_buffer<std::unique_ptr<HistoryEntry>> entries_;
@@ -80,6 +109,10 @@ private:
     
     HistoryConfig config_;
     size_t current_memory_ = 0;
+
+    uint64_t next_revision_id_ = 1u;
+    uint64_t base_revision_id_ = 0u;  // Revision immediately preceding entries_[0]
+    std::optional<uint64_t> saved_revision_id_{0u};
 };
 
 } // namespace MapEditor::Domain::History

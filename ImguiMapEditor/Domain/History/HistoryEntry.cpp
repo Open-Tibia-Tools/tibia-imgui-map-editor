@@ -35,7 +35,7 @@ void applyHouseSnapshot(ChunkedMap *map, const HouseSnapshot &snap) {
   house->town_id = snap.town_id;
   house->is_guildhall = snap.is_guildhall;
   house->client_id = snap.client_id;
-  house->beds = snap.beds;
+  house->beds = snap.beds.value_or(-1);
   map->markChanged();
 }
 
@@ -157,6 +157,9 @@ void HistoryEntry::addZoneDelta(std::unique_ptr<IZoneDelta> delta) {
 }
 void HistoryEntry::setMapPropertiesDelta(MapPropertiesDelta delta) {
   if (delta.changed()) map_properties_delta_ = std::move(delta);
+}
+void HistoryEntry::setMapSizeDelta(MapSizeDelta delta) {
+  if (delta.changed()) map_size_delta_ = delta;
 }
 
 void HistoryEntry::compressArena(BlockArena &arena, bool isBefore,
@@ -293,14 +296,26 @@ void HistoryEntry::applyMetadataUndoBeforeTiles(ChunkedMap *map) const {
 void HistoryEntry::applyMetadataUndoAfterTiles(ChunkedMap *map) const {
   applyMetadataAfterTiles(map, house_exit_deltas_, town_deltas_,
                           waypoint_deltas_, house_lifecycle_deltas_, true);
+  IZoneStore *store_before = map ? map->getZoneStore() : nullptr;
+  if (map && store_before) {
+    for (const auto &delta : zone_deltas_) {
+      if (delta && delta->systemId() == store_before->systemId()) {
+        delta->applyUndo(*store_before);
+        map->markChanged();
+      }
+    }
+  }
   if (map && map_properties_delta_.has_value()) {
     applyMapPropertiesSnapshot(map, map_properties_delta_->before);
   }
-  if (map && map->getZoneStore()) {
-    auto *store = map->getZoneStore();
+  if (map && map_size_delta_.has_value()) {
+    map->setSize(map_size_delta_->before_width, map_size_delta_->before_height);
+  }
+  IZoneStore *store_after = map ? map->getZoneStore() : nullptr;
+  if (map && store_after && store_after != store_before) {
     for (const auto &delta : zone_deltas_) {
-      if (delta && delta->systemId() == store->systemId()) {
-        delta->applyUndo(*store);
+      if (delta && delta->systemId() == store_after->systemId()) {
+        delta->applyUndo(*store_after);
         map->markChanged();
       }
     }
@@ -325,6 +340,9 @@ void HistoryEntry::redo(ChunkedMap *map, const ItemDefinitionStore *itemStore,
                           waypoint_deltas_, house_lifecycle_deltas_, false);
   if (map && map_properties_delta_.has_value()) {
     applyMapPropertiesSnapshot(map, map_properties_delta_->after);
+  }
+  if (map && map_size_delta_.has_value()) {
+    map->setSize(map_size_delta_->after_width, map_size_delta_->after_height);
   }
   if (map && map->getZoneStore()) {
     auto *store = map->getZoneStore();
@@ -375,6 +393,9 @@ size_t HistoryEntry::memsize() const {
   }
   if (map_properties_delta_.has_value()) {
     size += map_properties_delta_->memsize();
+  }
+  if (map_size_delta_.has_value()) {
+    size += map_size_delta_->memsize();
   }
   return size;
 }

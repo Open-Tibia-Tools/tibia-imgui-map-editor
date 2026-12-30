@@ -125,6 +125,10 @@ public:
                              const Position &target_origin,
                              bool replace_existing,
                              int32_t max_x, int32_t max_y) override;
+  size_t applyClipboardPayloadCounted(const IZoneClipboardPayload &payload,
+                                      const Position &target_origin,
+                                      bool replace_existing, int32_t max_x,
+                                      int32_t max_y) override;
   void clearPositions(std::span<const Position> positions) override;
   size_t cleanInvalidEntries(const ChunkedMap &map) override;
 
@@ -143,6 +147,11 @@ public:
       std::vector<ZoneOverlayPrimitive> &out) const override;
 
 private:
+  bool applyClipboardPayloadImpl(const IZoneClipboardPayload &payload,
+                                 const Position &target_origin,
+                                 bool replace_existing, int32_t max_x,
+                                 int32_t max_y, size_t *out_mutated_tiles);
+
   TileZoneStoreBase index_;
   std::unordered_map<uint16_t, std::string> zones_;
 

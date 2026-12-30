@@ -249,6 +249,15 @@ parseCreatureEntry(const pugi::xml_node &node, const Domain::Position &spawn_pos
   if (!is_monster && !is_npc) return std::nullopt;
   if ((filter == SpawnKindFilter::MonstersOnly && is_npc) ||
       (filter == SpawnKindFilter::NpcsOnly && !is_npc)) {
+    const std::string_view skipped_name = node.attribute("name").value();
+    pushWarning(
+        warnings,
+        std::format("SpawnXmlReader: Skipping <{}> '{}' at {},{},{} because "
+                    "active filter expects {}",
+                    tag, skipped_name.empty() ? "<unnamed>" : skipped_name,
+                    spawn_pos.x, spawn_pos.y, spawn_pos.z,
+                    (filter == SpawnKindFilter::MonstersOnly) ? "monsters only"
+                                                              : "NPCs only"));
     return std::nullopt;
   }
 

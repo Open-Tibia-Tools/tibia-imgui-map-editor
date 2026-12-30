@@ -1,4 +1,5 @@
 #pragma once
+#include "Domain/ClientVersion.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
@@ -7,6 +8,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -16,10 +19,23 @@ class ClientVersionRegistry;
 class ConfigService;
 
 /**
+ * Worker-safe value snapshot of ClientVersionRegistry needed by
+ * SecondaryClientData::loadFromFolder(...) on a background thread.
+ */
+struct SecondaryClientRegistrySnapshot {
+    std::map<uint32_t, Domain::ClientVersion> versions;
+    std::filesystem::path bundled_data_dir;
+
+    [[nodiscard]] static SecondaryClientRegistrySnapshot capture(
+        const ClientVersionRegistry& registry);
+};
+
+/**
  * Result of loading a secondary client.
  */
 struct SecondaryClientResult {
     bool success = false;
+    bool cancelled = false;
     std::string error;
     uint32_t client_version = 0;
     size_t item_count = 0;
@@ -45,6 +61,11 @@ public:
     SecondaryClientResult loadFromFolder(
         const std::filesystem::path& folder_path,
         const ClientVersionRegistry& registry);
+
+    SecondaryClientResult loadFromFolder(
+        const std::filesystem::path& folder_path,
+        const SecondaryClientRegistrySnapshot& registry_snapshot,
+        const std::function<bool()>& is_cancelled = {});
 
     bool isLoaded() const { return loaded_; }
     bool isActive() const { return loaded_ && active_; }
@@ -78,7 +99,8 @@ private:
     SecondaryClientResult loadProtobufFromFolder(
         const std::filesystem::path& folder_path,
         const std::filesystem::path& catalog_path,
-        const ClientVersionRegistry& registry);
+        const SecondaryClientRegistrySnapshot& registry_snapshot,
+        const std::function<bool()>& is_cancelled);
 
     bool loaded_ = false;
     bool active_ = true;

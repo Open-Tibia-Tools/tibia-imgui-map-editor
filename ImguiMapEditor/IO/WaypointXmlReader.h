@@ -2,6 +2,7 @@
 #include "Domain/ChunkedMap.h"
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace MapEditor {
 namespace IO {
@@ -11,6 +12,7 @@ public:
     struct Result {
         bool success = false;
         std::string error;
+        std::vector<std::string> warnings;
         int waypoints_loaded = 0;
     };
 

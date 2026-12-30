@@ -3,6 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace MapEditor::IO {
 
@@ -11,6 +12,7 @@ public:
   struct Result {
     bool success = false;
     std::string error;
+    std::vector<std::string> warnings;
     size_t zones_loaded = 0;
   };
 

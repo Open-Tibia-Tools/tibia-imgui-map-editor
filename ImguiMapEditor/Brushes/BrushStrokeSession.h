@@ -45,6 +45,7 @@ class BuiltinBrushSet;
 class BrushStrokeSession {
 public:
   using NotifyCallback = BrushTileExecutor::NotifyCallback;
+  using StrokeCommittedCallback = std::function<void()>;
 
   BrushStrokeSession(BuiltinBrushSet &builtins, BrushSelectionState &selection,
                      std::function<void()> cancelBucketMode) noexcept;
@@ -54,12 +55,20 @@ public:
 
   void bindContext(Domain::ChunkedMap *map,
                    Domain::History::HistoryManager *historyManager,
-                   Domain::IClientDataProvider *clientData) noexcept;
+                   Domain::IClientDataProvider *clientData,
+                   uint64_t sessionId = 0) noexcept;
+  [[nodiscard]] uint64_t boundSessionId() const noexcept { return sessionId_; }
   void setTilesMutatedCallback(NotifyCallback callback) {
     onTilesMutated_ = std::move(callback);
   }
   [[nodiscard]] const NotifyCallback &getTilesMutatedCallback() const noexcept {
     return onTilesMutated_;
+  }
+  void setTilesVisualRollbackCallback(NotifyCallback callback) {
+    onTilesVisualRollback_ = std::move(callback);
+  }
+  void setStrokeCommittedCallback(StrokeCommittedCallback callback) {
+    onStrokeCommitted_ = std::move(callback);
   }
   [[nodiscard]] Services::Autoborder::AutoborderEngine &
   getAutoborderEngine() noexcept {
@@ -125,6 +134,8 @@ private:
                          uint32_t modifiers);
 
   void notifyTilesMutated(const std::vector<Domain::Position> &positions) const;
+  void notifyTilesVisualRollback(
+      const std::vector<Domain::Position> &positions) const;
   void clearStrokeScratch() noexcept;
   void latchAltGroundReplaceIfNeeded(const Domain::Position &anchor,
                                      uint32_t modifiers);
@@ -144,7 +155,10 @@ private:
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *historyManager_ = nullptr;
   Domain::IClientDataProvider *clientData_ = nullptr;
+  uint64_t sessionId_ = 0;
   NotifyCallback onTilesMutated_;
+  NotifyCallback onTilesVisualRollback_;
+  StrokeCommittedCallback onStrokeCommitted_;
 
   BrushTileExecutor::StrokeFlags strokeFlags_{};
   Domain::ChunkTileMask paintedMask_;

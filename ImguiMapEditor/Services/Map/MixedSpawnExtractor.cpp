@@ -64,8 +64,10 @@ void forEachCreatureTileInRadius(const Domain::ChunkedMap &map,
   }
   const int32_t min_x = std::max<int32_t>(0, center.x - radius);
   const int32_t min_y = std::max<int32_t>(0, center.y - radius);
-  const int32_t max_x = std::min<int32_t>(Config::Map::MAX_SIZE, center.x + radius);
-  const int32_t max_y = std::min<int32_t>(Config::Map::MAX_SIZE, center.y + radius);
+  const int32_t max_x =
+      std::min<int32_t>(Config::Map::MAX_SIZE - 1, center.x + radius);
+  const int32_t max_y =
+      std::min<int32_t>(Config::Map::MAX_SIZE - 1, center.y + radius);
 
   std::vector<Domain::Chunk *> chunks;
   map.getVisibleChunks(min_x, min_y, max_x, max_y, center.z, chunks);
@@ -90,7 +92,7 @@ void forEachCreatureTileInRadius(const Domain::ChunkedMap &map,
     const std::unordered_set<Domain::Position> &occupied_centers) {
   auto isFree = [&](const Domain::Position &cand) -> bool {
     if (!cand.isValid() || cand.x < 0 || cand.y < 0 ||
-        cand.x > Config::Map::MAX_SIZE || cand.y > Config::Map::MAX_SIZE) {
+        cand.x >= Config::Map::MAX_SIZE || cand.y >= Config::Map::MAX_SIZE) {
       return false;
     }
     if (occupied_centers.contains(cand)) {

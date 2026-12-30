@@ -140,6 +140,19 @@ bool TfsZoneStore::applyClipboardPayload(const IZoneClipboardPayload &payload,
                               replace_existing, max_x, max_y);
 }
 
+size_t TfsZoneStore::applyClipboardPayloadCounted(
+    const IZoneClipboardPayload &payload, const Position &target_origin,
+    bool replace_existing, int32_t max_x, int32_t max_y) {
+  if (payload.systemId() != ZoneSystems::kTfs) {
+    return 0u;
+  }
+  size_t mutated_tiles = 0u;
+  const auto &tfs_payload = static_cast<const TfsZoneClipboardPayload &>(payload);
+  (void)index_.applyRelative(tfs_payload.entries(), target_origin,
+                             replace_existing, max_x, max_y, &mutated_tiles);
+  return mutated_tiles;
+}
+
 void TfsZoneStore::clearPositions(std::span<const Position> positions) {
   index_.clearPositions(positions);
 }

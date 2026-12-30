@@ -10,7 +10,9 @@
 #include "Domain/SpawnOpaqueXml.h"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
+#include <pugixml.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -56,6 +58,7 @@ struct SpawnReadOptions {
   SpawnKindFilter filter = SpawnKindFilter::All;
   Domain::EffectiveFormatRules rules =
       Domain::resolveFormatRules(Domain::MapFormatProfile{});
+  std::function<bool()> is_cancelled;
 };
 
 struct SpawnReadResult {
@@ -73,6 +76,7 @@ struct SpawnWriteOptions {
   Domain::EffectiveFormatRules rules =
       Domain::resolveFormatRules(Domain::MapFormatProfile{});
   bool omit_empty_spawns = true;
+  std::function<bool()> is_cancelled;
 };
 
 struct SpawnWriteResult {
@@ -99,9 +103,23 @@ public:
   parseFile(const std::filesystem::path &path,
             const SpawnReadOptions &options) const = 0;
 
+  [[nodiscard]] virtual ParsedSpawnFile
+  parseRoot(const pugi::xml_node &root, const std::filesystem::path &path,
+            const SpawnReadOptions &options) const {
+    (void)root;
+    return parseFile(path, options);
+  }
+
   [[nodiscard]] virtual SpawnReadResult
   read(const std::filesystem::path &path, Domain::ChunkedMap &map,
        const SpawnReadOptions &options) const = 0;
+
+  [[nodiscard]] virtual SpawnReadResult
+  readRoot(const pugi::xml_node &root, const std::filesystem::path &path,
+           Domain::ChunkedMap &map, const SpawnReadOptions &options) const {
+    (void)root;
+    return read(path, map, options);
+  }
 
   [[nodiscard]] virtual SpawnWriteResult
   write(const std::filesystem::path &path, const Domain::ChunkedMap &map,
