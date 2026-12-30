@@ -135,6 +135,12 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<bool>("properties.warnDuplicateDoorId", true);
   useLargeContainerIcons =
       config.get<bool>("properties.useLargeContainerIcons", true);
+  showLoadWarningsDialog =
+      config.get<bool>("general.show_load_warnings_dialog", true);
+  editorCloseAction = normalizeEditorCloseAction(
+      config.get<int>("window.editor_close_action",
+                      static_cast<int>(EditorCloseAction::ReturnToStartupMenu)));
+  alwaysMakeBackup = config.get<bool>("editor.always_make_backup", false);
 
   const float loadedReplaceW = config.get<float>(
       "replace_tool.window_width", ReplaceToolSettings::DEFAULT_WINDOW_WIDTH);
@@ -323,6 +329,9 @@ void AppSettings::saveToConfig(ConfigService &config) const {
              doubleClickOpensProperties);
   config.set("properties.warnDuplicateDoorId", warnDuplicateDoorId);
   config.set("properties.useLargeContainerIcons", useLargeContainerIcons);
+  config.set("general.show_load_warnings_dialog", showLoadWarningsDialog);
+  config.set("window.editor_close_action", static_cast<int>(editorCloseAction));
+  config.set("editor.always_make_backup", alwaysMakeBackup);
 
   const float sanitizedReplaceW =
       std::isfinite(replaceTool.window_width)

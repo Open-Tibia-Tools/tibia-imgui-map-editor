@@ -310,6 +310,8 @@ set(SERVICES_SOURCES
     Services/Visual/SpriteUtils.cpp
     Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
+    Services/Feedback/LoadWarningsLogWriter.cpp
+    Services/Feedback/FeedbackService.cpp
     Services/BrushFootprintCalculator.cpp
     Services/BrushSettingsService.cpp
     Services/ClientVersionRegistry.cpp
@@ -455,6 +457,9 @@ set(UI_SOURCES
     UI/Dialogs/ClientConfiguration/ClientAssetPathsSection.cpp
     UI/Dialogs/BulkSpawnValueDialog.cpp
     UI/Dialogs/ConfirmationDialog.cpp
+    UI/Dialogs/FeedbackLogDrawer.cpp
+    UI/Dialogs/FeedbackModalHost.cpp
+    UI/Dialogs/ProgressModal.cpp
     UI/Dialogs/EditHouseDialog.cpp
     UI/Dialogs/EditTownDialog.cpp
     UI/Dialogs/ExportMinimapDialog.cpp
@@ -560,6 +565,8 @@ set(UI_SOURCES
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
     UI/Widgets/MapFormatOptionsWidget.cpp
+    UI/Widgets/FeedbackBanner.cpp
+    UI/Widgets/PickModeBanner.cpp
     UI/Widgets/HighlightPreferencesSection.cpp
     UI/Widgets/HotkeyEditorModal.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
@@ -654,6 +661,7 @@ set(PRESENTATION_SOURCES
     Presentation/MenuBarActionRegistrar.cpp
     Presentation/MenuBarIcons.cpp
     Presentation/MainWindow.cpp
+    Presentation/StatusBar.cpp
     Presentation/MapContextActionDispatcher.cpp
     Presentation/BackgroundRenderer.cpp
     Presentation/Overlays/OverlayRenderer.cpp

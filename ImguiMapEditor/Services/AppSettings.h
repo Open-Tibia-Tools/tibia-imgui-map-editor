@@ -34,6 +34,18 @@ enum class PaletteSortDirection : uint8_t {
   Descending = 1,
 };
 
+enum class EditorCloseAction : uint8_t {
+  ReturnToStartupMenu = 0,
+  ExitApplication = 1,
+};
+
+[[nodiscard]] constexpr EditorCloseAction
+normalizeEditorCloseAction(int value) noexcept {
+  return value == static_cast<int>(EditorCloseAction::ExitApplication)
+             ? EditorCloseAction::ExitApplication
+             : EditorCloseAction::ReturnToStartupMenu;
+}
+
 [[nodiscard]] constexpr int normalizePaletteGridSpacing(int spacing) noexcept {
   if (spacing == 2 || spacing == 4 || spacing == 6) {
     return spacing;
@@ -301,6 +313,11 @@ struct AppSettings {
   bool doubleClickOpensProperties = true;
   bool warnDuplicateDoorId = true;
   bool useLargeContainerIcons = true;
+
+  // Map safety & diagnostics ([general], [window], [editor])
+  bool showLoadWarningsDialog = true;
+  EditorCloseAction editorCloseAction = EditorCloseAction::ReturnToStartupMenu;
+  bool alwaysMakeBackup = false;
 
   // Persisted Advanced Replace Tool UI preferences ([replace_tool])
   ReplaceToolSettings replaceTool;

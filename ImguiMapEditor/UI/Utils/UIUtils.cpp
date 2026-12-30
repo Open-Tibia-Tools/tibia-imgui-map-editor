@@ -3,9 +3,68 @@
 #include "Core/Config.h"
 #include "UI/Core/Theme.h"
 #include <algorithm>
+#include <cmath>
 #include <imgui.h>
 
 namespace MapEditor::UI::Utils {
+
+namespace {
+
+struct PatternAFooterLayout {
+  float button_width = 0.0f;
+  float spacing = 0.0f;
+  float cluster_width = 0.0f;
+  float min_modal_width = 0.0f;
+};
+
+[[nodiscard]] PatternAFooterLayout
+measurePatternAFooter(std::span<const ModalButtonSpec> buttons,
+                      float min_button_width, float spacing) {
+  PatternAFooterLayout layout{};
+  if (buttons.empty()) {
+    return layout;
+  }
+  const ImGuiStyle &style = ImGui::GetStyle();
+  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
+  float max_text_w = 0.0f;
+  for (const auto &btn : buttons) {
+    if (btn.label && btn.label[0] != '\0') {
+      max_text_w = std::max(max_text_w,
+                            ImGui::CalcTextSize(btn.label, nullptr, true).x);
+    }
+  }
+  layout.button_width = std::ceil(std::max(min_button_width, max_text_w + pad_x));
+  layout.spacing = (spacing >= 0.0f) ? spacing : style.ItemSpacing.x;
+  layout.cluster_width =
+      layout.button_width * static_cast<float>(buttons.size()) +
+      layout.spacing * static_cast<float>(buttons.size() - 1u);
+  layout.min_modal_width =
+      std::ceil(layout.cluster_width + style.WindowPadding.x * 2.0f +
+                style.WindowBorderSize * 2.0f + 4.0f);
+  return layout;
+}
+
+[[nodiscard]] bool renderPatternAButton(const ModalButtonSpec &btn,
+                                        ImVec2 size) {
+  switch (btn.emphasis) {
+  case ModalButtonEmphasis::PrimaryAccent:
+    return renderAccentButton(btn.label, SemanticColors::INFO, size,
+                              btn.disabled);
+  case ModalButtonEmphasis::DestructiveAccent:
+    return renderAccentButton(btn.label, SemanticColors::DANGER, size,
+                              btn.disabled);
+  case ModalButtonEmphasis::WarningAccent:
+    return renderAccentButton(btn.label, SemanticColors::WARNING, size,
+                              btn.disabled);
+  case ModalButtonEmphasis::SubtleDismiss:
+    return renderSubtleDismissButton(btn.label, size, btn.disabled);
+  case ModalButtonEmphasis::SecondaryNeutral:
+  default:
+    return renderNeutralButton(btn.label, size, btn.disabled);
+  }
+}
+
+} // namespace
 
 float computeClusterButtonWidth(std::initializer_list<const char *> labels,
                                 float min_width, float extra_pad) {
@@ -79,6 +138,65 @@ bool renderSubtleDismissButton(const char *label, ImVec2 size, bool disabled) {
     ImGui::EndDisabled();
   }
   return clicked && !disabled;
+}
+
+std::string escapeImGuiLabel(std::string_view text) {
+  const bool has_double_hash = (text.find("##") != std::string_view::npos);
+  const bool trailing_hash = (!text.empty() && text.back() == '#');
+  if (!has_double_hash && !trailing_hash) {
+    return std::string(text);
+  }
+  std::string out;
+  out.reserve(text.size() + 5u);
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (i > 0u && text[i] == '#' && text[i - 1u] == '#') {
+      out.push_back(' ');
+    }
+    out.push_back(text[i]);
+  }
+  if (trailing_hash) {
+    out.push_back(' ');
+  }
+  return out;
+}
+
+float computePatternAFooterMinWidth(std::span<const ModalButtonSpec> buttons,
+                                    float min_button_width, float spacing) {
+  return measurePatternAFooter(buttons, min_button_width, spacing)
+      .min_modal_width;
+}
+
+int renderPatternAFooter(std::span<const ModalButtonSpec> buttons,
+                         float *out_min_width, float min_button_width,
+                         float spacing) {
+  if (buttons.empty()) {
+    if (out_min_width != nullptr) {
+      *out_min_width = 0.0f;
+    }
+    return -1;
+  }
+
+  const PatternAFooterLayout layout =
+      measurePatternAFooter(buttons, min_button_width, spacing);
+  if (out_min_width != nullptr) {
+    *out_min_width = layout.min_modal_width;
+  }
+
+  alignRightCluster(buttons.size(), layout.button_width, layout.spacing);
+  const ImVec2 btn_size(layout.button_width, ImGui::GetFrameHeight());
+
+  int clicked_index = -1;
+  for (size_t i = 0; i < buttons.size(); ++i) {
+    if (i > 0u) {
+      ImGui::SameLine(0.0f, layout.spacing);
+    }
+    const auto &btn = buttons[i];
+    if (renderPatternAButton(btn, btn_size) && clicked_index < 0) {
+      clicked_index = static_cast<int>(i);
+    }
+    SetActionTooltip(!btn.disabled, btn.enabled_tooltip, btn.disabled_tooltip);
+  }
+  return clicked_index;
 }
 
 OkCancelFooterResult renderOkCancelFooter(const OkCancelFooterOptions &opts) {
