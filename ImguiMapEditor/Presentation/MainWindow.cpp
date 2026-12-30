@@ -40,9 +40,34 @@ ImVec4 computeTabColor(bool is_modified, bool is_active) {
   return ImVec4(SC::SAVED.x, SC::SAVED.y, SC::SAVED.z, 0.7f);
 }
 
-[[nodiscard]] ImGuiID
-resolveMapTabDockNodeId(ImGuiID dockspace_id,
-                        Core::ISessionTabProvider *tab_manager) {
+[[nodiscard]] float effectiveNodeArea(const ImGuiDockNode *node) noexcept {
+  if (!node) {
+    return -1.0f;
+  }
+  const float w = (node->Size.x > 0.0f) ? node->Size.x : node->SizeRef.x;
+  const float h = (node->Size.y > 0.0f) ? node->Size.y : node->SizeRef.y;
+  return w * h;
+}
+
+[[nodiscard]] ImGuiDockNode *findLargestLeafNode(ImGuiDockNode *node) noexcept {
+  if (!node) {
+    return nullptr;
+  }
+  if (node->IsLeafNode()) {
+    return node;
+  }
+  ImGuiDockNode *left = findLargestLeafNode(node->ChildNodes[0]);
+  ImGuiDockNode *right = findLargestLeafNode(node->ChildNodes[1]);
+  if (!left) {
+    return right;
+  }
+  if (!right) {
+    return left;
+  }
+  return (effectiveNodeArea(right) > effectiveNodeArea(left)) ? right : left;
+}
+
+[[nodiscard]] ImGuiID resolveMapTabDockNodeId(ImGuiID dockspace_id) {
   if (dockspace_id == 0) {
     return 0;
   }
@@ -50,20 +75,14 @@ resolveMapTabDockNodeId(ImGuiID dockspace_id,
       central != nullptr && central->ID != 0) {
     return central->ID;
   }
-  if (tab_manager != nullptr) {
-    for (int i = 0; i < tab_manager->getTabCount(); ++i) {
-      const auto *session = tab_manager->getSession(i);
-      if (!session) {
-        continue;
-      }
-      const std::string escaped_name =
-          UI::Utils::escapeImGuiLabel(session->getDisplayName());
-      const std::string window_name =
-          std::format("{}###MapSession{}", escaped_name, session->getID());
-      if (ImGuiWindow *win = ImGui::FindWindowByName(window_name.c_str());
-          win != nullptr && win->DockIsActive && win->DockId != 0) {
-        return win->DockId;
-      }
+  if (ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspace_id);
+      root != nullptr) {
+    if (ImGuiDockNode *best_leaf = findLargestLeafNode(root);
+        best_leaf != nullptr && best_leaf->ID != 0) {
+      best_leaf->SetLocalFlags(best_leaf->LocalFlags |
+                               ImGuiDockNodeFlags_CentralNode);
+      root->CentralNode = best_leaf;
+      return best_leaf->ID;
     }
   }
   return dockspace_id;
@@ -119,7 +138,7 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
                               Rendering::MapRenderer *map_renderer,
                               const Rendering::AnimationTicks *anim_ticks,
                               uint32_t map_dock_id,
-                              bool focus_active_this_frame,
+                              bool select_active_this_frame,
                               UI::MapContextAction &out_context_action) {
   const std::string escaped_name =
       UI::Utils::escapeImGuiLabel(session.getDisplayName());
@@ -148,16 +167,31 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
       locked_session_id_.has_value() && session.getID() == *locked_session_id_;
 
   prepareCentralMapWindow(static_cast<ImGuiID>(map_dock_id));
-  if (is_active && focus_active_this_frame) {
+  const bool can_focus_window =
+      !tabs_frozen && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+  if (is_active && select_active_this_frame && can_focus_window) {
     ImGui::SetNextWindowFocus();
   }
 
-  if (ImGui::Begin(window_name.c_str(), tabs_frozen ? nullptr : &is_open,
-                   window_flags)) {
-    if (!tabs_frozen && !focus_active_this_frame &&
+  const bool tab_visible = ImGui::Begin(
+      window_name.c_str(), tabs_frozen ? nullptr : &is_open, window_flags);
+  if (is_active && select_active_this_frame) {
+    if (ImGuiWindow *cur_win = ImGui::GetCurrentWindow();
+        cur_win != nullptr && cur_win->DockNode != nullptr &&
+        cur_win->TabId != 0) {
+      cur_win->DockNode->SelectedTabId = cur_win->TabId;
+      if (cur_win->DockNode->TabBar != nullptr) {
+        cur_win->DockNode->TabBar->NextSelectedTabId = cur_win->TabId;
+      }
+    }
+  }
+
+  if (tab_visible) {
+    if (!tabs_frozen && !select_active_this_frame &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
         tab_manager_->getActiveTabIndex() != tab_index) {
       pending_active_tab_index_ = tab_index;
+      user_focused_session_id_ = session.getID();
     }
 
     if (tab_manager_->getActiveTabIndex() == tab_index) {
@@ -289,8 +323,7 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
 
   const ImGuiID dockspace_id =
       ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
-  const ImGuiID map_dock_id =
-      resolveMapTabDockNodeId(dockspace_id, tab_manager_);
+  const ImGuiID map_dock_id = resolveMapTabDockNodeId(dockspace_id);
 
   std::optional<uint64_t> current_active_id;
   if (tab_manager_) {
@@ -301,9 +334,15 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
   const bool active_changed =
       (current_active_id != last_rendered_active_session_id_);
   last_rendered_active_session_id_ = current_active_id;
-  const bool focus_active_this_frame =
+  const bool was_user_focus =
+      current_active_id.has_value() &&
+      user_focused_session_id_ == current_active_id;
+  if (active_changed) {
+    user_focused_session_id_.reset();
+  }
+  const bool select_active_this_frame =
       focus_active_tab_requested_ ||
-      (active_changed && current_active_id.has_value());
+      (active_changed && current_active_id.has_value() && !was_user_focus);
   focus_active_tab_requested_ = false;
 
   UI::MapContextAction context_action{};
@@ -315,7 +354,7 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
       }
       if (!renderMapTab(i, *session, rendering_manager, map_renderer,
                         anim_ticks, static_cast<uint32_t>(map_dock_id),
-                        focus_active_this_frame, context_action)) {
+                        select_active_this_frame, context_action)) {
         break;
       }
     }

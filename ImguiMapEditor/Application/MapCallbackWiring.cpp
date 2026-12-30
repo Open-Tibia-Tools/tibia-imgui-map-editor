@@ -161,9 +161,6 @@ void handleTabChanged(const AppWiringContext &ctx, int old_index,
   }
   if (session) {
     restoreSessionUiState(ctx, *session);
-    if (ctx.ui && ctx.ui->main_window) {
-      ctx.ui->main_window->requestFocusActiveTab();
-    }
   } else {
     clearSessionUiState(ctx);
   }

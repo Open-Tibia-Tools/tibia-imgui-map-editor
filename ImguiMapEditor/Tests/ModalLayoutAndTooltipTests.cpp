@@ -1054,15 +1054,24 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
     }
   };
 
-  // Open maps 1..4 so next_session_id_ advances to 5, then close all tabs
-  // (simulating a client switch).
+  // Open maps 1..4 so next_session_id_ advances to 5, then close all tabs and
+  // simulate the AppState::Startup gap (matching RenderOrchestrator.cpp:
+  // neither MainWindow::renderEditor() nor docked editor sidebars render while
+  // StartupDialog is shown).
   for (int i = 1; i <= 4; ++i) {
     tabs.openMap(makeMap("old_" + std::to_string(i)),
                  Utils::toUtf8Path("old_" + std::to_string(i) + ".otbm"));
   }
   stepFrames(3);
   (void)tabs.extractAllSessions();
-  stepFrames(2);
+  for (int f = 0; f < 2; ++f) {
+    TestHarness::runImGuiFrame([&]() {
+      if (ImGui::Begin("StartupDialog", nullptr, ImGuiWindowFlags_NoDocking)) {
+        ImGui::TextUnformatted("Welcome");
+      }
+      ImGui::End();
+    });
+  }
 
   // Open MapSession5 ("qwe 8.0") after client switch -> must dock into the
   // central node (0x00000013), NEVER float at (60,60).
@@ -1081,11 +1090,22 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
           std::format("MapSession5 must dock right of LeftSidebar, got Pos=({:.1f},{:.1f})",
                       win5->Pos.x, win5->Pos.y));
 
-  // Open MapSession6, 7, 8 while previous tabs remain open & focused.
+  // Focus LeftSidebar, then open MapSession6 -> must still dock into CentralNode
+  // (NOT LeftSidebar) and become active.
+  TestHarness::runImGuiFrame([&]() {
+    auto *active = tabs.getActiveSession();
+    (void)main_window.renderEditor(active ? active->getMap() : nullptr, nullptr,
+                                   nullptr, "Ready");
+    if (ImGui::Begin("LeftSidebar")) {
+      ImGui::TextUnformatted("Palette");
+    }
+    ImGui::End();
+    ImGui::SetWindowFocus("LeftSidebar");
+  });
   tabs.openMap(makeMap("map_6"), Utils::toUtf8Path("map_6.otbm"));
   stepFrames(3);
   require(tabs.getActiveTabIndex() == 1,
-          "Opening MapSession6 while MapSession5 is focused must keep MapSession6 active");
+          "Opening MapSession6 while LeftSidebar is focused must keep MapSession6 active");
 
   tabs.openMap(makeMap("map_7"), Utils::toUtf8Path("map_7.otbm"));
   stepFrames(3);
@@ -1109,10 +1129,63 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
               win8->DockNode->VisibleWindow == win8,
           "Newly opened MapSession8 must be the selected visible tab in the central DockNode");
 
-  // User manually focusing an earlier tab (MapSession5) must still switch the
-  // active tab cleanly without snapping back to MapSession8.
+  // Programmatic tab switch while a modal popup is open and input is blocked
+  // (e.g. CloseFlowCoordinator stepping across dirty tabs behind FeedbackModalHost)
+  // must NOT close the modal popup, while still switching the visible map tab.
+  main_window.setInputBlocked(true);
+  bool guard_modal_open_before_switch = false;
   TestHarness::runImGuiFrame([&]() {
-    ImGui::SetWindowFocus(win5->Name);
+    auto *active = tabs.getActiveSession();
+    (void)main_window.renderEditor(active ? active->getMap() : nullptr, nullptr,
+                                   nullptr, "Ready");
+    if (ImGui::Begin("LeftSidebar")) {
+      ImGui::TextUnformatted("Palette");
+    }
+    ImGui::End();
+    ImGui::OpenPopup("GuardModal");
+    if (ImGui::BeginPopupModal("GuardModal", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+      guard_modal_open_before_switch = true;
+      ImGui::TextUnformatted("Unsaved changes");
+      ImGui::EndPopup();
+    }
+  });
+  require(guard_modal_open_before_switch,
+          "GuardModal must open before programmatic tab switch");
+
+  tabs.setActiveTab(0);
+  main_window.requestFocusActiveTab();
+  for (int f = 0; f < 3; ++f) {
+    bool modal_rendered = false;
+    TestHarness::runImGuiFrame([&]() {
+      auto *active = tabs.getActiveSession();
+      (void)main_window.renderEditor(active ? active->getMap() : nullptr,
+                                     nullptr, nullptr, "Ready");
+      if (ImGui::Begin("LeftSidebar")) {
+        ImGui::TextUnformatted("Palette");
+      }
+      ImGui::End();
+      if (ImGui::BeginPopupModal("GuardModal", nullptr,
+                                 ImGuiWindowFlags_AlwaysAutoResize)) {
+        modal_rendered = true;
+        ImGui::TextUnformatted("Unsaved changes");
+        if (f == 2) {
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      }
+    });
+    require(modal_rendered,
+            "Programmatic tab switch while blocked/modal-open must NOT close GuardModal");
+  }
+  main_window.setInputBlocked(false);
+  require(win5->DockNode != nullptr && win5->DockNode->VisibleWindow == win5,
+          "Programmatic tab switch behind modal must still select MapSession5 tab");
+
+  // User manually focusing an earlier/other tab (MapSession8) must switch active
+  // tab cleanly AND must NOT close a menu/popup opened on Frame N+1.
+  TestHarness::runImGuiFrame([&]() {
+    ImGui::SetWindowFocus(win8->Name);
     auto *active = tabs.getActiveSession();
     (void)main_window.renderEditor(active ? active->getMap() : nullptr,
                                    nullptr, nullptr, "Ready");
@@ -1125,11 +1198,87 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
       pending.has_value()) {
     tabs.setActiveTab(*pending);
   }
-  stepFrames(2);
-  require(tabs.getActiveTabIndex() == 0,
-          "User focusing MapSession5 tab must switch active tab back to index 0");
+  require(tabs.getActiveTabIndex() == 3,
+          "User focusing MapSession8 tab must switch active tab to index 3");
 
-  std::cout << "[PASS] MainWindow always docks MapSession1..8 in central DockNode and focuses newly opened tab\n";
+  bool menu_popup_survived_frame_n_plus_1 = false;
+  TestHarness::runImGuiFrame([&]() {
+    ImGui::OpenPopup("MenuPopup");
+    auto *active = tabs.getActiveSession();
+    (void)main_window.renderEditor(active ? active->getMap() : nullptr, nullptr,
+                                   nullptr, "Ready");
+    if (ImGui::Begin("LeftSidebar")) {
+      ImGui::TextUnformatted("Palette");
+    }
+    ImGui::End();
+    if (ImGui::BeginPopup("MenuPopup")) {
+      menu_popup_survived_frame_n_plus_1 = true;
+      ImGui::TextUnformatted("Menu item");
+      ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+    }
+  });
+  require(menu_popup_survived_frame_n_plus_1,
+          "User-initiated tab focus must NOT call SetNextWindowFocus() on Frame N+1 and close open popups");
+
+  // Corrupted split imgui.ini lacking CentralNode=1 AND with MapSession1
+  // poisoned to LeftSidebar's DockId (0x00000007): MainWindow must promote the
+  // larger workspace leaf (0x00000013) to CentralNode and never lock maps in
+  // LeftSidebar.
+  {
+    TestHarness::ScopedHeadlessImGui ctx2(ImVec2(1600.0f, 900.0f));
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    static constexpr const char *kNoCentralIni = R"(
+[Window][LeftSidebar]
+Pos=0,23
+Size=350,850
+Collapsed=0
+DockId=0x00000007,0
+
+[Window][MapSession1]
+Pos=0,23
+Size=350,850
+Collapsed=0
+DockId=0x00000007,0
+
+[Docking][Data]
+DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
+  DockNode      ID=0x00000007 Parent=0x08BD597D SizeRef=350,850 Selected=0x2F5A234D
+  DockNode      ID=0x00000013 Parent=0x08BD597D SizeRef=1250,850 Selected=0xCEE4FA08
+)";
+    ImGui::LoadIniSettingsFromMemory(kNoCentralIni);
+
+    Services::ViewSettings vs2;
+    Domain::SelectionSettings ss2;
+    AppLogic::MapTabManager tabs2;
+    UI::MapPanel panel2;
+    UI::IngameBoxWindow box2;
+    Presentation::MenuBar bar2(vs2, ss2, &panel2, &tabs2);
+    Presentation::MainWindow win_mgr2(vs2, panel2, box2, bar2, &tabs2);
+
+    tabs2.openMap(makeMap("recovered_map"), Utils::toUtf8Path("recovered.otbm"));
+    for (int f = 0; f < 4; ++f) {
+      TestHarness::runImGuiFrame([&]() {
+        auto *active = tabs2.getActiveSession();
+        (void)win_mgr2.renderEditor(active ? active->getMap() : nullptr,
+                                    nullptr, nullptr, "Ready");
+        if (ImGui::Begin("LeftSidebar")) {
+          ImGui::TextUnformatted("Palette");
+        }
+        ImGui::End();
+      });
+    }
+
+    ImGuiWindow *map1 = findWindowContaining("###MapSession1");
+    require(map1 != nullptr && map1->DockIsActive && map1->DockId == 0x00000013U,
+            std::format("CentralNode-less split ini must dock MapSession1 into larger leaf 0x00000013, got 0x{:08X}",
+                        map1 ? map1->DockId : 0U));
+    require(map1->Pos.x >= 300.0f,
+            std::format("MapSession1 must NOT be locked into LeftSidebar, got Pos=({:.1f},{:.1f})",
+                        map1->Pos.x, map1->Pos.y));
+  }
+
+  std::cout << "[PASS] MainWindow always docks MapSession1..8 in central DockNode, preserves popups, and recovers CentralNode-less layouts\n";
 }
 
 } // namespace
