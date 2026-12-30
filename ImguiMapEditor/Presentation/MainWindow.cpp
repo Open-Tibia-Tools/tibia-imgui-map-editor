@@ -15,6 +15,7 @@
 #include <imgui_internal.h>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <utility>
 
 namespace MapEditor::Presentation {
 
@@ -334,12 +335,10 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
   const bool active_changed =
       (current_active_id != last_rendered_active_session_id_);
   last_rendered_active_session_id_ = current_active_id;
-  const bool was_user_focus =
-      current_active_id.has_value() &&
-      user_focused_session_id_ == current_active_id;
-  if (active_changed) {
-    user_focused_session_id_.reset();
-  }
+  const std::optional<uint64_t> prev_user_focused_id =
+      std::exchange(user_focused_session_id_, std::nullopt);
+  const bool was_user_focus = active_changed && current_active_id.has_value() &&
+                              prev_user_focused_id == current_active_id;
   const bool select_active_this_frame =
       focus_active_tab_requested_ ||
       (active_changed && current_active_id.has_value() && !was_user_focus);

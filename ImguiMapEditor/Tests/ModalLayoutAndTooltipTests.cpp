@@ -1183,7 +1183,8 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
           "Programmatic tab switch behind modal must still select MapSession5 tab");
 
   // User manually focusing an earlier/other tab (MapSession8) must switch active
-  // tab cleanly AND must NOT close a menu/popup opened on Frame N+1.
+  // tab cleanly AND must NOT re-trigger SetNextWindowFocus() on Frame N+1
+  // (tested popup-free so IsPopupOpen cannot mask a regression).
   TestHarness::runImGuiFrame([&]() {
     ImGui::SetWindowFocus(win8->Name);
     auto *active = tabs.getActiveSession();
@@ -1201,7 +1202,66 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
   require(tabs.getActiveTabIndex() == 3,
           "User focusing MapSession8 tab must switch active tab to index 3");
 
-  bool menu_popup_survived_frame_n_plus_1 = false;
+  // Popup-free Frame N+1: focus LeftSidebar before renderEditor(); if
+  // user_focused_session_id_ did not suppress SetNextWindowFocus(), win8 would
+  // steal NavWindow back from LeftSidebar.
+  TestHarness::runImGuiFrame([&]() {
+    ImGui::SetWindowFocus("LeftSidebar");
+    auto *active = tabs.getActiveSession();
+    (void)main_window.renderEditor(active ? active->getMap() : nullptr, nullptr,
+                                   nullptr, "Ready");
+    if (ImGui::Begin("LeftSidebar")) {
+      ImGui::TextUnformatted("Palette");
+    }
+    ImGui::End();
+  });
+  require(ImGui::GetCurrentContext()->NavWindow != nullptr &&
+              std::string_view(ImGui::GetCurrentContext()->NavWindow->Name) ==
+                  "LeftSidebar",
+          "User-initiated tab focus must NOT fire SetNextWindowFocus() on Frame N+1 and steal focus from LeftSidebar");
+
+  // Dropped/unapplied consumePendingActiveTab() (e.g. close_flow frozen) must
+  // NOT leave user_focused_session_id_ stale for a later programmatic switch.
+  TestHarness::runImGuiFrame([&]() {
+    ImGui::SetWindowFocus(win5->Name);
+    auto *active = tabs.getActiveSession();
+    (void)main_window.renderEditor(active ? active->getMap() : nullptr, nullptr,
+                                   nullptr, "Ready");
+    if (ImGui::Begin("LeftSidebar")) {
+      ImGui::TextUnformatted("Palette");
+    }
+    ImGui::End();
+  });
+  const auto dropped_pending = main_window.consumePendingActiveTab();
+  require(dropped_pending.has_value() && *dropped_pending == 0,
+          "Expected pending user focus on MapSession5 before simulating dropped apply");
+  // Intentionally do NOT call tabs.setActiveTab(*dropped_pending); focus
+  // LeftSidebar on next frame so std::exchange consumes the stale token.
+  TestHarness::runImGuiFrame([&]() {
+    ImGui::SetWindowFocus("LeftSidebar");
+    auto *active = tabs.getActiveSession();
+    (void)main_window.renderEditor(active ? active->getMap() : nullptr, nullptr,
+                                   nullptr, "Ready");
+    if (ImGui::Begin("LeftSidebar")) {
+      ImGui::TextUnformatted("Palette");
+    }
+    ImGui::End();
+  });
+  (void)main_window.consumePendingActiveTab();
+
+  // Programmatic switch to tab 0 (WITHOUT requestFocusActiveTab) must still
+  // focus win5 (proving user_focused_session_id_ did not go stale).
+  tabs.setActiveTab(0);
+  stepFrames(2);
+  require(ImGui::GetCurrentContext()->NavWindow == win5 &&
+              win5->DockNode != nullptr &&
+              win5->DockNode->VisibleWindow == win5,
+          "Programmatic switch to MapSession5 after an unapplied user focus must not be suppressed by a stale token");
+
+  // Secondary popup guard: an already-open non-modal popup must survive a
+  // programmatic tab switch via can_focus_window.
+  bool menu_popup_survived_programmatic_switch = false;
+  tabs.setActiveTab(3);
   TestHarness::runImGuiFrame([&]() {
     ImGui::OpenPopup("MenuPopup");
     auto *active = tabs.getActiveSession();
@@ -1212,14 +1272,14 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
     }
     ImGui::End();
     if (ImGui::BeginPopup("MenuPopup")) {
-      menu_popup_survived_frame_n_plus_1 = true;
+      menu_popup_survived_programmatic_switch = true;
       ImGui::TextUnformatted("Menu item");
       ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
   });
-  require(menu_popup_survived_frame_n_plus_1,
-          "User-initiated tab focus must NOT call SetNextWindowFocus() on Frame N+1 and close open popups");
+  require(menu_popup_survived_programmatic_switch,
+          "Programmatic tab switch must NOT close an already-open MenuPopup");
 
   // Corrupted split imgui.ini lacking CentralNode=1 AND with MapSession1
   // poisoned to LeftSidebar's DockId (0x00000007): MainWindow must promote the
