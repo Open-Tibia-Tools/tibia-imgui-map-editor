@@ -1,3 +1,4 @@
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapLoadingService.h"
 #include "Application/MapTabManager.h"
 #include "Application/SessionLifecycleManager.h"
@@ -39,6 +40,7 @@
 #include "Tests/TestTempDir.h"
 #include "Utils/AsciiStringUtils.h"
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -47,6 +49,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -126,13 +129,37 @@ void testMultiTabLoadSidecarCreatureStamping() {
   Services::ViewSettings viewSettings;
   Brushes::BrushRegistry brushReg;
   Services::TilesetService tilesetSvc(brushReg);
-  AppLogic::MapLoadingService loader(versionReg, viewSettings, brushReg,
-                                     tilesetSvc);
+  AppLogic::MapLoadingService loader(versionReg, brushReg, tilesetSvc);
 
-  const auto loaded =
-      loader.loadMapWithExistingClientData(otbmPath, &clientData);
+  auto loadUnified = [&](const fs::path &p) -> AppLogic::MapLoadingResult {
+    auto plan = loader.prepareOtbmPlan(p, 0u, &clientData, false);
+    if (!plan.ok) {
+      AppLogic::MapLoadingResult err;
+      err.error = std::move(plan.error);
+      return err;
+    }
+    Core::ScopedOwner owner;
+    AppLogic::MapLoadingResult result;
+    bool finished = false;
+    AppLogic::OperationCoordinator coord;
+    require(loader.startOtbmLoad(
+                coord, owner.token(), nullptr, std::move(plan), &clientData,
+                [&](AppLogic::MapLoadingResult r) {
+                  result = std::move(r);
+                  finished = true;
+                }),
+            "startOtbmLoad failed");
+    for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
+      coord.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    require(finished && !coord.isRunning(), "Unified OTBM load timed out");
+    return result;
+  };
+
+  const auto loaded = loadUnified(otbmPath);
   require(loaded.success && loaded.map != nullptr,
-          "loadMapWithExistingClientData failed: " + loaded.error);
+          "Unified OTBM load failed: " + loaded.error);
 
   const auto *cDragon = loaded.map->getTile(pDragon)->getCreature();
   const auto *cNpc = loaded.map->getTile(pNpc)->getCreature();
@@ -165,8 +192,7 @@ void testHybridSpawnAndNpcSidecarLoading() {
   Services::ViewSettings viewSettings;
   Brushes::BrushRegistry brushReg;
   Services::TilesetService tilesetSvc(brushReg);
-  AppLogic::MapLoadingService loader(versionReg, viewSettings, brushReg,
-                                     tilesetSvc);
+  AppLogic::MapLoadingService loader(versionReg, brushReg, tilesetSvc);
 
   auto writeBaseMap = [&](const fs::path &otbmPath, const std::string &spawnFile,
                           const std::string &npcFile) {
@@ -208,8 +234,33 @@ void testHybridSpawnAndNpcSidecarLoading() {
   </npc>
 </npcs>)");
 
-  const auto resAuth =
-      loader.loadMapWithExistingClientData(hybridOtbm, &clientData);
+  auto loadUnified = [&](const fs::path &p) -> AppLogic::MapLoadingResult {
+    auto plan = loader.prepareOtbmPlan(p, 0u, &clientData, false);
+    if (!plan.ok) {
+      AppLogic::MapLoadingResult err;
+      err.error = std::move(plan.error);
+      return err;
+    }
+    Core::ScopedOwner owner;
+    AppLogic::MapLoadingResult result;
+    bool finished = false;
+    AppLogic::OperationCoordinator coord;
+    require(loader.startOtbmLoad(
+                coord, owner.token(), nullptr, std::move(plan), &clientData,
+                [&](AppLogic::MapLoadingResult r) {
+                  result = std::move(r);
+                  finished = true;
+                }),
+            "startOtbmLoad failed");
+    for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
+      coord.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    require(finished && !coord.isRunning(), "Unified OTBM load timed out");
+    return result;
+  };
+
+  const auto resAuth = loadUnified(hybridOtbm);
   require(resAuth.success && resAuth.map != nullptr,
           "Hybrid load with authoritative -npc.xml failed: " + resAuth.error);
   const auto *dragon = resAuth.map->getTile({10, 10, 7})->getCreature();
@@ -238,8 +289,7 @@ void testHybridSpawnAndNpcSidecarLoading() {
   writeTextFile(tmp.path / "fallback-npc.xml",
                 R"(<?xml version="1.0"?><npcs/>)");
 
-  const auto resFallback =
-      loader.loadMapWithExistingClientData(fallbackOtbm, &clientData);
+  const auto resFallback = loadUnified(fallbackOtbm);
   require(resFallback.success && resFallback.map != nullptr,
           "Hybrid load with empty -npc.xml stub failed: " + resFallback.error);
   const auto *fbDragon = resFallback.map->getTile({10, 10, 7})->getCreature();

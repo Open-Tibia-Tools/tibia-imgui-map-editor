@@ -29,13 +29,13 @@
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/Map/ItemPropertyClearService.h"
 #include "Services/Search/SearchResultProjector.h"
 #include "Services/Search/SearchSelectionOps.h"
 #include "Services/ViewSettings.h"
 #include "Tests/SearchLiveTrackingTests.h"
 #include "Tests/SearchTestFixtures.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
 
 namespace {
 
@@ -62,7 +62,7 @@ using MapEditor::Services::Search::countVisibleSelectedEntries;
 using MapEditor::Services::Search::ProjectedRowKind;
 using MapEditor::Services::Search::SearchResultProjector;
 using MapEditor::Services::Search::selectAllVisibleChildren;
-using MapEditor::UI::ConfirmationDialog;
+using MapEditor::Services::UserFeedback::FeedbackService;
 
 class SyntheticSpriteSource final : public MapEditor::IO::ISpriteSource {
 public:
@@ -343,59 +343,65 @@ void testInspectClearableAndConfirmController() {
           "stale item must report live_items_found=0, clearable_items=0");
 
   // SearchClearConfirmController status + warning copy + cancel/cancelIfSession
-  ConfirmationDialog dialog;
+  FeedbackService feedback;
   SearchClearConfirmController ctrl;
 
-  require(ctrl.requestClear({.dialog = nullptr, .map = &map, .session_id = 1,
+  require(ctrl.requestClear({.feedback = nullptr, .map = &map, .session_id = 1,
                              .targets = mixed_targets}) ==
               ClearRequestStatus::InvalidContext &&
               !ctrl.hasPending(),
-          "null dialog must return InvalidContext");
+          "null feedback sink must return InvalidContext");
 
-  require(ctrl.requestClear({.dialog = &dialog, .map = &map, .session_id = 1,
+  require(ctrl.requestClear({.feedback = &feedback, .map = &map, .session_id = 1,
                              .targets = clean_only}) ==
               ClearRequestStatus::NothingClearable &&
               !ctrl.hasPending(),
           "clean item must return NothingClearable without pending state");
 
-  require(ctrl.requestClear({.dialog = &dialog, .map = &map, .session_id = 1,
+  require(ctrl.requestClear({.feedback = &feedback, .map = &map, .session_id = 1,
                              .targets = stale_only}) ==
               ClearRequestStatus::TargetsMissing &&
               !ctrl.hasPending(),
           "missing target must return TargetsMissing without pending state");
 
-  require(ctrl.requestClear({.dialog = &dialog,
+  require(ctrl.requestClear({.feedback = &feedback,
                              .map = &map,
+                             .history = &history,
                              .session_id = 42,
                              .targets = mixed_targets,
                              .scope_label = "Selected Items",
                              .operation_label = "Clear Selected Item Properties",
                              .is_single_item = false}) ==
               ClearRequestStatus::OpenedDialog &&
-              ctrl.hasPending() && ctrl.pendingSessionId() == 42,
+              ctrl.hasPending() && ctrl.pendingSessionId() == 42 &&
+              feedback.hasPendingModals(),
           "clearable targets must arm pending request bound to SessionID 42");
 
   // Session-scoped cancel must ignore mismatched SessionID and clear matching ID
-  ctrl.cancelIfSession(99, &dialog);
-  require(ctrl.hasPending() && ctrl.pendingSessionId() == 42,
+  ctrl.cancelIfSession(99);
+  require(ctrl.hasPending() && ctrl.pendingSessionId() == 42 &&
+              feedback.hasPendingModals(),
           "cancelIfSession with different ID must keep pending request");
-  ctrl.cancelIfSession(42, &dialog);
-  require(!ctrl.hasPending() && ctrl.pendingSessionId() == 0,
-          "cancelIfSession with matching ID must clear pending request");
+  ctrl.cancelIfSession(42);
+  require(!ctrl.hasPending() && ctrl.pendingSessionId() == 0 &&
+              !feedback.hasPendingModals(),
+          "cancelIfSession with matching ID must clear pending request and expire modal");
 
   // Unconditional cancel
-  require(ctrl.requestClear({.dialog = &dialog,
+  require(ctrl.requestClear({.feedback = &feedback,
                              .map = &map,
+                             .history = &history,
                              .session_id = 7,
                              .targets = {{p2, note_id}},
                              .scope_label = "letter",
                              .operation_label = "Clear Item Properties",
                              .is_single_item = true}) ==
               ClearRequestStatus::OpenedDialog &&
-              ctrl.hasPending(),
-          "single clearable target must open confirmation dialog");
-  ctrl.cancel(&dialog);
-  require(!ctrl.hasPending(), "cancel() must clear pending request");
+              ctrl.hasPending() && feedback.hasPendingModals(),
+          "single clearable target must enqueue confirmation choice");
+  ctrl.cancel();
+  require(!ctrl.hasPending() && !feedback.hasPendingModals(),
+          "cancel() must clear pending request and expire modal");
 
   // Verify ASCII-safe warning copy for single, multi-select, and group scopes
   const std::string single_msg = SearchClearConfirmController::formatWarningMessage(

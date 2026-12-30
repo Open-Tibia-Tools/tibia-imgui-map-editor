@@ -1,22 +1,29 @@
+#include "Application/Coordination/OperationCoordinator.h"
+#include "Application/MapTabManager.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
+#include "Domain/MapInstance.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "IO/SpawnXmlReader.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Services/ClientDataService.h"
+#include "Services/CreatureImportService.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/ImportMonstersMergeCases.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include <array>
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -473,6 +480,112 @@ void testPruneStaleSelectionPreservesGroundAndItems(
           "ReplaceAll prune must drop removed spawn/creature while keeping ground/items");
 }
 
+void testRestampCoLocatedNpcWarningsAndDialogReset(
+    const std::filesystem::path &dir) {
+  GroundFixture fx;
+  Services::ClientDataService client_data;
+  populateClientCreatures(dir, client_data);
+
+  // P2-3: CreatureImportService::restampMapCreatures must restamp BOTH monster and
+  // co-located NPC on the same tile (not skip NPC via getCreature()).
+  {
+    Domain::ChunkedMap map;
+    const Domain::Position pos{40, 40, 7};
+    fx.putGround(map, pos);
+    Domain::Tile *tile = map.getTile(pos);
+    tile->setMonster(std::make_unique<Domain::Creature>("Rat", 60, 0, false));
+    tile->setNpc(std::make_unique<Domain::Creature>("Sam", 60, 0, true));
+    const size_t updated =
+        Services::CreatureImportService::restampMapCreatures(map, client_data);
+    require(updated == 2u && tile->getMonster()->outfit.lookType == 21u &&
+                tile->getNpc()->outfit.lookType == 128u,
+            "P2-3: restampMapCreatures must update both co-located monster and NPC");
+  }
+
+  auto drain = [](MapEditor::AppLogic::OperationCoordinator &coord) {
+    for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
+      coord.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    require(!coord.isRunning(), "OperationCoordinator did not finish");
+  };
+
+  // P2-3: ImportMonstersController forwards warnings from both Definitions and Spawns
+  {
+    MapEditor::AppLogic::MapTabManager tabs;
+    auto map = std::make_unique<Domain::ChunkedMap>();
+    map->createNew(64, 64, 1098);
+    fx.putGround(*map, {10, 10, 7});
+    tabs.openMap(std::move(map), dir / "warn_target.otbm");
+
+    Services::UserFeedback::FeedbackService feedback;
+    MapEditor::AppLogic::OperationCoordinator op_coord;
+    Controller ctrl;
+
+    // 1. Definition XML with a missing referenced file emits parse warnings
+    const auto def_xml = writeTempFile(
+        dir, "defs_with_warn.xml",
+        R"xml(<?xml version="1.0"?><monsters>
+  <monster name="MissingFileMonster" file="does_not_exist.xml"/>
+  <monster name="InlineGoblin" looktype="61"/>
+</monsters>)xml");
+    ctrl.startImport(
+        {.tab_manager = &tabs,
+         .client_data = &client_data,
+         .feedback = &feedback,
+         .operation_runner = &op_coord},
+        {.source_path = def_xml,
+         .import_mode = UI::ImportMonstersDialog::ImportMode::Definitions});
+    drain(op_coord);
+    const auto def_warn_modal = feedback.frontModal();
+    require(def_warn_modal != nullptr &&
+                def_warn_modal->kind ==
+                    Services::UserFeedback::ModalKind::Warnings &&
+                def_warn_modal->title == "Import Monsters/NPCs Warnings",
+            "P2-3: commitDefinitionImport must forward warnings to IFeedbackSink::postWarnings");
+    feedback.resolveFrontWarnings(false);
+
+    // 2. Spawn XML with radius=0 & spawntime<10 emits parse warnings
+    const auto spawn_xml = writeTempFile(
+        dir, "spawns_with_warn.xml",
+        R"xml(<?xml version="1.0"?><spawns>
+  <spawn centerx="10" centery="10" centerz="7" radius="0">
+    <monster name="Rat" x="0" y="0" spawntime="2"/>
+  </spawn>
+</spawns>)xml");
+    ctrl.startImport(
+        {.tab_manager = &tabs,
+         .client_data = &client_data,
+         .feedback = &feedback,
+         .operation_runner = &op_coord},
+        {.source_path = spawn_xml,
+         .merge_mode = MergeMode::Merge,
+         .import_mode = UI::ImportMonstersDialog::ImportMode::Spawns});
+    drain(op_coord);
+    const auto spawn_warn_modal = feedback.frontModal();
+    require(spawn_warn_modal != nullptr &&
+                spawn_warn_modal->kind ==
+                    Services::UserFeedback::ModalKind::Warnings &&
+                spawn_warn_modal->title == "Import Spawns Warnings",
+            "P2-3: commitSpawnImport must forward parsed.warnings to IFeedbackSink::postWarnings");
+    feedback.resolveFrontWarnings(false);
+  }
+
+  // P2-7: ImportMonstersDialog::setOptions clears stale path on empty source_path
+  {
+    const auto dummy = writeTempFile(dir, "dlg_reset.xml", "<spawns/>");
+    UI::ImportMonstersDialog dlg;
+    dlg.show();
+    dlg.setSourcePath(dummy);
+    dlg.setInlineError("Previous picker error");
+    require(dlg.getOptions().source_path == dummy && !dlg.getInlineError().empty(),
+            "ImportMonstersDialog precondition failed");
+    dlg.setOptions(UI::ImportMonstersDialog::ImportOptions{});
+    require(dlg.getOptions().source_path.empty() && dlg.getInlineError().empty(),
+            "P2-7: ImportMonstersDialog::setOptions with empty path must reset state");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -491,6 +604,7 @@ int main() {
         temp.path);
     testCaseInsensitiveTagsAndKindStrictAlternatives(temp.path);
     testPruneStaleSelectionPreservesGroundAndItems(temp.path);
+    testRestampCoLocatedNpcWarningsAndDialogReset(temp.path);
     std::cout << "ImportMonstersTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

@@ -21,7 +21,6 @@
 #include "Services/ViewSettings.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
@@ -162,7 +161,6 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
       .show_notifications = false};
 
   BrowseTileWindow bt;
-  ConfirmationDialog bt_confirm;
   BrowseTileController bt_ctrl;
   bool visible = true;
   const ImVec2 kWide{660.0f, 540.0f};
@@ -171,7 +169,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
       ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
       ImGui::SetNextWindowSize(kWide, ImGuiCond_Always);
       bt_ctrl.processFrame({
-          .window = &bt, .confirm_dialog = &bt_confirm, .document = &doc,
+          .window = &bt, .document = &doc,
           .history = &doc, .client_data = &fx.cd, .brushes = &reg,
           .mutable_brushes = &reg, .brush_controller = &brush_ctrl,
           .app_settings = &app_settings, .view_settings = &view_settings,
@@ -271,11 +269,10 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
           "clicking compact container child thumbnail escalates nested PropertyTarget");
   {
     EntityPropertiesWindow ep_win;
-    ConfirmationDialog ep_confirm;
     EntityPropertiesController ep_ctrl;
     require(ep_ctrl.openForTarget(
                 *opened_props,
-                {.window = &ep_win, .confirm_dialog = &ep_confirm, .map = &map,
+                {.window = &ep_win, .map = &map,
                  .client_data = &fx.cd, .brushes = &reg, .session_id = 42,
                  .map_mutation_epoch = doc.getMapMutationEpoch(),
                  .show_notifications = false}) &&
@@ -287,7 +284,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
     ep_ctrl.getItemEditMutable().action_id = 2222;
     ep_ctrl.handleWindowAction(
         {.commit_requested = true},
-        {.window = &ep_win, .confirm_dialog = &ep_confirm, .document = &doc,
+        {.window = &ep_win, .document = &doc,
          .history = &doc, .client_data = &fx.cd, .brushes = &reg,
          .active_session_id = 42, .show_notifications = false});
     require(!ep_ctrl.isOpen() &&
@@ -303,7 +300,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
     require(opened_props.has_value() && opened_props->instance_id == bp_bag_id &&
                 ep_ctrl.openForTarget(
                     *opened_props,
-                    {.window = &ep_win, .confirm_dialog = &ep_confirm,
+                    {.window = &ep_win,
                      .map = &map, .client_data = &fx.cd, .brushes = &reg,
                      .session_id = 42,
                      .map_mutation_epoch = doc.getMapMutationEpoch(),
@@ -312,7 +309,7 @@ void testSelectionSyncPpmInlineControlsAndContainerQuickAdd() {
                     ContainerPath{1u} &&
                 ep_ctrl.getActiveItemSubtitle() == "Inside: Backpack (Slot 2)",
             "clicking nested Bag thumbnail roots at Backpack and focuses Bag");
-    ep_ctrl.cancel(&ep_win, &ep_confirm);
+    ep_ctrl.cancel(&ep_win);
   }
 
   // 3. Container [+] quick-add (empty bag enabled -> FindItemDialog -> insert + undo; full bag disabled)
@@ -485,7 +482,6 @@ void testInlineSpawnRosterInBrowseTile() {
   Services::AppSettings app_settings;
   Services::ViewSettings view_settings;
   BrowseTileWindow bt;
-  ConfirmationDialog bt_confirm;
   BrowseTileController bt_ctrl;
   bool visible = true;
   const ImVec2 kWide{660.0f, 540.0f};
@@ -494,7 +490,7 @@ void testInlineSpawnRosterInBrowseTile() {
       ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
       ImGui::SetNextWindowSize(kWide, ImGuiCond_Always);
       bt_ctrl.processFrame({
-          .window = &bt, .confirm_dialog = &bt_confirm, .document = &doc,
+          .window = &bt, .document = &doc,
           .history = &doc, .client_data = &fx.cd, .brushes = &reg,
           .mutable_brushes = &reg, .brush_controller = &brush_ctrl,
           .app_settings = &app_settings, .view_settings = &view_settings,

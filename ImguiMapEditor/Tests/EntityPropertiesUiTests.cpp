@@ -13,12 +13,13 @@
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/MapContextActionDispatcher.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Core/Theme.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include <cstdint>
@@ -40,7 +41,6 @@ using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
 using namespace MapEditor::UI::Properties;
-using PropertiesUiTestSupport::activePopupTitle;
 using PropertiesUiTestSupport::clickPopupAtY;
 using PropertiesUiTestSupport::clickScreenPos;
 using PropertiesUiTestSupport::findWindowByLeaf;
@@ -104,19 +104,18 @@ void testItemCreatureSpawnAndAbaLifecycle() {
   tile->addItem(fx.makeItem(1950));    // idx 5: Book
 
   EntityPropertiesWindow win;
-  ConfirmationDialog confirm;
   EntityPropertiesController ctrl;
 
   auto openTarget = [&](PropertyTarget t) {
     return ctrl.openForTarget(
-        t, {.window = &win, .confirm_dialog = &confirm, .map = &map,
+        t, {.window = &win, .map = &map,
             .client_data = &fx.cd, .brushes = &fx.brushes, .session_id = 10,
             .map_mutation_epoch = doc.getMapMutationEpoch(),
             .show_notifications = false});
   };
   auto procCtx = [&](uint64_t sid = 10) {
     return EntityPropertiesController::ProcessContext{
-        .window = &win, .confirm_dialog = &confirm, .document = &doc,
+        .window = &win, .document = &doc,
         .history = &doc, .client_data = &fx.cd, .brushes = &fx.brushes,
         .active_session_id = sid, .show_notifications = false};
   };
@@ -225,7 +224,7 @@ void testItemCreatureSpawnAndAbaLifecycle() {
   require(openTarget({PropertyTargetKind::Spawn, pos,
                       tile->getSpawn()->getInstanceId()}),
           "open spawn properties");
-  ctrl.cancelIfSession(99, &win, &confirm);
+  ctrl.cancelIfSession(99, &win);
   require(ctrl.isOpen(), "cancelIfSession must ignore mismatched session ID");
   runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
   ctrl.getSpawnEditMutable().radius = 6;
@@ -278,28 +277,43 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   uid_index.rebuild(map);
   doc.setUniquenessIndex(&uid_index);
 
+  Services::UserFeedback::FeedbackService feedback;
+  FeedbackModalHost modal_host;
   EntityPropertiesWindow win;
-  ConfirmationDialog confirm;
   EntityPropertiesController ctrl;
   std::optional<Position> jumped_to;
 
   auto openTgt = [&](PropertyTarget tgt) {
     return ctrl.openForTarget(
-        tgt, {.window = &win, .confirm_dialog = &confirm, .map = &map,
+        tgt, {.window = &win, .map = &map,
               .client_data = &fx.cd, .brushes = &fx.brushes,
               .uniqueness_index = &uid_index, .session_id = 30,
               .map_mutation_epoch = doc.getMapMutationEpoch(),
-              .show_notifications = false});
+              .show_notifications = false, .document = &doc, .history = &doc,
+              .feedback = &feedback});
   };
   auto procCtx = [&]() {
     return EntityPropertiesController::ProcessContext{
-        .window = &win, .confirm_dialog = &confirm, .document = &doc,
+        .window = &win, .document = &doc,
         .history = &doc, .client_data = &fx.cd, .brushes = &fx.brushes,
         .uniqueness_index = &uid_index, .active_session_id = 30,
         .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
-        .show_notifications = false};
+        .show_notifications = false, .feedback = &feedback};
   };
-  auto step = [&]() { runImGuiFrame([&]() { ctrl.processFrame(procCtx()); }); };
+  auto step = [&]() {
+    runImGuiFrame([&]() {
+      ctrl.processFrame(procCtx());
+      modal_host.render(feedback);
+    });
+  };
+  auto modalHasTitle = [&](std::string_view title) {
+    const auto front = feedback.frontModal();
+    return modal_host.isModalOpen() && front != nullptr && front->title == title;
+  };
+  auto requestSwitch = [&](PropertyTarget tgt) {
+    ctrl.handleWindowAction({.open_entity_properties = tgt}, procCtx());
+    step();
+  };
 
   // FE-3: opening with teleport_picking_active must not steal focus to ##PosX,
   // and same-frame cancelTeleportPicking() + Esc keeps window & edits open
@@ -318,8 +332,11 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   require(ctrl.isOpen() && win.isOpen() && ctrl.getItemEdit().action_id == 2345,
           "same-frame cancelTeleportPicking + Esc must keep window and edits open");
   pressKey(step, ImGuiKey_Escape);
-  require(!ctrl.isOpen() && !win.isOpen(),
-          "next-frame Esc after picking ended must close EntityPropertiesWindow");
+  require(modalHasTitle("Unsaved Changes"),
+          "next-frame Esc with unsaved edits prompts Unsaved Changes");
+  tapPopupButton(step, 1); // Discard
+  require(!ctrl.isOpen() && !win.isOpen() && !modal_host.isModalOpen(),
+          "Discard on Unsaved Changes closes EntityPropertiesWindow cleanly");
 
   // Eyedropper Esc cancel, LMB pick, Go To, void warning safe-Esc, walkable commit
   require(openTgt({PropertyTargetKind::Item, tp_pos,
@@ -343,11 +360,10 @@ void testTeleportEyedropperAndUidDoorConflicts() {
 
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   step();
-  require(confirm.isOpen() &&
-              activePopupTitle() == "Invalid Teleport Destination",
+  require(modalHasTitle("Invalid Teleport Destination"),
           "void teleport triggers InvalidTeleportDest warning");
   pressKey(step, ImGuiKey_Escape);
-  require(!confirm.isOpen() && ctrl.isOpen() &&
+  require(!modal_host.isModalOpen() && ctrl.isOpen() &&
               tp_tile->getItem(0)->getTeleportDestination() == nullptr,
           "safe Esc on InvalidTeleportDest must NOT save");
 
@@ -366,20 +382,20 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   ctrl.getItemEditMutable().unique_id = 5555;
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   step();
-  require(confirm.isOpen() && activePopupTitle() == "Duplicate Unique ID",
+  require(modalHasTitle("Duplicate Unique ID"),
           "BE-1 UID conflict must open Duplicate Unique ID confirmation");
 
   jumped_to.reset();
   tapPopupButton(step, 1); // Go To Conflict
-  require(!confirm.isOpen() && jumped_to == pos_a && ctrl.isOpen() &&
+  require(!modal_host.isModalOpen() && jumped_to == pos_a && ctrl.isOpen() &&
               win.isOpen() && tile_b->getItem(0)->getUniqueId() == 0,
           "Go To Conflict jumps to pos_a keeping EntityPropertiesWindow open");
 
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   step();
-  require(confirm.isOpen(), "second commit re-opens UID conflict warning");
+  require(modal_host.isModalOpen(), "second commit re-opens UID conflict warning");
   tapPopupButton(step, 0); // Save Anyway
-  require(!confirm.isOpen() && !ctrl.isOpen() &&
+  require(!modal_host.isModalOpen() && !ctrl.isOpen() &&
               tile_b->getItem(0)->getUniqueId() == 5555 &&
               uid_index.findConflict(5555, pos_b,
                                      tile_b->getItem(0)->getInstanceId()) ==
@@ -396,14 +412,14 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   ctrl.getItemEditMutable().door_id = 7;
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   step();
-  require(confirm.isOpen() && activePopupTitle() == "Duplicate Door ID",
+  require(modalHasTitle("Duplicate Door ID"),
           "DuplicateDoorId warning must open Duplicate Door ID confirmation");
   jumped_to.reset();
   tapPopupButton(step, 1); // Go To Conflict
-  require(!confirm.isOpen() && jumped_to == pos_a && ctrl.isOpen() &&
+  require(!modal_host.isModalOpen() && jumped_to == pos_a && ctrl.isOpen() &&
               win.isOpen() && tile_b->getItem(1)->getDoorId() == 0,
           "DuplicateDoorId Go To Conflict jumps to pos_a keeping window open");
-  ctrl.cancel(&win, &confirm);
+  ctrl.cancel(&win);
   step();
 }
 
@@ -454,8 +470,9 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
   uid_index.rebuild(map);
   doc.setUniquenessIndex(&uid_index);
 
+  Services::UserFeedback::FeedbackService feedback;
+  FeedbackModalHost modal_host;
   EntityPropertiesWindow win;
-  ConfirmationDialog confirm;
   UI::Dialogs::FindItemDialog find_dlg;
   EntityPropertiesController ctrl;
   std::optional<Position> jumped_pos;
@@ -464,20 +481,21 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
       .client_data = &fx.cd, .brush_controller = &brush_ctrl,
       .brush_registry = &brushes, .mode_coordinator = &mode_coord,
       .on_jump_to_pos = [&](const Position &p) { jumped_pos = p; },
-      .show_notifications = false};
+      .show_notifications = false, .feedback = &feedback};
 
   auto openTgt = [&](PropertyTarget t) {
     return ctrl.openForTarget(
-        t, {.window = &win, .confirm_dialog = &confirm,
+        t, {.window = &win,
             .find_item_dialog = &find_dlg, .map = &map,
             .client_data = &fx.cd, .brushes = &brushes,
             .uniqueness_index = &uid_index, .session_id = 91,
             .map_mutation_epoch = doc.getMapMutationEpoch(),
-            .show_notifications = false});
+            .show_notifications = false, .document = &doc, .history = &doc,
+            .feedback = &feedback});
   };
   auto procCtx = [&]() {
     return EntityPropertiesController::ProcessContext{
-        .window = &win, .confirm_dialog = &confirm,
+        .window = &win,
         .find_item_dialog = &find_dlg, .document = &doc, .history = &doc,
         .client_data = &fx.cd, .brushes = &brushes,
         .brush_controller = &brush_ctrl, .uniqueness_index = &uid_index,
@@ -487,9 +505,22 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
             [&](const MapContextAction &act) {
               return MapContextActionDispatcher::dispatch(act, dispatch_ctx);
             },
-        .show_notifications = false};
+        .show_notifications = false, .feedback = &feedback};
   };
-  auto step = [&]() { runImGuiFrame([&]() { ctrl.processFrame(procCtx()); }); };
+  auto step = [&]() {
+    runImGuiFrame([&]() {
+      ctrl.processFrame(procCtx());
+      modal_host.render(feedback);
+    });
+  };
+  auto modalHasTitle = [&](std::string_view title) {
+    const auto front = feedback.frontModal();
+    return modal_host.isModalOpen() && front != nullptr && front->title == title;
+  };
+  auto requestSwitch = [&](PropertyTarget tgt) {
+    ctrl.handleWindowAction({.open_entity_properties = tgt}, procCtx());
+    step();
+  };
 
   // 1. Spawn 2-col roster: click jumps, inline Trash marks, batch skips marked, Restore unmarks, Cancel rolls back
   require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}) &&
@@ -538,10 +569,14 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
           "Change all spawn time updates all active entries");
   ctrl.getSpawnEditMutable().creature_edits[0].marked_for_delete = true;
   ctrl.handleWindowAction({.cancel_requested = true}, procCtx());
+  step();
+  require(modalHasTitle("Unsaved Changes"),
+          "Cancel on dirty Spawn prompts Unsaved Changes");
+  tapPopupButton(step, 1); // Discard
   require(!ctrl.isOpen() && !doc.canUndo() && c1_tile->hasCreature() &&
               c1_tile->getCreature()->spawn_time == 60 &&
               c2_tile->getCreature()->spawn_time == 75,
-          "Cancel discards deferred delete + batch edits with zero map changes");
+          "Cancel -> Discard discards deferred delete + batch edits with zero map changes");
 
   // 2. 6-item per-creature RMB context menu
   require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}), "reopen Spawn");
@@ -574,149 +609,111 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
 
   menu = openContextPopupAt(step, row0_x, r0y);
   clickPopupAtY(step, menu, menu->DC.CursorStartPos.y + mh * 0.5f);
-  require(ctrl.isOpen() && !confirm.isOpen() &&
+  require(ctrl.isOpen() && !modal_host.isModalOpen() &&
               ctrl.getTarget().kind == PropertyTargetKind::Creature &&
               ctrl.getTarget().pos == c1_pos,
           "clean RMB Properties... switches directly to Creature Properties");
 
   // 3. Unsaved Changes switch guard across all 4 entity types
-  // (a) Spawn: Cancel (Esc), Discard & Open, Save & Open (with deferred delete + 1-step Undo)
-  require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}), "open Spawn guard");
+  // (a) Spawn: Cancel (Esc), Discard, Apply (with deferred delete + 1-step Undo)
+  const PropertyTarget c1_tgt{PropertyTargetKind::Creature, c1_pos, c1_id};
+  const PropertyTarget sw_tgt{PropertyTargetKind::Item, sp_pos, sword_id};
+  const PropertyTarget sp_tgt{PropertyTargetKind::Spawn, sp_pos, sp_id};
+
+  require(openTgt(sp_tgt), "open Spawn guard");
   ctrl.getSpawnEditMutable().radius = 6;
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
-      procCtx());
-  step();
-  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
+  requestSwitch(c1_tgt);
+  require(modalHasTitle("Unsaved Changes"),
           "unsaved Spawn edits open Unsaved Changes confirmation");
 
   pressKey(step, ImGuiKey_Escape);
-  require(!confirm.isOpen() && ctrl.isOpen() &&
+  require(!modal_host.isModalOpen() && ctrl.isOpen() &&
               ctrl.getTarget().kind == PropertyTargetKind::Spawn &&
               ctrl.getSpawnEdit().radius == 6 && sp_tile->getSpawn()->radius == 3,
           "Cancelling unsaved guard keeps Spawn open with edits intact");
 
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
-      procCtx());
-  step();
-  tapPopupButton(step, 1); // Discard & Open
-  require(!confirm.isOpen() && ctrl.isOpen() &&
+  requestSwitch(c1_tgt);
+  tapPopupButton(step, 1); // Discard
+  require(!modal_host.isModalOpen() && ctrl.isOpen() &&
               ctrl.getTarget().kind == PropertyTargetKind::Creature &&
               sp_tile->getSpawn()->radius == 3,
-          "Discard & Open on Spawn discards edits and opens Creature");
+          "Discard on Spawn discards edits and opens Creature");
 
-  require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}),
-          "reopen Spawn for Save & Open");
+  require(openTgt(sp_tgt), "reopen Spawn for Apply");
   ctrl.getSpawnEditMutable().radius = 5;
   ctrl.getSpawnEditMutable().creature_edits[0].spawn_time = 110;
   ctrl.getSpawnEditMutable().creature_edits[1].marked_for_delete = true;
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
-      procCtx());
-  step();
-  tapPopupButton(step, 0); // Save & Open
-  require(!confirm.isOpen() && ctrl.isOpen() &&
+  requestSwitch(c1_tgt);
+  tapPopupButton(step, 0); // Apply
+  require(!modal_host.isModalOpen() && ctrl.isOpen() &&
               ctrl.getTarget().kind == PropertyTargetKind::Creature &&
               sp_tile->getSpawn()->radius == 5 &&
               c1_tile->getCreature()->spawn_time == 110 &&
               !c2_tile->hasCreature(),
-          "Save & Open commits Spawn edits + delete and opens Creature");
-  ctrl.cancel(&win, &confirm);
+          "Apply commits Spawn edits + delete and opens Creature");
+  ctrl.cancel(&win);
   require(!doc.undo().empty() && sp_tile->getSpawn()->radius == 3 &&
               c1_tile->getCreature()->spawn_time == 60 && c2_tile->hasCreature(),
-          "1-step Undo reverts Spawn Save & Open commit");
+          "1-step Undo reverts Spawn Apply commit");
 
-  // (b) Dirty Item -> Save & Open runs full validation warning pipeline before switching
-  require(openTgt({PropertyTargetKind::Item, sp_pos, sword_id}), "open Item guard");
+  // (b) Dirty Item -> Apply runs full validation warning pipeline before switching
+  require(openTgt(sw_tgt), "open Item guard");
   ctrl.getItemEditMutable().unique_id = 6000;
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
-      procCtx());
-  step();
-  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
+  requestSwitch(c1_tgt);
+  require(modalHasTitle("Unsaved Changes"),
           "switching from dirty Item shows Unsaved Changes");
-  tapPopupButton(step, 0); // Save & Open -> triggers DuplicateUniqueId warning
+  tapPopupButton(step, 0); // Apply -> triggers DuplicateUniqueId warning
   step();
-  require(confirm.isOpen() && activePopupTitle() == "Duplicate Unique ID" &&
+  require(modalHasTitle("Duplicate Unique ID") &&
               ctrl.getTarget().instance_id == sword_id,
-          "Save & Open must run full validation warning pipeline before switching");
+          "Apply must run full validation warning pipeline before switching");
   tapPopupButton(step, 0); // Save Anyway -> commits & opens Creature
-  require(ctrl.isOpen() &&
-              ctrl.getTarget().kind == PropertyTargetKind::Creature &&
-              ctrl.getTarget().instance_id == c1_id &&
+  require(ctrl.isOpen() && ctrl.getTarget() == c1_tgt &&
               sp_tile->getItem(0)->getUniqueId() == 6000u,
-          "confirming warning after Save & Open commits item and opens target");
+          "confirming warning after Apply commits item and opens target");
 
-  // (c) Dirty Creature -> Discard & Open
+  // (c) Dirty Creature -> Discard
   ctrl.getCreatureEditMutable().spawn_time = 222;
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Item, sp_pos, sword_id}},
-      procCtx());
-  step();
-  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
+  requestSwitch(sw_tgt);
+  require(modalHasTitle("Unsaved Changes"),
           "switching from dirty Creature shows Unsaved Changes");
-  tapPopupButton(step, 1); // Discard & Open
+  tapPopupButton(step, 1); // Discard
   require(ctrl.isOpen() && ctrl.getTarget().kind == PropertyTargetKind::Item &&
               c1_tile->getCreature()->spawn_time == 60,
-          "Discard & Open on Creature discards edit and switches to Item");
+          "Discard on Creature discards edit and switches to Item");
 
   // (d) Dirty Container -> triggers Unsaved Changes guard
   require(openTgt({PropertyTargetKind::Item, sp_pos, bp_id}), "open Container guard");
   ctrl.getItemEditMutable().action_id = 3456;
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
-      procCtx());
-  step();
-  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
+  requestSwitch(c1_tgt);
+  require(modalHasTitle("Unsaved Changes"),
           "switching from dirty Container shows Unsaved Changes");
-  ctrl.cancel(&win, &confirm, &find_dlg);
+  ctrl.cancel(&win, &find_dlg);
   step();
 
   // (e) Pre-existing invalid values on untouched Item/Spawn do NOT falsely
   // trigger Unsaved Changes; user-entered invalid edits DO trigger it.
   sp_tile->getItem(0)->setActionId(50);
-  require(openTgt({PropertyTargetKind::Item, sp_pos, sword_id}),
-          "open legacy Item with pre-existing invalid AID=50");
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Spawn, sp_pos, sp_id}},
-      procCtx());
-  step();
-  require(!confirm.isOpen() && ctrl.isOpen() &&
+  require(openTgt(sw_tgt), "open legacy Item with pre-existing invalid AID=50");
+  requestSwitch(sp_tgt);
+  require(!modal_host.isModalOpen() && ctrl.isOpen() &&
               ctrl.getTarget().kind == PropertyTargetKind::Spawn,
           "untouched Item with pre-existing invalid AID must switch without prompt");
 
   sp_tile->getSpawn()->radius = 25; // > default max_spawn_radius (15)
-  require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}),
-          "open legacy Spawn with pre-existing out-of-range radius");
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
-      procCtx());
-  step();
-  require(!confirm.isOpen() && ctrl.isOpen() &&
+  require(openTgt(sp_tgt), "open legacy Spawn with pre-existing out-of-range radius");
+  requestSwitch(c1_tgt);
+  require(!modal_host.isModalOpen() && ctrl.isOpen() &&
               ctrl.getTarget().kind == PropertyTargetKind::Creature,
           "untouched Spawn with pre-existing out-of-range radius must switch without prompt");
 
   sp_tile->getSpawn()->radius = 3;
-  require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}),
-          "open valid Spawn before entering invalid edit");
+  require(openTgt(sp_tgt), "open valid Spawn before entering invalid edit");
   ctrl.getSpawnEditMutable().radius = 99;
-  ctrl.handleWindowAction(
-      {.open_entity_properties =
-           PropertyTarget{PropertyTargetKind::Creature, c1_pos, c1_id}},
-      procCtx());
-  step();
-  require(confirm.isOpen() && activePopupTitle() == "Unsaved Changes",
+  requestSwitch(c1_tgt);
+  require(modalHasTitle("Unsaved Changes"),
           "user-entered invalid Spawn edit must trigger Unsaved Changes prompt");
-  ctrl.cancel(&win, &confirm, &find_dlg);
+  ctrl.cancel(&win, &find_dlg);
   step();
 }
 

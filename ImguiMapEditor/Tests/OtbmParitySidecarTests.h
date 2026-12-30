@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
@@ -26,10 +27,12 @@
 #include "Services/Map/MapSavingService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace OtbmParityTest {
@@ -37,6 +40,34 @@ namespace OtbmParityTest {
 using namespace MapEditor::Domain;
 using namespace MapEditor::IO;
 using namespace MapEditor::Services;
+
+inline MapEditor::AppLogic::MapLoadingResult loadOtbmUnified(
+    const MapEditor::AppLogic::MapLoadingService &loader,
+    const std::filesystem::path &path, ClientDataService *client_data) {
+  auto plan = loader.prepareOtbmPlan(path, 0u, client_data, false);
+  if (!plan.ok) {
+    MapEditor::AppLogic::MapLoadingResult err;
+    err.error = std::move(plan.error);
+    return err;
+  }
+  MapEditor::Core::ScopedOwner owner;
+  MapEditor::AppLogic::MapLoadingResult result;
+  bool finished = false;
+  MapEditor::AppLogic::OperationCoordinator coord;
+  require(loader.startOtbmLoad(
+              coord, owner.token(), nullptr, std::move(plan), client_data,
+              [&](MapEditor::AppLogic::MapLoadingResult r) {
+                result = std::move(r);
+                finished = true;
+              }),
+          "startOtbmLoad failed");
+  for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
+    coord.tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(finished && !coord.isRunning(), "Unified OTBM load timed out");
+  return result;
+}
 
 inline void testHouseXmlEscapingAndStats(const fs::path &dir,
                                          const ItemDefinitionStore &store) {
@@ -163,11 +194,11 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   ViewSettings vs;
   MapEditor::Brushes::BrushRegistry brushReg;
   TilesetService ts(brushReg);
-  MapEditor::AppLogic::MapLoadingService loader(cvReg, vs, brushReg, ts);
+  MapEditor::AppLogic::MapLoadingService loader(cvReg, brushReg, ts);
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();
-  const auto lr = loader.loadMapWithExistingClientData(fbOtbm, &cd);
+  const auto lr = loadOtbmUnified(loader, fbOtbm, &cd);
   require(lr.success && lr.map && lr.map->getWaypointByName("Legacy") != nullptr,
           "Plural -waypoints.xml fallback failed in MapLoadingService");
 }
@@ -224,11 +255,11 @@ inline void testUtf8SubdirMixedSpawnAndRollback(const fs::path &dir,
   ViewSettings vs;
   MapEditor::Brushes::BrushRegistry brushReg;
   TilesetService ts(brushReg);
-  MapEditor::AppLogic::MapLoadingService loader(cvReg, vs, brushReg, ts);
+  MapEditor::AppLogic::MapLoadingService loader(cvReg, brushReg, ts);
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();
-  const auto mixRes = loader.loadMapWithExistingClientData(mixOtbm, &cd);
+  const auto mixRes = loadOtbmUnified(loader, mixOtbm, &cd);
   require(mixRes.success && mixRes.map &&
               mixRes.map->getTile(Position{20, 20, 7}) &&
               mixRes.map->getTile(Position{20, 20, 7})->hasCreature() &&

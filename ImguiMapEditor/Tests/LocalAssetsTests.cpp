@@ -1,9 +1,13 @@
+#include "Application/EditorSession.h"
 #include "Controllers/StartupController.h"
+#include "Core/Feedback/ProgressTypes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/MapFormatProfile.h"
+#include "Domain/MapInstance.h"
+#include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/OtbReader.h"
 #include "IO/Otbm/OtbmReader.h"
@@ -21,20 +25,30 @@
 #include "Services/ClientSignatureDetector.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "Services/Map/MapOtbmLoadService.h"
+#include "Services/Map/MapSavingService.h"
+#include "Services/Map/MapSidecarLoader.h"
+#include "Services/MapMergeService.h"
 #include "Tests/LocalAssetsFixture.h"
+#include "Tests/TestTempDir.h"
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "Utils/PathUtf8.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -452,6 +466,248 @@ size_t testStartupPeekWorldOtbm(const fs::path &root_dir) {
   return 1;
 }
 
+size_t testImportMapReal1525Fixture(const fs::path &root_dir) {
+  const fs::path src_dir = root_dir / "tibia-client-15.25.0a00a0";
+  const fs::path src_world = src_dir / "world.otbm";
+  const fs::path src_catalog = src_dir / "assets" / "catalog-content.json";
+  if (!pathExists(src_world) || !pathExists(src_catalog)) {
+    return 0;
+  }
+
+  // Copy world.otbm + sidecars to an isolated ScopedTempDir so Desktop\Testy is
+  // never mutated.
+  TestHarness::ScopedTempDir tmp("tme_local_import_1525");
+  std::error_code ec;
+  for (const char *name : {"world.otbm", "world-house.xml", "world-monster.xml",
+                           "world-npc.xml", "world-zones.xml",
+                           "world-waypoint.xml"}) {
+    const fs::path src_file = src_dir / name;
+    if (pathExists(src_file)) {
+      fs::copy_file(src_file, tmp.path / name,
+                    fs::copy_options::overwrite_existing, ec);
+      require(!ec, std::string("Failed to copy ") + name + " to ScopedTempDir");
+    }
+  }
+
+  ClientVersion cv1525(1, 1525, "15.25", 4);
+  cv1525.setDataSource(ItemDataSource::Protobuf);
+  cv1525.setClientPath(src_dir);
+  cv1525.setMetadataFile("assets/catalog-content.json");
+  cv1525.setSpritesFile("assets/catalog-content.json");
+
+  ClientDataService cd;
+  const auto cd_res = cd.load(src_dir, {}, cv1525, ItemDataSource::Protobuf);
+  require(cd_res.success, "Local 15.25 ClientDataService::load failed: " +
+                              cd_res.error);
+
+  const auto codecs = ZoneCodecRegistry::createDefault();
+  const size_t creatures_before = cd.getCreatures().size();
+  const ClientDataService *const_cd = &cd;
+  const auto loaded = MapOtbmLoadService::load(OtbmMapLoadRequest{
+      .path = tmp.path / "world.otbm",
+      .client_data = const_cd,
+      .client_version = &cv1525,
+      .zone_codecs = &codecs,
+      .map_client_version = 1525u,
+      .scan_map_local_creatures = true,
+  });
+  require(loaded.success && loaded.map != nullptr,
+          "MapOtbmLoadService on copied 15.25 world.otbm failed: " +
+              loaded.error);
+  require(cd.getCreatures().size() == creatures_before,
+          "MapOtbmLoadService must not mutate const ClientDataService on 15.25 fixture");
+  require(loaded.tile_count > 1000u &&
+              loaded.map->getCanaryZoneStore() != nullptr &&
+              !loaded.map->getCanaryZoneStore()->getZones().empty(),
+          "Copied 15.25 world.otbm must load tiles and Canary zone definitions");
+
+  const auto commit = MapSidecarLoader::applySidecarCreatureCommit(
+      *loaded.map, cd, loaded.sidecars);
+  require(loaded.sidecars.loaded_creatures > 0 && commit.catalog_mutated,
+          "15.25 world.otbm sidecar commit must synthesize missing creatures");
+
+  auto dst = std::make_unique<ChunkedMap>();
+  dst->createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+  MapFormatProfile prof;
+  prof.server_family = ServerFamily::Canary;
+  prof.otbm_version = OtbmVersion::V5;
+  prof.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+  prof.spawn_codec_id = std::string(SpawnCodecs::kCanarySplit);
+  prof.zone_system_id = std::string(ZoneSystems::kCanary);
+  prof.fluid_mapping = FluidMapping::Canary;
+  dst->setFormatProfile(prof);
+  dst->ensureZoneStoreForProfile();
+
+  const auto bounds =
+      MapMergeService::analyzeBounds(*dst, *loaded.map, {0, 0, 0});
+  require(bounds.can_expand_to_fit && bounds.oob_xy_expandable_tiles > 1000u &&
+              bounds.required_width > 64u && bounds.required_height > 64u,
+          "15.25 world.otbm into 64x64 target must require OOB expansion");
+
+  MapEditor::AppLogic::EditorSession session(
+      std::make_unique<MapInstance>(std::move(dst)), 99);
+  MapMergeService merger;
+  MapMergeService::MergeOptions opts;
+  opts.expand_to_fit = true;
+  opts.overwrite_existing = true;
+  opts.max_undo_tiles = 100'000u;
+  const auto mres =
+      merger.merge(session, *loaded.map, opts, &session.getHistoryManager());
+  require(mres.success && mres.expanded && mres.tiles_merged > 1000 &&
+              mres.zones_merged > 0 && mres.spawns_merged > 0 &&
+              mres.creatures_merged > 0,
+          "15.25 world.otbm Import Map merge failed");
+
+  std::cout << "[LocalAssets ImportMap 15.25] merged tiles="
+            << mres.tiles_merged << " towns=" << mres.towns_merged
+            << " houses=" << mres.houses_merged
+            << " spawns=" << mres.spawns_merged
+            << " creatures=" << mres.creatures_merged
+            << " zones=" << mres.zones_merged
+            << " resized=" << mres.expanded_width << "x" << mres.expanded_height
+            << " history_cleared=" << (mres.history_cleared ? "true" : "false")
+            << "\n";
+  return 1;
+}
+
+std::string readWholeFileBytes(const fs::path &p) {
+  std::ifstream in(p, std::ios::binary);
+  require(in.good(), "Failed to read file: " + MapEditor::Utils::fromUtf8Path(p));
+  return std::string(std::istreambuf_iterator<char>(in),
+                     std::istreambuf_iterator<char>());
+}
+
+size_t testWave5AsyncLoadProgressAndSaveCancel1525(const fs::path &root_dir) {
+  const fs::path src_dir = root_dir / "tibia-client-15.25.0a00a0";
+  const fs::path src_world = src_dir / "world.otbm";
+  const fs::path src_catalog = src_dir / "assets" / "catalog-content.json";
+  if (!pathExists(src_world) || !pathExists(src_catalog)) {
+    return 0;
+  }
+
+  TestHarness::ScopedTempDir tmp("tme_local_wave5_1525");
+  std::vector<fs::path> copied_files;
+  std::map<std::string, std::string> baseline_bytes;
+  std::error_code ec;
+  for (const char *name : {"world.otbm", "world-house.xml", "world-monster.xml",
+                           "world-npc.xml", "world-zones.xml",
+                           "world-waypoint.xml"}) {
+    const fs::path src_file = src_dir / name;
+    if (pathExists(src_file)) {
+      const fs::path dst_file = tmp.path / name;
+      fs::copy_file(src_file, dst_file, fs::copy_options::overwrite_existing,
+                    ec);
+      require(!ec, std::string("Failed to copy ") + name + " to ScopedTempDir");
+      copied_files.push_back(dst_file);
+      baseline_bytes.emplace(name, readWholeFileBytes(dst_file));
+    }
+  }
+  const fs::path tmp_world = tmp.path / "world.otbm";
+
+  ClientVersion cv1525(1, 1525, "15.25", 4);
+  cv1525.setDataSource(ItemDataSource::Protobuf);
+  cv1525.setClientPath(src_dir);
+  cv1525.setMetadataFile("assets/catalog-content.json");
+  cv1525.setSpritesFile("assets/catalog-content.json");
+
+  ClientDataService cd;
+  const auto cd_res = cd.load(src_dir, {}, cv1525, ItemDataSource::Protobuf);
+  require(cd_res.success,
+          "Local 15.25 ClientDataService::load failed: " + cd_res.error);
+  const auto codecs = ZoneCodecRegistry::createDefault();
+
+  // 1. Async load via MapOtbmLoadService + AtomicProgressChannel: verify monotonic 0% -> 100%
+  MapEditor::Core::UserFeedback::AtomicProgressChannel load_ch(
+      "Loading world.otbm", true, true, std::chrono::milliseconds{0});
+  std::vector<float> callback_fractions;
+  std::atomic<bool> load_done{false};
+  OtbmMapLoadResult loaded;
+  {
+    std::jthread worker([&](std::stop_token stop_token) {
+      const auto scaled =
+          MapEditor::Core::UserFeedback::makeScaledIntProgress(load_ch, 0.0f, 1.0f);
+      loaded = MapOtbmLoadService::load(OtbmMapLoadRequest{
+          .path = tmp_world,
+          .client_data = &cd,
+          .client_version = &cv1525,
+          .zone_codecs = &codecs,
+          .map_client_version = 1525u,
+          .scan_map_local_creatures = false,
+          .progress =
+              [&](int pct, const std::string &status) {
+                scaled(pct, status);
+                callback_fractions.push_back(load_ch.fraction());
+              },
+          .is_cancelled =
+              [&, stop_token]() {
+                return stop_token.stop_requested() || load_ch.isCancelled();
+              },
+      });
+      load_done.store(true, std::memory_order_release);
+    });
+    uint64_t seen_ver = 0u;
+    float prev_polled = -1.0f;
+    MapEditor::Core::UserFeedback::ProgressSnapshot snap{};
+    while (!load_done.load(std::memory_order_acquire)) {
+      if (load_ch.snapshotIfChanged(seen_ver, snap)) {
+        require(snap.fraction >= prev_polled - 1e-5f,
+                "Polled async load progress must be monotonic");
+        prev_polled = snap.fraction;
+      }
+      std::this_thread::yield();
+    }
+  }
+  require(loaded.success && loaded.map != nullptr && loaded.tile_count > 1000u,
+          "Async 15.25 world.otbm load failed: " + loaded.error);
+  require(callback_fractions.size() >= 4u && callback_fractions.front() >= 0.0f &&
+              callback_fractions.back() >= 0.999f &&
+              load_ch.snapshot().fraction >= 0.999f,
+          "Async 15.25 load must emit monotonic 0% -> 100% progress");
+  for (size_t i = 1u; i < callback_fractions.size(); ++i) {
+    require(callback_fractions[i] >= callback_fractions[i - 1u] - 1e-5f,
+            "Async 15.25 load callback progress regressed");
+  }
+
+  // 2. Mid-save cooperative cancel rollback preserving prior .otbm & sidecars
+  loaded.map->setDescription("MODIFIED_FOR_CANCEL_ROLLBACK_TEST");
+  MapEditor::Core::UserFeedback::AtomicProgressChannel save_ch(
+      "Saving world.otbm", true, true, std::chrono::milliseconds{0});
+  MapSavingService saver(&cd, &codecs);
+  const auto save_res = saver.save(
+      tmp_world, *loaded.map,
+      MapSaveOptions{
+          .client_version = &cv1525,
+          .always_make_backup = false,
+          .is_cancelled =
+              MapEditor::Core::UserFeedback::makeCancelPredicate(save_ch),
+          .progress =
+              [&](int pct, const std::string &status) {
+                save_ch.reportPercent(pct, status);
+                if (pct >= 25) {
+                  save_ch.requestCancel();
+                }
+              },
+      });
+  require(save_res.cancelled && !save_res.success && save_ch.isCancelled(),
+          "Mid-save cooperative cancel on 15.25 world.otbm must cancel cleanly");
+  for (const auto &[name, expected] : baseline_bytes) {
+    const fs::path p = tmp.path / name;
+    require(pathExists(p) && readWholeFileBytes(p) == expected,
+            "Mid-save cancel rollback corrupted prior file: " + name);
+  }
+  for (const auto &entry : fs::directory_iterator(tmp.path, ec)) {
+    const std::string fname = MapEditor::Utils::fromUtf8Path(entry.path().filename());
+    require(fname.find(".tmp.") == std::string::npos && !fname.ends_with("~"),
+            "Mid-save cancel left behind temp/backup artifact: " + fname);
+  }
+  std::cout << "[LocalAssets Wave5 15.25] load_updates="
+            << callback_fractions.size()
+            << " final=" << static_cast<int>(load_ch.fraction() * 100.0f)
+            << "% cancel_rollback_files_preserved=" << baseline_bytes.size()
+            << "\n";
+  return 1;
+}
+
 } // namespace
 
 int main() {
@@ -471,6 +727,8 @@ int main() {
     total_checks += testOtbmV5AndLegacyHeaders(*root_dir);
     total_checks += testMapFormatDetection(*root_dir);
     total_checks += testStartupPeekWorldOtbm(*root_dir);
+    total_checks += testImportMapReal1525Fixture(*root_dir);
+    total_checks += testWave5AsyncLoadProgressAndSaveCancel1525(*root_dir);
 
     if (total_checks == 0u) {
       return TestSupport::LocalAssets::reportSkippedDataset(

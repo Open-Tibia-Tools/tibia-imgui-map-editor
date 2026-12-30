@@ -16,6 +16,8 @@
 #include "IO/ISpriteSource.h"
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
+#include "Services/Feedback/FeedbackService.h"
+#include "Services/Replace/ReplaceApplyService.h"
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/MapItemCollectorAndBrushScopeTests.h"
@@ -260,7 +262,7 @@ void testP04NonDestructiveLivePreviewAndBitExactCommit() {
           "P04 bit-for-bit parity mismatch between preview and committed map");
   std::cout << "[PASS] P04 Non-Destructive Live Preview & bit-exact commit\n";
 }
-void testP01TelemetryAndPostExecuteToasts() {
+void testP01TelemetryAndPostExecuteStatus() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_p01");
   const ItemDefinitionStore store = makeBaseStore();
   FakeSession s1;
@@ -269,7 +271,9 @@ void testP01TelemetryAndPostExecuteToasts() {
   s1.map.getOrCreateTile(Position{11, 10, 7})->setGround(makeItem(store, 100));
   s1.map.getOrCreateTile(Position{30, 30, 7})->setGround(makeItem(store, 100));
 
+  MapEditor::Services::UserFeedback::FeedbackService feedback;
   auto ctrl = makeSingleCtrl(s1, store, tmp.path);
+  ctrl.setFeedbackSink(&feedback);
   ctrl.open(1u);
   ctrl.setScope(1u, ReplaceScope::Viewport);
   setControllerRules(ctrl, 1u, {
@@ -315,11 +319,24 @@ void testP01TelemetryAndPostExecuteToasts() {
               ok_notice.level == ApplyNoticeLevel::Success &&
               ok_notice.message.find("Ctrl+Z to undo") != std::string::npos,
           "P01 Success notice missing");
+  require(feedback.activeStatus().has_value() &&
+              feedback.activeStatus()->summary.find("Ctrl+Z to undo") !=
+                  std::string::npos &&
+              ctrl.findSessionState(1u)->banner_message.find("Ctrl+Z to undo") !=
+                  std::string::npos,
+          "P01 Success notice must propagate to FeedbackSink and inline banner");
 
+  feedback.clearStatus();
   require(ctrl.requestExecute(1u), "0-hit execute failed");
   ctrl.processFrame();
   require(!ctrl.hasPendingConfirmation(),
           "P01 0-hit execute must not open confirmation");
+  require(ctrl.findSessionState(1u)->banner_message.find("No items matching") !=
+                  std::string::npos &&
+              feedback.activeStatus().has_value() &&
+              feedback.activeStatus()->summary.find("No items matching") !=
+                  std::string::npos,
+          "P01 0-hit execute must surface NoMatches feedback");
 
   ctrl.setLivePreviewEnabled(1u, true);
   const uint64_t seed = ctrl.findSessionState(1u)->preview_seed;
@@ -339,7 +356,7 @@ void testP01TelemetryAndPostExecuteToasts() {
               miss_notice.level == ApplyNoticeLevel::Info &&
               miss_notice.message.find("0 items changed") != std::string::npos,
           "P01 missed-roll Info notice missing");
-  std::cout << "[PASS] P01 Live diagnostics, debounced dry-run & toasts\n";
+  std::cout << "[PASS] P01 Live diagnostics, debounced dry-run & status feedback\n";
 }
 void testP08OklabHybridUnifiedSmartSuggestions() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_p08");
@@ -611,14 +628,128 @@ void testAppSettingsReplaceToolRoundTrip() {
           "Schema v2 explicit BestMatch(0) choice must persist verbatim");
   std::cout << "[PASS] AppSettings [replace_tool] round-trip, clamping & migration\n";
 }
+
+void testTimeSlicedCancelLeavesCleanMapCleanAndBusyRunnerWarning() {
+  using namespace MapEditor::Core::UserFeedback;
+  TestHarness::ScopedTempDir tmp("tme_replace_ctrl_ts_cancel");
+  const ItemDefinitionStore store = makeBaseStore();
+  FakeSession s1(256, 256);
+
+  // Populate > kTimeSlicedTileThreshold (2000) tiles so confirmPendingExecute
+  // uses startTimeSlicedTask.
+  constexpr int32_t kCols = 64;
+  constexpr int32_t kRows = 33; // 2112 tiles
+  for (int32_t y = 0; y < kRows; ++y) {
+    for (int32_t x = 0; x < kCols; ++x) {
+      s1.map.getOrCreateTile(Position{x, y, 7})->setGround(makeItem(store, 100));
+    }
+  }
+
+  int dirty_mutated_calls = 0;
+  int visual_rollback_calls = 0;
+  size_t rolled_back_positions = 0u;
+  ReplaceController ctrl(
+      [&](SessionID id) -> ReplaceSessionBinding {
+        if (id != 1u) return {};
+        auto b = s1.bind(&store);
+        b.notify_tiles_mutated = [&](std::span<const Position>) {
+          ++dirty_mutated_calls;
+        };
+        b.notify_tiles_visual_rollback =
+            [&](std::span<const Position> positions) {
+              ++visual_rollback_calls;
+              rolled_back_positions += positions.size();
+            };
+        return b;
+      },
+      tmp.path / "rules.toml", tmp.path / "cache", false);
+
+  Services::UserFeedback::FeedbackService feedback;
+  ctrl.setFeedbackSink(&feedback);
+  ctrl.open(1u);
+  ctrl.setScope(1u, ReplaceScope::AllMap);
+  setControllerRules(ctrl, 1u,
+                     {RuleGroup{.sources = {100}, .targets = {{101, 100}}}});
+  require(ctrl.requestExecute(1u), "requestExecute failed");
+  for (int i = 0; i < 64 && ctrl.isPlanRunning(); ++i) {
+    ctrl.processFrame(std::chrono::milliseconds(50));
+  }
+  require(ctrl.hasPendingConfirmation(),
+          "Expected pending confirmation for >2000 tile plan");
+
+  // 1) Busy runner must preserve pending plan and post a Warning via IFeedbackSink
+  struct BusyRunner final : IOperationRunner {
+    bool isRunning() const noexcept override { return true; }
+    bool isBlockingUi() const noexcept override { return true; }
+    std::optional<uint64_t> getLockedSessionId() const noexcept override {
+      return std::nullopt;
+    }
+    bool startAsync(AsyncOperationSpec) override { return false; }
+    bool startTimeSlicedTask(TimeSlicedJobSpec) override { return false; }
+    void requestCancel() noexcept override {}
+  } busy_runner;
+  ctrl.setOperationRunner(&busy_runner);
+  const auto busy_res = ctrl.confirmPendingExecute();
+  require(busy_res.status == ReplaceApplyStatus::InvalidContext &&
+              ctrl.hasPendingConfirmation(),
+          "Busy runner rejection must not silently consume pending plan");
+  const auto busy_status = feedback.activeStatus();
+  require(busy_status.has_value() && busy_status->severity == Severity::Warning,
+          "Busy runner rejection must post a Warning via IFeedbackSink");
+
+  // 2) Step once (mutating tiles), then cancel -> rollback uses visual-only callback
+  struct NullReporter final : IProgressReporter {
+    void report(float, std::string_view, std::string_view) override {}
+    void setIndeterminate(std::string_view) override {}
+    bool isCancelled() const noexcept override { return cancelled; }
+    bool cancelled = false;
+  };
+  struct StepOnceCancelRunner final : IOperationRunner {
+    bool isRunning() const noexcept override { return false; }
+    bool isBlockingUi() const noexcept override { return false; }
+    std::optional<uint64_t> getLockedSessionId() const noexcept override {
+      return std::nullopt;
+    }
+    bool startAsync(AsyncOperationSpec) override { return false; }
+    bool startTimeSlicedTask(TimeSlicedJobSpec spec) override {
+      NullReporter rep;
+      if (!spec.task || !spec.task->begin(rep)) return false;
+      (void)spec.task->step(std::chrono::nanoseconds(0), rep);
+      rep.cancelled = true;
+      spec.task->cancel();
+      if (spec.on_complete) {
+        spec.on_complete(JobState::Cancelled, {}, {});
+      }
+      return true;
+    }
+    void requestCancel() noexcept override {}
+  } cancel_runner;
+  ctrl.setOperationRunner(&cancel_runner);
+  feedback.clearStatus();
+
+  const auto cancel_start = ctrl.confirmPendingExecute();
+  require(cancel_start.status == ReplaceApplyStatus::Ok,
+          "Expected time-sliced cancel runner to start");
+  require(dirty_mutated_calls == 0 && visual_rollback_calls > 0 &&
+              rolled_back_positions > 0u && !s1.history.canUndo(),
+          "Cancelled Replace must notify visual rollback without dirtying clean map");
+  require(s1.map.getTile(Position{0, 0, 7})->getGround()->getServerId() == 100u,
+          "Cancelled Replace must roll back mutated ground tile");
+  const auto cancel_status = feedback.activeStatus();
+  require(cancel_status.has_value() &&
+              cancel_status->summary.find("rolled back") != std::string::npos,
+          "Cancelled Replace must report rollback status");
+  std::cout << "[PASS] Time-sliced Replace cancel keeps clean map clean & busy warning\n";
+}
 } // namespace
 int main() {
   try {
     testSessionIsolationAndRuleCrudAndEntryPoints(); testSessionDestroyedDuringMultiStepPlan();
     testStalePlanDetectionOnMapMutation(); testP04NonDestructiveLivePreviewAndBitExactCommit();
-    testP01TelemetryAndPostExecuteToasts(); testP08OklabHybridUnifiedSmartSuggestions();
+    testP01TelemetryAndPostExecuteStatus(); testP08OklabHybridUnifiedSmartSuggestions();
     testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup(); testP10RunAutoMatchAndPostBorderizeSingleUndo();
     testAppSettingsReplaceToolRoundTrip();
+    testTimeSlicedCancelLeavesCleanMapCleanAndBusyRunnerWarning();
     MapEditor::Tests::MapScopeBrushes::runAll();
     MapEditor::Tests::ReplaceCrossClient::runAll();
     MapEditor::Tests::ReplaceControllerEdgeCases::runAll();

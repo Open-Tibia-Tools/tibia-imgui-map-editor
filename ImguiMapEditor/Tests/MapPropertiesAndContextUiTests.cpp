@@ -27,7 +27,6 @@
 #include "Services/ViewSettings.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Properties/BrowseFieldDialog.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
@@ -167,12 +166,11 @@ void testTeleportPreviewWidgetAndOverlay() {
 
   // EntityPropertiesWindow Game/Minimap preview click must NOT mutate teleport_dest
   EntityPropertiesWindow win;
-  ConfirmationDialog confirm;
   EntityPropertiesController ctrl;
   std::optional<Position> jumped;
   auto procCtx = [&]() {
     return EntityPropertiesController::ProcessContext{
-        .window = &win, .confirm_dialog = &confirm, .document = &doc,
+        .window = &win, .document = &doc,
         .history = &doc, .client_data = &fx.cd, .brushes = &fx.brushes,
         .active_session_id = 60,
         .on_jump_to_pos = [&](const Position &p) { jumped = p; },
@@ -184,7 +182,7 @@ void testTeleportPreviewWidgetAndOverlay() {
   require(ctrl.openForTarget(
               {PropertyTargetKind::Item, tp_pos,
                tp_tile->getItem(0)->getInstanceId()},
-              {.window = &win, .confirm_dialog = &confirm, .map = &map,
+              {.window = &win, .map = &map,
                .client_data = &fx.cd, .brushes = &fx.brushes, .session_id = 60,
                .map_mutation_epoch = doc.getMapMutationEpoch(),
                .show_notifications = false}),
@@ -210,7 +208,7 @@ void testTeleportPreviewWidgetAndOverlay() {
   ctrl.handleWindowAction({.go_to_teleport = true}, procCtx());
   require(jumped == tp_dest && ctrl.isOpen(),
           "Go to destination centers camera keeping window open");
-  ctrl.cancel(&win, &confirm);
+  ctrl.cancel(&win);
 
   // TeleportPickOverlay smoke in-bounds and off-screen
   OverlayManager overlays;
@@ -268,7 +266,6 @@ void testMapContextActionDispatcher() {
           "BORDER_IS_GROUND enables Properties targeting ground");
 
   EntityPropertiesWindow props_win;
-  ConfirmationDialog props_confirm;
   EntityPropertiesController props_ctrl;
   BrowseFieldDialog bf_dlg;
   BrowseFieldController bf_ctrl;
@@ -283,7 +280,6 @@ void testMapContextActionDispatcher() {
       .brush_registry = &fx.brushes, .browse_tile = &bt_win,
       .entity_properties_controller = &props_ctrl,
       .entity_properties_window = &props_win,
-      .properties_confirm = &props_confirm,
       .browse_field_controller = &bf_ctrl, .browse_field_dialog = &bf_dlg,
       .on_replace_selected_tiles = [&]() { ++replace_calls; },
       .show_notifications = false};
@@ -295,7 +291,7 @@ void testMapContextActionDispatcher() {
               props_ctrl.isOpen() &&
               props_ctrl.getTarget().instance_id == ground_id,
           "OpenPropertiesAction opens EntityPropertiesController on ground");
-  props_ctrl.cancel(&props_win, &props_confirm);
+  props_ctrl.cancel(&props_win);
 
   require(MapContextActionDispatcher::dispatch(
               UI::ContextActions::BrowseFieldAction{

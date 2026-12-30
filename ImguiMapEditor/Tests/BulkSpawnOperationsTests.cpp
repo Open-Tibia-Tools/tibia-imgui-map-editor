@@ -603,10 +603,12 @@ void testBulkSpawnDialogAndControllerLifecycle() {
     ImGui::GetIO().AddKeyEvent(key, false);
   };
   auto typeBulkValue = [&](const char *digits, uint64_t active_id) {
-    ImGuiWindow *popup = PropertiesUiTestSupport::activePopupWindow();
-    require(popup != nullptr, "BulkSpawnValueDialog popup must be open");
+    ImGuiWindow *win = PropertiesUiTestSupport::findWindowContaining(
+        dialog.getOptions().title);
+    require(win != nullptr && win->WasActive,
+            "BulkSpawnValueDialog window must be open");
     PropertiesUiTestSupport::setInputTextValue(
-        popup, popup->GetID("##BulkSpawnValue"), digits, [&]() { pumpFrame(active_id); });
+        win, win->GetID("##BulkSpawnValue"), digits, [&]() { pumpFrame(active_id); });
   };
   auto requestSize = [&](int32_t max_radius = 12) {
     return controller.requestChangeSpawnSize({
@@ -680,9 +682,10 @@ void testBulkSpawnDialogAndControllerLifecycle() {
           "re-open timer dialog for SessionID mismatch");
   pumpPopupReady(kSessionA);
   typeBulkValue("240", kSessionA);
-  if (ImGuiWindow *popup = PropertiesUiTestSupport::activePopupWindow()) {
+  if (ImGuiWindow *win = PropertiesUiTestSupport::findWindowContaining(
+          dialog.getOptions().title)) {
     PropertiesUiTestSupport::activateItem(
-        popup, popup->GetID("Also update weighted alternatives (1)"),
+        win, win->GetID("Also update weighted alternatives (1)"),
         [&]() { pumpFrame(kSessionA); });
   }
   require(dialog.getValue() == 240 && dialog.includeAlternatives(),

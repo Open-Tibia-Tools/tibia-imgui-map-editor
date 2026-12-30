@@ -58,19 +58,6 @@ public:
   void forEachEntryOnFloor(int16_t, const EntryCallback &) const override {}
 };
 
-void drainSprites(VisualProof::GpuOffscreenContext &gpu,
-                  Services::SpriteManager &sm, Rendering::MapRenderer &renderer,
-                  const Domain::ChunkedMap &map, Rendering::RenderState &state,
-                  const Rendering::AnimationTicks &ticks) {
-  for (int iter = 0, idle = 0; iter < 500; ++iter) {
-    gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
-    idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0;
-    if (idle >= 16) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  gpu.renderMapFrameAndWait(renderer, map, state, kCaptureWidth, kCaptureHeight, ticks);
-}
-
 std::vector<uint8_t> renderMapShot(
     VisualProof::GpuOffscreenContext &gpu,
     Rendering::MapRenderer &renderer, const Domain::ChunkedMap &map,
@@ -84,7 +71,7 @@ std::vector<uint8_t> renderMapShot(
   renderer.setZoom(zoom);
   renderer.setFloor(floor);
   renderer.setLODMode(Rendering::LODPolicy::isLodActive(zoom));
-  drainSprites(gpu, sm, renderer, map, state, ticks);
+  VisualProof::drainSprites(gpu, sm, renderer, map, state, ticks);
   return gpu.readTextureTopDown(renderer.getTexture(), kCaptureWidth, kCaptureHeight);
 }
 

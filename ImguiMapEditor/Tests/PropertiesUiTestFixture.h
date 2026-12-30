@@ -84,6 +84,7 @@ public:
         &selection_, &affected);
     if (!desc.empty()) {
       ++epoch_;
+      modified_ = !history_.isAtSavePoint();
       if (uniqueness_index_ && uniqueness_index_->isBuilt() &&
           !affected.empty()) {
         uniqueness_index_->onTilesMutated(map_, affected);
@@ -98,6 +99,7 @@ public:
         &selection_, &affected);
     if (!desc.empty()) {
       ++epoch_;
+      modified_ = !history_.isAtSavePoint();
       if (uniqueness_index_ && uniqueness_index_->isBuilt() &&
           !affected.empty()) {
         uniqueness_index_->onTilesMutated(map_, affected);

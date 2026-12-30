@@ -3,11 +3,12 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Widgets/Properties/ContainerGridWidget.h"
@@ -54,11 +55,10 @@ void testControllerPickupableEnforcement() {
   const uint64_t bp_id = c_tile->getItem(0)->getInstanceId();
 
   EntityPropertiesWindow ep_win;
-  ConfirmationDialog ep_confirm;
   EntityPropertiesController ep_ctrl;
   auto epProc = [&]() {
     return EntityPropertiesController::ProcessContext{
-        .window = &ep_win, .confirm_dialog = &ep_confirm,
+        .window = &ep_win,
         .find_item_dialog = &find_dlg, .document = &doc, .history = &doc,
         .client_data = &fx.cd, .brushes = &fx.brushes,
         .active_session_id = 96, .show_notifications = false};
@@ -66,7 +66,7 @@ void testControllerPickupableEnforcement() {
 
   require(ep_ctrl.openForTarget(
               {PropertyTargetKind::Item, c_pos, bp_id},
-              {.window = &ep_win, .confirm_dialog = &ep_confirm,
+              {.window = &ep_win,
                .find_item_dialog = &find_dlg, .map = &map,
                .client_data = &fx.cd, .brushes = &fx.brushes, .session_id = 96,
                .map_mutation_epoch = doc.getMapMutationEpoch(),
@@ -120,7 +120,7 @@ void testControllerPickupableEnforcement() {
                       ->getContainerItems()
                       .size() == 1u,
           "EntityPropertiesController accepts pickupable item in modal container");
-  ep_ctrl.cancel(&ep_win, &ep_confirm, &find_dlg);
+  ep_ctrl.cancel(&ep_win, &find_dlg);
 
   ep_ctrl.requestDirectContainerItemPick(
       {.session_id = 96, .pos = c_pos, .container_instance_id = bp_id},
@@ -165,13 +165,12 @@ void testFe5TibiaContainerStackRollbackAndAtomicCommit() {
       bp_ptr->getContainerItems()[1]->getInstanceId();
 
   EntityPropertiesWindow win;
-  ConfirmationDialog confirm;
   UI::Dialogs::FindItemDialog find_dlg;
   EntityPropertiesController ctrl;
 
   auto openBp = [&]() {
     require(ctrl.openForTarget({PropertyTargetKind::Item, pos, orig_bp_id},
-                               {.window = &win, .confirm_dialog = &confirm,
+                               {.window = &win,
                                 .find_item_dialog = &find_dlg, .map = &map,
                                 .client_data = &fx.cd, .brushes = &fx.brushes,
                                 .session_id = 20,
@@ -181,7 +180,7 @@ void testFe5TibiaContainerStackRollbackAndAtomicCommit() {
   };
   auto procCtx = [&]() {
     return EntityPropertiesController::ProcessContext{
-        .window = &win, .confirm_dialog = &confirm, .find_item_dialog = &find_dlg,
+        .window = &win, .find_item_dialog = &find_dlg,
         .document = &doc, .history = &doc, .client_data = &fx.cd,
         .brushes = &fx.brushes, .active_session_id = 20,
         .show_notifications = false};
@@ -312,19 +311,18 @@ void testFe5FlushReopenAndInContainerTeleport() {
   tile->addContainerItem(*bp_ptr, fx.makeItem(2376));     // sword root slot 2
 
   EntityPropertiesWindow win;
-  ConfirmationDialog confirm;
   UI::Dialogs::FindItemDialog find_dlg;
   EntityPropertiesController ctrl;
   auto procCtx = [&]() {
     return EntityPropertiesController::ProcessContext{
-        .window = &win, .confirm_dialog = &confirm,
+        .window = &win,
         .find_item_dialog = &find_dlg, .document = &doc, .history = &doc,
         .client_data = &fx.cd, .brushes = &fx.brushes, .active_session_id = 88,
         .show_notifications = false};
   };
   require(ctrl.openForTarget({PropertyTargetKind::Item, pos,
                               bp_ptr->getInstanceId()},
-                             {.window = &win, .confirm_dialog = &confirm,
+                             {.window = &win,
                               .find_item_dialog = &find_dlg, .map = &map,
                               .client_data = &fx.cd, .brushes = &fx.brushes,
                               .session_id = 88,
@@ -462,8 +460,9 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   uid_index.rebuild(map);
   doc.setUniquenessIndex(&uid_index);
 
+  Services::UserFeedback::FeedbackService feedback;
+  FeedbackModalHost modal_host;
   EntityPropertiesWindow win;
-  ConfirmationDialog confirm;
   UI::Dialogs::FindItemDialog find_dlg;
   EntityPropertiesController ctrl;
   std::optional<Position> jumped_to;
@@ -471,28 +470,32 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   auto epOpen = [&]() {
     return ctrl.openForTarget(
         {PropertyTargetKind::Item, pos_a, bp_id},
-        {.window = &win, .confirm_dialog = &confirm,
+        {.window = &win,
          .find_item_dialog = &find_dlg, .map = &map, .client_data = &fx.cd,
          .brushes = &fx.brushes, .uniqueness_index = &uid_index,
          .session_id = 301, .map_mutation_epoch = doc.getMapMutationEpoch(),
-         .show_notifications = false});
+         .show_notifications = false, .document = &doc, .history = &doc,
+         .feedback = &feedback});
   };
   auto epProc = [&]() {
     return EntityPropertiesController::ProcessContext{
-        .window = &win, .confirm_dialog = &confirm,
+        .window = &win,
         .find_item_dialog = &find_dlg, .document = &doc, .history = &doc,
         .client_data = &fx.cd, .brushes = &fx.brushes,
         .uniqueness_index = &uid_index, .active_session_id = 301,
         .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
-        .show_notifications = false};
+        .show_notifications = false, .feedback = &feedback};
   };
-  auto step = [&]() { runImGuiFrame([&]() { ctrl.processFrame(epProc()); }); };
-  auto isModalOpenWithTitle = [](std::string_view title) noexcept {
-    ImGuiContext *g = ImGui::GetCurrentContext();
-    if (!g || g->OpenPopupStack.empty()) return false;
-    ImGuiWindow *w = g->OpenPopupStack.back().Window;
-    return w != nullptr && w->Name != nullptr &&
-           std::string_view(w->Name) == title;
+  auto step = [&]() {
+    runImGuiFrame([&]() {
+      ctrl.processFrame(epProc());
+      modal_host.render(feedback);
+    });
+  };
+  auto isModalOpenWithTitle = [&](std::string_view title) {
+    const auto front = feedback.frontModal();
+    return modal_host.isModalOpen() && front != nullptr &&
+           front->title == title;
   };
 
   // Intra-container UID swap (5000 <-> 5001) produces zero warnings
@@ -510,7 +513,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
       t_a->getItem(0)->getContainerItems()[0]->getInstanceId();
   const uint64_t ch1_id =
       t_a->getItem(0)->getContainerItems()[1]->getInstanceId();
-  require(!confirm.isOpen() && !ctrl.isOpen() &&
+  require(!feedback.hasPendingModals() && !ctrl.isOpen() &&
               t_a->getItem(0)->getContainerItems()[0]->getUniqueId() == 5001u &&
               t_a->getItem(0)->getContainerItems()[1]->getUniqueId() == 5000u &&
               uid_index.findConflict(5000, pos_b, 0u) == pos_a &&
@@ -540,7 +543,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
       epProc());
   ctrl.getItemEditMutable().unique_id = 5001;
   ctrl.handleWindowAction({.commit_requested = true}, epProc());
-  require(!confirm.isOpen() && !ctrl.isOpen() &&
+  require(!feedback.hasPendingModals() && !ctrl.isOpen() &&
               t_a->getItem(0)->getContainerItems()[0]->getUniqueId() == 0u &&
               t_a->getItem(0)->getContainerItems()[2]->getUniqueId() == 5001u,
           "intra-container UID reuse onto new child must produce zero warnings");
@@ -553,20 +556,20 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   ctrl.getItemEditMutable().unique_id = 5000;
   ctrl.handleWindowAction({.commit_requested = true}, epProc());
   step();
-  require(confirm.isOpen() && isModalOpenWithTitle("Duplicate Unique ID"),
+  require(isModalOpenWithTitle("Duplicate Unique ID"),
           "genuine intra-container duplicate UID must still warn");
   pressKey(step, ImGuiKey_Escape);
 
   ctrl.getItemEditMutable().unique_id = 6000;
   ctrl.handleWindowAction({.commit_requested = true}, epProc());
   step();
-  require(confirm.isOpen() && isModalOpenWithTitle("Duplicate Unique ID"),
+  require(isModalOpenWithTitle("Duplicate Unique ID"),
           "external map UID conflict from container warns with Go To Conflict");
   jumped_to.reset();
   tapPopupButton(step, 1); // Go To Conflict
   require(jumped_to == pos_b && ctrl.isOpen(),
           "Go To Conflict from container jumps to pos_b");
-  ctrl.cancel(&win, &confirm, &find_dlg);
+  ctrl.cancel(&win, &find_dlg);
   step();
 
   // External container subtree mutation guard
@@ -575,7 +578,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   t_a->addContainerItem(*t_a->getItem(0), fx.makeItem(2148, 7));
   doc.bumpEpoch();
   step();
-  require(!confirm.isOpen() &&
+  require(!modal_host.isModalOpen() &&
               ctrl.getContainerSession()
                       .getWorkingRoot()
                       ->getContainerItems()
@@ -586,26 +589,27 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   t_a->getItem(0)->mutableContainerItems()[0]->setActionId(333);
   doc.bumpEpoch();
   step();
-  require(confirm.isOpen() &&
-              isModalOpenWithTitle("External Container Changes"),
-          "dirty container must prompt on external subtree mutation");
+  require(isModalOpenWithTitle("External Container Changes") &&
+              feedback.frontModal()->options.size() == 3u &&
+              feedback.frontModal()->options[2].label == "Close Without Saving",
+          "dirty container must prompt on external subtree mutation with 'Close Without Saving'");
   pressKey(step, ImGuiKey_Escape);
-  require(!ctrl.isOpen() && !confirm.isOpen() &&
+  require(!ctrl.isOpen() && !modal_host.isModalOpen() &&
               t_a->getItem(0)->getActionId() == 0u &&
               t_a->getItem(0)->getContainerItems()[0]->getActionId() == 333u,
-          "Cancel on external container conflict closes without overwriting");
+          "Esc on external container conflict closes without overwriting");
 
   require(epOpen(), "reopen for Reload External");
   ctrl.getItemEditMutable().action_id = 888;
   t_a->getItem(0)->setActionId(222);
   doc.bumpEpoch();
   step();
-  require(confirm.isOpen() &&
+  require(modal_host.isModalOpen() &&
               ctrl.getContainerSession().hasUnacknowledgedExternalDivergence(
                   map),
           "external conflict prompt opened");
   tapPopupButton(step, 0); // Reload External
-  require(ctrl.isOpen() && !confirm.isOpen() &&
+  require(ctrl.isOpen() && !modal_host.isModalOpen() &&
               ctrl.getItemEdit().action_id == 222,
           "Reload External reloads live container and discards local edits");
 
@@ -613,12 +617,12 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   t_a->getItem(0)->setActionId(444);
   doc.bumpEpoch();
   step();
-  require(confirm.isOpen() &&
+  require(modal_host.isModalOpen() &&
               ctrl.getContainerSession().hasUnacknowledgedExternalDivergence(
                   map),
           "external conflict prompt opened for Keep & Overwrite");
   tapPopupButton(step, 1); // Keep & Overwrite
-  require(ctrl.isOpen() && !confirm.isOpen() &&
+  require(ctrl.isOpen() && !modal_host.isModalOpen() &&
               !ctrl.getContainerSession().hasUnacknowledgedExternalDivergence(
                   map) &&
               ctrl.getItemEdit().action_id == 999,
@@ -628,7 +632,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   t_b->addItem(fx.makeItem(2376));
   doc.bumpEpoch();
   step();
-  require(ctrl.isOpen() && !confirm.isOpen() &&
+  require(ctrl.isOpen() && !modal_host.isModalOpen() &&
               !ctrl.getContainerSession().hasUnacknowledgedExternalDivergence(
                   map) &&
               ctrl.getItemEdit().action_id == 999,
@@ -638,11 +642,10 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   t_a->getItem(0)->setActionId(555);
   doc.bumpEpoch();
   step();
-  require(confirm.isOpen() &&
-              isModalOpenWithTitle("External Container Changes"),
+  require(isModalOpenWithTitle("External Container Changes"),
           "subsequent external container mutation must re-prompt after Keep & Overwrite");
   tapPopupButton(step, 1); // Keep & Overwrite again
-  require(ctrl.isOpen() && !confirm.isOpen() &&
+  require(ctrl.isOpen() && !modal_host.isModalOpen() &&
               ctrl.getItemEdit().action_id == 999,
           "second Keep & Overwrite preserves local edit");
 

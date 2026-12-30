@@ -10,13 +10,14 @@
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/BrowseTileController.h"
 #include "Services/AppSettings.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/ViewSettings.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Core/Theme.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Windows/BrowseTile/BrowseTileFrameChrome.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include <algorithm>
@@ -41,7 +42,6 @@ using MapEditor::Domain::Selection::SelectionEntry;
 using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
-using PropertiesUiTestSupport::activePopupTitle;
 using PropertiesUiTestSupport::clickScreenPos;
 using PropertiesUiTestSupport::findWindowByLeaf;
 using PropertiesUiTestSupport::findWindowContaining;
@@ -106,13 +106,12 @@ void testLifecycleDeferredSelectionAndCommitOnDeactivate() {
   doc.setUniquenessIndex(&uid_index);
 
   BrowseTileWindow bt;
-  ConfirmationDialog bt_confirm;
   BrowseTileController bt_ctrl;
   bool visible = true;
   auto renderBt = [&](bool attach_doc = true) {
     runImGuiFrame([&]() {
       bt_ctrl.processFrame({
-          .window = &bt, .confirm_dialog = &bt_confirm,
+          .window = &bt,
           .document = attach_doc ? &doc : nullptr,
           .history = attach_doc ? &doc : nullptr,
           .client_data = attach_doc ? &fx.cd : nullptr,
@@ -234,7 +233,6 @@ void testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip() {
   Services::AppSettings app_settings;
   Services::ViewSettings view_settings;
   BrowseTileWindow bt;
-  ConfirmationDialog bt_confirm;
   BrowseTileController bt_ctrl;
   bool visible = true;
   std::optional<PropertyTarget> opened_props;
@@ -244,7 +242,7 @@ void testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip() {
       ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
       ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
       bt_ctrl.processFrame({
-          .window = &bt, .confirm_dialog = &bt_confirm, .document = &doc,
+          .window = &bt, .document = &doc,
           .history = &doc, .client_data = &fx.cd, .brushes = &fx.brushes,
           .mutable_brushes = &fx.brushes, .app_settings = &app_settings,
           .view_settings = &view_settings, .active_session_id = 42,
@@ -446,8 +444,9 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
   std::optional<Position> jumped_to;
   Services::AppSettings app_settings;
   Services::ViewSettings view_settings;
+  Services::UserFeedback::FeedbackService feedback;
+  FeedbackModalHost modal_host;
   BrowseTileWindow bt;
-  ConfirmationDialog bt_confirm;
   BrowseTileController bt_ctrl;
   bool visible = true;
   const ImVec2 kWide{660.0f, 540.0f};
@@ -457,14 +456,15 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
       ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
       ImGui::SetNextWindowSize(kWide, ImGuiCond_Always);
       bt_ctrl.processFrame({
-          .window = &bt, .confirm_dialog = &bt_confirm, .document = &doc,
+          .window = &bt, .document = &doc,
           .history = &doc, .client_data = &fx.cd, .brushes = &fx.brushes,
           .mutable_brushes = &fx.brushes, .app_settings = &app_settings,
           .view_settings = &view_settings, .uniqueness_index = &uid_index,
           .active_session_id = 55, .p_visible = &visible,
           .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
-          .show_notifications = false,
+          .show_notifications = false, .feedback = &feedback,
       });
+      modal_host.render(feedback);
     });
   };
 
@@ -514,26 +514,27 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
 
   // BrowseTileController surfaces DuplicateUniqueId + Go To Conflict + Save Anyway
   typeIntoField(uid_id, "6000");
-  require(bt_confirm.isOpen() && bt_ctrl.hasPendingWarning() &&
-              activePopupTitle() == "Duplicate Unique ID" &&
+  require(modal_host.isModalOpen() && bt_ctrl.hasPendingWarning() &&
+              feedback.frontModal() != nullptr &&
+              feedback.frontModal()->title == "Duplicate Unique ID" &&
               t_a->getItem(0)->getUniqueId() == 0u,
           "BrowseTileController surfaces DuplicateUniqueId warning");
   jumped_to.reset();
   tapPopupButton(step, 1); // Go To Conflict
-  require(!bt_confirm.isOpen() && jumped_to == pos_b &&
+  require(!modal_host.isModalOpen() && jumped_to == pos_b &&
               t_a->getItem(0)->getUniqueId() == 0u,
           "Go To Conflict jumps without committing");
 
   // External mutation on the SAME live item while confirm dialog is open aborts
   // the stale pending commit instead of overwriting the newer map edit.
   typeIntoField(uid_id, "6000");
-  require(bt_confirm.isOpen() && bt_ctrl.hasPendingWarning(),
+  require(modal_host.isModalOpen() && bt_ctrl.hasPendingWarning(),
           "warning re-opened for staleness guard test");
   t_a->getItem(0)->setActionId(777);
   map.markChanged();
   doc.bumpEpoch();
   tapPopupButton(step, 0); // Save Anyway on stale item
-  require(!bt_confirm.isOpen() && !bt_ctrl.hasPendingWarning() &&
+  require(!modal_host.isModalOpen() && !bt_ctrl.hasPendingWarning() &&
               t_a->getItem(0)->getActionId() == 777u &&
               t_a->getItem(0)->getUniqueId() == 0u &&
               bt.getItemEdit().action_id == 777 &&
@@ -542,12 +543,12 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
 
   // Unrelated-tile mutation while confirm dialog is open still allows commit.
   typeIntoField(uid_id, "6000");
-  require(bt_confirm.isOpen(), "warning re-opened for unrelated-tile commit");
+  require(modal_host.isModalOpen(), "warning re-opened for unrelated-tile commit");
   t_unrel->addItem(fx.makeItem(2376));
   map.markChanged();
   doc.bumpEpoch();
   tapPopupButton(step, 0); // Save Anyway
-  require(!bt_confirm.isOpen() && t_a->getItem(0)->getUniqueId() == 6000u &&
+  require(!modal_host.isModalOpen() && t_a->getItem(0)->getUniqueId() == 6000u &&
               t_a->getItem(0)->getActionId() == 777u &&
               uid_index.findConflict(6000, pos_a,
                                      t_a->getItem(0)->getInstanceId()) ==

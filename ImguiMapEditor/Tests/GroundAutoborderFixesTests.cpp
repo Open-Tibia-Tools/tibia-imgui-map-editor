@@ -38,9 +38,12 @@
 #include "Services/ViewSettings.h"
 #include "GroundAutoborderFixesXml.h"
 #include <array>
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Application/MapLoadingService.h"
+#include <chrono>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -108,12 +111,26 @@ void testOptionalBorderOtbmReconstruction(const fs::path &tempDir) {
   ClientVersionRegistry versions;
   ViewSettings viewSettings;
   TilesetService tilesets(reg);
-  MapEditor::AppLogic::MapLoadingService loader(versions, viewSettings, reg,
-                                                tilesets);
-  const auto loaded =
-      loader.loadMapWithExistingClientData(otbmPath, &clientData);
-  require(loaded.success && loaded.map != nullptr,
-          "loadMapWithExistingClientData failed");
+  MapEditor::AppLogic::MapLoadingService loader(versions, reg, tilesets);
+  auto plan = loader.prepareOtbmPlan(otbmPath, 0u, &clientData, false);
+  require(plan.ok, ("prepareOtbmPlan failed: " + plan.error).c_str());
+  MapEditor::Core::ScopedOwner owner;
+  MapEditor::AppLogic::MapLoadingResult loaded;
+  bool finished = false;
+  MapEditor::AppLogic::OperationCoordinator coord;
+  require(loader.startOtbmLoad(
+              coord, owner.token(), nullptr, std::move(plan), &clientData,
+              [&](MapEditor::AppLogic::MapLoadingResult r) {
+                loaded = std::move(r);
+                finished = true;
+              }),
+          "startOtbmLoad failed");
+  for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
+    coord.tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(finished && !coord.isRunning() && loaded.success && loaded.map != nullptr,
+          "Unified MapLoadingService OTBM load failed");
   auto *tile = loaded.map->getTile({5, 5, 7});
   require(tile && tile->hasOptionalBorder(),
           "MapLoadingService must reconstruct optional_border_ on OTBM load");

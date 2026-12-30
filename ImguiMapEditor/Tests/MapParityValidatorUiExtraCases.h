@@ -1,10 +1,14 @@
 #pragma once
 
-#include "Application/CallbackMediator.h"
+#include "Application/Coordination/CloseFlowCoordinator.h"
+#include "Application/Coordination/OperationCoordinator.h"
+#include "Application/SessionLifecycleManager.h"
 #include "Application/DialogContainer.h"
+#include "Application/MapCallbackWiring.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushRegistry.h"
+#include "Core/IPlatformPaths.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/FormatRules.h"
@@ -19,15 +23,19 @@
 #include "Presentation/Dialogs/MapParityValidatorController.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/RecentLocationsService.h"
+#include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
-#include "UI/Dialogs/UnsavedChangesModal.h"
+#include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <imgui.h>
@@ -36,6 +44,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -57,18 +66,13 @@ inline void requireExtra(bool cond, const std::string &msg) {
   }
 }
 
-struct TempDirGuard {
-  fs::path path;
-  explicit TempDirGuard(const char *name)
-      : path(fs::temp_directory_path() / name) {
-    std::error_code ec;
-    fs::remove_all(path, ec);
-    fs::create_directories(path);
-  }
-  ~TempDirGuard() {
-    std::error_code ec;
-    fs::remove_all(path, ec);
-  }
+struct TempPlatformPaths final : Core::IPlatformPaths {
+  fs::path base_dir;
+  fs::path pref_dir;
+  TempPlatformPaths(fs::path base, fs::path pref)
+      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
+  fs::path getBaseDir() const override { return base_dir; }
+  fs::path getPrefDir() const override { return pref_dir; }
 };
 
 inline void clickAt(auto &&step_frame, float x, float y) {
@@ -170,21 +174,129 @@ inline void testControllerClientReloadSafety() {
   requireExtra(ctrl.rescan().empty(),
                "Unloading map/client while open must safely clear cache without UAF");
   ctrl.close();
+
+  // [Stop] during initial scan must NOT auto-restart on subsequent render() frames,
+  // and fixIssue / fixAllSafe must post StatusBar feedback via IFeedbackSink.
+  {
+    ItemDefinitionStore cat = buildCat(true);
+    ClientVersion cv(1, 1098, "10.98", 57);
+    cv.setDataSource(ItemDataSource::OTB);
+    cv.setOtbMajor(3);
+
+    ChunkedMap map;
+    map.createNew(512, 512, 1098);
+    map.setName("StopNonRestartMap");
+    map.setFormatProfile(resolveDefaultMapFormatProfile(cv));
+    auto v = map.getVersion();
+    v.items_major_version = 3;
+    v.items_minor_version = 57;
+    map.setVersion(v);
+    // Populate 8 chunks so a 0ns initial budget stops mid-scan.
+    for (int32_t cx = 0; cx < 8; ++cx) {
+      Tile *ct = map.getOrCreateTile({cx * 32 + 2, 2, 7});
+      ct->emplaceGround(100, cat.getItemTypeByServerId(100));
+      if (cx < 3) {
+        ct->addItemDirect(std::make_unique<Item>(204));
+      }
+    }
+    HistoryManager local_hist;
+    Services::UserFeedback::FeedbackService feedback;
+
+    MapParityValidatorController stop_ctrl;
+    stop_ctrl.setFeedbackSink(&feedback);
+    stop_ctrl.setLiveContextProvider([&]() {
+      return MapParityValidatorController::LiveContext{
+          .session_id = 77u,
+          .map = &map,
+          .map_name = map.getName(),
+          .catalog = &cat,
+          .catalog_epoch = 1u,
+          .client_version = &cv,
+          .history = &local_hist,
+      };
+    });
+
+    stop_ctrl.getDialog().open();
+    stop_ctrl.startRescan(std::chrono::nanoseconds(0));
+    requireExtra(stop_ctrl.isScanning(),
+                 "0ns initial budget over 8 chunks must leave scan running");
+    stop_ctrl.stopScan();
+    requireExtra(!stop_ctrl.isScanning(), "stopScan must cancel active scan");
+
+    for (int frame = 0; frame < 3; ++frame) {
+      runImGuiFrame([&]() { stop_ctrl.render(); });
+      requireExtra(!stop_ctrl.isScanning(),
+                   "Stopping initial parity scan must NOT auto-restart on render()");
+    }
+
+    // Explicit rescan resumes and completes.
+    stop_ctrl.startRescan(std::chrono::milliseconds(500));
+    for (int i = 0; i < 32 && stop_ctrl.isScanning(); ++i) {
+      stop_ctrl.processFrame(std::chrono::milliseconds(500));
+    }
+    requireExtra(!stop_ctrl.isScanning() &&
+                     stop_ctrl.getLastReport().error_count == 3u,
+                 "Rescan must detect 3 deprecated items");
+
+    const uint32_t first_id = stop_ctrl.getLastReport().issues.front().id;
+    feedback.clearStatus();
+    const auto fix1 = stop_ctrl.fixIssue(first_id);
+    requireExtra(fix1.anyChanged(), "fixIssue must fix deprecated item");
+    const auto st1 = feedback.activeStatus();
+    requireExtra(st1.has_value() &&
+                     st1->severity == Core::UserFeedback::Severity::Success &&
+                     st1->summary.find("Fixed parity issue") != std::string::npos,
+                 "fixIssue must post Success status via IFeedbackSink");
+
+    for (int i = 0; i < 32 && stop_ctrl.isScanning(); ++i) {
+      stop_ctrl.processFrame(std::chrono::milliseconds(500));
+    }
+    feedback.clearStatus();
+    const auto fix_all = stop_ctrl.fixAllSafe();
+    requireExtra(fix_all.issues_fixed == 2u,
+                 "fixAllSafe must fix remaining 2 deprecated items");
+    const auto st2 = feedback.activeStatus();
+    requireExtra(st2.has_value() &&
+                     st2->severity == Core::UserFeedback::Severity::Success &&
+                     st2->summary.find("Fixed 2 parity issue(s)") !=
+                         std::string::npos,
+                 "fixAllSafe must post Success status via IFeedbackSink");
+
+    for (int i = 0; i < 32 && stop_ctrl.isScanning(); ++i) {
+      stop_ctrl.processFrame(std::chrono::milliseconds(500));
+    }
+    feedback.clearStatus();
+    const auto fix_none = stop_ctrl.fixAllSafe();
+    requireExtra(!fix_none.anyChanged(),
+                 "Second fixAllSafe on clean map must make no changes");
+    const auto st3 = feedback.activeStatus();
+    requireExtra(st3.has_value() &&
+                     st3->severity == Core::UserFeedback::Severity::Info &&
+                     st3->summary.find("No auto-fixable parity issues found.") !=
+                         std::string::npos,
+                 "fixAllSafe with 0 fixable issues must post Info status via IFeedbackSink");
+    stop_ctrl.close();
+  }
 }
 
 inline void testDirectSaveBeforeCloseAndSaveAllWithoutModal() {
   ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
-  TempDirGuard tmp("tme-direct-save-continuations");
+  TestHarness::ScopedTempDir tmp("tme-direct-save-continuations");
+  TempPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+  StoragePaths storage_paths(&platform_paths);
 
   ConfigService config;
-  ClientVersionRegistry versions;
+  config.setConfigPath(tmp.path / "cfg" / "config.toml");
+  ClientVersionRegistry versions(storage_paths);
   RecentLocationsService recent;
   ViewSettings view_settings;
   AppLogic::MapTabManager tabs;
   Brushes::BrushRegistry brushes;
   TilesetService tilesets(brushes);
-  AppLogic::MapOperationHandler ops(config, versions, recent, view_settings,
-                                    tabs, brushes, tilesets);
+  AppLogic::OperationCoordinator op_coord;
+  AppLogic::MapOperationHandler ops(config, versions, recent,
+                                    tabs, brushes, tilesets, op_coord);
+  ops.setStoragePaths(storage_paths);
   DialogContainer dialogs;
 
   auto makeCanaryErrorMap = [&](const std::string &name, const fs::path &path) {
@@ -218,56 +330,67 @@ inline void testDirectSaveBeforeCloseAndSaveAllWithoutModal() {
   tabs.getSession(1)->setModified(true);
   tabs.setActiveTab(1); // Tab 0 is INACTIVE, Tab 1 is ACTIVE!
 
-  std::vector<int> closed_indices;
-  CallbackMediator::Context med_ctx{
+  Services::UserFeedback::FeedbackService feedback;
+  AppLogic::SessionLifecycleManager lifecycle;
+  AppLogic::CloseFlowCoordinator close_flow({
       .tab_manager = &tabs,
-      .map_operations = &ops,
-      .dialogs = &dialogs,
-      .unsaved_modal = &dialogs.unsaved_changes,
-      .request_close_tab = [&](int idx) { closed_indices.push_back(idx); },
+      .session_lifecycle = &lifecycle,
+      .feedback_sink = &feedback,
+      .hooks =
+          AppLogic::CloseFlowCoordinator::ActionHooks{
+              .save_session_async =
+                  [&](AppLogic::EditorSession::SessionID sid,
+                      std::function<void(bool)> cb) {
+                    ops.saveSessionAsync(sid, std::move(cb));
+                  },
+          },
+  });
+  auto drainOps = [&]() {
+    for (int i = 0; i < 3000 && op_coord.isRunning(); ++i) {
+      op_coord.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    requireExtra(!op_coord.isRunning(), "OperationCoordinator failed to finish");
   };
 
-  auto triggerUnsavedSaveClick = [&]() {
+  // 1) Inactive-tab Save-Before-Close saves Tab 0 immediately via real Save button click
+  //    (no Pre-Save Gate modal) and closes Tab 0 only.
+  close_flow.requestCloseTabByIndex(0);
+  {
     auto step = [&]() {
-      runImGuiFrame([&]() { (void)dialogs.unsaved_changes.render(); });
+      runImGuiFrame([&]() { dialogs.feedback_modal_host.render(feedback); });
     };
     step();
     step();
-    ImGuiWindow *win = findPopupContaining("UnsavedChangesModal");
-    requireExtra(win != nullptr && dialogs.unsaved_changes.isOpen(),
-                 "UnsavedChangesModal must open for dirty inactive tab");
-    const ImGuiStyle &st = ImGui::GetStyle();
-    const float btn_w = std::max(
-        100.0f,
-        std::max({ImGui::CalcTextSize(ICON_FA_FLOPPY_DISK " Save").x,
-                  ImGui::CalcTextSize(ICON_FA_TRASH " Discard").x,
-                  ImGui::CalcTextSize(ICON_FA_XMARK " Cancel").x}) +
-            st.FramePadding.x * 2.0f + 16.0f);
-    const float total_w = btn_w * 3.0f + st.ItemSpacing.x * 2.0f;
-    const float save_x =
-        (win->InnerRect.Max.x - st.WindowPadding.x - total_w) + btn_w * 0.5f;
-    const float save_y = win->InnerRect.Max.y - st.WindowPadding.y -
-                         ImGui::GetFrameHeight() * 0.5f;
-    clickAt(step, save_x, save_y);
-  };
-
-  // 1) Inactive-tab Save-Before-Close saves Tab 0 immediately (no Pre-Save Gate modal) and closes Tab 0 only
-  CallbackMediator::requestCloseTabWithUnsavedCheck(med_ctx, 0);
-  triggerUnsavedSaveClick();
+    ImGuiWindow *popup = ImGui::GetTopMostAndVisiblePopupModal();
+    requireExtra(popup != nullptr && dialogs.feedback_modal_host.isModalOpen(),
+                 "FeedbackModalHost must open Unsaved Changes choice for dirty inactive tab");
+    PropertiesUiTestSupport::activateItem(
+        popup, popup->GetID("###FeedbackOpt_0"), step);
+    step();
+    requireExtra(!dialogs.feedback_modal_host.isModalOpen(),
+                 "Clicking Save button on Unsaved Changes modal must dismiss popup");
+    drainOps();
+    close_flow.processDeferredCommit();
+  }
   requireExtra(fs::exists(p0) && !tabs.getSession(0)->isModified() &&
-                   closed_indices.size() == 1u && closed_indices[0] == 0 &&
-                   !fs::exists(p1) && tabs.getSession(1)->isModified(),
+                   !fs::exists(p1) && tabs.getSession(1)->isModified() &&
+                   lifecycle.extractDeferredSessions(tabs) &&
+                   tabs.getTabCount() == 1 &&
+                   tabs.getSession(0)->getMap()->getName() == "tab1_clean",
                "Direct Save-Before-Close must save & close Tab 0 immediately and leave active Tab 1 untouched");
 
-  // 2) Save All executes synchronously across all 3 tabs without any Pre-Save Gate modal
+  // 2) Save All executes across all 3 tabs without any Pre-Save Gate modal
   std::error_code ec;
   fs::remove(p0, ec);
+  tabs.openMap(makeCleanMap("tab0_clean", p0), p0);
   tabs.openMap(makeCanaryErrorMap("tab2_err", p2), p2);
   tabs.getSession(0)->setModified(true);
   tabs.getSession(1)->setModified(true);
   tabs.getSession(2)->setModified(true);
 
   ops.handleSaveAllMaps();
+  drainOps();
   requireExtra(fs::exists(p0) && !tabs.getSession(0)->isModified() &&
                    fs::exists(p1) && !tabs.getSession(1)->isModified() &&
                    fs::exists(p2) && !tabs.getSession(2)->isModified(),

@@ -1,8 +1,10 @@
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Application/SessionLifecycleManager.h"
 #include "Brushes/BrushRegistry.h"
 #include "Core/IFileDialogService.h"
+#include "Core/IPlatformPaths.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
 #include "Platform/SdlFileDialogService.h"
@@ -11,10 +13,14 @@
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
+#include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/MockFileDialogService.h"
+#include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -22,7 +28,19 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shobjidl.h>
+#endif
 
 namespace {
 
@@ -33,10 +51,6 @@ using MapEditor::Brushes::BrushRegistry;
 using MapEditor::Core::FileDialogOutcome;
 using MapEditor::Core::FileDialogOwnerToken;
 using MapEditor::Core::FileDialogResult;
-using MapEditor::Core::IFileDialogService;
-using MapEditor::Core::OpenFileDialogOptions;
-using MapEditor::Core::OpenFolderDialogOptions;
-using MapEditor::Core::SaveFileDialogOptions;
 using MapEditor::Core::ScopedFileDialogOwner;
 using MapEditor::Domain::ChunkedMap;
 using MapEditor::Domain::OtbmVersion;
@@ -55,54 +69,13 @@ void require(bool cond, const std::string& msg) {
     }
 }
 
-struct TempDirGuard {
-    fs::path path;
-    explicit TempDirGuard(const char* name)
-        : path(fs::temp_directory_path() / name) {
-        std::error_code ec;
-        fs::remove_all(path, ec);
-        fs::create_directories(path);
-    }
-    ~TempDirGuard() {
-        std::error_code ec;
-        fs::remove_all(path, ec);
-    }
-};
-
-class MockFileDialogService final : public IFileDialogService {
-public:
-    struct PendingSave {
-        SaveFileDialogOptions options;
-        FileDialogOwnerToken owner;
-        Callback callback;
-    };
-
-    void showOpenFileDialog(const OpenFileDialogOptions&,
-                            FileDialogOwnerToken,
-                            Callback) override {}
-
-    void showSaveFileDialog(const SaveFileDialogOptions& options,
-                            FileDialogOwnerToken owner,
-                            Callback callback) override {
-        pending_saves.push_back(PendingSave{options, std::move(owner), std::move(callback)});
-    }
-
-    void showOpenFolderDialog(const OpenFolderDialogOptions&,
-                              FileDialogOwnerToken,
-                              Callback) override {}
-
-    void drainMainThreadCallbacks() override {}
-
-    void resolveNextSave(FileDialogResult result) {
-        require(!pending_saves.empty(), "Expected a pending save dialog");
-        auto req = std::move(pending_saves.front());
-        pending_saves.erase(pending_saves.begin());
-        if (req.owner.isAlive() && req.callback) {
-            req.callback(result);
-        }
-    }
-
-    std::vector<PendingSave> pending_saves;
+struct TempPlatformPaths final : MapEditor::Core::IPlatformPaths {
+    fs::path base_dir;
+    fs::path pref_dir;
+    TempPlatformPaths(fs::path base, fs::path pref)
+        : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
+    fs::path getBaseDir() const override { return base_dir; }
+    fs::path getPrefDir() const override { return pref_dir; }
 };
 
 void testFilterNormalization() {
@@ -134,8 +107,17 @@ void testDefaultLocationFormatting() {
 
     const std::string save_name_only =
         SdlFileDialogService::formatDefaultSaveLocation({}, "untitled.otbm");
-    require(save_name_only == "untitled.otbm",
-            "Save with filename only must not have trailing separator");
+#ifdef _WIN32
+    require(save_name_only == ".\\untitled.otbm",
+            "Save with filename only must prefix '.\\\\' on Windows");
+#else
+    require(save_name_only == "./untitled.otbm",
+            "Save with filename only must prefix './' on POSIX");
+#endif
+    require(SdlFileDialogService::sanitizeDefaultFilename("CON.otbm") == "_CON.otbm" &&
+                SdlFileDialogService::sanitizeDefaultFilename("nul.xml") == "_nul.xml" &&
+                SdlFileDialogService::sanitizeDefaultFilename("COM1") == "_COM1",
+            "Windows reserved device stems must be prefixed in sanitizeDefaultFilename");
 
     const std::string save_dir_and_name =
         SdlFileDialogService::formatDefaultSaveLocation(
@@ -189,7 +171,7 @@ void testWorkerEnqueueDrainAndCancellation() {
         std::atomic<bool> callback_ran{false};
         fs::path received_path;
 
-        std::thread worker([&]() {
+        std::jthread worker([&]() {
             const char* const files[] = {"/maps/test_utf8_\xC3\xA9.otbm", nullptr};
             svc.deliverDialogResult(
                 owner.token(),
@@ -275,20 +257,38 @@ void testSystemLauncherUri() {
 }
 
 void testSequentialSaveAllModifiedAsync() {
-    TempDirGuard tmp("tme_file_dialog_save_all");
+    TestHarness::ScopedTempDir tmp("tme_file_dialog_save_all");
+    TempPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+    MapEditor::Services::StoragePaths storage_paths(&platform_paths);
     ConfigService config;
     config.setConfigPath(tmp.path / "config.toml");
-    ClientVersionRegistry versions;
+    ClientVersionRegistry versions(storage_paths);
     RecentLocationsService recent;
     ViewSettings view_settings;
     MapTabManager tabs;
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
 
-    MapOperationHandler ops(config, versions, recent, view_settings, tabs,
-                            brushes, tilesets);
-    MockFileDialogService mock_dialogs;
+    MapEditor::AppLogic::OperationCoordinator op_coord;
+    MapOperationHandler ops(config, versions, recent, tabs,
+                            brushes, tilesets, op_coord);
+    MapEditor::TestSupport::MockFileDialogService mock_dialogs(
+        MapEditor::TestSupport::MockFileDialogService::DispatchMode::ManualResolve);
     ops.setFileDialogService(&mock_dialogs);
+    ops.setStoragePaths(storage_paths);
+
+    bool got_result = false;
+    bool all_saved = true;
+    bool closed_save_ok = true;
+    bool closed_save_called = false;
+
+    auto drainOps = [&]() {
+        for (int i = 0; i < 3000 && op_coord.isRunning(); ++i) {
+            op_coord.tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        require(!op_coord.isRunning(), "OperationCoordinator failed to finish");
+    };
 
     auto makeTestMap = [](const std::string& name, const fs::path& file_path) {
         auto m = std::make_unique<ChunkedMap>();
@@ -311,12 +311,13 @@ void testSequentialSaveAllModifiedAsync() {
     tabs.getSession(1)->setModified(true);
 
     // 1. User cancels Save dialog for untitled tab -> overall callback returns false
-    bool got_result = false;
-    bool all_saved = true;
+    got_result = false;
+    all_saved = true;
     ops.saveAllModifiedAsync([&](bool ok) {
         got_result = true;
         all_saved = ok;
     });
+    drainOps();
 
     require(fs::exists(map0_path) && !tabs.getSession(0)->isModified(),
             "Named modified tab must save before prompting untitled tab");
@@ -342,6 +343,7 @@ void testSequentialSaveAllModifiedAsync() {
     const fs::path map1_path = tmp.path / "saved_untitled.otbm";
     mock_dialogs.resolveNextSave(
         FileDialogResult{FileDialogOutcome::Selected, {map1_path}, {}});
+    drainOps();
     require(got_result && all_saved,
             "Selecting path for untitled tab must complete saveAllModifiedAsync(true)");
     require(fs::exists(map1_path) && !tabs.hasUnsavedChanges(),
@@ -352,8 +354,8 @@ void testSequentialSaveAllModifiedAsync() {
     tabs.getSession(2)->setModified(true);
     const auto sid2 = tabs.getSession(2)->getID();
 
-    bool closed_save_ok = true;
-    bool closed_save_called = false;
+    closed_save_ok = true;
+    closed_save_called = false;
     ops.saveSessionAsync(sid2, [&](bool ok) {
         closed_save_called = true;
         closed_save_ok = ok;
@@ -366,6 +368,7 @@ void testSequentialSaveAllModifiedAsync() {
     lifecycle.destroyPendingSessions(rendering_manager);
     mock_dialogs.resolveNextSave(
         FileDialogResult{FileDialogOutcome::Selected, {tmp.path / "ghost.otbm"}, {}});
+    drainOps();
     require(closed_save_called && !closed_save_ok,
             "Async save callback for closed SessionID must safely fail without writing");
     require(!fs::exists(tmp.path / "ghost.otbm"),
@@ -410,7 +413,7 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
                 "otbm;otgz;xml",
             "Mixed delimiter filter normalization mismatch");
 
-    TempDirGuard tmp("tme_polish_utf8_dialog");
+    TestHarness::ScopedTempDir tmp("tme_polish_utf8_dialog");
     const fs::path disk_dir = tmp.path / polish_dir;
     fs::create_directories(disk_dir);
     const fs::path disk_file = disk_dir / polish_file;
@@ -486,6 +489,210 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
             "Live owner must receive lossless Polish UTF-8 path on drain");
 }
 
+#ifdef _WIN32
+struct ComReleaser {
+    void operator()(IUnknown* ptr) const noexcept {
+        if (ptr != nullptr) {
+            ptr->Release();
+        }
+    }
+};
+
+struct CoTaskMemDeleter {
+    void operator()(PWSTR ptr) const noexcept {
+        if (ptr != nullptr) {
+            CoTaskMemFree(ptr);
+        }
+    }
+};
+
+template <typename T>
+using ComPtr = std::unique_ptr<T, ComReleaser>;
+#endif
+
+void testNonExistentDirWalkupAndSemicolonFilenameSanitization() {
+    TestHarness::ScopedTempDir tmp("tme_dialog_walkup_ptbr");
+    const std::string pt_dir_utf8 =
+        "pasta;teste_a\xC3\xA7\xC3\xA3o_\xC3\xA7\xC3\xA9\xC3\xB3\xC3\xAA";
+    const std::string pt_file_utf8 =
+        "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito.otbm";
+
+    const fs::path existing_dir = tmp.path / MapEditor::Utils::toUtf8Path(pt_dir_utf8);
+    fs::create_directories(existing_dir);
+
+    // 1. Non-existent nested child walks upward to nearest existing ';' + UTF-8 dir
+    const fs::path nested_missing = existing_dir /
+        MapEditor::Utils::toUtf8Path("inexistente;1") /
+        MapEditor::Utils::toUtf8Path("profundo;2");
+    const std::string walked_dir =
+        SdlFileDialogService::formatDefaultDirectoryLocation(nested_missing);
+    require(!walked_dir.empty() &&
+                (walked_dir.back() == '/' || walked_dir.back() == '\\'),
+            "Walked-up directory must end with a path separator");
+    require(MapEditor::Utils::equalsPathIgnoreCase(
+                MapEditor::Utils::toUtf8Path(walked_dir), existing_dir),
+            "formatDefaultDirectoryLocation must walk up to nearest existing directory");
+
+    // 2. Passing an existing regular file walks up to its parent directory
+    const fs::path regular_file = existing_dir / MapEditor::Utils::toUtf8Path(pt_file_utf8);
+    {
+        std::ofstream out(regular_file, std::ios::binary);
+        out << "test";
+    }
+    const std::string file_parent =
+        SdlFileDialogService::formatDefaultDirectoryLocation(regular_file);
+    require(MapEditor::Utils::equalsPathIgnoreCase(
+                MapEditor::Utils::toUtf8Path(file_parent), existing_dir),
+            "Regular file passed as default_directory must resolve to parent directory");
+
+    // 3. Completely non-existent relative directory returns empty (passes nullptr to SDL3)
+    const std::string nonexistent_rel =
+        SdlFileDialogService::formatDefaultDirectoryLocation(
+            MapEditor::Utils::toUtf8Path("tme_nonexistent_rel_dir_999/sub"));
+    require(nonexistent_rel.empty(),
+            "Completely non-existent relative path must yield empty string (nullptr)");
+
+    // 4. sanitizeDefaultFilename preserves ';' + UTF-8 while stripping OS-illegal & control chars
+    require(SdlFileDialogService::sanitizeDefaultFilename(pt_file_utf8) == pt_file_utf8,
+            "sanitizeDefaultFilename must preserve ';' and Portuguese UTF-8");
+    require(SdlFileDialogService::sanitizeDefaultFilename(
+                "a<b>c:d\"e/f\\g|h?i*j\x01\x1Fk;a\xC3\xA7\xC3\xA3o.otbm") ==
+                "abcdefghijk;a\xC3\xA7\xC3\xA3o.otbm",
+            "sanitizeDefaultFilename must strip only OS-illegal and control chars");
+
+    // 5. formatDefaultSaveLocation walks up non-existent dir AND preserves ';' + UTF-8 filename
+    const std::string save_loc = SdlFileDialogService::formatDefaultSaveLocation(
+        nested_missing, "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito:bad?.otbm");
+    const fs::path expected_save = existing_dir /
+        MapEditor::Utils::toUtf8Path("mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito" "bad.otbm");
+    require(MapEditor::Utils::equalsPathIgnoreCase(
+                MapEditor::Utils::toUtf8Path(save_loc), expected_save),
+            "formatDefaultSaveLocation must walk up dir and sanitize only OS-illegal chars");
+
+#ifdef _WIN32
+    // 6. Headless empirical Windows Shell COM probe (no UI shown; matches SDL 3.4.14 API path):
+    //    verifies SHCreateItemFromParsingName + IFileSaveDialog::SetFolder + SetFileName
+    //    with ';' + Portuguese diacritics and confirms non-existent dir failure.
+    struct CoInitGuard {
+        bool active = false;
+        CoInitGuard() {
+            const HRESULT hr = CoInitializeEx(
+                nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            active = SUCCEEDED(hr);
+        }
+        ~CoInitGuard() {
+            if (active) {
+                CoUninitialize();
+            }
+        }
+    } co_guard;
+
+    IShellItem* raw_existing = nullptr;
+    const HRESULT hr_existing = SHCreateItemFromParsingName(
+        existing_dir.c_str(), nullptr, IID_PPV_ARGS(&raw_existing));
+    ComPtr<IShellItem> existing_item(raw_existing);
+    require(SUCCEEDED(hr_existing) && existing_item != nullptr,
+            "SHCreateItemFromParsingName must succeed for existing ';' + UTF-8 dir");
+
+    IShellItem* raw_missing = nullptr;
+    const HRESULT hr_missing = SHCreateItemFromParsingName(
+        nested_missing.c_str(), nullptr, IID_PPV_ARGS(&raw_missing));
+    ComPtr<IShellItem> missing_item(raw_missing);
+    require(FAILED(hr_missing),
+            "SHCreateItemFromParsingName fails on non-existent dir (requires parent walk-up)");
+
+    IFileSaveDialog* raw_dialog = nullptr;
+    const HRESULT hr_dlg = CoCreateInstance(
+        CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&raw_dialog));
+    ComPtr<IFileSaveDialog> save_dialog(raw_dialog);
+    require(SUCCEEDED(hr_dlg) && save_dialog != nullptr,
+            "CoCreateInstance(CLSID_FileSaveDialog) must succeed on Windows desktop");
+
+    const HRESULT hr_folder = save_dialog->SetFolder(existing_item.get());
+    const fs::path wide_name = MapEditor::Utils::toUtf8Path(pt_file_utf8);
+    const HRESULT hr_set = save_dialog->SetFileName(wide_name.c_str());
+    PWSTR raw_retrieved = nullptr;
+    const HRESULT hr_get = save_dialog->GetFileName(&raw_retrieved);
+    std::unique_ptr<wchar_t, CoTaskMemDeleter> retrieved(raw_retrieved);
+    require(SUCCEEDED(hr_folder), "IFileSaveDialog::SetFolder failed for ';' + UTF-8 dir");
+    require(SUCCEEDED(hr_set), "IFileSaveDialog::SetFileName failed for ';' + UTF-8 name");
+    require(SUCCEEDED(hr_get) && retrieved != nullptr &&
+                std::wstring(retrieved.get()) == wide_name.native(),
+            "IFileSaveDialog::GetFileName did not preserve ';' + UTF-8 filename");
+#endif
+}
+
+void testRelativeDirAbsoluteDotFilenameAndSystemLauncherFileGuard() {
+    TestHarness::ScopedTempDir tmp("tme_dialog_rel_abs_f04");
+    const fs::path rel_subdir = tmp.path / "rel_exports";
+    fs::create_directories(rel_subdir);
+    const fs::path regular_file = rel_subdir / "probe.txt";
+    {
+        std::ofstream out(regular_file, std::ios::binary);
+        out << "not a directory";
+    }
+
+    // 1. Existing relative dir must resolve to an absolute path (F-04)
+    {
+        struct CwdGuard {
+            fs::path prev;
+            explicit CwdGuard(const fs::path& next) {
+                std::error_code ec;
+                prev = fs::current_path(ec);
+                if (!ec) {
+                    fs::current_path(next, ec);
+                }
+            }
+            ~CwdGuard() {
+                if (!prev.empty()) {
+                    std::error_code ec;
+                    fs::current_path(prev, ec);
+                }
+            }
+        } cwd_guard(tmp.path);
+
+        const std::string formatted_dir =
+            SdlFileDialogService::formatDefaultDirectoryLocation(
+                MapEditor::Utils::toUtf8Path("rel_exports"));
+        const fs::path parsed_dir = MapEditor::Utils::toUtf8Path(formatted_dir);
+        require(!formatted_dir.empty() && parsed_dir.is_absolute() &&
+                    (formatted_dir.back() == '/' || formatted_dir.back() == '\\') &&
+                    MapEditor::Utils::equalsPathIgnoreCase(parsed_dir, rel_subdir),
+                "Existing relative default_directory must resolve to absolute path");
+
+        const std::string formatted_save =
+            SdlFileDialogService::formatDefaultSaveLocation(
+                MapEditor::Utils::toUtf8Path("rel_exports"), "world.otbm");
+        const fs::path parsed_save = MapEditor::Utils::toUtf8Path(formatted_save);
+        require(!formatted_save.empty() && parsed_save.is_absolute() &&
+                    MapEditor::Utils::equalsPathIgnoreCase(
+                        parsed_save, rel_subdir / "world.otbm"),
+                "Existing relative save directory must resolve to absolute path");
+    }
+
+    // 2. sanitizeDefaultFilename rejects '.', '..', and trims trailing dots/spaces (F-04)
+    require(SdlFileDialogService::sanitizeDefaultFilename(".").empty(),
+            "sanitizeDefaultFilename must reject '.'");
+    require(SdlFileDialogService::sanitizeDefaultFilename("..").empty(),
+            "sanitizeDefaultFilename must reject '..'");
+    require(SdlFileDialogService::sanitizeDefaultFilename("..  ").empty(),
+            "sanitizeDefaultFilename must reject '..  '");
+    require(SdlFileDialogService::sanitizeDefaultFilename("map..  ") == "map",
+            "sanitizeDefaultFilename must trim trailing dots and spaces");
+
+    const std::string save_dotdot =
+        SdlFileDialogService::formatDefaultSaveLocation(rel_subdir, "..");
+    const std::string dir_only =
+        SdlFileDialogService::formatDefaultDirectoryLocation(rel_subdir);
+    require(save_dotdot == dir_only,
+            "formatDefaultSaveLocation with '..' must stay in directory, not climb to parent");
+
+    // 3. SdlSystemLauncher::openDirectory rejects regular files (F-07)
+    SdlSystemLauncher launcher;
+    require(!launcher.openDirectory(regular_file),
+            "SdlSystemLauncher::openDirectory must refuse non-directory regular files");
+}
+
 } // namespace
 
 int main() {
@@ -496,6 +703,8 @@ int main() {
     testSystemLauncherUri();
     testSequentialSaveAllModifiedAsync();
     testPolishUtf8DiacriticsRoundTripAndQueueSafety();
+    testNonExistentDirWalkupAndSemicolonFilenameSanitization();
+    testRelativeDirAbsoluteDotFilenameAndSystemLauncherFileGuard();
     std::cout << "FileDialogServiceTests: all checks passed.\n";
     return 0;
 }

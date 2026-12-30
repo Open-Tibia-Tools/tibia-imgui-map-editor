@@ -1,3 +1,4 @@
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
@@ -22,6 +23,7 @@
 #include "Tests/CanaryNpcParityCases.h"
 #include "Tests/TestTempDir.h"
 
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -31,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -46,6 +49,34 @@ void require(bool cond, std::string_view msg) {
   if (!cond) {
     throw std::runtime_error(std::string(msg));
   }
+}
+
+MapEditor::AppLogic::MapLoadingResult loadOtbmUnified(
+    const MapLoadingService &loader, const fs::path &path,
+    ClientDataService *client_data) {
+  auto plan = loader.prepareOtbmPlan(path, 0u, client_data, false);
+  if (!plan.ok) {
+    MapEditor::AppLogic::MapLoadingResult err;
+    err.error = std::move(plan.error);
+    return err;
+  }
+  MapEditor::Core::ScopedOwner owner;
+  MapEditor::AppLogic::MapLoadingResult result;
+  bool finished = false;
+  MapEditor::AppLogic::OperationCoordinator coord;
+  require(loader.startOtbmLoad(
+              coord, owner.token(), nullptr, std::move(plan), client_data,
+              [&](MapEditor::AppLogic::MapLoadingResult r) {
+                result = std::move(r);
+                finished = true;
+              }),
+          "startOtbmLoad failed");
+  for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
+    coord.tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(finished && !coord.isRunning(), "Unified OTBM load timed out");
+  return result;
 }
 
 void writeTextFile(const fs::path &path, std::string_view content) {
@@ -80,7 +111,7 @@ void testTownCameraCenterParity(const fs::path &root) {
   ViewSettings view_settings;
   BrushRegistry brushes;
   TilesetService tilesets(brushes);
-  MapLoadingService loader(versions, view_settings, brushes, tilesets);
+  MapLoadingService loader(versions, brushes, tilesets);
 
   ClientDataService client_data;
   populateMinimalGround(client_data, 100);
@@ -99,8 +130,7 @@ void testTownCameraCenterParity(const fs::path &root) {
                                       &client_data.getItemDefinitionStore());
     require(wr.success, "Failed to write town_camera_a.otbm: " + wr.error);
 
-    const auto loaded =
-        loader.loadMapWithExistingClientData(otbm, &client_data);
+    const auto loaded = loadOtbmUnified(loader, otbm, &client_data);
     require(loaded.success, "Failed to load town_camera_a.otbm: " + loaded.error);
     require(loaded.camera_center == Position(31934, 31925, 7),
             "Initial camera center must prefer Town 1 temple position");
@@ -120,8 +150,7 @@ void testTownCameraCenterParity(const fs::path &root) {
                                       &client_data.getItemDefinitionStore());
     require(wr.success, "Failed to write town_camera_b.otbm: " + wr.error);
 
-    const auto loaded =
-        loader.loadMapWithExistingClientData(otbm, &client_data);
+    const auto loaded = loadOtbmUnified(loader, otbm, &client_data);
     require(loaded.success, "Failed to load town_camera_b.otbm");
     require(loaded.camera_center == Position(500, 600, 7),
             "Camera center must skip zero town temple and pick valid Town 2");
@@ -138,8 +167,7 @@ void testTownCameraCenterParity(const fs::path &root) {
                               &client_data.getItemDefinitionStore())
                 .success,
             "Failed to write town_camera_c.otbm");
-    const auto res_z7 =
-        loader.loadMapWithExistingClientData(otbm_z7, &client_data);
+    const auto res_z7 = loadOtbmUnified(loader, otbm_z7, &client_data);
     require(res_z7.success && res_z7.camera_center == Position(250, 260, 7),
             "No-town map should fall back to first z=7 tile");
 
@@ -152,8 +180,7 @@ void testTownCameraCenterParity(const fs::path &root) {
                               &client_data.getItemDefinitionStore())
                 .success,
             "Failed to write town_camera_d.otbm");
-    const auto res_z8 =
-        loader.loadMapWithExistingClientData(otbm_z8, &client_data);
+    const auto res_z8 = loadOtbmUnified(loader, otbm_z8, &client_data);
     require(res_z8.success && res_z8.camera_center == Position(120, 130, 8),
             "No-town z=8-only map should fall back to z=8 tile");
   }
@@ -527,10 +554,9 @@ void testOtbm5HeaderHybridSidecarsAndSpawnReader(const fs::path &root) {
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
     tilesets.setClientDataService(&cd);
-    MapLoadingService loader(versions, view_settings, brushes, tilesets);
+    MapLoadingService loader(versions, brushes, tilesets);
 
-    const auto loaded =
-        loader.loadMapWithExistingClientData(otbm, &cd);
+    const auto loaded = loadOtbmUnified(loader, otbm, &cd);
     require(loaded.success && loaded.map != nullptr,
             "Tab 2+ hybrid map load failed: " + loaded.error);
     const Creature *rat = loaded.map->getTile(12, 12, 7)->getCreature();

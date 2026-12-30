@@ -9,9 +9,10 @@
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
 #include "Services/BrushSettingsService.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "UI/Dialogs/EditHouseDialog.h"
 #include "UI/Dialogs/EditTownDialog.h"
+#include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Panels/Zones/CanaryZonePanelView.h"
 #include "UI/Panels/Zones/TfsZonePanelView.h"
 #include "UI/Panels/Zones/ZonePanelRegistry.h"
@@ -21,6 +22,7 @@
 
 #include "Tests/TestImGuiHarness.h"
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -43,22 +45,31 @@ template <typename Fn> inline void runFrame(Fn &&fn) {
 inline void testConfirmationAndEditHouseModalDrain() {
   ScopedHeadlessImGui imgui;
 
-  UI::ConfirmationDialog dlg;
-  dlg.show("Confirm Drain", "Delete entity?", "Delete", true);
+  Services::UserFeedback::FeedbackService feedback;
+  UI::FeedbackModalHost modalHost;
+  Core::ScopedOwner owner;
+  Core::UserFeedback::ChoiceRequest req{};
+  req.severity = Core::UserFeedback::Severity::Warning;
+  req.title = "Confirm Drain";
+  req.message = "Delete entity?";
+  req.owner_token = owner.token();
+  req.options.push_back({.label = "Delete",
+                         .emphasis = Core::UserFeedback::ButtonEmphasis::DestructiveAccent});
+  req.options.push_back({.label = "Cancel",
+                         .emphasis = Core::UserFeedback::ButtonEmphasis::SubtleDismiss});
+  feedback.requestChoice(std::move(req));
   runFrame([&] {
-    const auto res = dlg.render();
-    requireModal(res == UI::ConfirmationDialog::Result::None && dlg.isOpen() &&
-                     ImGui::IsPopupOpen("Confirm Drain") &&
+    modalHost.render(feedback);
+    requireModal(modalHost.isModalOpen() &&
                      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
-                 "ConfirmationDialog must be open on ImGui stack after show()");
+                 "FeedbackModalHost must open choice modal on ImGui stack");
   });
-  dlg.reset();
+  owner.cancelPending();
   runFrame([&] {
-    const auto res = dlg.render();
-    requireModal(res == UI::ConfirmationDialog::Result::None && !dlg.isOpen() &&
-                     !ImGui::IsPopupOpen("Confirm Drain") &&
+    modalHost.render(feedback);
+    requireModal(!modalHost.isModalOpen() && !feedback.hasPendingModals() &&
                      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
-                 "ConfirmationDialog::reset() must drain popup on next frame");
+                 "ScopedOwner::cancelPending() must drain FeedbackModalHost popup on next frame");
   });
 
   Domain::ChunkedMap map;
@@ -72,19 +83,20 @@ inline void testConfirmationAndEditHouseModalDrain() {
   houseDlg.open(map, 1);
   runFrame([&] {
     houseDlg.render(&map, &hist);
-    requireModal(houseDlg.isOpen() &&
-                     ImGui::IsPopupOpen("Edit House###EditHouseDialog"),
-                 "EditHouseDialog must be open on ImGui popup stack");
+    ImGuiWindow *w = ImGui::FindWindowByName("Edit House###EditHouseDialog");
+    requireModal(houseDlg.isOpen() && w != nullptr && w->Active,
+                 "EditHouseDialog must be open as ImGui::Begin work dialog");
   });
   houseDlg.reset();
   runFrame([&] {
     houseDlg.render(nullptr, nullptr);
-    requireModal(!houseDlg.isOpen() &&
+    ImGuiWindow *w = ImGui::FindWindowByName("Edit House###EditHouseDialog");
+    requireModal(!houseDlg.isOpen() && (w == nullptr || !w->Active) &&
                      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
-                 "EditHouseDialog::reset() must drain popup off ImGui stack");
+                 "EditHouseDialog::reset() must close cleanly");
   });
 
-  std::cout << "[PASS] Headless ImGui ConfirmationDialog & EditHouseDialog modal drain\n";
+  std::cout << "[PASS] Headless ImGui FeedbackModalHost & EditHouseDialog modal drain\n";
 }
 
 inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
@@ -99,11 +111,15 @@ inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
   canaryMap.setZoneStore(std::make_unique<Domain::CanaryZoneStore>());
   canaryMap.addZone(7, "BossA");
 
+  Services::UserFeedback::FeedbackService feedback;
+  UI::FeedbackModalHost modalHost;
   auto sharedRegistry = UI::ZonePanelRegistry::createDefault();
   UI::HardcodedPaletteContext canaryCtx{.map = &canaryMap,
-                                        .zonePanelRegistry = &sharedRegistry};
+                                        .zonePanelRegistry = &sharedRegistry,
+                                        .feedbackSink = &feedback};
   UI::HardcodedPaletteContext nonZoneCtx{.map = nullptr,
-                                         .zonePanelRegistry = &sharedRegistry};
+                                         .zonePanelRegistry = &sharedRegistry,
+                                         .feedbackSink = &feedback};
 
   UI::ZonePaletteView win1, win2;
   auto *canary1 = dynamic_cast<UI::CanaryZonePanelView *>(win1.resolveView(canaryCtx));
@@ -117,8 +133,10 @@ inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
       ImGui::PushID(1);
       ImGui::PushID("zone");
       win1.renderModals(ctx);
-      delOpen = ImGui::IsPopupOpen("Delete Zone");
-      addOpen = ImGui::IsPopupOpen("Add Zone###CanaryZoneModal");
+      {
+        ImGuiWindow *zw = ImGui::FindWindowByName("Add Zone###CanaryZoneModal");
+        addOpen = (zw != nullptr && zw->Active);
+      }
       ImGui::PopID();
       ImGui::PopID();
 
@@ -127,10 +145,15 @@ inline void testTwoWindowZonePaletteIsolatedModalsAndDrain() {
       win2.renderModals(ctx);
       ImGui::PopID();
       ImGui::PopID();
+
+      modalHost.render(feedback);
+      const auto front = feedback.frontModal();
+      delOpen = modalHost.isModalOpen() && front != nullptr &&
+                front->title == "Delete Zone";
     });
   };
 
-  UI::ZonePanelContext zCtx{.map = &canaryMap};
+  UI::ZonePanelContext zCtx{.map = &canaryMap, .feedbackSink = &feedback};
   canary1->requestDeleteZone(zCtx, 7);
   bool delOpen = false, addOpen = false;
   renderBoth(canaryCtx, delOpen, addOpen);
@@ -194,11 +217,12 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   UI::TownPaletteView townView;
   auto &editDlg = townView.getEditDialog();
 
-  // 1) Open EditTownDialog on Map A -> switch tab -> modal drains off ImGui stack.
+  // 1) Open EditTownDialog on Map A -> switch tab -> dialog closes cleanly.
   editDlg.openEdit(mapA, 1);
   runFrame([&] {
     townView.renderModals(ctxA);
-    requireModal(editDlg.isOpen() && ImGui::IsPopupOpen("Edit Town###EditTownDialog"),
+    ImGuiWindow *tw = ImGui::FindWindowByName("Edit Town###EditTownDialog");
+    requireModal(editDlg.isOpen() && tw != nullptr && tw->Active,
                  "EditTownDialog must be open on Map A");
   });
   townView.onMapSessionChanged();
@@ -206,18 +230,25 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   mode.restoreMapScopedBrushState({}, &mapB);
   runFrame([&] {
     townView.renderModals(ctxB);
-    requireModal(!editDlg.isOpen() &&
+    ImGuiWindow *tw = ImGui::FindWindowByName("Edit Town###EditTownDialog");
+    requireModal(!editDlg.isOpen() && (tw == nullptr || !tw->Active) &&
                      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
-                 "EditTownDialog must drain cleanly on tab switch to Map B");
+                 "EditTownDialog must close cleanly on tab switch to Map B");
   });
 
-  // 2) Active Pick from Map on Map A -> tab switch -> cancels pick without reopening.
+  // 2) Active Pick from Map on Map A -> renders shared PickModeBanner -> tab switch cancels without reopening.
   bc.initialize(&mapA, &histA, nullptr);
   runFrame([&] { townView.renderModals(ctxA); });
   editDlg.openEdit(mapA, 1);
   editDlg.startPickFromMap(&bc, &mode);
   requireModal(editDlg.isPicking() && bc.isCurrentBrush(bc.getTownTempleBrush()),
                "EditTownDialog pick mode must activate TownTempleBrush");
+  runFrame([&] {
+    townView.renderModals(ctxA);
+    ImGuiWindow *banner = ImGui::FindWindowByName("##TownTemplePickBanner");
+    requireModal(banner != nullptr && banner->Active,
+                 "EditTownDialog pick mode must render shared ##TownTemplePickBanner");
+  });
   townView.onMapSessionChanged();
   bc.initialize(&mapB, &histB, nullptr);
   mode.restoreMapScopedBrushState({}, &mapB);
@@ -270,43 +301,49 @@ inline void testRemainingModalsAndCustomZoneClone() {
   ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
   runFrame([&] {
     (void)townDlg.render(&map, &hist, nullptr);
-    requireModal(ImGui::IsPopupOpen("Town ID Changed###TownIdWarnDialog"),
-                 "TownIdWarnDialog must open on ImGui stack");
+    ImGuiWindow *ww = ImGui::FindWindowByName("Town ID Changed###TownIdWarnDialog");
+    requireModal(ww != nullptr && ww->Active,
+                 "TownIdWarnDialog must open as ImGui::Begin dialog");
   });
   townDlg.reset(nullptr);
   townDlg.openEdit(map, 1);
   runFrame([&] {
     (void)townDlg.render(&map, &hist, nullptr);
-    requireModal(!ImGui::IsPopupOpen("Town ID Changed###TownIdWarnDialog") &&
-                     ImGui::IsPopupOpen("Edit Town###EditTownDialog"),
-                 "Immediate openEdit() after reset() must still drain ###TownIdWarnDialog");
+    ImGuiWindow *ww = ImGui::FindWindowByName("Town ID Changed###TownIdWarnDialog");
+    ImGuiWindow *ew = ImGui::FindWindowByName("Edit Town###EditTownDialog");
+    requireModal((ww == nullptr || !ww->Active) && ew != nullptr && ew->Active,
+                 "Immediate openEdit() after reset() must close ###TownIdWarnDialog");
   });
   townDlg.reset(nullptr);
   runFrame([&] {
     (void)townDlg.render(nullptr, nullptr, nullptr);
-    requireModal(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
-                 "EditTownDialog must drain cleanly");
+    ImGuiWindow *ew = ImGui::FindWindowByName("Edit Town###EditTownDialog");
+    requireModal((ew == nullptr || !ew->Active) &&
+                     !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
+                 "EditTownDialog must close cleanly");
   });
 
-  // 2) WaypointPaletteView name modal open -> onMapSessionChanged -> drains ###WpNameModal.
+  // 2) WaypointPaletteView name dialog open -> onMapSessionChanged -> closes ###WpNameModal.
   UI::WaypointPaletteView wpView;
   UI::HardcodedPaletteContext wpCtx{.map = &map, .history = &hist};
   wpView.openAddWaypointModal();
   runFrame([&] {
     wpView.renderModals(wpCtx);
-    requireModal(ImGui::IsPopupOpen("Add Waypoint###WpNameModal"),
-                 "Waypoint name modal must open on ImGui stack");
+    ImGuiWindow *wpw = ImGui::FindWindowByName("Add Waypoint###WpNameModal");
+    requireModal(wpw != nullptr && wpw->Active,
+                 "Waypoint name dialog must open as ImGui::Begin dialog");
   });
   wpView.onMapSessionChanged();
   UI::HardcodedPaletteContext emptyCtx;
   runFrame([&] {
     wpView.renderModals(emptyCtx);
-    requireModal(!ImGui::IsPopupOpen("Add Waypoint###WpNameModal") &&
+    ImGuiWindow *wpw = ImGui::FindWindowByName("Add Waypoint###WpNameModal");
+    requireModal((wpw == nullptr || !wpw->Active) &&
                      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
-                 "WaypointPaletteView::onMapSessionChanged() must drain ###WpNameModal");
+                 "WaypointPaletteView::onMapSessionChanged() must close ###WpNameModal");
   });
 
-  // 3) TfsZonePanelView clearConfirm_ open -> non-zone map -> drains "Clear TFS Zone".
+  // 3) TfsZonePanelView Clear TFS Zone choice -> destructive emphasis + drain on non-zone map.
   Domain::ChunkedMap tfsMap;
   tfsMap.createNew(64, 64, 1098, 2, 3, 57);
   tfsMap.setFormatProfile(Domain::MapFormatProfile{
@@ -317,23 +354,36 @@ inline void testRemainingModalsAndCustomZoneClone() {
   tfsStore->addZoneId({10, 10, 7}, 3);
   tfsMap.setZoneStore(std::move(tfsStore));
 
+  Services::UserFeedback::FeedbackService tfsFeedback;
+  UI::FeedbackModalHost tfsModalHost;
   auto sharedReg = UI::ZonePanelRegistry::createDefault();
-  UI::HardcodedPaletteContext tfsCtx{.map = &tfsMap, .zonePanelRegistry = &sharedReg};
-  UI::HardcodedPaletteContext nonZoneCtx{.map = nullptr, .zonePanelRegistry = &sharedReg};
+  UI::HardcodedPaletteContext tfsCtx{.map = &tfsMap,
+                                     .zonePanelRegistry = &sharedReg,
+                                     .feedbackSink = &tfsFeedback};
+  UI::HardcodedPaletteContext nonZoneCtx{.map = nullptr,
+                                         .zonePanelRegistry = &sharedReg,
+                                         .feedbackSink = &tfsFeedback};
   UI::ZonePaletteView tfsWin;
   auto *tfsView = dynamic_cast<UI::TfsZonePanelView *>(tfsWin.resolveView(tfsCtx));
   requireModal(tfsView != nullptr, "Expected TfsZonePanelView for TFS map");
-  UI::ZonePanelContext zCtx{.map = &tfsMap};
+  UI::ZonePanelContext zCtx{.map = &tfsMap, .feedbackSink = &tfsFeedback};
   tfsView->requestClearZone(zCtx, 3);
   runFrame([&] {
     tfsWin.renderModals(tfsCtx);
-    requireModal(ImGui::IsPopupOpen("Clear TFS Zone"),
-                 "TfsZonePanelView Clear TFS Zone modal must open on ImGui stack");
+    tfsModalHost.render(tfsFeedback);
+    const auto front = tfsFeedback.frontModal();
+    requireModal(
+        tfsModalHost.isModalOpen() && front != nullptr &&
+            front->title == "Clear TFS Zone" && front->options.size() == 2u &&
+            front->options[0].emphasis ==
+                Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
+        "TfsZonePanelView Clear TFS Zone modal must open with DestructiveAccent");
   });
   tfsWin.onMapSessionChanged();
   runFrame([&] {
     tfsWin.renderModals(nonZoneCtx);
-    requireModal(!ImGui::IsPopupOpen("Clear TFS Zone") &&
+    tfsModalHost.render(tfsFeedback);
+    requireModal(!tfsModalHost.isModalOpen() && !tfsFeedback.hasPendingModals() &&
                      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup),
                  "TfsZonePanelView Clear TFS Zone modal must drain on non-zone map");
   });

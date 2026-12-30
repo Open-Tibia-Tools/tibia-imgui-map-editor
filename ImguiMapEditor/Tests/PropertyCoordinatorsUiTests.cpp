@@ -6,15 +6,17 @@
 #include "Presentation/Dialogs/ContainerPickCoordinator.h"
 #include "Presentation/Dialogs/TeleportPickCoordinator.h"
 #include "Presentation/Dialogs/ValidationWarningQueue.h"
+#include "Services/Feedback/FeedbackService.h"
 #include "Services/Properties/ContainerEditSession.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Search/ItemCatalogService.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Utils/DragDropUtils.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/PickModeBanner.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "Utils/StackFormat.h"
 #include <array>
@@ -35,109 +37,120 @@ using namespace MapEditor::Domain;
 using namespace MapEditor::Presentation;
 using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
-using PropertiesUiTestSupport::activateItem;
-using PropertiesUiTestSupport::activePopupTitle;
-using PropertiesUiTestSupport::activePopupWindow;
 using PropertiesUiTestSupport::clickScreenPos;
 using PropertiesUiTestSupport::findWindowContaining;
 using PropertiesUiTestSupport::MockDocumentSession;
 using PropertiesUiTestSupport::pressKey;
 using PropertiesUiTestSupport::PropertiesTestFixture;
 using PropertiesUiTestSupport::require;
-using PropertiesUiTestSupport::sendKey;
 using PropertiesUiTestSupport::tapPopupButton;
 using TestHarness::runImGuiFrame;
 using TestHarness::ScopedHeadlessImGui;
 
-void testConfirmationDialogAndPatternAFooter() {
+void testFeedbackChoiceModalPickBannerAndPatternAFooter() {
   ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
   ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-  // 1. ConfirmationDialog 2/3-button Pattern A + safe Esc + reset() drain
-  ConfirmationDialog dlg;
-  dlg.show("Invalid Teleport Destination",
-           "This teleport leads nowhere, or to a blocking tile.",
-           "Save Anyway", false, "Change Destination");
+  // 1. FeedbackModalHost 2/3-button Pattern A + safe Esc + ScopedOwner drain
+  Services::UserFeedback::FeedbackService feedback;
+  FeedbackModalHost host;
+  auto stepHost = [&]() { runImGuiFrame([&]() { host.render(feedback); }); };
 
-  ConfirmationDialog::Result res = ConfirmationDialog::Result::None;
-  auto stepDlg = [&]() {
+  int chosen = -1;
+  bool escaped = false;
+  auto enqueue2Btn = [&]() {
+    chosen = -1;
+    escaped = false;
+    Core::UserFeedback::ChoiceRequest req{};
+    req.severity = Core::UserFeedback::Severity::Warning;
+    req.title = "Invalid Teleport Destination";
+    req.message = "This teleport leads nowhere, or to a blocking tile.";
+    req.options.push_back({.label = "Save Anyway",
+                           .emphasis = Core::UserFeedback::ButtonEmphasis::PrimaryAccent,
+                           .on_selected = [&]() { chosen = 0; }});
+    req.options.push_back({.label = "Change Destination",
+                           .emphasis = Core::UserFeedback::ButtonEmphasis::SubtleDismiss,
+                           .on_selected = [&]() { chosen = 1; }});
+    req.on_escape = [&]() { escaped = true; };
+    feedback.requestChoice(std::move(req));
+  };
+
+  enqueue2Btn();
+  stepHost();
+  require(host.isModalOpen() && feedback.frontModal() != nullptr &&
+              feedback.frontModal()->title == "Invalid Teleport Destination",
+          "FeedbackModalHost opens on first rendered frame with expected title");
+  pressKey(stepHost, ImGuiKey_Escape);
+  require(escaped && chosen == -1 && !host.isModalOpen(),
+          "Esc in FeedbackModalHost invokes safe on_escape");
+
+  enqueue2Btn();
+  stepHost();
+  tapPopupButton(stepHost, 1);
+  require(chosen == 1 && !host.isModalOpen(),
+          "2-button Choice modal places Cancel/Dismiss at index 1");
+
+  // 3-button Choice modal + ScopedOwner::cancelPending() drain
+  {
+    Core::ScopedOwner owner;
+    chosen = -1;
+    Core::UserFeedback::ChoiceRequest req{};
+    req.severity = Core::UserFeedback::Severity::Warning;
+    req.title = "Duplicate Unique ID";
+    req.message = "Unique ID 5000 is already used at (2, 2, 7).";
+    req.owner_token = owner.token();
+    req.options.push_back({.label = "Save Anyway",
+                           .emphasis = Core::UserFeedback::ButtonEmphasis::PrimaryAccent,
+                           .on_selected = [&]() { chosen = 0; }});
+    req.options.push_back({.label = "Go To Conflict",
+                           .emphasis = Core::UserFeedback::ButtonEmphasis::SecondaryNeutral,
+                           .on_selected = [&]() { chosen = 1; }});
+    req.options.push_back({.label = "Cancel",
+                           .emphasis = Core::UserFeedback::ButtonEmphasis::SubtleDismiss,
+                           .on_selected = [&]() { chosen = 2; }});
+    feedback.requestChoice(std::move(req));
+    stepHost();
+    tapPopupButton(stepHost, 1);
+    require(chosen == 1 && !host.isModalOpen(),
+            "Middle option emits callback at index 1 and closes popup");
+
+    chosen = -1;
+    Core::UserFeedback::ChoiceRequest drain_req{};
+    drain_req.title = "Drain Test";
+    drain_req.message = "Message";
+    drain_req.owner_token = owner.token();
+    drain_req.options.push_back({.label = "OK", .on_selected = [&]() { chosen = 0; }});
+    feedback.requestChoice(std::move(drain_req));
+    stepHost();
+    require(host.isModalOpen(), "Drain Test modal opens");
+    owner.cancelPending();
+    stepHost();
+    require(!host.isModalOpen() && chosen == -1,
+            "ScopedOwner::cancelPending() drains popup cleanly without firing callback");
+  }
+
+  // 2. Shared PickModeBanner: renders once per frame (dedup), Esc cancels
+  bool banner_cancel = false;
+  auto stepBanner = [&]() {
     runImGuiFrame([&]() {
-      if (const auto r = dlg.render();
-          r != ConfirmationDialog::Result::None) {
-        res = r;
-      }
+      const bool c1 = UI::Widgets::renderPickModeBanner({
+          .window_id = "##UnitPickBanner",
+          .prompt = "Pick Temple Position: Click any ground tile",
+      });
+      const bool c2 = UI::Widgets::renderPickModeBanner({
+          .window_id = "##UnitPickBanner",
+          .prompt = "Duplicate call same frame must be skipped",
+      });
+      banner_cancel = banner_cancel || c1 || c2;
     });
   };
-  stepDlg();
-  require(res == ConfirmationDialog::Result::None && dlg.isOpen() &&
-              activePopupTitle() == "Invalid Teleport Destination",
-          "ConfirmationDialog opens on first rendered frame with expected title");
+  stepBanner();
+  require(!banner_cancel && findWindowContaining("##UnitPickBanner") != nullptr,
+          "PickModeBanner renders top-center floating window");
+  pressKey(stepBanner, ImGuiKey_Escape);
+  require(banner_cancel, "Esc cancels PickModeBanner when no popup is open");
 
-  sendKey(ImGuiKey_Escape, true);
-  stepDlg();
-  sendKey(ImGuiKey_Escape, false);
-  require(res == ConfirmationDialog::Result::Cancelled && !dlg.isOpen(),
-          "Esc in ConfirmationDialog returns safe Result::Cancelled");
-
-  res = ConfirmationDialog::Result::None;
-  dlg.show("Invalid Teleport Destination",
-           "This teleport leads nowhere, or to a blocking tile.",
-           "Save Anyway", false, "Change Destination");
-  stepDlg();
-  tapPopupButton(stepDlg, 1); // 2-button layout: index 1 is Cancel (not ExtraAction)
-  require(res == ConfirmationDialog::Result::Cancelled && !dlg.isOpen(),
-          "2-button ConfirmationDialog places Cancel at index 1");
-
-  res = ConfirmationDialog::Result::None;
-  dlg.show("Duplicate Unique ID", "Unique ID 5000 is already used at (2, 2, 7).",
-           "Save Anyway", false, "Cancel", "Go To Conflict");
-  stepDlg();
-  require(dlg.isOpen() && activePopupTitle() == "Duplicate Unique ID" &&
-              res == ConfirmationDialog::Result::None,
-          "3-button ConfirmationDialog opens cleanly");
-
-  tapPopupButton(stepDlg, 1); // Middle button: Go To Conflict
-  require(res == ConfirmationDialog::Result::ExtraAction && !dlg.isOpen(),
-          "Middle button emits Result::ExtraAction and closes popup");
-
-  res = ConfirmationDialog::Result::None;
-  dlg.show("Drain Test", "Message", "OK");
-  stepDlg();
-  dlg.reset();
-  stepDlg();
-  require(!dlg.isOpen() && res == ConfirmationDialog::Result::None,
-          "reset() drains popup cleanly");
-
-  // Long message bounded scroll + optional CTA icon parameter
-  std::string long_msg;
-  for (int i = 0; i < 40; ++i) {
-    long_msg += "Rule replacement summary line " + std::to_string(i) + "\n";
-  }
-  res = ConfirmationDialog::Result::None;
-  dlg.show("Execute Replace", long_msg, "Execute Replace", false, "Cancel", "",
-           "P");
-  stepDlg();
-  require(dlg.isOpen() && activePopupTitle() == "Execute Replace" &&
-              findWindowContaining("##ConfirmMessageScroll") != nullptr &&
-              res == ConfirmationDialog::Result::None,
-          "Long scrollable ConfirmationDialog opens with scroll child");
-  sendKey(ImGuiKey_Escape, true);
-  stepDlg();
-  sendKey(ImGuiKey_Escape, false);
-  require(res == ConfirmationDialog::Result::Cancelled && !dlg.isOpen(),
-          "Esc dismisses scrollable ConfirmationDialog cleanly");
-
-  res = ConfirmationDialog::Result::None;
-  dlg.show("Execute Replace", long_msg, "Execute Replace", false, "Cancel", "",
-           "P");
-  stepDlg();
-  ImGuiWindow *exec_popup = activePopupWindow();
-  require(exec_popup != nullptr, "Execute Replace modal popup open");
-  activateItem(exec_popup, exec_popup->GetID("P Execute Replace"), stepDlg);
-  require(res == ConfirmationDialog::Result::Confirmed && !dlg.isOpen(),
-          "Icon-prefixed primary CTA confirms cleanly");
-
-  // 2. Pattern A renderOkCancelFooter: equal-width [OK] [Cancel], ok_disabled
+  // 3. Pattern A renderOkCancelFooter: equal-width [OK] [Cancel], ok_disabled
   UI::Utils::OkCancelFooterResult foot_res{};
   bool ok_disabled = false;
   ImVec2 ok_center{}, cancel_center{};
@@ -187,16 +200,11 @@ void testConfirmationDialogAndPatternAFooter() {
 void testValidationWarningQueue() {
   ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
   ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-  ConfirmationDialog dlg;
+  Services::UserFeedback::FeedbackService feedback;
+  FeedbackModalHost host;
   ValidationWarningQueue queue;
-  ConfirmationDialog::Result last_res = ConfirmationDialog::Result::None;
-  auto stepDlg = [&]() {
-    runImGuiFrame([&]() {
-      if (const auto r = dlg.render(); r != ConfirmationDialog::Result::None) {
-        last_res = r;
-      }
-    });
-  };
+  ValidationWarningQueue::Outcome last_outcome{};
+  auto stepHost = [&]() { runImGuiFrame([&]() { host.render(feedback); }); };
 
   const Position conflict_a{3, 4, 7};
   const Position conflict_b{9, 10, 7};
@@ -224,49 +232,54 @@ void testValidationWarningQueue() {
        .cancel_label = "Cancel",
        .conflict_pos = conflict_b});
 
-  require(queue.enqueueWarnings(val, dlg) && queue.hasPending(),
+  auto enqueueAll = [&]() {
+    last_outcome = {};
+    return queue.enqueueWarnings(
+        val, ValidationWarningQueue::EnqueueContext{
+                 .feedback = &feedback,
+                 .source = "Properties",
+                 .on_outcome = [&](const ValidationWarningQueue::Outcome &o) {
+                   last_outcome = o;
+                 },
+             });
+  };
+
+  require(enqueueAll() && queue.hasPending(),
           "ValidationWarningQueue enqueues warnings");
-  stepDlg();
-  require(dlg.isOpen() && activePopupTitle() == "Duplicate Unique ID",
+  stepHost();
+  require(host.isModalOpen() && feedback.frontModal() != nullptr &&
+              feedback.frontModal()->title == "Duplicate Unique ID",
           "ValidationWarningQueue opens the first warning modal");
 
-  last_res = ConfirmationDialog::Result::None;
-  tapPopupButton(stepDlg, 0); // Save Anyway
-  require(last_res == ConfirmationDialog::Result::Confirmed && !dlg.isOpen(),
-          "Confirming first warning closes popup with Result::Confirmed");
-  const auto o1 = queue.handleDialogResult(last_res, dlg);
-  stepDlg();
-  require(o1.kind == ValidationWarningQueue::OutcomeKind::Advanced &&
-              queue.hasPending() && dlg.isOpen() &&
-              activePopupTitle() == "Duplicate Door ID",
+  tapPopupButton(stepHost, 0); // Save Anyway -> advances to second warning
+  stepHost();
+  require(last_outcome.kind == ValidationWarningQueue::OutcomeKind::Advanced &&
+              queue.hasPending() && host.isModalOpen() &&
+              feedback.frontModal() != nullptr &&
+              feedback.frontModal()->title == "Duplicate Door ID",
           "Confirming first warning advances queue to second warning");
 
-  last_res = ConfirmationDialog::Result::None;
-  tapPopupButton(stepDlg, 0); // Save Anyway
-  const auto o2 = queue.handleDialogResult(last_res, dlg);
-  require(o2.kind == ValidationWarningQueue::OutcomeKind::AllConfirmed &&
-              !queue.hasPending(),
-          "Confirming final warning reports AllConfirmed and clears queue");
+  tapPopupButton(stepHost, 0); // Save Anyway -> AllConfirmed
+  require(
+      last_outcome.kind == ValidationWarningQueue::OutcomeKind::AllConfirmed &&
+          !queue.hasPending() && !host.isModalOpen(),
+      "Confirming final warning reports AllConfirmed and clears queue");
 
-  require(queue.enqueueWarnings(val, dlg), "re-enqueue for JumpToConflict");
-  stepDlg();
-  last_res = ConfirmationDialog::Result::None;
-  tapPopupButton(stepDlg, 1); // Middle button: Go To Conflict
-  require(last_res == ConfirmationDialog::Result::ExtraAction && !dlg.isOpen(),
-          "DuplicateUniqueId modal exposes Go To Conflict at index 1");
-  const auto jump = queue.handleDialogResult(last_res, dlg);
-  require(jump.kind == ValidationWarningQueue::OutcomeKind::JumpToConflict &&
-              jump.conflict_pos == conflict_a && !queue.hasPending(),
-          "ExtraAction emits JumpToConflict with exact conflict_pos");
+  require(enqueueAll(), "re-enqueue for JumpToConflict");
+  stepHost();
+  tapPopupButton(stepHost, 1); // Middle button: Go To Conflict
+  require(
+      last_outcome.kind == ValidationWarningQueue::OutcomeKind::JumpToConflict &&
+          last_outcome.conflict_pos == conflict_a && !queue.hasPending() &&
+          !host.isModalOpen(),
+      "Middle button emits JumpToConflict with exact conflict_pos");
 
-  require(queue.enqueueWarnings(val, dlg), "re-enqueue for Cancel");
-  stepDlg();
-  last_res = ConfirmationDialog::Result::None;
-  pressKey(stepDlg, ImGuiKey_Escape);
-  const auto cancel_out = queue.handleDialogResult(last_res, dlg);
-  require(cancel_out.kind == ValidationWarningQueue::OutcomeKind::Cancelled &&
-              !queue.hasPending(),
-          "Cancelled result clears ValidationWarningQueue");
+  require(enqueueAll(), "re-enqueue for Cancel");
+  stepHost();
+  pressKey(stepHost, ImGuiKey_Escape);
+  require(last_outcome.kind == ValidationWarningQueue::OutcomeKind::Cancelled &&
+              !queue.hasPending() && !host.isModalOpen(),
+          "Esc emits Cancelled and clears ValidationWarningQueue");
 }
 
 void testTeleportAndContainerPickCoordinators() {
@@ -475,7 +488,7 @@ void testStackFormatAndTypedDragDrop() {
 int main() {
   try {
     testStackFormatAndTypedDragDrop();
-    testConfirmationDialogAndPatternAFooter();
+    testFeedbackChoiceModalPickBannerAndPatternAFooter();
     testValidationWarningQueue();
     testTeleportAndContainerPickCoordinators();
     std::cout << "PropertyCoordinatorsUiTests: ALL PASSED\n";

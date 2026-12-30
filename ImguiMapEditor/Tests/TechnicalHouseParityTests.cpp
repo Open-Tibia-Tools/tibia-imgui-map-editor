@@ -5,6 +5,7 @@
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
+#include "Core/Jobs/ITimeSlicedTask.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/CopyBuffer.h"
 #include "Domain/FormatRules.h"
@@ -448,7 +449,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
                 dstMap->getHouse(1)->entry_position == Position{},
             "MapMergeService must strip orphan houses/exits & detach overwritten target");
   }
-  // 4. MapCleanupService::clearInvalidHouses (Decision #2 Option A + P0-09 0-tile houses)
+  // 4. MapCleanupService::createCleanupTask(InvalidHouses) (Decision #2 Option A + P0-09 0-tile houses)
   {
     ChunkedMap map;
     map.createNew(64, 64, 1098, 2, 3, 57);
@@ -467,14 +468,23 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     to->addHouseExitId(888);
     Tile *tExit = putGround(map, fx, {33, 30, 7});
     tExit->addHouseExitId(2);
-    const auto cres = MapCleanupService::clearInvalidHouses(map);
+    auto cres_ptr = std::make_shared<CleanupResult>();
+    auto task = MapCleanupService::createCleanupTask({
+        .kind = MapCleanupKind::InvalidHouses,
+        .map = &map,
+        .result = cres_ptr,
+    });
+    require(Core::Jobs::runTaskSynchronously(*task) ==
+                Core::Jobs::TaskStepStatus::Completed,
+            "MapCleanupKind::InvalidHouses task failed to complete");
+    const auto &cres = *cres_ptr;
     require(cres.items_removed == 5 && map.getHouse(1) != nullptr &&
                 map.getHouse(1)->town_id == 0 && map.getHouse(1)->tiles.size() == 1 &&
                 map.getHouse(2) == nullptr && map.getHouse(3) == nullptr &&
                 !tExit->isHouseExit() &&
                 tv->getHouseId() == 1 && to->getHouseId() == 0 &&
                 !to->hasFlag(TileFlag::ProtectionZone) && !to->isHouseExit(),
-            "clearInvalidHouses failed Decision #2 Option A + P0-09 0-tile house removal");
+            "MapCleanupKind::InvalidHouses failed Decision #2 Option A + P0-09 0-tile house removal");
   }
   // 4b. FlagBrush mutual exclusion, HouseBrush Refresh clearing (P1-11, P2-07),
   //     and MapCleanupService deprecated/house predicates & Refresh cleanup (P0-14, P0-15)

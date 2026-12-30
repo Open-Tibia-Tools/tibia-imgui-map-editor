@@ -53,6 +53,7 @@ using namespace MapEditor::Services::Properties;
 using namespace MapEditor::UI;
 using namespace MapEditor::UI::Properties;
 using PropertiesUiTestSupport::clickScreenPos;
+using PropertiesUiTestSupport::findWindowContaining;
 using PropertiesUiTestSupport::PropertiesTestFixture;
 using PropertiesUiTestSupport::require;
 using PropertiesUiTestSupport::sendKey;
@@ -288,10 +289,11 @@ void testNewMapPanelAndDialogFlow() {
   bool modal_open = false;
   runImGuiFrame([&]() {
     dlg.render();
-    modal_open = ImGui::IsPopupOpen("New Map##EditorModal");
+    ImGuiWindow *win = findWindowContaining("New Map##EditorModal");
+    modal_open = (win != nullptr && win->Active);
   });
   require(dlg.isVisible() && modal_open,
-          "NewMapDialog must open modal popup cleanly");
+          "NewMapDialog must open centered non-docking window cleanly");
 
   // Pressing Esc closes NewMapDialog without invoking onConfirm
   sendKey(ImGuiKey_Escape, true);
@@ -518,7 +520,8 @@ void testEditTownDialogUint32Ids() {
   bool town_modal_open = false;
   runImGuiFrame([&]() {
     (void)dlg.render(&map, &history, nullptr);
-    town_modal_open = ImGui::IsPopupOpen("Edit Town###EditTownDialog");
+    ImGuiWindow *tw = ImGui::FindWindowByName("Edit Town###EditTownDialog");
+    town_modal_open = (tw != nullptr && tw->Active);
   });
   require(dlg.isOpen() && town_modal_open,
           "EditTownDialog must open for large uint32_t town");
@@ -603,7 +606,8 @@ void testCanaryZonePanelRejectsDefaultName() {
     bool zone_modal_open = false;
     runImGuiFrame([&]() {
       view.renderModals(ctx, active_zone_id);
-      zone_modal_open = ImGui::IsPopupOpen("Add Zone###CanaryZoneModal");
+      ImGuiWindow *zw = ImGui::FindWindowByName("Add Zone###CanaryZoneModal");
+      zone_modal_open = (zw != nullptr && zw->Active);
     });
     require(zone_modal_open, "Add Zone modal must open");
     runImGuiFrame([&]() { view.renderModals(ctx, active_zone_id); });
@@ -612,7 +616,8 @@ void testCanaryZonePanelRejectsDefaultName() {
     sendKey(ImGuiKey_Enter, true);
     runImGuiFrame([&]() {
       view.renderModals(ctx, active_zone_id);
-      zone_modal_open = ImGui::IsPopupOpen("Add Zone###CanaryZoneModal");
+      ImGuiWindow *zw = ImGui::FindWindowByName("Add Zone###CanaryZoneModal");
+      zone_modal_open = (zw != nullptr && zw->Active);
     });
     sendKey(ImGuiKey_Enter, false);
 
@@ -620,9 +625,20 @@ void testCanaryZonePanelRejectsDefaultName() {
             std::string("P1-12: CanaryZonePanelModals must reject '") +
                 forbidden + "' and keep modal open");
 
-    sendKey(ImGuiKey_Escape, true);
-    runImGuiFrame([&]() { view.renderModals(ctx, active_zone_id); });
-    sendKey(ImGuiKey_Escape, false);
+    // DialogEscapeGuard: 1st Esc unfocuses InputText, 2nd Esc dismisses modal.
+    for (int esc_i = 0; esc_i < 2; ++esc_i) {
+      sendKey(ImGuiKey_Escape, true);
+      runImGuiFrame([&]() { view.renderModals(ctx, active_zone_id); });
+      sendKey(ImGuiKey_Escape, false);
+    }
+    bool dismissed = false;
+    runImGuiFrame([&]() {
+      view.renderModals(ctx, active_zone_id);
+      ImGuiWindow *zw = ImGui::FindWindowByName("Add Zone###CanaryZoneModal");
+      dismissed = (zw == nullptr || !zw->Active);
+    });
+    require(dismissed,
+            "Double Esc must dismiss CanaryZonePanelModals after InputText focus");
   }
 
   // Valid name succeeds cleanly
@@ -633,11 +649,13 @@ void testCanaryZonePanelRejectsDefaultName() {
   runImGuiFrame([&]() { view.renderModals(ctx, active_zone_id); });
   bool still_open = true;
   sendKey(ImGuiKey_Enter, true);
+  runImGuiFrame([&]() { view.renderModals(ctx, active_zone_id); });
+  sendKey(ImGuiKey_Enter, false);
   runImGuiFrame([&]() {
     view.renderModals(ctx, active_zone_id);
-    still_open = ImGui::IsPopupOpen("Add Zone###CanaryZoneModal");
+    ImGuiWindow *zw = ImGui::FindWindowByName("Add Zone###CanaryZoneModal");
+    still_open = (zw != nullptr && zw->Active);
   });
-  sendKey(ImGuiKey_Enter, false);
   require(!still_open &&
               map.getCanaryZoneStore()->findZoneIdByName("BossRoom") != 0u,
           "Valid Canary zone name must create zone and close modal");
@@ -686,6 +704,14 @@ void testUiUtilsPatternAClusterHelpers() {
   require(!accent_disabled_clicked && !neutral_disabled_clicked &&
               !dismiss_disabled_clicked,
           "Disabled Pattern A helper buttons must return false");
+
+  // F-05: escapeImGuiLabel must avoid trailing '#' colliding with '###id'
+  require(UI::Utils::escapeImGuiLabel("House #") == "House # ",
+          "escapeImGuiLabel must pad trailing '#' before explicit ###id suffixes");
+  require(UI::Utils::escapeImGuiLabel("Test##v2#") == "Test# #v2# ",
+          "escapeImGuiLabel must separate '##' and pad trailing '#'");
+  require(UI::Utils::escapeImGuiLabel("House #1") == "House #1",
+          "escapeImGuiLabel must leave normal '#1' strings untouched");
 }
 
 } // namespace

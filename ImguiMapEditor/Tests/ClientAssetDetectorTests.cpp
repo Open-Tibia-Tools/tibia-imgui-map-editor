@@ -1,3 +1,4 @@
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushRegistry.h"
@@ -241,7 +242,8 @@ void testClientVersionAndMapOpValidation(const fs::path& tmp, const fs::path& pr
     MapTabManager tabs;
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
-    MapOperationHandler handler(cfg, reg, recent, view, tabs, brushes, tilesets);
+    MapEditor::AppLogic::OperationCoordinator op_coord;
+    MapOperationHandler handler(cfg, reg, recent, tabs, brushes, tilesets, op_coord);
 
     {
         std::ostringstream logStream;

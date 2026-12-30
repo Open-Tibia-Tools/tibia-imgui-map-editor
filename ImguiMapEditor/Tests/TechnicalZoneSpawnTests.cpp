@@ -1,4 +1,5 @@
 #include "Application/ClientVersionManager.h"
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Application/MapOperationHandler.h"
 #include "Brushes/BrushController.h"
@@ -33,6 +34,7 @@
 #include "Services/Preview/ZoneBrushPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TilesetService.h"
+#include "Services/ViewSettings.h"
 #include "Domain/Zones/ZoneToolRegistry.h"
 
 #include <chrono>
@@ -42,6 +44,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -309,9 +312,10 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   ConfigService cfg;
   cfg.setConfigPath(root / "config.toml");
   ClientVersionRegistry versions; RecentLocationsService recent;
-  ViewSettings view; MapTabManager tabs; BrushRegistry brushes;
+  MapTabManager tabs; BrushRegistry brushes;
   TilesetService tilesets(brushes);
-  MapOperationHandler ops(cfg, versions, recent, view, tabs, brushes, tilesets);
+  AppLogic::OperationCoordinator op_coord;
+  MapOperationHandler ops(cfg, versions, recent, tabs, brushes, tilesets, op_coord);
   const auto codecs = ZoneCodecRegistry::createDefault();
 
   MapEditor::Domain::NewMapConfig canaryCfg;
@@ -394,6 +398,11 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   tabs.getActiveSession()->setModified(true);
 
   ops.handleSaveMap();
+  for (int i = 0; i < 3000 && op_coord.isRunning(); ++i) {
+    op_coord.tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(!op_coord.isRunning(), "OperationCoordinator failed to finish");
   require(fs::exists(directPath) && !tabs.getActiveSession()->isModified(),
           "handleSaveMap must save immediately and clear dirty flag without any pre-save gate modal");
 }

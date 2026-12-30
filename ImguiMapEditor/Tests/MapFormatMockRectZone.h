@@ -305,10 +305,15 @@ public:
     return stem + "-rectzones.txt";
   }
 
-  bool writeSidecar(const std::filesystem::path &target_path,
-                    const MapEditor::Domain::ChunkedMap & /*map*/,
-                    const MapEditor::Domain::IZoneStore &store,
-                    std::string &error_out) const override {
+  bool writeSidecar(
+      const std::filesystem::path &target_path,
+      const MapEditor::Domain::ChunkedMap & /*map*/,
+      const MapEditor::Domain::IZoneStore &store, std::string &error_out,
+      const std::function<bool()> &is_cancelled = nullptr) const override {
+    if (is_cancelled && is_cancelled()) {
+      error_out = "Cancelled";
+      return false;
+    }
     std::ofstream out(target_path, std::ios::trunc);
     if (!out.is_open()) {
       error_out = "Failed to open rect sidecar";

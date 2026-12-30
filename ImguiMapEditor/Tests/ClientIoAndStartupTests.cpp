@@ -1,4 +1,5 @@
 #include "Application/AppStateManager.h"
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushRegistry.h"
@@ -367,8 +368,9 @@ void testStartupNullClientCannotForceLoad(const fs::path& dir) {
     BrushRegistry brushRegistry;
     TilesetService tilesetService(brushRegistry);
     AppStateManager stateManager;
-    MapOperationHandler mapOps(config, registry, recent, viewSettings, tabManager,
-                               brushRegistry, tilesetService);
+    MapEditor::AppLogic::OperationCoordinator op_coord;
+    MapOperationHandler mapOps(config, registry, recent, tabManager,
+                               brushRegistry, tilesetService, op_coord);
 
     StartupDialog dialog;
     dialog.initialize(&registry, &config);

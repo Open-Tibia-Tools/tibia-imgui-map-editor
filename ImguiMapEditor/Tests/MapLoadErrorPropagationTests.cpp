@@ -1,0 +1,793 @@
+#include "Application/AppStateManager.h"
+#include "Application/ClientVersionManager.h"
+#include "Application/Coordination/CloseFlowCoordinator.h"
+#include "Application/Coordination/OperationCoordinator.h"
+#include "Application/MapClientDataSynchronizer.h"
+#include "Application/MapLoadingService.h"
+#include "Application/MapOperationHandler.h"
+#include "Application/MapTabManager.h"
+#include "Brushes/BrushRegistry.h"
+#include "Controllers/ReplaceController.h"
+#include "Controllers/StartupController.h"
+#include "Core/Feedback/IFeedbackSink.h"
+#include "Core/IPlatformPaths.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
+#include "Domain/ClientVersionTypes.h"
+#include "Domain/ItemDefinitionStore.h"
+#include "IO/Otbm/OtbmWriter.h"
+#include "Presentation/Dialogs/StartupDashboardService.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
+#include "Services/ClientVersionRegistry.h"
+#include "Services/ConfigService.h"
+#include "Services/Feedback/FeedbackService.h"
+#include "Services/RecentLocationsService.h"
+#include "Services/StoragePaths.h"
+#include "Services/TilesetService.h"
+#include "Services/ViewSettings.h"
+#include "Tests/MockFileDialogService.h"
+#include "Tests/PropertiesUiTestFixture.h"
+#include "Tests/ReplaceTestFixtures.h"
+#include "Tests/TestImGuiHarness.h"
+#include "Tests/TestTempDir.h"
+#include "UI/Dialogs/Startup/StartupDialog.h"
+#include "Utils/PathUtf8.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace MapEditor;
+using namespace MapEditor::Core::UserFeedback;
+using namespace MapEditor::Services::UserFeedback;
+
+void require(bool cond, const std::string &msg) {
+  if (!cond) {
+    throw std::runtime_error(msg);
+  }
+}
+
+void writeFile(const fs::path &p, std::string_view contents) {
+  std::error_code ec;
+  fs::create_directories(p.parent_path(), ec);
+  std::ofstream out(p, std::ios::binary | std::ios::trunc);
+  require(out.is_open(), "Failed to create test file: " + Utils::fromUtf8Path(p));
+  out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+  require(out.good(), "Failed to write test file: " + Utils::fromUtf8Path(p));
+}
+
+struct LocalPlatformPaths final : Core::IPlatformPaths {
+  fs::path base_dir;
+  fs::path pref_dir;
+  LocalPlatformPaths(fs::path base, fs::path pref)
+      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
+  fs::path getBaseDir() const override { return base_dir; }
+  fs::path getPrefDir() const override { return pref_dir; }
+};
+
+struct ScopedRegistryUnbindGuard {
+  Brushes::BrushRegistry &brushes;
+  Services::TilesetService &tilesets;
+  ~ScopedRegistryUnbindGuard() {
+    brushes.setClientDataService(nullptr);
+    tilesets.setClientDataService(nullptr);
+  }
+};
+
+Domain::ClientVersion makeProfile(uint32_t index, std::string name,
+                                  const fs::path &client_dir,
+                                  Domain::ItemDataSource src) {
+  Domain::ClientVersion cv;
+  cv.setIndex(index);
+  cv.setVersion(1098);
+  cv.setName(std::move(name));
+  cv.setClientPath(client_dir);
+  cv.setDataSource(src);
+  cv.setDataDirectory("1098");
+  cv.setDatFormat(Domain::DatFormat::Format1057);
+  cv.setOtbMajor(3);
+  cv.setOtbVersion(57);
+  return cv;
+}
+
+void testClientDataSynchronizerExactErrors() {
+  TestHarness::ScopedTempDir tmp("tme_client_err_prop");
+  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage_paths(&platform_paths);
+  Services::ClientVersionRegistry registry(storage_paths);
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  AppLogic::MapClientDataSynchronizer sync(registry, brush_registry,
+                                           tileset_service);
+
+  auto runSyncPipeline = [&](uint32_t client_idx) -> AppLogic::ClientDataLoadOutput {
+    AppLogic::ClientDataLoadOutput out;
+    auto req = sync.buildWorkerRequest(client_idx, {}, std::nullopt, false,
+                                       out.error);
+    if (!req.has_value()) {
+      return out;
+    }
+    const Domain::ClientVersion cv_copy = req->version_info;
+    auto worker_out = AppLogic::ClientDataWorkerLoader::load(*req);
+    return sync.commitWorkerOutput(std::move(worker_out), cv_copy);
+  };
+
+  // 1) Unknown client profile index
+  {
+    const auto out = runSyncPipeline(9999u);
+    require(!out.success && !out.error.empty() &&
+                out.error.find("9999") != std::string::npos,
+            "Unknown client index must populate exact error string");
+  }
+
+  // 2) Missing custom items.xml refuses bundled fallback with exact path error
+  {
+    const fs::path dir = tmp.path / "client_custom_xml";
+    writeFile(dir / "Tibia.dat", "DAT");
+    writeFile(dir / "Tibia.spr", "SPR");
+    writeFile(dir / "items.otb", "OTBI");
+    auto cv = makeProfile(1u, "CustomXML Client", dir,
+                          Domain::ItemDataSource::OTB);
+    cv.setCustomItemsDbPath(dir / "items.otb");
+    cv.setCustomItemsXmlPath(dir / "missing_custom_items.xml");
+    require(registry.addClient(cv), "addClient failed for custom XML profile");
+    const uint32_t idx = registry.getAllVersions().back()->getIndex();
+
+    const auto out = runSyncPipeline(idx);
+    require(!out.success && !out.error.empty() &&
+                out.error.find("missing_custom_items.xml") != std::string::npos,
+            "Missing custom items.xml must return exact error: " + out.error);
+  }
+
+  // 3) Missing custom items.otb refuses bundled fallback
+  {
+    const fs::path dir = tmp.path / "client_custom_otb";
+    writeFile(dir / "Tibia.dat", "DAT");
+    writeFile(dir / "Tibia.spr", "SPR");
+    auto cv = makeProfile(2u, "CustomOTB Client", dir,
+                          Domain::ItemDataSource::OTB);
+    cv.setCustomItemsDbPath(dir / "nonexistent.otb");
+    require(registry.addClient(cv), "addClient failed for custom OTB profile");
+    const uint32_t idx = registry.getAllVersions().back()->getIndex();
+
+    const auto out = runSyncPipeline(idx);
+    require(!out.success && !out.error.empty() &&
+                out.error.find("nonexistent.otb") != std::string::npos,
+            "Missing custom items.otb must return exact error: " + out.error);
+  }
+
+  // 4) Protobuf client missing catalog-content.json
+  uint32_t proto_idx = 0u;
+  {
+    const fs::path dir = tmp.path / "client_proto_missing";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    auto cv = makeProfile(3u, "Canary 15.25", dir,
+                          Domain::ItemDataSource::Protobuf);
+    cv.setVersion(1525);
+    require(registry.addClient(cv), "addClient failed for Protobuf profile");
+    proto_idx = registry.getAllVersions().back()->getIndex();
+
+    const auto out = runSyncPipeline(proto_idx);
+    require(!out.success && !out.error.empty() &&
+                out.error.find("catalog-content.json") != std::string::npos,
+            "Missing Protobuf catalog must return exact error: " + out.error);
+  }
+
+  // 5) MapLoadingService unified async pipeline propagates exact client error string
+  {
+    AppLogic::MapLoadingService loading(registry, brush_registry,
+                                        tileset_service);
+    Core::ScopedOwner owner;
+    AppLogic::MapLoadingResult load_res;
+    bool finished = false;
+    AppLogic::OperationCoordinator op_coord;
+
+    Domain::NewMapConfig cfg;
+    cfg.map_name = "err_test.otbm";
+    cfg.client_index = proto_idx;
+    auto plan = loading.prepareNewMapPlan(cfg, proto_idx);
+    require(plan.ok, "prepareNewMapPlan must succeed for registered profile");
+    require(loading.startNewMapLoad(
+                op_coord, owner.token(), nullptr, std::move(plan),
+                [&](AppLogic::MapLoadingResult r) {
+                  load_res = std::move(r);
+                  finished = true;
+                }),
+            "startNewMapLoad must start async worker");
+    for (int i = 0; i < 2000 && op_coord.isRunning(); ++i) {
+      op_coord.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    require(!op_coord.isRunning(),
+            "OperationCoordinator failed to finish in MapLoadingService error test");
+    require(finished && !load_res.success && !load_res.error.empty() &&
+                load_res.error.find("catalog-content.json") !=
+                    std::string::npos,
+            "MapLoadingService unified pipeline must propagate exact error: " +
+                load_res.error);
+  }
+
+  std::cout << "[PASS] MapClientDataSynchronizer & MapLoadingService exact error propagation\n";
+}
+
+void testMapOperationHandlerFailureSurfacesAlertAndStartupBanner() {
+  TestHarness::ScopedTempDir tmp("tme_map_op_err");
+  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage_paths(&platform_paths);
+  Services::ConfigService config;
+  config.setConfigPath(tmp.path / "config.toml");
+  Services::ClientVersionRegistry registry(storage_paths);
+  Services::RecentLocationsService recent;
+  Services::ViewSettings view_settings;
+  AppLogic::MapTabManager tab_manager;
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  FeedbackService feedback;
+
+  const fs::path missing_map = tmp.path / "does_not_exist.otbm";
+  AppLogic::OperationCoordinator op_coord;
+  AppLogic::MapOperationHandler handler(config, registry, recent,
+                                        tab_manager, brush_registry,
+                                        tileset_service, op_coord);
+  UI::StartupDialog startup_dialog;
+  handler.setFeedbackSink(&feedback);
+  handler.setStartupLoadErrorCallback(
+      [&startup_dialog](std::string_view msg) {
+        startup_dialog.setLoadError(std::string(msg));
+      });
+
+  handler.handleOpenRecentMap(missing_map, 0u, false, true);
+
+  const auto unconf_modal = feedback.frontModal();
+  require(unconf_modal != nullptr && unconf_modal->kind == ModalKind::Alert &&
+              unconf_modal->severity == Severity::Error &&
+              unconf_modal->title == "Client Not Configured" &&
+              !unconf_modal->message.empty(),
+          "Unconfigured client failure must post an Error AlertRequest");
+  require(!startup_dialog.getLoadError().empty(),
+          "Unconfigured client failure must propagate inline error to StartupDialog");
+  (void)feedback.resolveFrontAlert();
+  startup_dialog.clearLoadError();
+
+  // Also test entering loadMapFromPath() with a configured client whose DAT/SPR
+  // are invalid -> must post "Failed to Load Map" AND update StartupDialog banner.
+  const fs::path dummy_client_dir = tmp.path / "dummy_client";
+  writeFile(dummy_client_dir / "Tibia.dat", "BAD_DAT");
+  writeFile(dummy_client_dir / "Tibia.spr", "BAD_SPR");
+  writeFile(dummy_client_dir / "items.otb", "BAD_OTB");
+  auto cv = makeProfile(1u, "Corrupt Client", dummy_client_dir,
+                        Domain::ItemDataSource::OTB);
+  cv.setCustomItemsDbPath(dummy_client_dir / "items.otb");
+  require(registry.addClient(cv), "addClient failed for dummy client");
+  const uint32_t valid_idx = registry.getAllVersions().back()->getIndex();
+
+  handler.handleOpenRecentMap(missing_map, valid_idx, true, true);
+  const auto load_modal = feedback.frontModal();
+  require(load_modal != nullptr && load_modal->kind == ModalKind::Alert &&
+              load_modal->severity == Severity::Error &&
+              load_modal->title == "Failed to Load Map" &&
+              !load_modal->message.empty(),
+          "loadMapFromPath failure must post 'Failed to Load Map' Error AlertRequest");
+  require(!startup_dialog.getLoadError().empty(),
+          "loadMapFromPath failure must propagate inline error to StartupDialog");
+
+  std::cout << "[PASS] MapOperationHandler failure surfaces AlertRequest & StartupDialog banner\n";
+}
+
+void testClientSwitchPreflightFailureSurfacesAlert() {
+  TestHarness::ScopedTempDir tmp("tme_client_switch_err");
+  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage_paths(&platform_paths);
+  Services::ClientVersionRegistry registry(storage_paths);
+  AppLogic::MapTabManager tab_manager;
+  FeedbackService feedback;
+
+  int workspace_closes = 0;
+  AppLogic::CloseFlowCoordinator close_flow({
+      .tab_manager = &tab_manager,
+      .version_registry = &registry,
+      .feedback_sink = &feedback,
+      .hooks =
+          AppLogic::CloseFlowCoordinator::ActionHooks{
+              .commit_workspace_close = [&](uint32_t) { ++workspace_closes; },
+          },
+  });
+
+  close_flow.requestClientSwitch(4242u);
+  require(!close_flow.isActive() && workspace_closes == 0,
+          "Missing target client must fail preflight cleanly");
+
+  const auto modal = feedback.frontModal();
+  require(modal != nullptr && modal->kind == ModalKind::Alert &&
+              modal->severity == Severity::Error &&
+              modal->title == "Cannot Switch Client" &&
+              modal->message.find("4242") != std::string::npos,
+          "CloseFlowCoordinator preflight failure must post Error AlertRequest");
+
+  std::cout << "[PASS] Client switch preflight failure surfaces AlertRequest\n";
+}
+
+void testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError() {
+  TestHarness::ScopedTempDir tmp("tme_sec_invalid");
+  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage_paths(&platform_paths);
+  Services::ConfigService config;
+  config.setConfigPath(tmp.path / "config.toml");
+  Services::ClientVersionRegistry registry(storage_paths);
+  Services::RecentLocationsService recent;
+  Services::ViewSettings view_settings;
+  AppLogic::MapTabManager tab_manager;
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  AppStateManager state_manager;
+  FeedbackService feedback;
+  TestSupport::MockFileDialogService file_dialogs;
+
+  AppLogic::OperationCoordinator op_coord;
+  AppLogic::MapOperationHandler map_ops(config, registry, recent,
+                                        tab_manager, brush_registry,
+                                        tileset_service, op_coord);
+  UI::StartupDialog dialog;
+  dialog.initialize(&registry, &config);
+  dialog.setStatusMessage("Stale valid map status");
+  dialog.setLoadEnabled(true);
+
+  AppLogic::StartupController controller(dialog, map_ops, config, registry,
+                                         recent, state_manager);
+  controller.setFileDialogService(&file_dialogs);
+  controller.setFeedbackSink(&feedback);
+
+  const fs::path empty_sec_dir = tmp.path / "not_a_sec_folder";
+  std::error_code ec;
+  fs::create_directories(empty_sec_dir, ec);
+
+  // Direct probe contract: empty folder must fail SEC probe with descriptive error
+  const auto probe =
+      Presentation::StartupDashboardService::probeSecMapFolder(empty_sec_dir);
+  require(probe.status == Presentation::SecFolderProbeResult::Status::NoSecFiles &&
+              !probe.map_info.valid &&
+              probe.map_info.description.find(".sec") != std::string::npos,
+          "probeSecMapFolder on empty dir must return NoSecFiles");
+
+  // End-to-end StartupController Browse .sec flow via headless ImGui click
+  file_dialogs.next_folder_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {empty_sec_dir},
+  };
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    const std::vector<UI::RecentMapEntry> recents;
+    auto step = [&]() {
+      TestHarness::runImGuiFrame([&]() { dialog.render(recents, 0u); });
+    };
+    step();
+    ImGuiWindow *toolbar_win =
+        PropertiesUiTestSupport::findWindowContaining("##ToolbarCard");
+    require(toolbar_win != nullptr, "StartupDialog toolbar child must exist");
+    const ImGuiID btn_id =
+        toolbar_win->GetID(ICON_FA_MAGNIFYING_GLASS " Browse .sec");
+    PropertiesUiTestSupport::activateItem(toolbar_win, btn_id, step);
+  }
+  controller.update();
+  file_dialogs.drainMainThreadCallbacks();
+
+  require(!dialog.canLoadNow() && !dialog.getSelectedMapInfo().valid,
+          "Invalid SEC folder must clear stale load-enabled & map selection state");
+  require(dialog.getLoadError().find(".sec") != std::string::npos,
+          "Invalid SEC folder must populate StartupDialog error banner");
+
+  controller.reportLoadError("Client load failed for Canary 15.25");
+  require(dialog.getLoadError().find("Canary 15.25") != std::string::npos,
+          "StartupController::reportLoadError must populate StartupDialog error banner");
+
+  std::cout << "[PASS] StartupController invalid SEC folder clears stale state & surfaces error\n";
+}
+
+void testReplaceRuleSetPersistenceFailureSurfacesFeedback() {
+  TestHarness::ScopedTempDir tmp("tme_replace_persist_err");
+  const Domain::ItemDefinitionStore store =
+      MapEditor::Tests::ReplaceFixtures::makeBaseStore();
+  MapEditor::Tests::ReplaceFixtures::FakeSession session;
+  FeedbackService feedback;
+
+  // Point rules_path at a directory so writing the TOML file fails cleanly
+  const fs::path bad_rules_path = tmp.path / "rules_dir_collision";
+  std::error_code ec;
+  fs::create_directories(bad_rules_path, ec);
+
+  Controllers::ReplaceController ctrl(
+      [&](Controllers::ReplaceController::SessionID id)
+          -> Controllers::ReplaceSessionBinding {
+        return id == 1u ? session.bind(&store)
+                        : Controllers::ReplaceSessionBinding{};
+      },
+      bad_rules_path, tmp.path / "cache", false);
+  ctrl.setFeedbackSink(&feedback);
+  ctrl.open(1u);
+
+  const std::array<uint16_t, 1> src{100u};
+  ctrl.addRulesWithSources(1u, src);
+  const auto res = ctrl.saveRuleSetAs(1u, "BrokenSave");
+  require(!res.ok, "Saving rule set over directory path must fail");
+  const auto *st = ctrl.findSessionState(1u);
+  require(st != nullptr && !st->banner_message.empty() &&
+              st->banner_severity == Severity::Error,
+          "Rule-set save failure must populate ReplaceSessionState error banner");
+  const auto modal = feedback.frontModal();
+  require(modal != nullptr && modal->kind == ModalKind::Alert &&
+              modal->severity == Severity::Error,
+          "Rule-set save failure must post an Error AlertRequest");
+
+  std::cout << "[PASS] ReplaceController rule-set save failure surfaces banner & AlertRequest\n";
+}
+
+void writeMinimalDatAndSpr(const fs::path &client_dir) {
+  auto appendU16 = [](std::vector<uint8_t> &b, uint16_t v) {
+    b.push_back(static_cast<uint8_t>(v & 0xFFu));
+    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+  };
+  auto appendU32 = [](std::vector<uint8_t> &b, uint32_t v) {
+    b.push_back(static_cast<uint8_t>(v & 0xFFu));
+    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    b.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+    b.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+  };
+
+  // Minimal Format1057 DAT (extended sprites, no frame durations/groups):
+  // items 100 (ground), 101 (ground-typed border), 102 (regular item).
+  std::vector<uint8_t> dat;
+  appendU32(dat, 0x12345678u);
+  appendU16(dat, 102u);
+  appendU16(dat, 0u);
+  appendU16(dat, 0u);
+  appendU16(dat, 0u);
+  for (uint16_t id = 100u; id <= 102u; ++id) {
+    if (id == 100u || id == 101u) {
+      dat.push_back(0x00u); // GROUND
+      appendU16(dat, 100u);
+    }
+    dat.push_back(0xFFu); // End of flags
+    dat.push_back(1u);    // width
+    dat.push_back(1u);    // height
+    dat.push_back(1u);    // layers
+    dat.push_back(1u);    // pattern_x
+    dat.push_back(1u);    // pattern_y
+    dat.push_back(1u);    // pattern_z
+    dat.push_back(1u);    // frames
+    appendU32(dat, static_cast<uint32_t>(id - 99u));
+  }
+  writeFile(client_dir / "Tibia.dat",
+            std::string_view(reinterpret_cast<const char *>(dat.data()),
+                             dat.size()));
+
+  // Minimal extended SPR header with 3 empty sprite slots.
+  std::vector<uint8_t> spr;
+  appendU32(spr, 0x87654321u);
+  appendU32(spr, 3u);
+  appendU32(spr, 0u);
+  appendU32(spr, 0u);
+  appendU32(spr, 0u);
+  writeFile(client_dir / "Tibia.spr",
+            std::string_view(reinterpret_cast<const char *>(spr.data()),
+                             spr.size()));
+}
+
+void testItemDefinitionStoreEnsureMetaItemPointerStability() {
+  Domain::ItemDefinitionStore store;
+  std::vector<Domain::ItemType> items;
+  items.reserve(2u);
+  Domain::ItemType t100;
+  t100.server_id = 100u;
+  t100.client_id = 100u;
+  t100.group = Domain::ItemGroup::Ground;
+  t100.sprite_ids = {42u};
+  Domain::ItemType t101;
+  t101.server_id = 101u;
+  t101.client_id = 101u;
+  t101.sprite_ids = {99u};
+  items.push_back(t100);
+  items.push_back(t101);
+  store.setItems(std::move(items));
+  require(!store.isCatalogSealed(), "Catalog must start unsealed after setItems");
+
+  // Unsealed: ensureMetaItem appends directly into items_ so getItemTypes()
+  // includes <metaitem> entries with 100% parity.
+  for (uint16_t meta_id = 80u; meta_id <= 89u; ++meta_id) {
+    store.ensureMetaItem(meta_id);
+  }
+  require(store.getItemTypes().size() == 12u,
+          "Unsealed ensureMetaItem must append directly into items_");
+  for (uint16_t meta_id = 80u; meta_id <= 89u; ++meta_id) {
+    const Domain::ItemType *m = store.getItemTypeByServerId(meta_id);
+    require(m != nullptr && m->server_id == meta_id,
+            "MetaItem must resolve by server_id");
+    bool in_vec = false;
+    for (const auto &entry : store.getItemTypes()) {
+      if (entry.server_id == meta_id) {
+        in_vec = true;
+        break;
+      }
+    }
+    require(in_vec, "getItemTypes() must include every <metaitem>");
+  }
+
+  store.getItemTypes().shrink_to_fit();
+  store.rebuildIndexes();
+  store.sealCatalog();
+  require(store.isCatalogSealed(), "isCatalogSealed() must be true after sealCatalog()");
+
+  const Domain::ItemType *ptr_before = store.getItemTypeByServerId(100u);
+  const size_t size_before = std::as_const(store).getItemTypes().size();
+  require(ptr_before != nullptr, "Item 100 must exist after sealCatalog()");
+
+  // Sealed: mutable getItemTypes() must throw, and ensureMetaItem must refuse reallocation.
+  bool mutable_threw = false;
+  try {
+    (void)store.getItemTypes();
+  } catch (const std::logic_error &) {
+    mutable_threw = true;
+  }
+  require(mutable_threw,
+          "Sealed catalog must refuse mutable getItemTypes() access");
+  for (uint16_t meta_id = 90u; meta_id <= 99u; ++meta_id) {
+    store.ensureMetaItem(meta_id);
+  }
+  require(std::as_const(store).getItemTypes().size() == size_before,
+          "Sealed catalog must refuse adding new meta items");
+  require(store.getItemTypeByServerId(90u) == nullptr,
+          "Refused meta item must not be indexed");
+  const Domain::ItemType *ptr_after = store.getItemTypeByServerId(100u);
+  require(ptr_after == ptr_before && ptr_before->server_id == 100u &&
+              !ptr_before->sprite_ids.empty() && ptr_before->sprite_ids[0] == 42u,
+          "Sealed catalog must preserve live ItemType* pointers without reallocation");
+
+  store.clear();
+  require(!store.isCatalogSealed(), "clear() must reset catalog_sealed_");
+  std::cout << "[PASS] ItemDefinitionStore sealCatalog & ensureMetaItem parity\n";
+}
+
+void testOperationCoordinatorChainedStartPreservesModalDelay() {
+  using Clock = AppLogic::OperationCoordinator::Clock;
+  auto fake_now = Clock::time_point{std::chrono::milliseconds{1000}};
+  bool stage2_started = false;
+  bool stage2_modal_visible_immediately = false;
+  float stage2_initial_fraction = 0.0f;
+  bool stage2_done = false;
+  AppLogic::OperationCoordinator coord(
+      std::chrono::milliseconds{150}, [&fake_now]() { return fake_now; });
+
+  require(coord.startAsync(AsyncOperationSpec{
+              .title = "Loading Map",
+              .initial_stage = "Stage 1",
+              .initial_progress = 0.0f,
+              .worker =
+                  [](IProgressReporter &r) {
+                    r.report(0.35f, "Stage 1 done");
+                    return JobState::Completed;
+                  },
+              .on_complete =
+                  [&](JobState st) {
+                    require(st == JobState::Completed, "Stage 1 must complete");
+                    stage2_started = coord.startAsync(AsyncOperationSpec{
+                        .title = "Loading Map",
+                        .initial_stage = "Stage 2",
+                        .initial_progress = 0.40f,
+                        .worker =
+                            [](IProgressReporter &r) {
+                              r.report(1.0f, "Stage 2 done");
+                              return JobState::Completed;
+                            },
+                        .on_complete =
+                            [&](JobState st2) {
+                              require(st2 == JobState::Completed,
+                                      "Stage 2 must complete");
+                              stage2_done = true;
+                            },
+                    });
+                    stage2_modal_visible_immediately =
+                        coord.shouldShowProgressModal();
+                    stage2_initial_fraction =
+                        coord.currentProgressSnapshot().fraction;
+                  },
+          }),
+          "Stage 1 startAsync failed");
+
+  fake_now += std::chrono::milliseconds{200};
+  require(coord.shouldShowProgressModal(),
+          "ProgressModal must be visible once elapsed >= 150ms");
+
+  for (int i = 0; i < 400 && !stage2_done; ++i) {
+    coord.tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(!coord.isRunning(),
+          "OperationCoordinator failed to finish chained Stage 2");
+  require(stage2_started && stage2_done, "Chained Stage 2 must execute");
+  require(stage2_modal_visible_immediately,
+          "Chaining Stage 2 inside on_complete must preserve modal visibility");
+  require(stage2_initial_fraction >= 0.399f,
+          "Chained Stage 2 must honor initial_progress=0.40");
+  std::cout << "[PASS] OperationCoordinator chained start preserves modal delay\n";
+}
+
+void testTwoStageAsyncOtbmLoadCommitsMaterialsBeforeMapParsing() {
+  TestHarness::ScopedTempDir tmp("tme_async_two_stage_otbm");
+  const fs::path data_root = tmp.path / "data";
+  const fs::path ver_dir = data_root / "test_pack";
+  const fs::path client_dir = tmp.path / "client";
+  const fs::path map_path = tmp.path / "test_world.otbm";
+
+  writeMinimalDatAndSpr(client_dir);
+  writeFile(ver_dir / "borders.xml",
+            "<materials>\n"
+            "  <border id=\"1\" type=\"optional\" group=\"1\">\n"
+            "    <borderitem edge=\"n\" item=\"101\"/>\n"
+            "  </border>\n"
+            "</materials>\n");
+  writeFile(ver_dir / "brushes.xml",
+            "<materials>\n"
+            "  <brush name=\"test_grass\" type=\"ground\" server_lookid=\"100\">\n"
+            "    <item id=\"100\" chance=\"10\"/>\n"
+            "    <border align=\"outer\" id=\"1\" ground_equivalent=\"100\"/>\n"
+            "  </brush>\n"
+            "</materials>\n");
+  writeFile(ver_dir / "materials.xml",
+            "<materials>\n"
+            "  <metaitem id=\"80\"/>\n"
+            "  <metaitem id=\"81\"/>\n"
+            "  <metaitem id=\"82\"/>\n"
+            "  <metaitem id=\"83\"/>\n"
+            "  <metaitem id=\"84\"/>\n"
+            "  <metaitem id=\"85\"/>\n"
+            "  <metaitem id=\"86\"/>\n"
+            "  <metaitem id=\"87\"/>\n"
+            "  <metaitem id=\"88\"/>\n"
+            "  <metaitem id=\"89\"/>\n"
+            "  <borders><include file=\"borders.xml\"/></borders>\n"
+            "  <brushes><include file=\"brushes.xml\"/></brushes>\n"
+            "</materials>\n");
+
+  // Save a real OTBM map containing ground 100, border 101, and item 102.
+  {
+    Domain::ChunkedMap src_map;
+    src_map.createNew(64, 64, 1098, 2, 3, 57, "Async two-stage test");
+    auto *tile = src_map.getOrCreateTile(10, 10, 7);
+    tile->setGround(std::make_unique<Domain::Item>(100u));
+    tile->addItem(std::make_unique<Domain::Item>(101u));
+    tile->addItem(std::make_unique<Domain::Item>(102u));
+    const auto wr = IO::OtbmWriter::write(map_path, src_map);
+    require(wr.success, "Failed to write test OTBM map: " + wr.error);
+  }
+
+  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "user_cfg"};
+  Services::StoragePaths storage_paths(&platform_paths);
+
+  Services::ConfigService config;
+  config.setConfigPath(tmp.path / "user_cfg" / "config.toml");
+  Services::ClientVersionRegistry registry(storage_paths);
+  Services::RecentLocationsService recent;
+  Services::ViewSettings view_settings;
+  AppLogic::MapTabManager tab_manager;
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  FeedbackService feedback;
+
+  Domain::ClientVersion cv;
+  cv.setIndex(1u);
+  cv.setVersion(1098u);
+  cv.setName("Synthetic DAT 1098");
+  cv.setClientPath(client_dir);
+  cv.setDataSource(Domain::ItemDataSource::DAT);
+  cv.setDataDirectory("test_pack");
+  cv.setDatFormat(Domain::DatFormat::Format1057);
+  cv.setExtendedOverride(true);
+  cv.setFrameDurationsOverride(false);
+  cv.setFrameGroupsOverride(false);
+  require(registry.addClient(cv), "addClient failed");
+  const uint32_t idx = registry.getAllVersions().back()->getIndex();
+
+  AppLogic::OperationCoordinator op_coord;
+  AppLogic::MapOperationHandler handler(config, registry, recent,
+                                        tab_manager, brush_registry,
+                                        tileset_service, op_coord);
+  std::unique_ptr<Services::ClientDataService> loaded_cd;
+  std::unique_ptr<Services::SpriteManager> loaded_sm;
+  std::unique_ptr<Domain::ChunkedMap> loaded_map;
+  bool callback_fired = false;
+  ScopedRegistryUnbindGuard unbind_guard{brush_registry, tileset_service};
+  handler.setFeedbackSink(&feedback);
+  handler.setMapLoadedCallback(
+      [&](std::unique_ptr<Domain::ChunkedMap> map,
+          std::unique_ptr<Services::ClientDataService> cd,
+          std::unique_ptr<Services::SpriteManager> sm,
+          const Domain::Position &) {
+        loaded_map = std::move(map);
+        loaded_cd = std::move(cd);
+        loaded_sm = std::move(sm);
+        callback_fired = true;
+      });
+
+  handler.handleOpenRecentMap(map_path, idx, true, true);
+  require(op_coord.isRunning(), "Async OTBM load must run via OperationCoordinator");
+  for (int i = 0; i < 2000 && op_coord.isRunning(); ++i) {
+    op_coord.tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(!op_coord.isRunning(),
+          "OperationCoordinator failed to finish two-stage async OTBM load");
+  require(callback_fired && loaded_map != nullptr && loaded_cd != nullptr &&
+              loaded_sm != nullptr,
+          "Two-stage async OTBM load must complete and deliver map + client");
+
+  // Verify Stage 1 committed materials.xml (<metaitem> + border metadata +
+  // sealCatalog) BEFORE Stage 2 parsed the OTBM map.
+  require(loaded_cd->getItemDefinitionStore().isCatalogSealed(),
+          "Stage 1 commit must seal ItemDefinitionStore before Stage 2");
+  require(loaded_cd->getItemTypeByServerId(80u) != nullptr &&
+              loaded_cd->getItemTypeByServerId(89u) != nullptr,
+          "MetaItems 80..89 must be registered during Stage 1 commit");
+  const auto *border_type = loaded_cd->getItemTypeByServerId(101u);
+  require(border_type != nullptr && border_type->is_registered_border &&
+              border_type->border_base_ground_id == 100u,
+          "Border metadata must be bound BEFORE Stage 2 OTBM parsing");
+
+  const Domain::Tile *tile = loaded_map->getTile(10, 10, 7);
+  require(tile != nullptr && tile->hasGround(), "Tile (10,10,7) must load");
+  const Domain::Item *ground = tile->getGround();
+  // Because Stage 1 bound border_base_ground_id=100 onto border 101 BEFORE
+  // Stage 2 parsed the OTBM map, ground-typed border 101 cleanly heals over
+  // base ground 100 (zero duplicate-ground warnings) and stays in ground_.
+  const Domain::ItemType *expected_ground =
+      loaded_cd->getItemTypeByServerId(101u);
+  require(ground->getServerId() == 101u && ground->getType() == expected_ground,
+          "Ground Item::getType() must point to live ItemDefinitionStore entry");
+  require(!ground->getType()->sprite_ids.empty() &&
+              ground->getType()->sprite_ids[0] == 2u,
+          "Ground ItemType sprite_ids must be valid and readable");
+  require(tile->hasOptionalBorder(),
+          "Optional border flag must reconstruct during Stage 2 worker");
+  require(tile->getItemCount() == 1u &&
+              tile->getItems()[0]->getServerId() == 102u,
+          "Item 102 must remain stacked on tile");
+  for (const auto &it : tile->getItems()) {
+    require(it != nullptr, "Null item on loaded tile");
+    require(it->getType() == loaded_cd->getItemTypeByServerId(it->getServerId()),
+            "Every stacked Item::getType() must match live ItemDefinitionStore");
+  }
+
+  std::cout << "[PASS] Two-stage async OTBM load commits materials before map parsing\n";
+}
+
+} // namespace
+
+int main() {
+  try {
+    testClientDataSynchronizerExactErrors();
+    testMapOperationHandlerFailureSurfacesAlertAndStartupBanner();
+    testClientSwitchPreflightFailureSurfacesAlert();
+    testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError();
+    testReplaceRuleSetPersistenceFailureSurfacesFeedback();
+    testItemDefinitionStoreEnsureMetaItemPointerStability();
+    testOperationCoordinatorChainedStartPreservesModalDelay();
+    testTwoStageAsyncOtbmLoadCommitsMaterialsBeforeMapParsing();
+    std::cout << "ALL MapLoadErrorPropagationTests PASSED\n";
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "MapLoadErrorPropagationTests FAILED: " << e.what() << "\n";
+    return 1;
+  }
+}

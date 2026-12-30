@@ -374,9 +374,10 @@ void testBrushesPreciseBatchedStrokeAndUndoRedo() {
         }
       });
   require(!doc.undo().empty() && tile_cb == 1 && modified_cb == 0 &&
-              doc.isModified(),
+              !doc.isModified(),
           "Undo invalidation failed");
-  require(!doc.redo().empty() && tile_cb == 2 && modified_cb == 0,
+  require(!doc.redo().empty() && tile_cb == 2 && modified_cb == 1 &&
+              doc.isModified(),
           "Redo invalidation failed");
   std::cout << "[PASS] All brushes precise notifications, batched Ground stroke & Undo/Redo\n";
 }

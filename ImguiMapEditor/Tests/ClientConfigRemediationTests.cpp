@@ -1,4 +1,5 @@
 #include "Application/AppStateManager.h"
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushRegistry.h"
@@ -489,7 +490,8 @@ void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {
     BrushRegistry brushes;
     TilesetService tilesets(brushes);
     AppStateManager state;
-    MapOperationHandler mapOps(config, reg, recent, view, tabs, brushes, tilesets);
+    MapEditor::AppLogic::OperationCoordinator op_coord;
+    MapOperationHandler mapOps(config, reg, recent, tabs, brushes, tilesets, op_coord);
     StartupDialog dialog;
     dialog.initialize(&reg, &config);
     StartupController startup(dialog, mapOps, config, reg, recent, state);

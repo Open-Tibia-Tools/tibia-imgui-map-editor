@@ -13,6 +13,7 @@
 //   reconstruction -> neighbor connect -> GroundBrush erase + undo/redo ->
 //   Eraser superUndraw -> MapBorderizeService::borderizeMap.
 
+#include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
@@ -39,9 +40,11 @@
 #include "Services/Map/MapParityValidator.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -439,18 +442,32 @@ inline void testRealData760GroundBordersOptionA(const std::filesystem::path &dir
     require(countDuplicateGroundIssues(map, store) == 0u,
             "Option A: 7.60 earth optional border must produce 0 DuplicateGroundItem issues");
 
-    // Save to OTBM and reload through MapLoadingService::loadMapWithExistingClientData.
+    // Save to OTBM and reload through unified MapLoadingService pipeline.
     const auto optPath = dir / "real760_optional_border_roundtrip.otbm";
     require(OtbmWriter::write(optPath, map, OtbmVersion::V2, &store).success,
             "OtbmWriter failed for optional border map");
 
     ClientVersionRegistry versionReg;
     ViewSettings viewSettings;
-    AppLogic::MapLoadingService loader(versionReg, viewSettings, registry,
-                                       tilesetService);
-    const auto loadRes =
-        loader.loadMapWithExistingClientData(optPath, &clientData);
-    require(loadRes.success && loadRes.map,
+    AppLogic::MapLoadingService loader(versionReg, registry, tilesetService);
+    auto plan = loader.prepareOtbmPlan(optPath, 0u, &clientData, false);
+    require(plan.ok, "prepareOtbmPlan failed: " + plan.error);
+    Core::ScopedOwner owner;
+    AppLogic::MapLoadingResult loadRes;
+    bool finished = false;
+    AppLogic::OperationCoordinator coord;
+    require(loader.startOtbmLoad(
+                coord, owner.token(), nullptr, std::move(plan), &clientData,
+                [&](AppLogic::MapLoadingResult r) {
+                  loadRes = std::move(r);
+                  finished = true;
+                }),
+            "startOtbmLoad failed");
+    for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
+      coord.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    require(finished && !coord.isRunning() && loadRes.success && loadRes.map,
             "MapLoadingService reload failed: " + loadRes.error);
     ChunkedMap &reloaded = *loadRes.map;
 
