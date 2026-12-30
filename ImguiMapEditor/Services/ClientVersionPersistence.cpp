@@ -113,22 +113,64 @@ std::string escapeTomlString(std::string_view input) {
   std::string out;
   out.reserve(input.size() + 2);
   out.push_back('"');
-  for (unsigned char ch : input) {
-    switch (ch) {
-    case '\\': out += "\\\\"; break;
-    case '"':  out += "\\\""; break;
-    case '\b': out += "\\b"; break;
-    case '\t': out += "\\t"; break;
-    case '\n': out += "\\n"; break;
-    case '\f': out += "\\f"; break;
-    case '\r': out += "\\r"; break;
-    default:
-      if (ch < 0x20 || ch == 0x7F) {
-        out += std::format("\\u{:04X}", static_cast<unsigned int>(ch));
-      } else {
-        out.push_back(static_cast<char>(ch));
+  const size_t n = input.size();
+  size_t i = 0;
+  while (i < n) {
+    const unsigned char b0 = static_cast<unsigned char>(input[i]);
+    if (b0 < 0x80u) {
+      switch (b0) {
+      case '\\': out += "\\\\"; break;
+      case '"':  out += "\\\""; break;
+      case '\b': out += "\\b"; break;
+      case '\t': out += "\\t"; break;
+      case '\n': out += "\\n"; break;
+      case '\f': out += "\\f"; break;
+      case '\r': out += "\\r"; break;
+      default:
+        if (b0 < 0x20u || b0 == 0x7Fu) {
+          out += std::format("\\u{:04X}", static_cast<unsigned int>(b0));
+        } else {
+          out.push_back(static_cast<char>(b0));
+        }
+        break;
       }
-      break;
+      ++i;
+      continue;
+    }
+
+    size_t seq_len = 0;
+    if (b0 >= 0xC2u && b0 <= 0xDFu && i + 1u < n &&
+        (static_cast<unsigned char>(input[i + 1u]) & 0xC0u) == 0x80u) {
+      seq_len = 2u;
+    } else if (b0 >= 0xE0u && b0 <= 0xEFu && i + 2u < n) {
+      const unsigned char b1 = static_cast<unsigned char>(input[i + 1u]);
+      const unsigned char b2 = static_cast<unsigned char>(input[i + 2u]);
+      const bool valid_b1 =
+          (b0 == 0xE0u) ? (b1 >= 0xA0u && b1 <= 0xBFu)
+                        : (b0 == 0xEDu ? (b1 >= 0x80u && b1 <= 0x9Fu)
+                                       : ((b1 & 0xC0u) == 0x80u));
+      if (valid_b1 && (b2 & 0xC0u) == 0x80u) {
+        seq_len = 3u;
+      }
+    } else if (b0 >= 0xF0u && b0 <= 0xF4u && i + 3u < n) {
+      const unsigned char b1 = static_cast<unsigned char>(input[i + 1u]);
+      const unsigned char b2 = static_cast<unsigned char>(input[i + 2u]);
+      const unsigned char b3 = static_cast<unsigned char>(input[i + 3u]);
+      const bool valid_b1 =
+          (b0 == 0xF0u) ? (b1 >= 0x90u && b1 <= 0xBFu)
+                        : (b0 == 0xF4u ? (b1 >= 0x80u && b1 <= 0x8Fu)
+                                       : ((b1 & 0xC0u) == 0x80u));
+      if (valid_b1 && (b2 & 0xC0u) == 0x80u && (b3 & 0xC0u) == 0x80u) {
+        seq_len = 4u;
+      }
+    }
+
+    if (seq_len > 0u) {
+      out.append(input.substr(i, seq_len));
+      i += seq_len;
+    } else {
+      out += "\\uFFFD";
+      ++i;
     }
   }
   out.push_back('"');
@@ -222,8 +264,12 @@ void appendClientTomlEntry(std::ostringstream &out,
 bool parseTomlFile(const std::filesystem::path &path, toml::table &out_tbl,
                    std::string *out_error) {
   std::error_code ec;
-  if (!std::filesystem::exists(path, ec)) {
-    const std::string msg = std::format("File not found: {}", Utils::fromUtf8Path(path));
+  const bool exists = std::filesystem::exists(path, ec);
+  if (ec || !exists) {
+    const std::string msg =
+        ec ? std::format("Failed to access '{}': {}", Utils::fromUtf8Path(path),
+                         Utils::formatErrorCode(ec))
+           : std::format("File not found: {}", Utils::fromUtf8Path(path));
     if (out_error) *out_error = msg;
     spdlog::error("ClientVersionPersistence: {}", msg);
     return false;
@@ -285,11 +331,11 @@ std::optional<Domain::ClientVersion> parseClientVersionTable(
   cv.setDatSignature(parseHexU32(readString(entry, "datSignature"), "datSignature", name));
   cv.setSprSignature(parseHexU32(readString(entry, "sprSignature"), "sprSignature", name));
   cv.setDataDirectory(readString(entry, "dataDirectory"));
-  cv.setClientPath(readString(entry, "clientPath"));
+  cv.setClientPath(Utils::toUtf8Path(readString(entry, "clientPath")));
   cv.setMetadataFile(readString(entry, "metadataFile"));
   cv.setSpritesFile(readString(entry, "spritesFile"));
-  cv.setCustomItemsDbPath(readString(entry, "itemsDbFile"));
-  cv.setCustomItemsXmlPath(readString(entry, "itemsXmlFile"));
+  cv.setCustomItemsDbPath(Utils::toUtf8Path(readString(entry, "itemsDbFile")));
+  cv.setCustomItemsXmlPath(Utils::toUtf8Path(readString(entry, "itemsXmlFile")));
   cv.setTransparent(entry["transparency"].value_or(false));
   if (const auto ext = entry["extended"].value<bool>()) {
     cv.setExtended(*ext);

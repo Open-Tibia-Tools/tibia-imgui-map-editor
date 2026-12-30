@@ -43,8 +43,7 @@ constexpr int kMaxIncludeDepth = 2;
 }
 
 [[nodiscard]] std::string normalizePathKey(const std::filesystem::path &path) {
-  return Utils::toLowerAscii(
-      Utils::toGenericUtf8Path(Utils::safeAbsolutePath(path).lexically_normal()));
+  return Utils::pathComparisonKey(path);
 }
 
 [[nodiscard]] std::unique_ptr<Domain::CreatureType>
@@ -155,7 +154,8 @@ void parseDefinitionDocument(const std::filesystem::path &path, int depth,
   std::error_code ec;
   if (!std::filesystem::is_regular_file(path, ec) || ec) {
     result.error = ec ? std::format("Failed to access '{}': {}",
-                                    Utils::fromUtf8Path(path), ec.message())
+                                    Utils::fromUtf8Path(path),
+                                    Utils::formatErrorCode(ec))
                       : std::format("File not found: {}",
                                     Utils::fromUtf8Path(path));
     return;

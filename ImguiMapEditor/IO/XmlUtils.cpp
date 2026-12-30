@@ -28,7 +28,7 @@ pugi::xml_node XmlUtils::loadXmlDocument(
     std::error_code ec;
     if (!fs::exists(path, ec) || ec) {
         errorOut = ec ? ("Failed to access file '" + Utils::toGenericUtf8Path(path) +
-                         "': " + ec.message())
+                         "': " + Utils::formatErrorCode(ec))
                       : ("File not found: " + Utils::toGenericUtf8Path(path));
         return pugi::xml_node();
     }
@@ -101,7 +101,8 @@ std::vector<fs::path> XmlUtils::collectXmlFiles(const fs::path& folder,
 
     if (ec) {
         spdlog::error("[XmlUtils] Error scanning folder '{}': {}",
-                      Utils::toGenericUtf8Path(folder), ec.message());
+                      Utils::toGenericUtf8Path(folder),
+                      Utils::formatErrorCode(ec));
     }
 
     std::sort(result.begin(), result.end());

@@ -6,6 +6,7 @@
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_error.h>
 #include <spdlog/spdlog.h>
+#include <system_error>
 #include <utility>
 
 namespace MapEditor::Platform {
@@ -35,6 +36,58 @@ namespace {
 
 [[nodiscard]] SDL_Window* resolveSdlWindow(const SdlWindow* window) noexcept {
     return window ? window->getNativeHandle() : nullptr;
+}
+
+[[nodiscard]] std::filesystem::path resolveNearestExistingDirectory(
+    const std::filesystem::path& dir) {
+    if (dir.empty()) {
+        return {};
+    }
+    std::filesystem::path cur = dir.lexically_normal();
+    while (!cur.empty() && cur.filename().empty() && cur != cur.root_path()) {
+        const auto parent = cur.parent_path();
+        if (parent == cur) {
+            break;
+        }
+        cur = parent;
+    }
+
+    std::error_code ec;
+    while (!cur.empty()) {
+        ec.clear();
+        if (std::filesystem::is_directory(cur, ec) && !ec) {
+            return Utils::safeAbsolutePath(cur).lexically_normal();
+        }
+        const auto parent = cur.parent_path();
+        if (parent.empty() || parent == cur) {
+            break;
+        }
+        cur = parent;
+    }
+    return {};
+}
+
+[[nodiscard]] bool isWindowsReservedDeviceStem(std::string_view name) noexcept {
+    const size_t dot = name.find('.');
+    const std::string_view stem =
+        (dot == std::string_view::npos) ? name : name.substr(0, dot);
+    if (stem.empty() || stem.size() > 4u) {
+        return false;
+    }
+    if (Utils::equalsIgnoreCaseAscii(stem, "CON") ||
+        Utils::equalsIgnoreCaseAscii(stem, "PRN") ||
+        Utils::equalsIgnoreCaseAscii(stem, "AUX") ||
+        Utils::equalsIgnoreCaseAscii(stem, "NUL")) {
+        return true;
+    }
+    if (stem.size() == 4u && stem[3] >= '1' && stem[3] <= '9') {
+        const std::string_view prefix = stem.substr(0, 3);
+        if (Utils::equalsIgnoreCaseAscii(prefix, "COM") ||
+            Utils::equalsIgnoreCaseAscii(prefix, "LPT")) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -90,14 +143,35 @@ std::string SdlFileDialogService::normalizeFilterPattern(std::string_view patter
     return result.empty() ? std::string("*") : result;
 }
 
-std::string SdlFileDialogService::formatDefaultDirectoryLocation(
-    const std::filesystem::path& dir) {
-    if (dir.empty()) {
+std::string SdlFileDialogService::sanitizeDefaultFilename(
+    std::string_view filename) {
+    std::string out;
+    out.reserve(filename.size());
+    for (const char ch : filename) {
+        if (!Utils::isOsIllegalFilenameChar(ch)) {
+            out.push_back(ch);
+        }
+    }
+    while (!out.empty() && (out.back() == '.' || out.back() == ' ')) {
+        out.pop_back();
+    }
+    if (out.empty() || out == "." || out == "..") {
         return {};
     }
-    std::filesystem::path normalized = dir.lexically_normal();
-    normalized.make_preferred();
-    std::string out = Utils::fromUtf8Path(normalized);
+    if (isWindowsReservedDeviceStem(out)) {
+        out.insert(out.begin(), '_');
+    }
+    return out;
+}
+
+std::string SdlFileDialogService::formatDefaultDirectoryLocation(
+    const std::filesystem::path& dir) {
+    std::filesystem::path existing = resolveNearestExistingDirectory(dir);
+    if (existing.empty()) {
+        return {};
+    }
+    existing.make_preferred();
+    std::string out = Utils::fromUtf8Path(existing);
     if (out.empty()) {
         return {};
     }
@@ -110,24 +184,24 @@ std::string SdlFileDialogService::formatDefaultDirectoryLocation(
 std::string SdlFileDialogService::formatDefaultSaveLocation(
     const std::filesystem::path& default_directory,
     std::string_view default_filename) {
-    std::filesystem::path target;
-    bool is_directory_only = false;
+    const std::filesystem::path existing_dir =
+        resolveNearestExistingDirectory(default_directory);
+    const std::string sanitized_name = sanitizeDefaultFilename(default_filename);
 
-    if (!default_directory.empty() && !default_filename.empty()) {
-        target = default_directory / Utils::toUtf8Path(default_filename);
-    } else if (!default_filename.empty()) {
-        target = Utils::toUtf8Path(default_filename);
-    } else if (!default_directory.empty()) {
-        is_directory_only = true;
-        target = default_directory;
-    } else {
-        return {};
+    if (sanitized_name.empty()) {
+        return formatDefaultDirectoryLocation(existing_dir);
     }
 
-    if (is_directory_only) {
-        return formatDefaultDirectoryLocation(target);
+    if (existing_dir.empty()) {
+        std::string out;
+        out.reserve(sanitized_name.size() + 2u);
+        out.push_back('.');
+        out.push_back(preferredSeparatorChar());
+        out.append(sanitized_name);
+        return out;
     }
 
+    std::filesystem::path target = existing_dir / Utils::toUtf8Path(sanitized_name);
     target = target.lexically_normal();
     target.make_preferred();
     std::string out = Utils::fromUtf8Path(target);

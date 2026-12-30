@@ -441,7 +441,8 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     std::error_code ec;
     const uintmax_t size = std::filesystem::file_size(path, ec);
     if (ec) {
-        error = std::format("Failed to stat Protobuf sprite sheet '{}': {}", path_utf8, ec.message());
+        error = std::format("Failed to stat Protobuf sprite sheet '{}': {}",
+                            path_utf8, Utils::formatErrorCode(ec));
         return false;
     }
     if (size == 0u) {

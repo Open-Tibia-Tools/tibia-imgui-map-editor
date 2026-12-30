@@ -302,6 +302,7 @@ set(IO_SOURCES
 )
 
 set(SERVICES_SOURCES
+    Utils/PathUtf8.cpp
     Utils/ImageFileLoader.cpp
     Utils/HighlightPalette.cpp
     Services/StoragePaths.cpp
@@ -796,7 +797,7 @@ set(CORE_SOURCES
 
 function(apply_tme_warnings target_name)
     if(MSVC)
-        target_compile_options(${target_name} PRIVATE /FS /W3 /we4715 /external:anglebrackets /external:W0)
+        target_compile_options(${target_name} PRIVATE /utf-8 /FS /W3 /we4715 /external:anglebrackets /external:W0)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         target_compile_options(${target_name} PRIVATE -Wall -Wextra -Werror=return-type)
     endif()
@@ -873,6 +874,9 @@ target_link_libraries(TibiaMapEditorCore PUBLIC
 
 # Main executable
 add_executable(${PROJECT_NAME} main.cpp)
+if(WIN32 AND MSVC)
+    target_sources(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/TibiaMapEditor.manifest")
+endif()
 apply_tme_warnings(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE TibiaMapEditorCore)
 set_target_properties(${PROJECT_NAME} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
@@ -898,6 +902,9 @@ function(add_tme_test target_name source_file)
         add_executable(${target_name} EXCLUDE_FROM_ALL ${source_file})
     else()
         add_executable(${target_name} ${source_file})
+    endif()
+    if(WIN32 AND MSVC)
+        target_sources(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/TibiaMapEditor.manifest")
     endif()
     apply_tme_warnings(${target_name})
     target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)

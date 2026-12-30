@@ -70,7 +70,7 @@ constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
         }
     }
 #else
-    if (const char* raw = std::getenv("WINDIR"); raw != nullptr && raw[0] != '\0') {
+    if (const wchar_t* raw = _wgetenv(L"WINDIR"); raw != nullptr && raw[0] != L'\0') {
         return std::filesystem::path(raw);
     }
 #endif

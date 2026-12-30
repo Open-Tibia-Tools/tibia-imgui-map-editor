@@ -1,5 +1,6 @@
 #include "IO/AtomicFile.h"
 #include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 
 #include <atomic>
 #include <chrono>
@@ -22,25 +23,13 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
 namespace MapEditor::IO {
 
 namespace {
-
-uint64_t currentProcessId() {
-#ifdef _WIN32
-    return static_cast<uint64_t>(GetCurrentProcessId());
-#else
-    return static_cast<uint64_t>(getpid());
-#endif
-}
-
-uint64_t nextTempSequence() {
-    static std::atomic<uint64_t> s_temp_seq{0};
-    return s_temp_seq.fetch_add(1, std::memory_order_relaxed);
-}
 
 void removeQuietly(const std::filesystem::path& path) {
     if (path.empty()) {
@@ -52,22 +41,31 @@ void removeQuietly(const std::filesystem::path& path) {
 
 #ifdef _WIN32
 std::string formatWin32Error(DWORD code) {
-    char* buffer = nullptr;
+    wchar_t* buffer = nullptr;
     const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER |
                         FORMAT_MESSAGE_FROM_SYSTEM |
                         FORMAT_MESSAGE_IGNORE_INSERTS;
-    const DWORD length = FormatMessageA(
+    const DWORD length = FormatMessageW(
         flags, nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-        reinterpret_cast<LPSTR>(&buffer), 0, nullptr);
+        reinterpret_cast<LPWSTR>(&buffer), 0, nullptr);
     std::string message;
     if (length > 0 && buffer != nullptr) {
-        message.assign(buffer, length);
-        while (!message.empty() &&
-               (message.back() == '\r' || message.back() == '\n' ||
-                message.back() == ' ')) {
-            message.pop_back();
+        const int utf8_len = WideCharToMultiByte(
+            CP_UTF8, 0, buffer, static_cast<int>(length),
+            nullptr, 0, nullptr, nullptr);
+        if (utf8_len > 0) {
+            message.resize(static_cast<size_t>(utf8_len));
+            WideCharToMultiByte(
+                CP_UTF8, 0, buffer, static_cast<int>(length),
+                message.data(), utf8_len, nullptr, nullptr);
+            while (!message.empty() &&
+                   (message.back() == '\r' || message.back() == '\n' ||
+                    message.back() == ' ')) {
+                message.pop_back();
+            }
         }
-    } else {
+    }
+    if (message.empty()) {
         message = "Win32 error " + std::to_string(code);
     }
     if (buffer != nullptr) {
@@ -76,6 +74,53 @@ std::string formatWin32Error(DWORD code) {
     return message;
 }
 #endif
+
+#ifndef _WIN32
+void syncPathBestEffort(const std::filesystem::path& path, bool is_dir) noexcept {
+    if (path.empty()) {
+        return;
+    }
+    const int flags = is_dir ? (O_RDONLY | O_DIRECTORY) : O_RDONLY;
+    const int fd = ::open(path.c_str(), flags);
+    if (fd >= 0) {
+        (void)::fsync(fd);
+        (void)::close(fd);
+    }
+}
+#endif
+
+bool ensureParentDirectory(const std::filesystem::path& path,
+                           std::string* error_out) {
+    const auto parent = path.parent_path();
+    if (parent.empty()) {
+        return true;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(parent, ec);
+    if (ec) {
+        if (error_out) {
+            *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+                         "': " + Utils::formatErrorCode(ec);
+        }
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+uint64_t currentProcessId() noexcept {
+#ifdef _WIN32
+    return static_cast<uint64_t>(GetCurrentProcessId());
+#else
+    return static_cast<uint64_t>(getpid());
+#endif
+}
+
+uint64_t nextTempSequence() noexcept {
+    static std::atomic<uint64_t> s_temp_seq{0};
+    return s_temp_seq.fetch_add(1, std::memory_order_relaxed);
+}
 
 bool moveFileReplace(const std::filesystem::path& src,
                      const std::filesystem::path& dst,
@@ -103,38 +148,20 @@ bool moveFileReplace(const std::filesystem::path& src,
     }
     return false;
 #else
+    syncPathBestEffort(src, false);
     std::error_code ec;
     std::filesystem::rename(src, dst, ec);
     if (ec) {
         if (error_out) {
             *error_out = "Failed to move '" + fromUtf8Path(src) + "' -> '" +
-                         fromUtf8Path(dst) + "': " + ec.message();
+                         fromUtf8Path(dst) + "': " + Utils::formatErrorCode(ec);
         }
         return false;
     }
+    syncPathBestEffort(dst.parent_path(), true);
     return true;
 #endif
 }
-
-bool ensureParentDirectory(const std::filesystem::path& path,
-                           std::string* error_out) {
-    const auto parent = path.parent_path();
-    if (parent.empty()) {
-        return true;
-    }
-    std::error_code ec;
-    std::filesystem::create_directories(parent, ec);
-    if (ec) {
-        if (error_out) {
-            *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
-                         "': " + ec.message();
-        }
-        return false;
-    }
-    return true;
-}
-
-} // namespace
 
 AtomicWriteResult writeFileAtomically(const std::filesystem::path& path,
                                       std::string_view content,
@@ -149,8 +176,8 @@ AtomicWriteResult writeFileAtomically(const std::filesystem::path& path,
     }
 
     const std::filesystem::path temp_path = appendUtf8Suffix(
-        path, "." + std::to_string(currentProcessId()) + "." +
-                  std::to_string(nextTempSequence()) + ".tmp");
+        path, ".tmp." + std::to_string(currentProcessId()) + "." +
+                  std::to_string(nextTempSequence()));
 
     {
         std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
@@ -185,7 +212,7 @@ AtomicWriteResult writeFileAtomically(const std::filesystem::path& path,
                 std::filesystem::copy_options::overwrite_existing, copy_ec);
             if (copy_ec) {
                 spdlog::warn("[AtomicFile] Failed to create backup '{}': {}",
-                             fromUtf8Path(bak_path), copy_ec.message());
+                             fromUtf8Path(bak_path), Utils::formatErrorCode(copy_ec));
             }
         }
     }
@@ -209,9 +236,11 @@ AtomicFileTransaction::AtomicFileTransaction(AtomicFileTransaction&& other) noex
     : entries_(std::move(other.entries_)),
       crash_marker_path_(std::move(other.crash_marker_path_)),
       crash_marker_info_(std::move(other.crash_marker_info_)),
+      crash_marker_builder_(std::move(other.crash_marker_builder_)),
       crash_marker_written_(other.crash_marker_written_),
       committed_(other.committed_),
       rolled_back_(other.rolled_back_),
+      backed_up_paths_(std::move(other.backed_up_paths_)),
       failed_restores_(std::move(other.failed_restores_)) {
     other.crash_marker_written_ = false;
     other.committed_ = true;
@@ -230,9 +259,11 @@ AtomicFileTransaction& AtomicFileTransaction::operator=(
     entries_ = std::move(other.entries_);
     crash_marker_path_ = std::move(other.crash_marker_path_);
     crash_marker_info_ = std::move(other.crash_marker_info_);
+    crash_marker_builder_ = std::move(other.crash_marker_builder_);
     crash_marker_written_ = other.crash_marker_written_;
     committed_ = other.committed_;
     rolled_back_ = other.rolled_back_;
+    backed_up_paths_ = std::move(other.backed_up_paths_);
     failed_restores_ = std::move(other.failed_restores_);
     other.crash_marker_written_ = false;
     other.committed_ = true;
@@ -260,9 +291,13 @@ std::filesystem::path AtomicFileTransaction::stagePath(
 
 void AtomicFileTransaction::registerTarget(const std::filesystem::path& target,
                                            const std::filesystem::path& staged_tmp) {
+    const std::string target_key = Utils::pathComparisonKey(target);
     const std::filesystem::path norm_target = target.lexically_normal();
     for (auto& entry : entries_) {
-        if (entry.target.lexically_normal() == norm_target) {
+        const bool same_target = !target_key.empty()
+            ? (Utils::pathComparisonKey(entry.target) == target_key)
+            : (entry.target.lexically_normal() == norm_target);
+        if (same_target) {
             if (entry.staged_tmp != staged_tmp) {
                 removeQuietly(entry.staged_tmp);
             }
@@ -278,6 +313,15 @@ void AtomicFileTransaction::setCrashMarker(const std::filesystem::path& marker_p
                                            std::string_view info) {
     crash_marker_path_ = marker_path;
     crash_marker_info_.assign(info);
+    crash_marker_builder_ = nullptr;
+}
+
+void AtomicFileTransaction::setCrashMarkerBuilder(
+    const std::filesystem::path& marker_path,
+    CrashMarkerBuilder builder) {
+    crash_marker_path_ = marker_path;
+    crash_marker_info_.clear();
+    crash_marker_builder_ = std::move(builder);
 }
 
 AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
@@ -317,7 +361,7 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
         if (exists_ec) {
             const std::string err = "Failed to inspect target '" +
                                     fromUtf8Path(entry.target) + "': " +
-                                    exists_ec.message();
+                                    Utils::formatErrorCode(exists_ec);
             rollback();
             return {false, err};
         }
@@ -334,24 +378,41 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
     }
 
     if (!crash_marker_path_.empty()) {
-        std::string payload = crash_marker_info_;
-        if (payload.empty()) {
-            for (const auto& entry : entries_) {
-                if (entry.had_existing) {
-                    payload += fromUtf8Path(entry.backup_path);
+        std::vector<std::filesystem::path> pending_backups;
+        pending_backups.reserve(entries_.size());
+        for (const auto& entry : entries_) {
+            if (entry.had_existing) {
+                pending_backups.push_back(entry.backup_path);
+            }
+        }
+
+        std::string payload;
+        if (crash_marker_builder_) {
+            if (!pending_backups.empty()) {
+                payload = crash_marker_builder_(pending_backups);
+            }
+        } else {
+            payload = crash_marker_info_;
+            if (payload.empty()) {
+                for (const auto& backup_path : pending_backups) {
+                    payload += fromUtf8Path(backup_path);
                     payload.push_back('\n');
                 }
             }
         }
-        const AtomicWriteResult marker_res =
-            writeFileAtomically(crash_marker_path_, payload, false);
-        if (!marker_res.ok) {
-            rollback();
-            return {false, "Failed to write crash marker: " + marker_res.error};
+
+        if (!payload.empty()) {
+            const AtomicWriteResult marker_res =
+                writeFileAtomically(crash_marker_path_, payload, false);
+            if (!marker_res.ok) {
+                rollback();
+                return {false, "Failed to write crash marker: " + marker_res.error};
+            }
+            crash_marker_written_ = true;
         }
-        crash_marker_written_ = true;
     }
 
+    backed_up_paths_.clear();
     for (auto& entry : entries_) {
         if (!entry.had_existing) {
             continue;
@@ -363,6 +424,7 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
             return {false, rb_err.empty() ? move_err : (move_err + "; rollback: " + rb_err)};
         }
         entry.backed_up = true;
+        backed_up_paths_.push_back(entry.backup_path);
     }
 
     for (auto& entry : entries_) {
@@ -385,6 +447,7 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
                 removeQuietly(entry.backup_path);
             }
         }
+        backed_up_paths_.clear();
     }
 
     committed_ = true;
@@ -429,6 +492,11 @@ bool AtomicFileTransaction::rollback(std::string* error_out) {
     if (crash_marker_written_ && failed_restores_.empty()) {
         removeQuietly(crash_marker_path_);
         crash_marker_written_ = false;
+    }
+    if (failed_restores_.empty()) {
+        backed_up_paths_.clear();
+    } else {
+        backed_up_paths_ = failed_restores_;
     }
 
     rolled_back_ = true;

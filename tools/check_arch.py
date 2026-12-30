@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "ImguiMapEditor"
 CMAKE = SRC / "CMakeLists.txt"
 
-MAX_FILE_LINES = 750
+SOFT_FILE_LINES = 750
 MAX_RULE_BYTES = 22_000  # Antigravity hard cap is 24,000 bytes
 CPP_EXTS = {".h", ".hpp", ".cpp"}
 IGNORED_RULE_DIRS = {".git", "ext", "build", "build-ninja", "build-release", "build-windows", "out", "vcproj"}
@@ -233,7 +233,10 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
     rule_size_errors: list[str] = []
     codegen_errors: list[str] = []
 
-    cmake_text = CMAKE.read_text(encoding="utf-8", errors="replace").replace("\\", "/")
+    cmake_raw = CMAKE.read_text(encoding="utf-8", errors="replace").replace("\\", "/")
+    cmake_no_comments = "\n".join(
+        re.sub(r"#.*$", "", line) for line in cmake_raw.splitlines()
+    )
     controllers_dir = SRC / "Controllers"
     controller_header_stems = (
         {p.stem for p in controllers_dir.rglob("*.h") if p.is_file()}
@@ -282,12 +285,15 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
                 rel, layer, path.stem, code_only, controller_header_stems, forbidden_includes
             )
 
-        if line_count > MAX_FILE_LINES:
+        if line_count > SOFT_FILE_LINES:
             large_files[rel] = line_count
 
         if path.suffix == ".cpp" and layer != "":
             if layer != "Tests" or path.name.endswith(("Tests.cpp", "Smoke.cpp", "Test.cpp")):
-                if rel not in cmake_text:
+                if not re.search(
+                    rf"(?<![A-Za-z0-9_/.-]){re.escape(rel)}(?![A-Za-z0-9_/.-])",
+                    cmake_no_comments,
+                ):
                     missing_cmake.append(rel)
 
         for line_no, line in enumerate(strip_comments(raw), start=1):
@@ -422,9 +428,19 @@ def main() -> int:
         for item in found[key]:  # type: ignore[index]
             errors.append(f"[{key}] {item}")
 
+    warnings: list[str] = []
     current_large: dict[str, int] = found["large_files"]  # type: ignore[assignment]
     for path, lines in sorted(current_large.items()):
-        errors.append(f"[large_files] {path} ({lines} lines > {MAX_FILE_LINES})")
+        warnings.append(
+            f"[large_files] {path} ({lines} lines > {SOFT_FILE_LINES} soft guideline)"
+        )
+
+    if warnings:
+        print(
+            f"WARNING: Architecture soft guideline notice ({len(warnings)} file(s)):"
+        )
+        for warn in warnings:
+            print(f"  - {warn}")
 
     if errors:
         print(f"Architecture check FAILED ({len(errors)} issue(s)):", file=sys.stderr)

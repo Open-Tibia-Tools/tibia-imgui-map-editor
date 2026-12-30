@@ -355,15 +355,32 @@ std::optional<std::string> ClientReadinessEvaluator::tryRelativeToBaseDir(
     }
 
 #ifdef _WIN32
-    const std::string child_gen = Utils::toGenericUtf8Path(norm_child);
-    const std::string base_gen = Utils::toGenericUtf8Path(norm_base);
-    const std::string child_low = Utils::toLowerAscii(child_gen);
-    const std::string base_low = Utils::toLowerAscii(base_gen);
-    if (child_low.size() > base_low.size() && child_low.starts_with(base_low) &&
-        (base_low.ends_with('/') || child_low[base_low.size()] == '/')) {
-        const size_t offset = base_low.ends_with('/') ? base_low.size() : (base_low.size() + 1u);
-        std::string sub = child_gen.substr(offset);
-        if (!sub.empty() && sub != "." && !sub.starts_with("..")) return sub;
+    const std::string base_key = Utils::pathComparisonKey(norm_base);
+    if (!base_key.empty()) {
+        std::vector<std::filesystem::path> segments;
+        std::filesystem::path cur = norm_child;
+        while (!cur.empty()) {
+            if (Utils::pathComparisonKey(cur) == base_key) {
+                if (segments.empty()) {
+                    return std::nullopt;
+                }
+                std::filesystem::path assembled;
+                for (auto it = segments.rbegin(); it != segments.rend(); ++it) {
+                    assembled /= *it;
+                }
+                const std::string sub = Utils::toGenericUtf8Path(assembled);
+                if (!sub.empty() && sub != "." && !sub.starts_with("..")) {
+                    return sub;
+                }
+                return std::nullopt;
+            }
+            const auto parent = cur.parent_path();
+            if (parent == cur) {
+                break;
+            }
+            segments.push_back(cur.filename());
+            cur = parent;
+        }
     }
 #endif
     return std::nullopt;
@@ -378,13 +395,13 @@ std::optional<std::string> ClientReadinessEvaluator::tryRelativeToClientDir(
 bool ClientReadinessEvaluator::pathsEquivalent(const std::filesystem::path& a,
                                                const std::filesystem::path& b) {
     if (a.empty() || b.empty()) return a.empty() && b.empty();
+#ifdef _WIN32
+    return Utils::equalsPathIgnoreCase(a, b);
+#else
     std::error_code ec;
     if (std::filesystem::equivalent(a, b, ec) && !ec) return true;
     const std::string na = Utils::toGenericUtf8Path(normalizeNativePath(a));
     const std::string nb = Utils::toGenericUtf8Path(normalizeNativePath(b));
-#ifdef _WIN32
-    return Utils::equalsIgnoreCaseAscii(na, nb);
-#else
     return na == nb;
 #endif
 }

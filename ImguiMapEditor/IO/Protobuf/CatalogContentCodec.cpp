@@ -358,7 +358,8 @@ bool CatalogContentCodec::loadFromFile(const std::filesystem::path& path,
 
     const uintmax_t file_size = std::filesystem::file_size(path, ec);
     if (ec) {
-        error = std::format("Failed to query size of '{}': {}", path_utf8, ec.message());
+        error = std::format("Failed to query size of '{}': {}", path_utf8,
+                            Utils::formatErrorCode(ec));
         return false;
     }
 

@@ -152,46 +152,57 @@ ClientFormMapper::EditOutcome ClientFormMapper::applyTextField(ClientConfigDraft
         markDirty(draft, "desc");
         break;
     case ClientConfigTextField::ClientPath: {
-        form_state_.client_path.assign(value);
-        const auto raw_path = Utils::toUtf8Path(value);
+        const std::string_view cleaned = Utils::stripSurroundingQuotes(value);
+        form_state_.client_path.assign(cleaned);
+        const auto raw_path = Utils::toUtf8Path(cleaned);
         setClientPath(draft, finalize ? normalizeNativePath(raw_path) : raw_path, finalize);
         outcome.needs_list_refresh = true;
         break;
     }
-    case ClientConfigTextField::DataDirectory:
-        form_state_.data_dir.assign(value);
-        setDataDirectory(draft, value, finalize);
+    case ClientConfigTextField::DataDirectory: {
+        const std::string_view cleaned = Utils::stripSurroundingQuotes(value);
+        form_state_.data_dir.assign(cleaned);
+        setDataDirectory(draft, cleaned, finalize);
         outcome.needs_list_refresh = true;
         break;
-    case ClientConfigTextField::MetadataFile:
-        form_state_.metadata_file.assign(value);
-        setMetadataFile(draft, value, AssetSourceOrigin::UserOverride, finalize);
+    }
+    case ClientConfigTextField::MetadataFile: {
+        const std::string_view cleaned = Utils::stripSurroundingQuotes(value);
+        form_state_.metadata_file.assign(cleaned);
+        setMetadataFile(draft, cleaned, AssetSourceOrigin::UserOverride, finalize);
         outcome.needs_list_refresh = true;
         break;
-    case ClientConfigTextField::SpritesFile:
-        form_state_.sprites_file.assign(value);
-        setSpritesFile(draft, value, AssetSourceOrigin::UserOverride, finalize);
+    }
+    case ClientConfigTextField::SpritesFile: {
+        const std::string_view cleaned = Utils::stripSurroundingQuotes(value);
+        form_state_.sprites_file.assign(cleaned);
+        setSpritesFile(draft, cleaned, AssetSourceOrigin::UserOverride, finalize);
         outcome.needs_list_refresh = true;
         break;
-    case ClientConfigTextField::ItemsDbPath:
-        form_state_.items_db.assign(value);
-        if (finalize && value.empty()) {
+    }
+    case ClientConfigTextField::ItemsDbPath: {
+        const std::string_view cleaned = Utils::stripSurroundingQuotes(value);
+        form_state_.items_db.assign(cleaned);
+        if (finalize && cleaned.empty()) {
             resetItemsDbOverride(draft, default_index);
         } else {
-            setItemsDbPath(draft, Utils::toUtf8Path(value),
+            setItemsDbPath(draft, Utils::toUtf8Path(cleaned),
                            AssetSourceOrigin::UserOverride, finalize);
         }
         outcome.needs_list_refresh = true;
         break;
-    case ClientConfigTextField::ItemsXmlPath:
-        form_state_.items_xml.assign(value);
-        if (finalize && value.empty()) {
+    }
+    case ClientConfigTextField::ItemsXmlPath: {
+        const std::string_view cleaned = Utils::stripSurroundingQuotes(value);
+        form_state_.items_xml.assign(cleaned);
+        if (finalize && cleaned.empty()) {
             resetItemsXmlOverride(draft, default_index);
         } else {
-            setItemsXmlPath(draft, Utils::toUtf8Path(value),
+            setItemsXmlPath(draft, Utils::toUtf8Path(cleaned),
                             AssetSourceOrigin::UserOverride, finalize);
         }
         break;
+    }
     case ClientConfigTextField::DatSignature:
         form_state_.dat_signature.assign(value);
         setDatSignatureHex(draft, value);
@@ -481,7 +492,7 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
         const std::string cur_dir = cv.getDataDirectory();
         const bool cur_dir_exists =
             !cur_dir.empty() &&
-            !storage_paths_.resolveVersionDataDir(cur_dir).empty();
+            !storage_paths_.resolveVersionDataDir(Utils::toUtf8Path(cur_dir)).empty();
         cv.setDataSource(Domain::ItemDataSource::Protobuf);
         if (cv.getDatFormat() == Domain::DatFormat::Unknown) {
             cv.setDatFormat(Domain::DatFormat::Format1057);
@@ -513,7 +524,7 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
         if (draft.data_dir_origin != AssetSourceOrigin::UserOverride && stale_proto_dir) {
             std::string healed;
             if (proto_tpl && !proto_tpl->data_directory.empty() &&
-                !storage_paths_.resolveVersionDataDir(proto_tpl->data_directory).empty()) {
+                !storage_paths_.resolveVersionDataDir(Utils::toUtf8Path(proto_tpl->data_directory)).empty()) {
                 healed = proto_tpl->data_directory;
             } else if (detailed.matched_data_directory &&
                        !detailed.matched_data_directory->empty()) {

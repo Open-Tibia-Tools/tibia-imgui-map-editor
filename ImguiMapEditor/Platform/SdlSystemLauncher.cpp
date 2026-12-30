@@ -4,8 +4,20 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_misc.h>
 #include <array>
+#include <cstdint>
 #include <spdlog/spdlog.h>
 #include <system_error>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace MapEditor::Platform {
 
@@ -47,6 +59,14 @@ std::string SdlSystemLauncher::buildFileUri(const std::filesystem::path& path) {
     std::string uri;
     uri.reserve(generic.size() + 16);
 
+#ifndef _WIN32
+    // Collapse redundant leading slashes on POSIX so '//dir/file' never
+    // turns 'dir' into a file:// authority host.
+    while (generic.size() >= 2 && generic[0] == '/' && generic[1] == '/') {
+        generic.erase(generic.begin());
+    }
+#endif
+
     if (generic.size() >= 2 && generic[0] == '/' && generic[1] == '/') {
         // UNC path (//server/share/...) -> file://server/share/...
         uri = "file:";
@@ -77,11 +97,23 @@ std::string SdlSystemLauncher::buildFileUri(const std::filesystem::path& path) {
 
 bool SdlSystemLauncher::openDirectory(const std::filesystem::path& dir) {
     std::error_code ec;
-    if (dir.empty() || !std::filesystem::exists(dir, ec)) {
-        spdlog::warn("Containing folder does not exist: {}", Utils::fromUtf8Path(dir));
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec) || ec) {
+        spdlog::warn("Target path is not an existing directory: {}",
+                     Utils::fromUtf8Path(dir));
         return false;
     }
 
+#ifdef _WIN32
+    const std::filesystem::path abs_dir = Utils::safeAbsolutePath(dir).lexically_normal();
+    const auto result = reinterpret_cast<intptr_t>(ShellExecuteW(
+        nullptr, L"open", abs_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    if (result <= 32) {
+        spdlog::warn("ShellExecuteW failed (code {}) for directory '{}'",
+                     result, Utils::fromUtf8Path(abs_dir));
+        return false;
+    }
+    return true;
+#else
     const std::string uri = buildFileUri(dir);
     if (uri.empty()) {
         spdlog::warn("Failed to build file URI for directory: {}", Utils::fromUtf8Path(dir));
@@ -93,6 +125,7 @@ bool SdlSystemLauncher::openDirectory(const std::filesystem::path& dir) {
         return false;
     }
     return true;
+#endif
 }
 
 } // namespace MapEditor::Platform

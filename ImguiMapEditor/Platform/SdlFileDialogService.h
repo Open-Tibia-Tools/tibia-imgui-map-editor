@@ -51,6 +51,7 @@ public:
                              const char* sdl_error = nullptr);
 
     [[nodiscard]] static std::string normalizeFilterPattern(std::string_view pattern);
+    [[nodiscard]] static std::string sanitizeDefaultFilename(std::string_view filename);
     [[nodiscard]] static std::string formatDefaultDirectoryLocation(
         const std::filesystem::path& dir);
     [[nodiscard]] static std::string formatDefaultSaveLocation(

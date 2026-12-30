@@ -96,7 +96,7 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
       return Domain::SpawnStorageMode::SplitMonsterNpc;
     }
     header_spawn_xml_root =
-        readXmlRootName(dir / toUtf8Path(input.header_spawn_file));
+        readXmlRootName(resolveSidecarFilePath(dir, input.header_spawn_file).path);
     if (header_spawn_xml_root.empty() && !root_lower.empty()) {
       header_spawn_xml_root = root_lower;
     }
@@ -230,7 +230,8 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
   const std::string stem = fromUtf8Path(input.otbm_path.stem());
   std::string spawn_xml_root = Utils::toLowerAscii(input.detected_xml_root);
   if (spawn_xml_root.empty() && has_safe_spawn) {
-    spawn_xml_root = readXmlRootName(dir / toUtf8Path(header_spawn));
+    spawn_xml_root =
+        readXmlRootName(resolveSidecarFilePath(dir, header_spawn).path);
   }
   const bool spawn_is_explicit_split =
       has_safe_npc ||

@@ -334,8 +334,8 @@ ReplaceRulesTomlCodec::loadFromFile(const std::filesystem::path &path) {
   const bool exists = std::filesystem::exists(path, ec);
   if (ec) {
     result.ok = false;
-    result.error =
-        std::format("Failed to stat '{}': {}", path_utf8, ec.message());
+    result.error = std::format("Failed to stat '{}': {}", path_utf8,
+                               Utils::formatErrorCode(ec));
     spdlog::error("[ReplaceRulesTomlCodec] {}", result.error);
     return result;
   }

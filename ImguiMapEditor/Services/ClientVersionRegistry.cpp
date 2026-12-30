@@ -42,7 +42,7 @@ std::filesystem::path resolveDirInRoot(const std::filesystem::path &data_root,
     }
     return {};
   }
-  return storage_paths.resolveVersionDataDir(dir_name);
+  return storage_paths.resolveVersionDataDir(Utils::toUtf8Path(dir_name));
 }
 
 bool hasPackMaterials(const std::filesystem::path &data_root,

@@ -383,6 +383,17 @@ public:
     return true;
   }
 
+  template <typename Func> void forEach(Func &&fn) const {
+    if (size_ == 0) {
+      return;
+    }
+    for (const auto &s : slots_) {
+      if (s.occupied) {
+        fn(s.key);
+      }
+    }
+  }
+
 private:
   struct Slot {
     Key key{};

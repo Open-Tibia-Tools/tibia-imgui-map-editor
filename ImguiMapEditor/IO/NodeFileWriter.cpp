@@ -20,7 +20,7 @@ constexpr size_t kMaxZlibInChunk = 0x40000000u; // 1 GiB cap per uInt chunk
 
 std::string formatErrno(int err) {
     return err == 0 ? std::string("unknown I/O error")
-                    : std::generic_category().message(err);
+                    : Utils::formatErrorCode(std::error_code(err, std::generic_category()));
 }
 
 } // namespace
