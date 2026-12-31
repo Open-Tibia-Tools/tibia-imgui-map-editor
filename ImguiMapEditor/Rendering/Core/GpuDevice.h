@@ -2,9 +2,11 @@
 
 #include "Rendering/Core/GpuHandles.h"
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace MapEditor::Rendering {
 
@@ -34,6 +36,12 @@ public:
   [[nodiscard]] std::string_view getDriverName() const noexcept;
   [[nodiscard]] SDL_GPUShaderFormat getShaderFormats() const noexcept;
   bool waitForIdle() const noexcept;
+
+  static constexpr size_t kDeferredRingSlots = 3u;
+  void deferReleaseTexture(GpuTextureHandle &&texture) noexcept;
+  void advanceFrameAndCollectDeferred() noexcept;
+  void flushDeferredReleases() noexcept;
+  [[nodiscard]] size_t pendingDeferredTextureCount() const noexcept;
 
   [[nodiscard]] SDL_GPUSampler *nearestClamp() const noexcept {
     return nearest_clamp_.get();
@@ -68,6 +76,9 @@ private:
   SDL_GPUDevice *device_ = nullptr;
   GpuSampler nearest_clamp_;
   GpuSampler linear_clamp_;
+  std::array<std::vector<GpuTextureHandle>, kDeferredRingSlots>
+      deferred_textures_{};
+  uint64_t frame_epoch_ = 0u;
 };
 
 } // namespace MapEditor::Rendering

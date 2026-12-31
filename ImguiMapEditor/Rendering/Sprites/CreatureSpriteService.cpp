@@ -117,7 +117,13 @@ Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
     const OutfitColorKey oldest = colorized_tex_lru_.back();
     colorized_tex_lru_.pop_back();
     colorized_tex_lru_map_.erase(oldest);
-    colorized_outfit_cache_.erase(oldest);
+    if (auto evict_it = colorized_outfit_cache_.find(oldest);
+        evict_it != colorized_outfit_cache_.end()) {
+      if (evict_it->second) {
+        device_->deferReleaseTexture(evict_it->second->releaseGpuHandle());
+      }
+      colorized_outfit_cache_.erase(evict_it);
+    }
   }
   return ptr;
 }
@@ -206,6 +212,13 @@ void CreatureSpriteService::clearCache() {
     }
     for (const uint32_t recycled_id : recycled_lut_ids_) {
       atlas_manager_.evictSprite(recycled_id);
+    }
+  }
+  if (device_ != nullptr && device_->isValid()) {
+    for (auto &[key, tex] : colorized_outfit_cache_) {
+      if (tex) {
+        device_->deferReleaseTexture(tex->releaseGpuHandle());
+      }
     }
   }
   colorized_outfit_cache_.clear();

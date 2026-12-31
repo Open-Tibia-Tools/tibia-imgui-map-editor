@@ -48,6 +48,8 @@ public:
                                    const GpuDevice::Options &opts = {});
   void shutdownGpu() noexcept;
   [[nodiscard]] bool isGpuInitialized() const noexcept;
+  void waitForGpuIdle() noexcept;
+  void flushDeferredGpuReleases() noexcept;
 
   [[nodiscard]] GpuDevice *getGpuDevice() noexcept {
     return gpu_device_.isValid() ? &gpu_device_ : nullptr;

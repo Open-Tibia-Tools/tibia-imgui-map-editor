@@ -118,11 +118,22 @@ UiSpriteFactory::UiSpriteFactory(
     std::shared_ptr<IO::ISpriteSource> sprite_source)
     : sprite_source_(std::move(sprite_source)) {}
 
+void UiSpriteFactory::retireCachedTextures() noexcept {
+  if (device_ != nullptr && device_->isValid()) {
+    for (auto &[key, entry] : texture_cache_) {
+      if (entry.texture) {
+        device_->deferReleaseTexture(entry.texture->releaseGpuHandle());
+      }
+    }
+  }
+  texture_cache_.clear();
+  tex_lru_order_.clear();
+  active_tex_limit_ = kBaseTextureCacheLimit;
+}
+
 void UiSpriteFactory::setGpuDevice(Rendering::GpuDevice *device) {
   if (device_ != device) {
-    texture_cache_.clear();
-    tex_lru_order_.clear();
-    active_tex_limit_ = kBaseTextureCacheLimit;
+    retireCachedTextures();
     device_ = device;
   }
 }
@@ -454,7 +465,14 @@ Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
   while (texture_cache_.size() > active_tex_limit_ && !tex_lru_order_.empty()) {
     const uint64_t oldest = tex_lru_order_.back();
     tex_lru_order_.pop_back();
-    texture_cache_.erase(oldest);
+    if (auto evict_it = texture_cache_.find(oldest);
+        evict_it != texture_cache_.end()) {
+      if (evict_it->second.texture) {
+        device_->deferReleaseTexture(
+            evict_it->second.texture->releaseGpuHandle());
+      }
+      texture_cache_.erase(evict_it);
+    }
   }
   return ptr;
 }
@@ -548,9 +566,7 @@ void UiSpriteFactory::ensureGeneration(uint64_t generation) {
 
 void UiSpriteFactory::clearCache() {
   frame_cache_.clear();
-  texture_cache_.clear();
-  tex_lru_order_.clear();
-  active_tex_limit_ = kBaseTextureCacheLimit;
+  retireCachedTextures();
 }
 
 } // namespace MapEditor::Services

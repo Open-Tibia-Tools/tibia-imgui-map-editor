@@ -83,7 +83,8 @@ bool parseHeaderFromBytes(const std::vector<uint8_t> &bytes,
     return false;
   }
   if (!OtbmFastDetail::isValidOtbmMagicBytes(bytes.data(), bytes.size())) {
-    result.error = "Invalid OTBM file magic identifier";
+    result.error =
+        OtbmFastDetail::formatInvalidOtbmMagicError(bytes.data(), bytes.size());
     return false;
   }
 

@@ -61,8 +61,8 @@ public:
 
   /**
    * Rebuilds the catalog when any cache key component changes:
-   * (clientData, itemCount, spriteSource, technicalItems, techVersion,
-   *  brushRegistry, namedBrushEpoch, populateDisplayMetadata).
+   * (clientData, catalogEpoch, itemCount, spriteSource, technicalItems,
+   *  techVersion, brushRegistry, namedBrushEpoch, populateDisplayMetadata).
    * Returns true if a rebuild occurred.
    */
   bool syncSourceIfNeeded(const SourceContext &ctx);
@@ -105,6 +105,7 @@ private:
   void rebuildVisibleIdBuffers();
 
   const Services::ClientDataService *cachedClientData_ = nullptr;
+  uint64_t cachedCatalogEpoch_ = 0u;
   size_t cachedItemCount_ = 0u;
   const IO::ISpriteSource *cachedSpriteSource_ = nullptr;
   const Services::TechnicalItemRegistry *cachedTechnicalItems_ = nullptr;

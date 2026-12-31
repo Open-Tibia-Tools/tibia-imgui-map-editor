@@ -10,6 +10,7 @@
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/IZoneStore.h"
 #include "IO/NodeFileWriter.h"
+#include "IO/Otbm/OtbmFastMetaParser.h"
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "IO/Otbm/OtbmItemAttrCodec.h"
 #include "IO/Otbm/OtbmReader.h"
@@ -22,12 +23,14 @@
 #include "OtbmParityRegressionHelpers.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <string_view>
 #include <vector>
 
@@ -476,11 +479,68 @@ inline void testStringDiagnosticsSubtypeClampAndCustomSplitSpawn(
   }
 }
 
+inline void testInvalidOtbmMagicDiagnosticsClassifyMhtmlHtmlXmlAndArchives(
+    const fs::path &dir, const ItemDefinitionStore &store) {
+  auto writeRaw = [&](const char *name, std::string_view bytes) -> fs::path {
+    const fs::path p = dir / name;
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    require(out.good(), std::string("Failed to write test fixture ") + name);
+    return p;
+  };
+
+  const std::array<std::tuple<const char *, std::string_view, const char *>, 7>
+      cases = {{
+          {"fake_mhtml.otbm",
+           "From: <Saved by Blink>\r\n"
+           "Snapshot-Content-Location: https://torena.rookgaard.pl/admin_files.php?path=world/rook.otbm\r\n"
+           "MIME-Version: 1.0\r\n",
+           "MHTML"},
+          {"fake_html.otbm", "  <!DOCTYPE html><html><body>hi</body></html>",
+           "HTML"},
+          {"fake_xml.otbm", std::string_view("\xEF\xBB\xBF<?xml version=\"1.0\"?><map/>", 30),
+           "XML"},
+          {"fake_zip.otbm", std::string_view("PK\x03\x04\x14\x00\x00\x00test", 12), "ZIP"},
+          {"fake_rar.otbm", std::string_view("Rar!\x1A\x07\x00test", 11), "RAR"},
+          {"fake_7z.otbm", std::string_view("7z\xBC\xAF\x27\x1C\x00\x04test", 12), "7z"},
+          {"fake_raw.otbm", std::string_view("\xDE\xAD\xBE\xEF\xFE\x00", 6), "DE AD BE EF"},
+      }};
+
+  for (const auto &[filename, payload, expected_tag] : cases) {
+    const fs::path p = writeRaw(filename, payload);
+    const auto hdr = OtbmReader::readHeader(p);
+    require(!hdr.success &&
+                hdr.error.find("Invalid OTBM file magic identifier") == 0u &&
+                hdr.error.find(expected_tag) != std::string::npos,
+            std::string("readHeader error mismatch for ") + filename +
+                ": got '" + hdr.error + "'");
+    const auto rd = OtbmReader::read(p, &store);
+    require(!rd.success &&
+                rd.error.find("Invalid OTBM file magic identifier") == 0u &&
+                rd.error.find(expected_tag) != std::string::npos,
+            std::string("read error mismatch for ") + filename + ": got '" +
+                rd.error + "'");
+  }
+
+  require(OtbmFastDetail::formatInvalidOtbmMagicError(nullptr, 0u) ==
+              "Invalid OTBM file magic identifier",
+          "nullptr magic diagnostic mismatch");
+  require(OtbmFastDetail::formatInvalidOtbmMagicError(
+              reinterpret_cast<const uint8_t *>(""), 0u) ==
+              "Invalid OTBM file magic identifier",
+          "empty buffer magic diagnostic mismatch");
+  require(OtbmFastDetail::formatInvalidOtbmMagicError(
+              reinterpret_cast<const uint8_t *>("OT"), 2u) ==
+              "Invalid OTBM file magic identifier",
+          "short buffer magic diagnostic mismatch");
+}
+
 inline void runAll(const fs::path &dir, const ItemDefinitionStore &store) {
   testIdConverterRejectsIdsOver65535(dir, store);
   testCustomFlagZoneCodecRoundTripAndIdConverter(dir, store);
   testCanaryDuplicateTileClearsOldZonesAndPositions(dir, store);
   testStringDiagnosticsSubtypeClampAndCustomSplitSpawn(dir, store);
+  testInvalidOtbmMagicDiagnosticsClassifyMhtmlHtmlXmlAndArchives(dir, store);
 }
 
 } // namespace OtbmHardeningTests

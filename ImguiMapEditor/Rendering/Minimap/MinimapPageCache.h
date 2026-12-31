@@ -20,6 +20,7 @@ class ClientDataService;
 
 namespace Rendering {
 
+class GpuDevice;
 class GpuStagingRing;
 
 /**
@@ -53,7 +54,7 @@ public:
    * non-empty chunks (empty void is never allocated).
    */
   [[nodiscard]] SDL_GPUTexture *syncAndGetPage(
-      SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass,
+      GpuDevice *device, SDL_GPUCopyPass *copy_pass,
       GpuStagingRing &staging, const Domain::ChunkedMap &map,
       const Services::ClientDataService *client_data, uint64_t map_key,
       int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh);
@@ -111,7 +112,7 @@ private:
                         int32_t page_wx0, int32_t page_wy0,
                         const Services::ClientDataService *client_data);
 
-  SDL_GPUDevice *device_ = nullptr;
+  GpuDevice *device_ = nullptr;
   std::unordered_map<PageKey, PageEntry, PageKeyHash> entries_;
   std::list<PageKey> lru_order_;
 

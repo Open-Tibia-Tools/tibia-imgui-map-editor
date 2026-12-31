@@ -339,15 +339,14 @@ void MinimapRenderer::prepareFloorChunked(
   const int32_t py_max = MinimapPageCache::floorDiv(
       static_cast<int32_t>(std::ceil(vis.max_y)), page_span);
 
-  SDL_GPUDevice *raw_dev = device_->handle();
   for (int32_t py = py_min; py <= py_max; ++py) {
     for (int32_t px = px_min; px <= px_max; ++px) {
       SDL_GPUTexture *tex =
           use_overview
               ? overview_cache_.syncAndGetPage(
-                    raw_dev, copy_pass, staging, map, client_data, map_key,
+                    device_, copy_pass, staging, map, client_data, map_key,
                     floor, px, py, allow_dirty_refresh)
-              : page_cache_.syncAndGetPage(raw_dev, copy_pass, staging, map,
+              : page_cache_.syncAndGetPage(device_, copy_pass, staging, map,
                                            client_data, map_key, floor, px, py,
                                            allow_dirty_refresh);
       if (tex == nullptr) {

@@ -3,6 +3,7 @@
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/MinimapColorTable.h"
+#include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Services/Map/MinimapTileColor.h"
 #include <SDL3/SDL_error.h>
@@ -27,7 +28,12 @@ void MinimapOverviewCache::evictIfNeeded() {
   while (entries_.size() > MAX_PAGES && !lru_order_.empty()) {
     const PageKey oldest = lru_order_.back();
     lru_order_.pop_back();
-    entries_.erase(oldest);
+    if (auto it = entries_.find(oldest); it != entries_.end()) {
+      if (device_ != nullptr && device_->isValid()) {
+        device_->deferReleaseTexture(it->second.texture.releaseHandle());
+      }
+      entries_.erase(it);
+    }
   }
 }
 
@@ -281,11 +287,11 @@ void MinimapOverviewCache::syncChunkUploads(
 }
 
 SDL_GPUTexture *MinimapOverviewCache::syncAndGetPage(
-    SDL_GPUDevice *device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
+    GpuDevice *device, SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
     const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data, uint64_t map_key,
     int16_t floor, int32_t page_x, int32_t page_y, bool allow_dirty_refresh) {
-  if (device == nullptr) {
+  if (device == nullptr || !device->isValid()) {
     return nullptr;
   }
   if (device_ != device) {
@@ -340,8 +346,9 @@ SDL_GPUTexture *MinimapOverviewCache::syncAndGetPage(
   entry.chunk_nonempty.assign(static_cast<size_t>(CHUNKS_PER_PAGE), 0);
   entry.lru_it = lru_order_.begin();
 
-  if (!buildAndUploadNewPage(device, copy_pass, staging, entry, scratch_chunks_,
-                             page_wx0, page_wy0, client_data)) {
+  if (!buildAndUploadNewPage(device->handle(), copy_pass, staging, entry,
+                             scratch_chunks_, page_wx0, page_wy0,
+                             client_data)) {
     lru_order_.erase(entry.lru_it);
     entries_.erase(ins_it);
     return nullptr;
@@ -353,6 +360,9 @@ SDL_GPUTexture *MinimapOverviewCache::syncAndGetPage(
 void MinimapOverviewCache::evictMap(uint64_t map_key) {
   for (auto it = entries_.begin(); it != entries_.end();) {
     if (it->first.map_key == map_key) {
+      if (device_ != nullptr && device_->isValid()) {
+        device_->deferReleaseTexture(it->second.texture.releaseHandle());
+      }
       lru_order_.erase(it->second.lru_it);
       it = entries_.erase(it);
     } else {
@@ -362,6 +372,11 @@ void MinimapOverviewCache::evictMap(uint64_t map_key) {
 }
 
 void MinimapOverviewCache::clear() {
+  if (device_ != nullptr && device_->isValid()) {
+    for (auto &[key, entry] : entries_) {
+      device_->deferReleaseTexture(entry.texture.releaseHandle());
+    }
+  }
   entries_.clear();
   lru_order_.clear();
   device_ = nullptr;

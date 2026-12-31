@@ -258,10 +258,12 @@ void HotkeyController::processKey(Core::KeyCode key, Core::KeyMod mods,
 
     if ((key == Core::KeyCode::Z || key == Core::KeyCode::X) &&
         primary_mods == Core::KeyMod::Shift &&
-        brush_controller_ && brush_controller_->isPaintMode() &&
-        brush_controller_->getActivePaintBrush()->getType() == Brushes::BrushType::Doodad) {
-        brush_controller_->cycleDoodadVariantInPlace(key == Core::KeyCode::Z ? -1 : 1);
-        return;
+        brush_controller_ && brush_controller_->isPaintMode()) {
+        if (const auto* paint_brush = brush_controller_->getActivePaintBrush();
+            paint_brush && paint_brush->getType() == Brushes::BrushType::Doodad) {
+            brush_controller_->cycleDoodadVariantInPlace(key == Core::KeyCode::Z ? -1 : 1);
+            return;
+        }
     }
     if (key == Core::KeyCode::Space &&
         Core::hasMod(primary_mods, Core::KeyMod::Control)) {

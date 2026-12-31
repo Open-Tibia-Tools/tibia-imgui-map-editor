@@ -78,6 +78,7 @@ public:
 
 private:
   void bindSelectionService(Services::Selection::SelectionService *service);
+  void clearGpuOverlayCaches() noexcept;
 
   // Shared GPU silhouette shader/VAO pipeline and deferred submission queue.
   // Declared before overlays so overlays destroy before the shared pipeline.

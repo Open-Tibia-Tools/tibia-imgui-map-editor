@@ -5,9 +5,25 @@
 
 namespace MapEditor::Rendering {
 
+void OverlaySpriteCache::clearCache() {
+  if (device_ != nullptr && device_->isValid()) {
+    for (auto &[id, tex] : cache_) {
+      if (tex) {
+        device_->deferReleaseTexture(tex->releaseGpuHandle());
+      }
+    }
+  }
+  cache_.clear();
+  lru_order_.clear();
+  lru_map_.clear();
+}
+
 void OverlaySpriteCache::setGpuDevice(GpuDevice *device) {
   if (device_ != device) {
     clearCache();
+    if (placeholder_ && device_ != nullptr && device_->isValid()) {
+      device_->deferReleaseTexture(placeholder_->releaseGpuHandle());
+    }
     placeholder_.reset();
     device_ = device;
   }
@@ -74,7 +90,12 @@ Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
     const uint32_t oldest = lru_order_.back();
     lru_order_.pop_back();
     lru_map_.erase(oldest);
-    cache_.erase(oldest);
+    if (auto evict_it = cache_.find(oldest); evict_it != cache_.end()) {
+      if (evict_it->second) {
+        device_->deferReleaseTexture(evict_it->second->releaseGpuHandle());
+      }
+      cache_.erase(evict_it);
+    }
   }
 
   return ptr;

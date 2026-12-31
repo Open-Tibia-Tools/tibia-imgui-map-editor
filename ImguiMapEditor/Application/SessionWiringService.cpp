@@ -238,6 +238,9 @@ void SessionWiringService::deactivateWorkspace(uint32_t target_startup_client) {
   if (ctx_.replace_mediator) {
     ctx_.replace_mediator->onClientUnloaded();
   }
+  if (ctx_.rendering_manager) {
+    ctx_.rendering_manager->waitForGpuIdle();
+  }
   if (ctx_.ui && ctx_.ui->ingame_box_window) {
     ctx_.ui->ingame_box_window->resetRenderer();
   }
@@ -253,6 +256,9 @@ void SessionWiringService::deactivateWorkspace(uint32_t target_startup_client) {
   }
   if (ctx_.version_manager) {
     ctx_.version_manager->releaseAll();
+  }
+  if (ctx_.rendering_manager) {
+    ctx_.rendering_manager->flushDeferredGpuReleases();
   }
   if (ctx_.ui && ctx_.ui->map_operations) {
     ctx_.ui->map_operations->setExistingResources(nullptr, nullptr);

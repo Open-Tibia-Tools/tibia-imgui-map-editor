@@ -119,6 +119,7 @@ void SearchTargetPulseOverlay::setSilhouettePipeline(
 void SearchTargetPulseOverlay::clearCache() noexcept {
   silhouette_cache_.clear();
   upload_tracker_.reset();
+  mask_texture_.reset();
   last_pulse_epoch_ = 0;
 }
 

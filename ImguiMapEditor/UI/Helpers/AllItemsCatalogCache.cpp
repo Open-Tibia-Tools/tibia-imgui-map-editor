@@ -18,6 +18,7 @@ namespace MapEditor::UI {
 
 void AllItemsCatalogCache::clear() noexcept {
   cachedClientData_ = nullptr;
+  cachedCatalogEpoch_ = 0u;
   cachedItemCount_ = 0u;
   cachedSpriteSource_ = nullptr;
   cachedTechnicalItems_ = nullptr;
@@ -50,6 +51,7 @@ void AllItemsCatalogCache::rebuildVisibleIdBuffers() {
 
 bool AllItemsCatalogCache::syncSourceIfNeeded(const SourceContext &ctx) {
   const auto *cd = ctx.clientData;
+  const uint64_t catalogEpoch = cd ? cd->getCatalogEpoch() : 0u;
   const size_t count = cd ? cd->getItemTypes().size() : 0u;
   IO::ISpriteSource *spriteSource = cd ? cd->getSpriteSource().get() : nullptr;
   const auto *tech = ctx.technicalItems;
@@ -57,7 +59,8 @@ bool AllItemsCatalogCache::syncSourceIfNeeded(const SourceContext &ctx) {
   const auto *brushReg = ctx.brushRegistry;
   const uint64_t namedEpoch = brushReg ? brushReg->getNamedBrushEpoch() : 0u;
 
-  if (cd == cachedClientData_ && count == cachedItemCount_ &&
+  if (cd == cachedClientData_ && catalogEpoch == cachedCatalogEpoch_ &&
+      count == cachedItemCount_ &&
       spriteSource == cachedSpriteSource_ && tech == cachedTechnicalItems_ &&
       techVersion == cachedTechnicalVersion_ &&
       brushReg == cachedBrushRegistry_ && namedEpoch == cachedNamedEpoch_ &&
@@ -66,6 +69,7 @@ bool AllItemsCatalogCache::syncSourceIfNeeded(const SourceContext &ctx) {
   }
 
   cachedClientData_ = cd;
+  cachedCatalogEpoch_ = catalogEpoch;
   cachedItemCount_ = count;
   cachedSpriteSource_ = spriteSource;
   cachedTechnicalItems_ = tech;

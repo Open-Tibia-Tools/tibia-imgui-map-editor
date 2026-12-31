@@ -576,6 +576,26 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     requireCheck(collectSortedIds() ==
                      std::vector<uint16_t>({450u, 100u, 2000u, 300u, 150u}),
                  "ByName descending must sort by unprefixed name descending then unnamed descending");
+
+    // Bumping catalogEpoch with the same ClientDataService* and same item count
+    // must invalidate and rebuild AllItemsCatalogCache.
+    requireCheck(!sortCache.syncSourceIfNeeded({.clientData = &sortClient,
+                                                .populateDisplayMetadata = true}),
+                 "sortCache must hit when catalogEpoch is unchanged");
+    std::vector<Domain::ItemType> renamedItems;
+    renamedItems.push_back(makeNamed(100u, "lush grass"));
+    renamedItems.push_back(makeNamed(2000u, "apple"));
+    renamedItems.push_back(makeNamed(450u, "sand"));
+    renamedItems.push_back(makeNamed(300u, ""));
+    renamedItems.push_back(makeNamed(150u, ""));
+    sortClient.getMutableItemDefinitionStore().setItems(std::move(renamedItems));
+    sortClient.rebuildItemIndexes();
+    requireCheck(sortCache.syncSourceIfNeeded({.clientData = &sortClient,
+                                               .populateDisplayMetadata = true}),
+                 "sortCache must rebuild when catalogEpoch changes with same item count");
+    const auto *renamed100 = sortCache.findByServerId(100u);
+    requireCheck(renamed100 != nullptr && renamed100->listDisplayName == "lush grass",
+                 "sortCache must reflect updated item name after catalogEpoch bump");
   }
 
   // Real headless ImGui AllItemsPaletteView::renderBody() hover & scroll test:

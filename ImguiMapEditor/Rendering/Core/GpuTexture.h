@@ -29,6 +29,7 @@ public:
       uint32_t mip_levels = 1u);
 
   void reset() noexcept;
+  [[nodiscard]] GpuTextureHandle releaseHandle() noexcept;
 
   [[nodiscard]] SDL_GPUTexture *handle() const noexcept {
     return texture_.get();

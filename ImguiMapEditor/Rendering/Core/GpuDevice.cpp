@@ -3,6 +3,7 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_properties.h>
 #include <cstring>
+#include <new>
 #include <spdlog/spdlog.h>
 #include <utility>
 
@@ -13,7 +14,9 @@ GpuDevice::~GpuDevice() { shutdown(); }
 GpuDevice::GpuDevice(GpuDevice &&other) noexcept
     : device_(std::exchange(other.device_, nullptr)),
       nearest_clamp_(std::move(other.nearest_clamp_)),
-      linear_clamp_(std::move(other.linear_clamp_)) {}
+      linear_clamp_(std::move(other.linear_clamp_)),
+      deferred_textures_(std::move(other.deferred_textures_)),
+      frame_epoch_(std::exchange(other.frame_epoch_, 0u)) {}
 
 GpuDevice &GpuDevice::operator=(GpuDevice &&other) noexcept {
   if (this != &other) {
@@ -21,6 +24,8 @@ GpuDevice &GpuDevice::operator=(GpuDevice &&other) noexcept {
     device_ = std::exchange(other.device_, nullptr);
     nearest_clamp_ = std::move(other.nearest_clamp_);
     linear_clamp_ = std::move(other.linear_clamp_);
+    deferred_textures_ = std::move(other.deferred_textures_);
+    frame_epoch_ = std::exchange(other.frame_epoch_, 0u);
   }
   return *this;
 }
@@ -68,6 +73,10 @@ bool GpuDevice::initialize(const Options &options) {
     return false;
   }
 
+  for (auto &slot : deferred_textures_) {
+    slot.reserve(64u);
+  }
+
   spdlog::info("GpuDevice initialized: driver='{}', shader_formats=0x{:x}, "
                "debug_mode={}",
                getDriverName(), static_cast<uint32_t>(getShaderFormats()),
@@ -111,14 +120,51 @@ bool GpuDevice::createSharedSamplers() {
 
 void GpuDevice::shutdown() noexcept {
   if (device_ == nullptr) {
+    flushDeferredReleases();
     return;
   }
 
   SDL_WaitForGPUIdle(device_);
+  flushDeferredReleases();
   nearest_clamp_.reset();
   linear_clamp_.reset();
   SDL_DestroyGPUDevice(device_);
   device_ = nullptr;
+}
+
+void GpuDevice::deferReleaseTexture(GpuTextureHandle &&texture) noexcept {
+  if (!texture.isValid()) {
+    return;
+  }
+  if (device_ == nullptr || texture.device() != device_) {
+    texture.reset();
+    return;
+  }
+  try {
+    deferred_textures_[frame_epoch_ % kDeferredRingSlots].push_back(
+        std::move(texture));
+  } catch (const std::bad_alloc &) {
+    texture.reset();
+  }
+}
+
+void GpuDevice::advanceFrameAndCollectDeferred() noexcept {
+  ++frame_epoch_;
+  deferred_textures_[frame_epoch_ % kDeferredRingSlots].clear();
+}
+
+void GpuDevice::flushDeferredReleases() noexcept {
+  for (auto &slot : deferred_textures_) {
+    slot.clear();
+  }
+}
+
+size_t GpuDevice::pendingDeferredTextureCount() const noexcept {
+  size_t total = 0u;
+  for (const auto &slot : deferred_textures_) {
+    total += slot.size();
+  }
+  return total;
 }
 
 std::string_view GpuDevice::getDriverName() const noexcept {

@@ -1,6 +1,14 @@
 #include "Tests/GpuTestContext.h"
 
+#include "Application/MapTabManager.h"
+#include "Application/SessionLifecycleManager.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
+#include "Domain/Search/SearchSessionState.h"
+#include "Domain/Tile.h"
+#include "IO/ISpriteSource.h"
+#include "Presentation/Overlays/OverlayManager.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
@@ -12,17 +20,31 @@
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Rendering/Core/GpuTexture.h"
 #include "Rendering/Core/SpriteUploadStager.h"
+#include "Rendering/Frame/RenderingManager.h"
+#include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/TextureAtlas.h"
+#include "Rendering/Sprites/CreatureSpriteService.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Sprites/UiSpriteFactory.h"
+#include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
+#include "Services/ViewSettings.h"
+#include "Core/Config.h"
+#include "Core/HighlightSettings.h"
+#include "UI/Map/IMapOverlayHost.h"
+#include "UI/Map/MapViewCamera.h"
 
 #include <SDL3/SDL.h>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <imgui.h>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -672,25 +694,536 @@ void testMinimapRendererEmptyMapReadback(TestSupport::GpuTestContext &ctx,
   std::cout << "[PASS] MinimapRenderer empty ChunkedMap captureCleanRgba\n";
 }
 
+class SyntheticSolidSpriteSource final : public IO::ISpriteSource {
+public:
+  explicit SyntheticSolidSpriteSource(uint32_t count) : count_(count) {}
+
+  uint32_t getSpriteCount() const override { return count_; }
+  uint32_t getSignature() const override { return 0x12345678u; }
+  bool isTransparent() const override { return false; }
+  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t) const override {
+    return {32u, 32u};
+  }
+  std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override {
+    if (sprite_id == 0u || sprite_id > count_) {
+      return std::nullopt;
+    }
+    IO::DecodedSprite spr;
+    spr.width = 32u;
+    spr.height = 32u;
+    spr.rgba_data.resize(32u * 32u * 4u);
+    const uint8_t r = static_cast<uint8_t>(sprite_id & 0xFFu);
+    const uint8_t g = static_cast<uint8_t>((sprite_id >> 8u) & 0xFFu);
+    for (size_t i = 0; i < 32u * 32u; ++i) {
+      spr.rgba_data[i * 4u + 0u] = r;
+      spr.rgba_data[i * 4u + 1u] = g;
+      spr.rgba_data[i * 4u + 2u] = 99u;
+      spr.rgba_data[i * 4u + 3u] = 255u;
+    }
+    return spr;
+  }
+
+private:
+  uint32_t count_ = 0u;
+};
+
+void testUiSpriteFactoryMidFrameLruEvictionKeepsTextureAliveForDraw(
+    TestSupport::GpuTestContext &ctx) {
+  constexpr size_t kLimit = Services::UiSpriteFactory::kBaseTextureCacheLimit;
+  constexpr size_t kOverflow = 64u;
+  constexpr size_t kTotal = kLimit + kOverflow;
+
+  ctx.clearValidationMessages();
+  ctx.device().flushDeferredReleases();
+
+  auto src = std::make_shared<SyntheticSolidSpriteSource>(
+      static_cast<uint32_t>(kTotal));
+  Services::UiSpriteFactory factory(src);
+  factory.setGpuDevice(&ctx.device());
+
+  std::vector<Domain::ItemType> types(kTotal);
+  for (size_t i = 0; i < kTotal; ++i) {
+    auto &t = types[i];
+    t.server_id = static_cast<uint32_t>(100u + i);
+    t.client_id = static_cast<uint32_t>(100u + i);
+    t.width = 1;
+    t.height = 1;
+    t.layers = 1;
+    t.pattern_x = 1;
+    t.pattern_y = 1;
+    t.pattern_z = 1;
+    t.frames = 1;
+    t.sprite_ids = {static_cast<uint32_t>(i + 1u)};
+  }
+
+  Rendering::Texture *first_tex = factory.getItemTexture(&types[0]);
+  require(first_tex != nullptr && first_tex->isValid(),
+          "Initial UiSpriteFactory texture creation failed");
+  const Core::TextureHandle h0 = first_tex->textureHandle();
+
+  // Trigger LRU eviction of early textures within the same unsubmitted frame.
+  for (size_t i = 1; i < kTotal; ++i) {
+    Rendering::Texture *tex = factory.getItemTexture(&types[i]);
+    require(tex != nullptr && tex->isValid(),
+            "UiSpriteFactory texture creation failed at index " +
+                std::to_string(i));
+  }
+
+  require(factory.textureCacheSize() == kLimit,
+          "UiSpriteFactory cache size must stay capped at kBaseTextureCacheLimit");
+  require(ctx.device().pendingDeferredTextureCount() == kOverflow,
+          "Expected exactly " + std::to_string(kOverflow) +
+              " deferred texture releases, got " +
+              std::to_string(ctx.device().pendingDeferredTextureCount()));
+
+  // Read back the evicted handle before advancing frames: it must still be a
+  // live SDL_GPUTexture* with intact RGBA contents and zero validation errors.
+  auto *raw_h0 =
+      reinterpret_cast<SDL_GPUTexture *>(static_cast<uintptr_t>(h0.raw));
+  std::vector<uint8_t> rgba;
+  require(GpuReadback::downloadTextureRgba(ctx.device(), raw_h0, 32u, 32u, rgba),
+          "Evicted UiSpriteFactory texture must remain readable within the same frame");
+  require(nearRgba(sampleRgba(rgba, 32u, 32u, 16u, 16u), 1, 0, 99, 255, 0),
+          "Evicted UiSpriteFactory texture pixel mismatch");
+  require(ctx.validationErrorCount() == 0u,
+          "Mid-frame LRU eviction generated SDL_GPU validation errors");
+
+  // Advancing frames 1 and 2 must keep evicted textures alive; advance 3 drains the ring.
+  ctx.device().advanceFrameAndCollectDeferred();
+  require(ctx.device().pendingDeferredTextureCount() == kOverflow,
+          "Deferred texture ring must still retain evicted textures after 1 frame advance");
+  ctx.device().advanceFrameAndCollectDeferred();
+  require(ctx.device().pendingDeferredTextureCount() == kOverflow,
+          "Deferred texture ring must still retain evicted textures after 2 frame advances");
+  ctx.device().advanceFrameAndCollectDeferred();
+  require(ctx.device().pendingDeferredTextureCount() == 0u,
+          "Deferred texture ring must be empty after 3 frame advances");
+
+  factory.setGpuDevice(nullptr);
+  ctx.device().flushDeferredReleases();
+
+  // Verify OverlaySpriteCache LRU eviction (2048 + 4) and device-detach retirement.
+  {
+    Rendering::OverlaySpriteCache overlay_cache(src, &ctx.device());
+    for (size_t i = 0; i < 2052u; ++i) {
+      require(overlay_cache.tryGetTexture(static_cast<uint32_t>(i + 1u)) != nullptr,
+              "OverlaySpriteCache::tryGetTexture failed");
+    }
+    require(ctx.device().pendingDeferredTextureCount() == 4u,
+            "OverlaySpriteCache LRU eviction must defer 4 textures");
+    for (size_t i = 0; i < GpuDevice::kDeferredRingSlots; ++i) {
+      ctx.device().advanceFrameAndCollectDeferred();
+    }
+    require(ctx.device().pendingDeferredTextureCount() == 0u,
+            "OverlaySpriteCache evicted textures must drain after 3 frame advances");
+    (void)overlay_cache.getTextureOrPlaceholder(0u);
+    overlay_cache.setGpuDevice(nullptr);
+    require(ctx.device().pendingDeferredTextureCount() == 2049u,
+            "OverlaySpriteCache::setGpuDevice(nullptr) must defer all 2048 cached textures plus placeholder");
+    ctx.device().flushDeferredReleases();
+  }
+
+  // Verify CreatureSpriteService LRU eviction (2048 + 4) and clearCache() retirement.
+  {
+    Rendering::AtlasManager creature_atlas;
+    Services::CreatureSpriteService creature_svc(src, creature_atlas);
+    creature_svc.setGpuDevice(&ctx.device());
+    for (size_t i = 0; i < 2052u; ++i) {
+      require(creature_svc.getColorizedOutfitSprite(
+                  1u, 2u, static_cast<uint8_t>(i % 133u),
+                  static_cast<uint8_t>((i / 133u) % 133u), 0u, 0u) != nullptr,
+              "CreatureSpriteService::getColorizedOutfitSprite failed");
+    }
+    require(ctx.device().pendingDeferredTextureCount() == 4u,
+            "CreatureSpriteService LRU eviction must defer 4 textures");
+    creature_svc.clearCache();
+    require(ctx.device().pendingDeferredTextureCount() == 2052u,
+            "CreatureSpriteService::clearCache() must defer remaining 2048 textures");
+    creature_svc.setGpuDevice(nullptr);
+    ctx.device().flushDeferredReleases();
+  }
+  std::cout << "[PASS] UiSpriteFactory mid-frame LRU eviction defers GPU "
+               "texture release across 3 frames\n";
+}
+
+enum class OverlayTeardownMode {
+  ReleaseGpuResources,
+  SetNullContext,
+  SwitchToSecondValidDevice,
+};
+
+void testSearchTargetPulseOverlayReleaseBeforeDeviceShutdown(
+    OverlayTeardownMode mode) {
+  struct ScopedImGuiContext {
+    ImGuiContext *ctx = nullptr;
+    ScopedImGuiContext() {
+      ctx = ImGui::CreateContext();
+      auto &io = ImGui::GetIO();
+      io.DisplaySize = ImVec2(256.0f, 256.0f);
+      unsigned char *pixels = nullptr;
+      int w = 0;
+      int h = 0;
+      io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+      ImGui::NewFrame();
+    }
+    ~ScopedImGuiContext() {
+      if (ctx != nullptr) {
+        ImGui::EndFrame();
+        ImGui::DestroyContext(ctx);
+      }
+    }
+  } imgui_scope;
+
+  TestSupport::GpuValidationLogCapture validation;
+  GpuDevice local_device;
+  const bool local_debug =
+      (mode != OverlayTeardownMode::SwitchToSecondValidDevice);
+  require(local_device.initialize(GpuDevice::Options{.debug_mode = local_debug}),
+          "Local GpuDevice init failed");
+  GpuPipelineCache local_cache;
+  const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
+  require(local_cache.initialize(local_device.handle(), shader_dir),
+          "Local GpuPipelineCache init failed");
+  GpuStagingRing local_staging;
+  require(local_staging.initialize(local_device.handle()),
+          "Local GpuStagingRing init failed");
+
+  auto sprite_src = std::make_shared<SyntheticSolidSpriteSource>(4u);
+  Services::SpriteManager sprite_mgr(sprite_src, false);
+  sprite_mgr.setGpuDevice(&local_device);
+
+  Services::ClientDataService client_data;
+  Domain::ItemType item_type;
+  item_type.server_id = 670u;
+  item_type.client_id = 670u;
+  item_type.width = 1;
+  item_type.height = 1;
+  item_type.layers = 1;
+  item_type.pattern_x = 1;
+  item_type.pattern_y = 1;
+  item_type.pattern_z = 1;
+  item_type.frames = 1;
+  item_type.sprite_ids = {1u};
+  client_data.getMutableItemDefinitionStore().setItems({item_type});
+
+  Domain::ChunkedMap map;
+  map.createNew(64, 64, 1098, 2u, 3u, 57u, "PulseTest");
+  const Domain::Position pos{10, 10, 7};
+  Domain::Tile *tile = map.getOrCreateTile(pos);
+  auto item = std::make_unique<Domain::Item>(670u);
+  item->setType(client_data.getItemTypeByServerId(670u));
+  tile->addItem(std::move(item));
+  const uint64_t instance_id = tile->getItems().front()->getInstanceId();
+  require(instance_id != 0u,
+          "Stamped tile item must have non-zero instance ID");
+
+  Domain::Search::SearchCanvasPulseTarget pulse;
+  pulse.position = pos;
+  pulse.entity_instance_id = instance_id;
+  pulse.item_id = 670u;
+  pulse.kind = Domain::Search::SearchResultKind::GenericItem;
+  pulse.epoch = 1u;
+  pulse.active = true;
+
+  UI::MapViewCamera camera;
+  camera.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(256.0f, 256.0f));
+  camera.setCurrentFloor(7);
+  camera.setZoom(1.0f);
+  camera.centerOnTile(pos);
+
+  Services::ViewSettings view_settings;
+  Core::HighlightSettings highlight;
+
+  // Declare overlay_mgr AFTER local_device so it would crash in ~OverlayManager()
+  // if SearchTargetPulseOverlay::clearCache() forgot mask_texture_.reset().
+  Presentation::OverlayManager overlay_mgr;
+  require(local_staging.mapBatch(true), "local_staging.mapBatch failed");
+  SDL_GPUCommandBuffer *cmd =
+      SDL_AcquireGPUCommandBuffer(local_device.handle());
+  require(cmd != nullptr, "SDL_AcquireGPUCommandBuffer failed");
+  struct ScopedCmdCancel {
+    SDL_GPUCommandBuffer *cmd = nullptr;
+    ~ScopedCmdCancel() {
+      if (cmd != nullptr) {
+        SDL_CancelGPUCommandBuffer(cmd);
+      }
+    }
+  } cmd_guard{cmd};
+  GpuFrameContext frame_ctx;
+  frame_ctx.beginFrame(local_device.handle(), cmd, &local_staging);
+
+  ImDrawList draw_list(ImGui::GetDrawListSharedData());
+  draw_list._ResetForNewFrame();
+  draw_list.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(256.0f, 256.0f), false);
+
+  overlay_mgr.setGpuContext(&local_device, &local_cache, &local_staging,
+                            &frame_ctx);
+  // Begin the per-frame silhouette queue just like MapPanel does.
+  overlay_mgr.renderSelectionOverlays(UI::SelectionOverlayRequest{
+      .drawList = &draw_list,
+      .camera = &camera,
+      .showGrid = false,
+  });
+  overlay_mgr.renderWorldOverlays(UI::WorldOverlayRequest{
+      .drawList = &draw_list,
+      .camera = &camera,
+      .map = &map,
+      .clientData = &client_data,
+      .spriteManager = &sprite_mgr,
+      .viewSettings = &view_settings,
+      .searchPulseTarget = &pulse,
+      .highlightSettings = &highlight,
+  });
+
+  bool saw_silhouette_callback = false;
+  for (const ImDrawCmd &draw_cmd : draw_list.CmdBuffer) {
+    if (draw_cmd.UserCallback != nullptr) {
+      saw_silhouette_callback = true;
+      break;
+    }
+  }
+  require(saw_silhouette_callback,
+          "Expected SearchTargetPulseOverlay to emit silhouette GPU callback");
+
+  require(frame_ctx.flushPendingOverlayUploads(),
+          "flushPendingOverlayUploads failed for SearchTargetPulseOverlay");
+  frame_ctx.endFrame();
+  local_staging.unmapAll();
+  cmd_guard.cmd = nullptr;
+  require(SDL_SubmitGPUCommandBuffer(cmd),
+          "SDL_SubmitGPUCommandBuffer failed");
+  require(local_device.waitForIdle(), "local_device.waitForIdle failed");
+
+  // Shut down GPU resources while overlay_mgr remains alive past
+  // local_device.shutdown(), verifying releaseGpuResources(),
+  // setGpuContext(nullptr, ...), and valid->valid context switching independently.
+  if (mode == OverlayTeardownMode::SwitchToSecondValidDevice) {
+    GpuDevice second_device;
+    require(second_device.initialize(GpuDevice::Options{.debug_mode = true}),
+            "Second GpuDevice init failed");
+    GpuPipelineCache second_cache;
+    require(second_cache.initialize(second_device.handle(), shader_dir),
+            "Second GpuPipelineCache init failed");
+    GpuStagingRing second_staging;
+    require(second_staging.initialize(second_device.handle()),
+            "Second GpuStagingRing init failed");
+
+    overlay_mgr.setGpuContext(&second_device, &second_cache, &second_staging,
+                              nullptr);
+    sprite_mgr.shutdownGpu();
+    local_staging.shutdown();
+    local_cache.shutdown();
+    local_device.shutdown();
+
+    overlay_mgr.releaseGpuResources();
+    second_staging.shutdown();
+    second_cache.shutdown();
+    second_device.shutdown();
+    validation.assertNoValidationErrors();
+
+    std::cout << "[PASS] SearchTargetPulseOverlay releases mask texture before "
+                 "GpuDevice shutdown (valid->valid switch)\n";
+    return;
+  }
+
+  if (mode == OverlayTeardownMode::SetNullContext) {
+    overlay_mgr.setGpuContext(nullptr, nullptr, nullptr, nullptr);
+  } else {
+    overlay_mgr.releaseGpuResources();
+  }
+  sprite_mgr.shutdownGpu();
+  local_staging.shutdown();
+  local_cache.shutdown();
+  local_device.shutdown();
+  validation.assertNoValidationErrors();
+
+  std::cout << "[PASS] SearchTargetPulseOverlay releases mask texture before "
+               "GpuDevice shutdown ("
+            << (mode == OverlayTeardownMode::SetNullContext
+                    ? "setGpuContext(nullptr)"
+                    : "releaseGpuResources()")
+            << ")\n";
+}
+
+void testRenderingManagerMultiSessionReleaseWithInFlightSubmission() {
+  TestSupport::GpuValidationLogCapture validation;
+  RenderingManager rm;
+  rm.setShaderDirectory(Services::StoragePaths{}.findBundledShadersDir());
+  require(rm.initializeGpu(nullptr, GpuDevice::Options{.debug_mode = true}),
+          "RenderingManager::initializeGpu failed");
+
+  auto sprite_src = std::make_shared<SyntheticSolidSpriteSource>(4u);
+  Services::SpriteManager sprite_mgr(sprite_src, false);
+  Services::ClientDataService client_data;
+  Domain::ItemType ground_type;
+  ground_type.server_id = 100u;
+  ground_type.client_id = 100u;
+  ground_type.group = Domain::ItemGroup::Ground;
+  ground_type.width = 1;
+  ground_type.height = 1;
+  ground_type.layers = 1;
+  ground_type.pattern_x = 1;
+  ground_type.pattern_y = 1;
+  ground_type.pattern_z = 1;
+  ground_type.frames = 1;
+  ground_type.minimap_color = 24u;
+  ground_type.sprite_ids = {1u};
+  client_data.getMutableItemDefinitionStore().setItems({ground_type});
+
+  rm.setRenderer(rm.createRenderer(&client_data, &sprite_mgr), &sprite_mgr);
+  require(rm.getRenderer() != nullptr, "RenderingManager::createRenderer failed");
+
+  AppLogic::MapTabManager tab_mgr;
+  tab_mgr.setClientData(&client_data);
+  tab_mgr.setRenderingManager(&rm);
+
+  auto map1 = std::make_unique<Domain::ChunkedMap>();
+  map1->createNew(64, 64, 1098, 2u, 3u, 57u, "Map1");
+  map1->getOrCreateTile(Domain::Position{10, 10, 7})
+      ->setGround(std::make_unique<Domain::Item>(100u));
+  auto map2 = std::make_unique<Domain::ChunkedMap>();
+  map2->createNew(64, 64, 1098, 2u, 3u, 57u, "Map2");
+  map2->getOrCreateTile(Domain::Position{12, 12, 7})
+      ->setGround(std::make_unique<Domain::Item>(100u));
+
+  const int tab1 = tab_mgr.openMap(std::move(map1));
+  const int tab2 = tab_mgr.openMap(std::move(map2));
+  auto *s1 = tab_mgr.getSession(tab1);
+  auto *s2 = tab_mgr.getSession(tab2);
+  require(s1 != nullptr && s2 != nullptr, "MapTabManager::openMap failed");
+  auto *rs1 = rm.getRenderState(s1->getID());
+  auto *rs2 = rm.getRenderState(s2->getID());
+  require(rs1 != nullptr && rs2 != nullptr, "RenderState missing for tab");
+
+  MinimapRenderer minimap;
+  require(minimap.initialize(*rm.getGpuDevice(), *rm.getPipelineCache(),
+                             *rm.getStagingRing()),
+          "MinimapRenderer::initialize failed");
+
+  // Submit GPU work (both MapRenderer and MinimapRenderer) without manual waitForIdle()
+  // before SessionLifecycleManager tears down both sessions. Use separate targets
+  // matching each renderer's D3D12 clear-color hint.
+  GpuRenderTarget map_target(rm.getGpuDevice()->handle());
+  map_target.setClearColorHint(Config::Rendering::VIEWPORT_CLEAR.r,
+                               Config::Rendering::VIEWPORT_CLEAR.g,
+                               Config::Rendering::VIEWPORT_CLEAR.b,
+                               Config::Rendering::VIEWPORT_CLEAR.a);
+  require(map_target.resize(96, 64), "map_target.resize failed");
+  GpuRenderTarget minimap_target(rm.getGpuDevice()->handle());
+  minimap_target.setClearColorHint(0.0f, 0.0f, 0.0f, 1.0f);
+  require(minimap_target.resize(96, 64), "minimap_target.resize failed");
+  require(rm.getStagingRing()->mapBatch(true), "staging mapBatch failed");
+  SDL_GPUCommandBuffer *cmd =
+      SDL_AcquireGPUCommandBuffer(rm.getGpuDevice()->handle());
+  require(cmd != nullptr, "SDL_AcquireGPUCommandBuffer failed");
+  GpuFrameContext frame_ctx;
+  frame_ctx.beginFrame(rm.getGpuDevice()->handle(), cmd, rm.getStagingRing());
+  rm.getRenderer()->setCameraPosition(10.0f, 10.0f);
+  rm.getRenderer()->setFloor(7);
+  rm.getRenderer()->renderToTarget(frame_ctx, map_target, *s1->getMap(), *rs1,
+                                   96, 64, AnimationTicks{});
+  rm.getRenderer()->setCameraPosition(12.0f, 12.0f);
+  rm.getRenderer()->renderToTarget(frame_ctx, map_target, *s2->getMap(), *rs2,
+                                   96, 64, AnimationTicks{});
+  require(minimap.renderViewTo(frame_ctx, minimap_target, 96, 64,
+                               MinimapRenderer::RenderViewParams{
+                                   .map = s1->getMap(),
+                                   .client_data = &client_data,
+                                   .center_x = 10.0,
+                                   .center_y = 10.0,
+                                   .floor = 7,
+                                   .zoom_step = MinimapRenderer::DEFAULT_ZOOM_STEP,
+                               }),
+          "minimap.renderViewTo(map1 fine) failed");
+  require(minimap.renderViewTo(frame_ctx, minimap_target, 96, 64,
+                               MinimapRenderer::RenderViewParams{
+                                   .map = s1->getMap(),
+                                   .client_data = &client_data,
+                                   .center_x = 10.0,
+                                   .center_y = 10.0,
+                                   .floor = 7,
+                                   .zoom_step = 2,
+                               }),
+          "minimap.renderViewTo(map1 overview) failed");
+  require(minimap.renderViewTo(frame_ctx, minimap_target, 96, 64,
+                               MinimapRenderer::RenderViewParams{
+                                   .map = s2->getMap(),
+                                   .client_data = &client_data,
+                                   .center_x = 12.0,
+                                   .center_y = 12.0,
+                                   .floor = 7,
+                                   .zoom_step = MinimapRenderer::DEFAULT_ZOOM_STEP,
+                               }),
+          "minimap.renderViewTo(map2 fine) failed");
+  require(minimap.renderViewTo(frame_ctx, minimap_target, 96, 64,
+                               MinimapRenderer::RenderViewParams{
+                                   .map = s2->getMap(),
+                                   .client_data = &client_data,
+                                   .center_x = 12.0,
+                                   .center_y = 12.0,
+                                   .floor = 7,
+                                   .zoom_step = 2,
+                               }),
+          "minimap.renderViewTo(map2 overview) failed");
+  frame_ctx.endFrame();
+  rm.getStagingRing()->unmapAll();
+  require(SDL_SubmitGPUCommandBuffer(cmd),
+          "SDL_SubmitGPUCommandBuffer failed");
+
+  // Tear down via SessionLifecycleManager::destroyPendingSessions() (which waits for GPU idle).
+  AppLogic::SessionLifecycleManager lifecycle;
+  lifecycle.setSessionDestroyCallback([&minimap](const AppLogic::EditorSession &s) {
+    minimap.forgetMap(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(s.getMap())));
+  });
+  lifecycle.queueSessionsForDestruction(tab_mgr.extractAllSessions());
+  lifecycle.destroyPendingSessions(rm);
+  require(rm.getGpuDevice()->pendingDeferredTextureCount() == 4u,
+          "Expected 2 fine + 2 overview minimap textures deferred on session teardown");
+
+  rm.release();
+  sprite_mgr.shutdownGpu();
+  minimap.shutdown();
+  rm.flushDeferredGpuReleases();
+  map_target.reset();
+  minimap_target.reset();
+  rm.shutdownGpu();
+  validation.assertNoValidationErrors();
+
+  std::cout << "[PASS] RenderingManager multi-session & minimap teardown "
+               "with in-flight submission\n";
+}
+
 } // namespace
 
 int main() {
   try {
-    TestSupport::GpuTestContext ctx(true);
-    GpuPipelineCache pipeline_cache;
+    {
+      TestSupport::GpuTestContext ctx(true);
+      GpuPipelineCache pipeline_cache;
 
-    testDevicePropertiesAndSamplers(ctx);
-    testPipelineCacheCreation(ctx, pipeline_cache);
-    testRenderTargetDrawAndReadback(ctx, pipeline_cache);
-    testRenderTargetZeroResizeAndRecovery(ctx);
-    testStagingRingOverflowAndReset(ctx);
-    testFrameContextDeferredUpload(ctx);
-    testSpriteUploadStagerAndTextureArray(ctx);
-    testTextureAtlasLazyGrowthAndBlit(ctx, pipeline_cache);
-    testMinimapRendererEmptyMapReadback(ctx, pipeline_cache);
+      testDevicePropertiesAndSamplers(ctx);
+      testPipelineCacheCreation(ctx, pipeline_cache);
+      testRenderTargetDrawAndReadback(ctx, pipeline_cache);
+      testRenderTargetZeroResizeAndRecovery(ctx);
+      testStagingRingOverflowAndReset(ctx);
+      testFrameContextDeferredUpload(ctx);
+      testSpriteUploadStagerAndTextureArray(ctx);
+      testTextureAtlasLazyGrowthAndBlit(ctx, pipeline_cache);
+      testMinimapRendererEmptyMapReadback(ctx, pipeline_cache);
+      testUiSpriteFactoryMidFrameLruEvictionKeepsTextureAliveForDraw(ctx);
 
-    pipeline_cache.shutdown();
-    ctx.assertNoValidationErrors();
+      pipeline_cache.shutdown();
+      ctx.device().shutdown();
+      ctx.assertNoValidationErrors();
+    }
+
+    testSearchTargetPulseOverlayReleaseBeforeDeviceShutdown(
+        OverlayTeardownMode::ReleaseGpuResources);
+    testSearchTargetPulseOverlayReleaseBeforeDeviceShutdown(
+        OverlayTeardownMode::SetNullContext);
+    testSearchTargetPulseOverlayReleaseBeforeDeviceShutdown(
+        OverlayTeardownMode::SwitchToSecondValidDevice);
+    testRenderingManagerMultiSessionReleaseWithInFlightSubmission();
 
     std::cout << "ALL SdlGpuValidationAndLifecycleTests PASSED\n";
     return 0;

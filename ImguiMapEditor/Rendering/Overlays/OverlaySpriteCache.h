@@ -56,11 +56,7 @@ public:
   /**
    * Clear all cached textures.
    */
-  void clearCache() {
-    cache_.clear();
-    lru_order_.clear();
-    lru_map_.clear();
-  }
+  void clearCache();
 
 private:
   static constexpr size_t MAX_CACHE_SIZE = 2048u;

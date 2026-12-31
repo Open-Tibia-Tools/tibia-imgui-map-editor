@@ -30,6 +30,7 @@ public:
                             SDL_GPUCopyPass *copy_pass = nullptr);
   void update(const uint8_t *rgba_data, SDL_GPUCopyPass *copy_pass = nullptr);
   void reset() noexcept;
+  [[nodiscard]] GpuTextureHandle releaseGpuHandle() noexcept;
 
   [[nodiscard]] Core::TextureHandle textureHandle() const noexcept {
     return Core::TextureHandle::fromPtr(gpu_texture_.handle());

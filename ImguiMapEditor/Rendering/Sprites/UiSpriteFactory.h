@@ -128,6 +128,7 @@ public:
   }
 
 private:
+  void retireCachedTextures() noexcept;
   Rendering::Texture *getOrUploadTexture(uint64_t key,
                                          const SpriteFrame &frame,
                                          bool is_animated_frame);

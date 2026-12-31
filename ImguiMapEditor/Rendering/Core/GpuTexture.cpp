@@ -73,4 +73,16 @@ void GpuTexture::reset() noexcept {
   usage_ = 0u;
 }
 
+GpuTextureHandle GpuTexture::releaseHandle() noexcept {
+  GpuTextureHandle out = std::move(texture_);
+  width_ = 0u;
+  height_ = 0u;
+  layers_ = 0u;
+  mip_levels_ = 0u;
+  format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
+  type_ = SDL_GPU_TEXTURETYPE_2D;
+  usage_ = 0u;
+  return out;
+}
+
 } // namespace MapEditor::Rendering

@@ -55,6 +55,7 @@ namespace {
 bool PreviewOverlay::initializeGpu(Rendering::GpuDevice &device,
                                    Rendering::GpuPipelineCache &pipelines,
                                    Rendering::GpuStagingRing *staging_ring) {
+  shutdownGpu();
   return atlas_renderer_.initialize(device, pipelines, staging_ring);
 }
 

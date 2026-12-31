@@ -36,6 +36,11 @@ void Texture::reset() noexcept {
   device_ = nullptr;
 }
 
+GpuTextureHandle Texture::releaseGpuHandle() noexcept {
+  device_ = nullptr;
+  return gpu_texture_.releaseHandle();
+}
+
 bool Texture::create(GpuDevice &device, uint32_t width, uint32_t height,
                      const uint8_t *rgba_data, SDL_GPUCopyPass *copy_pass) {
   reset();

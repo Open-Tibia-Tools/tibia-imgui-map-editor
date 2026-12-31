@@ -104,6 +104,16 @@ bool RenderingManager::isGpuInitialized() const noexcept {
          staging_ring_.isInitialized();
 }
 
+void RenderingManager::waitForGpuIdle() noexcept {
+  if (gpu_device_.isValid()) {
+    (void)gpu_device_.waitForIdle();
+  }
+}
+
+void RenderingManager::flushDeferredGpuReleases() noexcept {
+  gpu_device_.flushDeferredReleases();
+}
+
 bool RenderingManager::beginSwapchainFrame(void *native_window_handle) {
   if (!isGpuInitialized() || native_window_handle == nullptr) {
     return false;
@@ -194,6 +204,7 @@ void RenderingManager::endSwapchainRenderPassAndSubmit() {
   }
   frame_context_.endFrame();
   staging_ring_.reset();
+  gpu_device_.advanceFrameAndCollectDeferred();
 }
 
 std::unique_ptr<MapRenderer>
@@ -288,6 +299,7 @@ void RenderingManager::invalidateCache() {
 }
 
 void RenderingManager::release() {
+  waitForGpuIdle();
   if (teleport_preview_) {
     teleport_preview_->releaseGpuResources();
     teleport_preview_.reset();
@@ -299,6 +311,7 @@ void RenderingManager::release() {
   }
   client_version_ = nullptr;
   session_states_.clear();
+  flushDeferredGpuReleases();
 }
 
 RenderState *

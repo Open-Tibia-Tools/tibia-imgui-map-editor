@@ -9,9 +9,11 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_set>
 
@@ -100,6 +102,67 @@ bool isValidOtbmMagicBytes(const uint8_t *data, size_t size) noexcept {
   return is_wildcard || is_otbm;
 }
 
+std::string formatInvalidOtbmMagicError(const uint8_t *data, size_t size) {
+  static constexpr std::string_view kBase = "Invalid OTBM file magic identifier";
+  if (!data || size == 0u) {
+    return std::string(kBase);
+  }
+
+  // Binary archives accidentally renamed to .otbm
+  if (size >= 4u && data[0] == 0x50u && data[1] == 0x4Bu && data[2] == 0x03u &&
+      data[3] == 0x04u) {
+    return std::string(kBase) +
+           " (file is a ZIP archive - extract the .otbm file first)";
+  }
+  if (size >= 4u && data[0] == 0x52u && data[1] == 0x61u && data[2] == 0x72u &&
+      data[3] == 0x21u) {
+    return std::string(kBase) +
+           " (file is a RAR archive - extract the .otbm file first)";
+  }
+  if (size >= 6u && data[0] == 0x37u && data[1] == 0x7Au && data[2] == 0xBCu &&
+      data[3] == 0xAFu && data[4] == 0x27u && data[5] == 0x1Cu) {
+    return std::string(kBase) +
+           " (file is a 7z archive - extract the .otbm file first)";
+  }
+
+  const size_t prefix_len = std::min<size_t>(size, 256u);
+  std::string_view prefix(reinterpret_cast<const char *>(data), prefix_len);
+  if (prefix.size() >= 3u && static_cast<uint8_t>(prefix[0]) == 0xEFu &&
+      static_cast<uint8_t>(prefix[1]) == 0xBBu &&
+      static_cast<uint8_t>(prefix[2]) == 0xBFu) {
+    prefix.remove_prefix(3u);
+  }
+  while (!prefix.empty() && Utils::isAsciiSpace(prefix.front())) {
+    prefix.remove_prefix(1u);
+  }
+
+  if (Utils::startsWithInsensitive(prefix, "From:") ||
+      Utils::containsInsensitive(prefix, "Saved by Blink") ||
+      Utils::containsInsensitive(prefix, "Snapshot-Content-Location:") ||
+      Utils::containsInsensitive(prefix, "MIME-Version:")) {
+    return std::string(kBase) +
+           " (file is a saved MHTML web page, not binary OTBM map data)";
+  }
+  if (Utils::startsWithInsensitive(prefix, "<!doctype html") ||
+      Utils::startsWithInsensitive(prefix, "<html") ||
+      Utils::startsWithInsensitive(prefix, "<head") ||
+      Utils::startsWithInsensitive(prefix, "<body")) {
+    return std::string(kBase) +
+           " (file is an HTML web page, not binary OTBM map data)";
+  }
+  if (Utils::startsWithInsensitive(prefix, "<?xml")) {
+    return std::string(kBase) +
+           " (file is an XML document, not binary OTBM map data)";
+  }
+
+  if (size >= 4u) {
+    return std::format(
+        "{} (expected 'OTBM' or 00 00 00 00, got {:02X} {:02X} {:02X} {:02X})",
+        kBase, data[0], data[1], data[2], data[3]);
+  }
+  return std::string(kBase);
+}
+
 bool loadRawOtbmBytes(const std::filesystem::path &path,
                       std::vector<uint8_t> &raw_bytes, bool &out_is_compressed,
                       std::string &error,
@@ -128,7 +191,7 @@ bool loadRawOtbmBytes(const std::filesystem::path &path,
   }
 
   if (!isValidOtbmMagicBytes(raw_bytes.data(), raw_bytes.size())) {
-    error = "Invalid OTBM file magic identifier";
+    error = formatInvalidOtbmMagicError(raw_bytes.data(), raw_bytes.size());
     return false;
   }
   return true;

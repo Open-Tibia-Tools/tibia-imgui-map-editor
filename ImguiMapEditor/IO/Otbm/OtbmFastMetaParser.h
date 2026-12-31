@@ -30,6 +30,9 @@ struct OtbmHeaderParseOut {
 [[nodiscard]] bool isValidOtbmMagicBytes(const uint8_t *data,
                                          size_t size) noexcept;
 
+[[nodiscard]] std::string formatInvalidOtbmMagicError(const uint8_t *data,
+                                                      size_t size);
+
 /**
  * Load a complete OTBM file (plain or GZIP-compressed) into `raw_bytes` and
  * validate the 4-byte OTBM magic header.
