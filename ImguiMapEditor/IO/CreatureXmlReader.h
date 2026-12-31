@@ -1,10 +1,8 @@
 #pragma once
 #include "Domain/CreatureType.h"
-#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace pugi {
@@ -12,15 +10,6 @@ namespace pugi {
 }
 
 namespace MapEditor::IO {
-
-inline constexpr std::array<std::string_view, 6> kCreatureXmlRelativePaths = {
-    "creatures.xml",
-    "creatures/creatures.xml",
-    "monsters.xml",
-    "npcs.xml",
-    "creatures/monsters.xml",
-    "creatures/npcs.xml",
-};
 
 /**
  * Result of loading creatures.xml
@@ -60,6 +49,17 @@ public:
      * @return Result with success status and loaded creatures
      */
     [[nodiscard]] static CreatureXmlResult read(const std::filesystem::path& path);
+
+    /**
+     * Collect modular creature/monster/NPC XML catalog paths under `base_dir`:
+     *   1. <materials><creatures><include file|folder=.../></creatures></materials>
+     *      in base_dir/materials.xml (safe relative paths only),
+     *   2. standalone root files creatures.xml, monsters.xml, npcs.xml
+     *      (never wildcard-scans root *.xml to avoid spawn/house/zone sidecars),
+     *   3. all *.xml files recursively under base_dir/creatures/.
+     */
+    [[nodiscard]] static std::vector<std::filesystem::path>
+    collectCandidatePaths(const std::filesystem::path& base_dir);
 
 private:
     /**

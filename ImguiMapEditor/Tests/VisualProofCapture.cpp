@@ -3,6 +3,7 @@
 
 #include "Core/HighlightSettings.h"
 #include "Domain/GamePreviewState.h"
+#include "IO/CreatureXmlReader.h"
 #include "IO/HouseXmlReader.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/ZonesXmlReader.h"
@@ -132,10 +133,12 @@ void loadLegacyMaterialsAndXml(const fs::path &data_ver_dir,
   } else if (fs::exists(data_ver_dir / "items.xml", ec)) {
     (void)client_data.loadItemData(data_ver_dir / "items.xml");
   }
-  if (fs::exists(map_dir / "creatures.xml", ec)) {
-    (void)client_data.loadCreatureData(map_dir / "creatures.xml");
-  } else if (fs::exists(data_ver_dir / "creatures.xml", ec)) {
-    (void)client_data.loadCreatureData(data_ver_dir / "creatures.xml");
+  auto creature_files = IO::CreatureXmlReader::collectCandidatePaths(map_dir);
+  if (creature_files.empty()) {
+    creature_files = IO::CreatureXmlReader::collectCandidatePaths(data_ver_dir);
+  }
+  for (const auto &path : creature_files) {
+    (void)client_data.loadCreatureData(path);
   }
 }
 

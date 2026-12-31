@@ -218,7 +218,7 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
     }
   }
 
-  renderDialogs(ctx, &anim_ticks, op_running, top_modal_active, op_running);
+  renderDialogs(ctx, &anim_ticks, top_modal_active, op_running);
 
   const bool want_crosshair =
       !op_running && ctx.state_manager &&
@@ -294,7 +294,7 @@ bool RenderOrchestrator::beginFrame(const AppWiringContext &ctx,
 void RenderOrchestrator::renderEditorState(
     const AppWiringContext &ctx, AppLogic::EditorSession *session,
     int64_t ui_elapsed_ms, const Rendering::AnimationTicks *anim_ticks,
-    bool top_modal_active, bool read_frozen) {
+    bool top_modal_active, bool op_running) {
   auto *ui = ctx.ui;
   auto *sr = ctx.settings_registry;
   auto *app_settings = sr ? &sr->getAppSettings() : nullptr;
@@ -306,7 +306,7 @@ void RenderOrchestrator::renderEditorState(
     ui->ribbon_controller->Render();
     ImGui::EndDisabled();
   }
-  if (read_frozen) {
+  if (op_running) {
     return;
   }
 
@@ -412,7 +412,7 @@ void RenderOrchestrator::renderEditorState(
 
 void RenderOrchestrator::renderDialogs(
     const AppWiringContext &ctx, const Rendering::AnimationTicks *anim_ticks,
-    bool blocking_ui, bool top_modal_active, bool read_frozen) {
+    bool top_modal_active, bool op_running) {
   if (!ctx.dialogs) {
     return;
   }
@@ -436,7 +436,7 @@ void RenderOrchestrator::renderDialogs(
 
   ImGui::BeginDisabled(top_modal_active);
 
-  if (!read_frozen) {
+  if (!op_running) {
     dialogs.import_controller.processResult({
         .tab_manager = ctx.tab_manager,
         .client_data = client_data,
@@ -496,7 +496,7 @@ void RenderOrchestrator::renderDialogs(
     auto &popup = ui->map_operations->getCompatibilityPopup();
     popup.render();
 
-    if (!read_frozen && !blocking_ui && popup.hasResult()) {
+    if (!op_running && popup.hasResult()) {
       const auto result = popup.consumeResult();
       const auto map_path = popup.getMapPath();
 
@@ -530,7 +530,7 @@ void RenderOrchestrator::renderDialogs(
     }
   }
 
-  if (!read_frozen) {
+  if (!op_running) {
     PropertiesWiring::processDialogsFrame(ctx, active, anim_ticks);
     dialogs.set_outfit.render(client_data, sprite_manager);
 
@@ -626,7 +626,7 @@ void RenderOrchestrator::renderDialogs(
     }
   }
 
-  if (ctx.feedback_service && !blocking_ui && !show_progress_modal &&
+  if (ctx.feedback_service && !op_running && !show_progress_modal &&
       !progress_modal_open) {
     dialogs.feedback_modal_host.render(*ctx.feedback_service);
   }

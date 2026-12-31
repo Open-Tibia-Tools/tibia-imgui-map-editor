@@ -1,13 +1,96 @@
 #include "CreatureXmlReader.h"
 
 #include "IO/OutfitXmlParser.h"
+#include "IO/SidecarPathUtils.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
+#include <array>
 #include <spdlog/spdlog.h>
 #include <string_view>
+#include <system_error>
+#include <unordered_set>
 
 namespace MapEditor::IO {
+
+std::vector<std::filesystem::path>
+CreatureXmlReader::collectCandidatePaths(const std::filesystem::path &base_dir) {
+  if (base_dir.empty()) {
+    return {};
+  }
+
+  std::vector<std::filesystem::path> out;
+  std::unordered_set<std::string> seen;
+  auto tryAdd = [&](const std::filesystem::path &cand) {
+    std::error_code ec;
+    if (cand.empty() || !std::filesystem::is_regular_file(cand, ec) || ec) {
+      return;
+    }
+    const std::string key = Utils::pathComparisonKey(cand);
+    if (seen.insert(key).second) {
+      out.push_back(cand);
+    }
+  };
+
+  // (a) Modular <materials><creatures><include .../></creatures></materials>
+  const std::filesystem::path manifest_path = base_dir / "materials.xml";
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(manifest_path, ec) && !ec) {
+    pugi::xml_document doc;
+    std::string err;
+    if (const pugi::xml_node root =
+            XmlUtils::loadXmlFile(manifest_path, "materials", doc, err)) {
+      for (const pugi::xml_node child : root.children()) {
+        if (child.type() != pugi::node_element ||
+            !Utils::equalsIgnoreCaseAscii(child.name(), "creatures")) {
+          continue;
+        }
+        for (const pugi::xml_node inc : child.children()) {
+          if (inc.type() != pugi::node_element ||
+              !Utils::equalsIgnoreCaseAscii(inc.name(), "include")) {
+            continue;
+          }
+          const std::string_view file_sv = inc.attribute("file").as_string();
+          if (!file_sv.empty()) {
+            if (isSafeSidecarPath(file_sv)) {
+              tryAdd(base_dir / Utils::toUtf8Path(file_sv));
+            }
+            continue;
+          }
+          const std::string_view folder_sv =
+              inc.attribute("folder").as_string();
+          if (!folder_sv.empty() && isSafeSidecarPath(folder_sv)) {
+            const bool recursive = inc.attribute("subfolders").as_bool(false);
+            for (const auto &xml_file : XmlUtils::collectXmlFiles(
+                     base_dir / Utils::toUtf8Path(folder_sv), recursive)) {
+              tryAdd(xml_file);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // (b) Standalone root creature catalog files (never wildcard-scan root *.xml
+  //     to avoid spawn/house/zone sidecars such as world-monster.xml).
+  constexpr std::array<std::string_view, 3> kRootCreatureFiles = {
+      "creatures.xml",
+      "monsters.xml",
+      "npcs.xml",
+  };
+  for (const std::string_view name : kRootCreatureFiles) {
+    tryAdd(base_dir / Utils::toUtf8Path(name));
+  }
+
+  // (c) All *.xml files recursively under base_dir/creatures/.
+  for (const auto &xml_file :
+       XmlUtils::collectXmlFiles(base_dir / "creatures", true)) {
+    tryAdd(xml_file);
+  }
+
+  return out;
+}
 
 CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
   CreatureXmlResult result;

@@ -394,16 +394,7 @@ std::optional<std::string> ClientReadinessEvaluator::tryRelativeToClientDir(
 
 bool ClientReadinessEvaluator::pathsEquivalent(const std::filesystem::path& a,
                                                const std::filesystem::path& b) {
-    if (a.empty() || b.empty()) return a.empty() && b.empty();
-#ifdef _WIN32
     return Utils::equalsPathIgnoreCase(a, b);
-#else
-    std::error_code ec;
-    if (std::filesystem::equivalent(a, b, ec) && !ec) return true;
-    const std::string na = Utils::toGenericUtf8Path(normalizeNativePath(a));
-    const std::string nb = Utils::toGenericUtf8Path(normalizeNativePath(b));
-    return na == nb;
-#endif
 }
 
 std::string ClientReadinessEvaluator::folderLeafName(const std::filesystem::path& folder) {

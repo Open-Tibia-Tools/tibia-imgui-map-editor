@@ -1,8 +1,10 @@
 #pragma once
 
+#include "Application/ClientDataWorkerLoader.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/RawBrush.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
@@ -11,7 +13,9 @@
 #include "Brushes/Xml/PaletteXmlReader.h"
 #include "Brushes/Xml/TilesetXmlReader.h"
 #include "Services/ClientDataService.h"
+#include "Services/Map/MapSidecarLoader.h"
 #include "Tests/XmlClientDataFixture.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -307,6 +311,97 @@ inline void runAll(const fs::path &tmp) {
                      badCreatures.creatures[0]->outfit.lookHead == 0u &&
                      badCreatures.creatures[1]->outfit.lookType == 34u,
                  "Out-of-range creature look attributes must not wrap around negative values");
+  }
+
+  // Modular creature XML discovery (creatures/humans.xml, nested subfolders,
+  // <materials><creatures> includes, sidecar exclusion, and path traversal guard).
+  {
+    const fs::path mapDir = tmp / "modular_creatures_map";
+    const fs::path outsideFile = tmp / "outside_secret_creature.xml";
+    writeExtraFile(outsideFile,
+                   "<creatures><monster name=\"Escaped\" looktype=\"99\"/></creatures>");
+    writeExtraFile(mapDir / "materials.xml",
+                   "<materials>"
+                   "  <creatures>"
+                   "    <include file=\"packs/extra_humans.xml\"/>"
+                   "    <include file=\"../outside_secret_creature.xml\"/>"
+                   "  </creatures>"
+                   "</materials>");
+    writeExtraFile(mapDir / "packs" / "extra_humans.xml",
+                   "<creatures><npc name=\"ExtraHuman\" looktype=\"128\"/></creatures>");
+    writeExtraFile(mapDir / "creatures" / "monsters.xml",
+                   "<creatures><monster name=\"CaveRat\" looktype=\"56\"/></creatures>");
+    writeExtraFile(mapDir / "creatures" / "humans.xml",
+                   "<creatures><npc name=\"Villager\" looktype=\"131\"/></creatures>");
+    writeExtraFile(mapDir / "creatures" / "sub" / "bosses.xml",
+                   "<creatures><monster name=\"SubBoss\" looktype=\"35\"/></creatures>");
+    // Root spawn sidecars must NEVER be treated as creature definition catalogs.
+    writeExtraFile(mapDir / "world-monster.xml",
+                   "<monsters><monster centerx=\"100\" centery=\"100\" centerz=\"7\" radius=\"1\">"
+                   "  <monster name=\"SidecarRat\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+                   "</monster></monsters>");
+    writeExtraFile(mapDir / "world-npc.xml",
+                   "<npcs><npc centerx=\"102\" centery=\"100\" centerz=\"7\" radius=\"1\">"
+                   "  <npc name=\"SidecarNpc\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+                   "</npc></npcs>");
+
+    const auto cands = MapEditor::IO::CreatureXmlReader::collectCandidatePaths(mapDir);
+    auto hasFilename = [&](std::string_view name) {
+      return std::ranges::any_of(cands, [&](const fs::path &p) {
+        return MapEditor::Utils::fromUtf8Path(p.filename()) == name;
+      });
+    };
+    requireExtra(hasFilename("extra_humans.xml"),
+                 "collectCandidatePaths must include safe <materials><creatures> file includes");
+    requireExtra(hasFilename("monsters.xml") && hasFilename("humans.xml") &&
+                     hasFilename("bosses.xml"),
+                 "collectCandidatePaths must discover modular creatures/*.xml recursively");
+    requireExtra(!hasFilename("outside_secret_creature.xml"),
+                 "collectCandidatePaths must reject unsafe '../' includes in materials.xml");
+    requireExtra(!hasFilename("world-monster.xml") && !hasFilename("world-npc.xml"),
+                 "collectCandidatePaths must exclude root spawn sidecar XML files");
+
+    // Verify ClientDataWorkerLoader picks up all modular creature catalogs.
+    requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
+                     mapDir, {}),
+                 "hasAuthoritativeCreatureXml must detect modular creatures/*.xml files");
+    MapEditor::Services::ClientDataService cd;
+    requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::tryLoadCreatures(
+                     cd, mapDir, {}, {}),
+                 "tryLoadCreatures must load modular creature XMLs");
+    requireExtra(cd.getCreatureType("CaveRat", false) != nullptr &&
+                     cd.getCreatureType("Villager", true) != nullptr &&
+                     cd.getCreatureType("SubBoss", false) != nullptr &&
+                     cd.getCreatureType("ExtraHuman", true) != nullptr &&
+                     cd.getCreatureType("Escaped", false) == nullptr,
+                 "tryLoadCreatures must load all safe modular creature XMLs and reject traversal");
+
+    // Verify MapSidecarLoader::loadAll discovers the same map-local definitions.
+    MapEditor::Domain::ChunkedMap map;
+    map.createNew(32, 32, 1098, 2, 3, 57);
+    MapEditor::Services::SidecarLoadOptions opts;
+    opts.scan_map_local_creatures = true;
+    std::vector<std::string> warnings;
+    const auto summary = MapEditor::Services::MapSidecarLoader::loadAll(
+        mapDir / "world.otbm", map, opts, warnings);
+    auto hasLocal = [&](std::string_view name, bool is_npc) {
+      return std::ranges::any_of(summary.map_local_creatures,
+                                 [&](const MapEditor::Domain::CreatureType &ct) {
+                                   return ct.name == name && ct.is_npc == is_npc;
+                                 });
+    };
+    requireExtra(hasLocal("CaveRat", false) && hasLocal("Villager", true) &&
+                     hasLocal("SubBoss", false) && hasLocal("ExtraHuman", true) &&
+                     !hasLocal("Escaped", false),
+                 "MapSidecarLoader must scan modular map-local creatures/*.xml and <materials> includes");
+
+    // Verify a directory containing only creatures/humans.xml is authoritative.
+    const fs::path humansOnlyDir = tmp / "humans_only_map";
+    writeExtraFile(humansOnlyDir / "creatures" / "humans.xml",
+                   "<creatures><npc name=\"OnlyHuman\" looktype=\"128\"/></creatures>");
+    requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
+                     humansOnlyDir, {}),
+                 "hasAuthoritativeCreatureXml must recognize creatures/humans.xml alone");
   }
 }
 

@@ -700,14 +700,13 @@ void testWorkspaceMappingIntentUpdatesOnAlreadyDirtyMapPropertiesEdit() {
   std::cout << "[PASS] workspace_mapping_intent_ sync on already-dirty Map Properties edit & Undo/Redo\n";
 }
 
-void testExportMinimapOverwriteScopeAndTabSwitchGuard() {
+void testExportMinimapDirectAsyncStart() {
   TestHarness::ScopedTempDir tmp("tme_safety_export_scope");
   const fs::path out_dir = tmp.path / "exports";
   fs::create_directories(out_dir);
   writeTextFile(out_dir / "world_z7.png", "EXISTING_PNG");
 
   auto map1 = makeSimpleMap(tmp.path / "map1.otbm", 100u);
-  auto map2 = makeSimpleMap(tmp.path / "map2.otbm", 100u);
 
   TestSupport::TrackingOperationRunner runner;
 
@@ -998,7 +997,7 @@ int main() {
     testFindSessionByPathOsCaseSensitivityAndSaveAsOpenTabDedup();
     testMapSaveWarningsSurviveSaveAndClose();
     testWorkspaceMappingIntentUpdatesOnAlreadyDirtyMapPropertiesEdit();
-    testExportMinimapOverwriteScopeAndTabSwitchGuard();
+    testExportMinimapDirectAsyncStart();
     testCleanupBorderizeCancelLeavesCleanMapClean();
     testMapPropertiesTabAConvertedCopyTargetsTabAAndPreservesDraftOnCancel();
     std::cout << "ALL SafetyGuardsTests PASSED\n";

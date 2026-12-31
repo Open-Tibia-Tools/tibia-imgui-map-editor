@@ -300,10 +300,17 @@ void testPathCaseCompareAndCreatureCycles(const fs::path &root) {
   const fs::path upper_dir = root / Utils::toUtf8Path(kPtDirUpperUtf8);
   fs::create_directories(lower_dir);
 
+#ifdef _WIN32
   require(Utils::equalsPathIgnoreCase(lower_dir, upper_dir),
-          "equalsPathIgnoreCase must match Brazilian-Portuguese uppercase/lowercase");
+          "equalsPathIgnoreCase must match Brazilian-Portuguese uppercase/lowercase on Windows");
   require(Utils::equalsPathIgnoreCase(lower_dir / "", upper_dir),
-          "equalsPathIgnoreCase must normalize trailing separators");
+          "equalsPathIgnoreCase must normalize trailing separators on Windows");
+#else
+  require(!Utils::equalsPathIgnoreCase(lower_dir, upper_dir),
+          "equalsPathIgnoreCase must distinguish mixed case on POSIX");
+  require(Utils::equalsPathIgnoreCase(lower_dir / "", lower_dir),
+          "equalsPathIgnoreCase must normalize trailing separators on POSIX");
+#endif
   require(!Utils::equalsPathIgnoreCase(lower_dir, root / "other"),
           "equalsPathIgnoreCase must distinguish different paths");
 

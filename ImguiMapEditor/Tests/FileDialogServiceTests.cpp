@@ -237,7 +237,7 @@ void testSystemLauncherUri() {
             "openDirectory must return false for non-existent folder");
 }
 
-void testSequentialSaveAllModifiedAsync() {
+void testSequentialSaveSessionAsync() {
     TestHarness::ScopedTempDir tmp("tme_file_dialog_save_all");
     MapEditor::TestSupport::TempPlatformPaths platform_paths{tmp.path,
                                                              tmp.path / "cfg"};
@@ -607,7 +607,7 @@ int main() {
     testSdlCallbackParsing();
     testWorkerEnqueueDrainAndCancellation();
     testSystemLauncherUri();
-    testSequentialSaveAllModifiedAsync();
+    testSequentialSaveSessionAsync();
     testPolishUtf8DiacriticsRoundTripAndQueueSafety();
     testNonExistentDirWalkupAndSemicolonFilenameSanitization();
     testRelativeDirAbsoluteDotFilenameAndSystemLauncherFileGuard();

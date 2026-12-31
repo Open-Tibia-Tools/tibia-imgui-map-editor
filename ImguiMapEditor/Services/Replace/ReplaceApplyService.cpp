@@ -661,10 +661,6 @@ ReplaceApplyService::applyPlannedOpsToTile(
 ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
                                               const ReplacePlan &plan) {
   auto result = std::make_shared<ReplaceApplyResult>();
-  std::optional<Services::Selection::SelectionService::BatchScope> sel_batch;
-  if (ctx.selection != nullptr) {
-    sel_batch.emplace(*ctx.selection);
-  }
   auto task = createApplyTask({
       .context = ctx,
       .plan = plan,

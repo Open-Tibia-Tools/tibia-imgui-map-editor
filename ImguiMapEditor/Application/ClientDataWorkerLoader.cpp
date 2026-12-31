@@ -104,13 +104,9 @@ bool ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
     const std::filesystem::path &map_dir,
     const std::filesystem::path &client_path) {
   for (const auto &base_dir : {map_dir, client_path}) {
-    if (base_dir.empty()) {
-      continue;
-    }
-    for (const std::string_view rel : IO::kCreatureXmlRelativePaths) {
-      if (isFilePresent(base_dir / Utils::toUtf8Path(rel))) {
-        return true;
-      }
+    if (!base_dir.empty() &&
+        !IO::CreatureXmlReader::collectCandidatePaths(base_dir).empty()) {
+      return true;
     }
   }
   return false;
@@ -299,8 +295,7 @@ bool ClientDataWorkerLoader::tryLoadCreatures(
     if (!isRegularFile(candidate)) {
       return;
     }
-    const std::string key = Utils::toLowerAscii(
-        Utils::toGenericUtf8Path(Utils::safeAbsolutePath(candidate)));
+    const std::string key = Utils::pathComparisonKey(candidate);
     if (!loaded_paths.insert(key).second) {
       return;
     }
@@ -316,8 +311,9 @@ bool ClientDataWorkerLoader::tryLoadCreatures(
     if (base_dir.empty()) {
       return;
     }
-    for (const std::string_view rel : IO::kCreatureXmlRelativePaths) {
-      tryFile(base_dir / Utils::toUtf8Path(rel), source_label, standard);
+    for (const auto &candidate :
+         IO::CreatureXmlReader::collectCandidatePaths(base_dir)) {
+      tryFile(candidate, source_label, standard);
     }
   };
 

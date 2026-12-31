@@ -252,9 +252,19 @@ bool renderInlineNotice(Core::UserFeedback::Severity severity,
       ImGui::SameLine();
     }
   }
+  std::array<char, 64> label_buf{};
+  float wrap_pos = 0.0f;
+  if (!action_label.empty()) {
+    ::MapEditor::Utils::copyTruncate(label_buf, action_label);
+    const float reserved_w = ImGui::CalcTextSize(label_buf.data()).x +
+                             ImGui::GetStyle().FramePadding.x * 2.0f +
+                             ImGui::GetStyle().ItemSpacing.x;
+    wrap_pos = ImGui::GetCursorPosX() +
+               std::max(80.0f, ImGui::GetContentRegionAvail().x - reserved_w);
+  }
   bool clicked = false;
   if (!message.empty()) {
-    ImGui::PushTextWrapPos(0.0f);
+    ImGui::PushTextWrapPos(wrap_pos);
     ImGui::PushStyleColor(ImGuiCol_Text, col);
     ImGui::TextUnformatted(message.data(), message.data() + message.size());
     ImGui::PopStyleColor();
@@ -262,8 +272,6 @@ bool renderInlineNotice(Core::UserFeedback::Severity severity,
   }
   if (!action_label.empty()) {
     ImGui::SameLine();
-    std::array<char, 64> label_buf{};
-    ::MapEditor::Utils::copyTruncate(label_buf, action_label);
     clicked = ImGui::SmallButton(label_buf.data());
     if (!action_tooltip.empty()) {
       SetTooltipOnHover(action_tooltip);

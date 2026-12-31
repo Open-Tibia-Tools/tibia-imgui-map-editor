@@ -338,8 +338,7 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
                     "MenuBar", "Cleared recent files list");
             }
             UI::Utils::SetActionTooltip(
-                true, "Clear all entries from the recent files list.",
-                "Clear all entries from the recent files list.");
+                true, "Clear all entries from the recent files list.");
         }
 
         ImGui::EndMenu();

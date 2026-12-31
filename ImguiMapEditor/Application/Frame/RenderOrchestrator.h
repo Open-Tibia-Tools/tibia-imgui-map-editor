@@ -39,11 +39,10 @@ private:
                          AppLogic::EditorSession *session,
                          int64_t ui_elapsed_ms,
                          const Rendering::AnimationTicks *anim_ticks,
-                         bool top_modal_active, bool read_frozen);
+                         bool top_modal_active, bool op_running);
   void renderDialogs(const AppWiringContext &ctx,
                      const Rendering::AnimationTicks *anim_ticks,
-                     bool blocking_ui, bool top_modal_active,
-                     bool read_frozen);
+                     bool top_modal_active, bool op_running);
   void endFrame(const AppWiringContext &ctx);
 
   Presentation::BackgroundRenderer background_renderer_;

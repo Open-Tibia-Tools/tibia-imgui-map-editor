@@ -289,9 +289,10 @@ inline void appendUniqueString(std::vector<std::string> &dst,
 [[nodiscard]] std::string formatErrorCode(const std::error_code &ec);
 
 /**
- * Unicode case-insensitive path comparison (uses Win32 CompareStringOrdinal on
- * Windows for NTFS-accurate case folding including accented characters, and a
- * UTF-8 Latin/Latin-Extended fallback on POSIX).
+ * Platform-native path equivalence comparison (checks
+ * std::filesystem::equivalent first, then Win32 CompareStringOrdinal on
+ * Windows for NTFS-accurate Unicode case folding, and canonical case-sensitive
+ * UTF-8 comparison on POSIX — matching pathComparisonKey).
  */
 [[nodiscard]] bool equalsPathIgnoreCase(const std::filesystem::path &a,
                                         const std::filesystem::path &b);

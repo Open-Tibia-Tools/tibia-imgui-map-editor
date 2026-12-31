@@ -131,18 +131,10 @@ void scanMapLocalCreatureXmls(const std::filesystem::path &map_dir,
     return;
   }
 
-  std::unordered_set<std::string> seen_paths;
-  for (const std::string_view rel : IO::kCreatureXmlRelativePaths) {
-    const std::filesystem::path cand = map_dir / Utils::toUtf8Path(rel);
+  for (const auto &cand :
+       IO::CreatureXmlReader::collectCandidatePaths(map_dir)) {
     if (is_cancelled && is_cancelled()) {
       return;
-    }
-    if (!fileExists(cand)) {
-      continue;
-    }
-    const std::string path_key = Utils::pathComparisonKey(cand);
-    if (!seen_paths.insert(path_key).second) {
-      continue;
     }
     auto parsed = IO::CreatureXmlReader::read(cand);
     Utils::appendUniqueStrings(warnings, parsed.warnings);
