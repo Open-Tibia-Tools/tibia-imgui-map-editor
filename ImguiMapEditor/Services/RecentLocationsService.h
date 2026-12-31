@@ -35,6 +35,8 @@ public:
 
     // Recent maps
     void addRecentMap(const std::filesystem::path& path, uint32_t index);
+    bool removeRecentMap(const std::filesystem::path& path);
+    size_t removeMissingRecentMaps();
     [[nodiscard]] const std::vector<RecentEntry>& getRecentMaps() const { return recent_maps_; }
     void clearRecentMaps() { recent_maps_.clear(); }
 

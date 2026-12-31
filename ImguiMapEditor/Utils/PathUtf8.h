@@ -304,6 +304,14 @@ inline void appendUniqueString(std::vector<std::string> &dst,
 [[nodiscard]] std::string pathComparisonKey(const std::filesystem::path &path);
 
 /**
+ * Return true only when `path` is empty or the filesystem confirms it does not
+ * exist (ENOENT/ENOTDIR), avoiding false positives on permission or
+ * disconnected-drive errors.
+ */
+[[nodiscard]] bool
+isConfirmedMissingPath(const std::filesystem::path &path) noexcept;
+
+/**
  * Find a file in `dir` matching `filename` (exact O(1) check first, then ASCII
  * case-insensitive directory scan sorted deterministically on ties).
  */

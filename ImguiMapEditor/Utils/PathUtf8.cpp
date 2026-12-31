@@ -176,6 +176,18 @@ std::string pathComparisonKey(const std::filesystem::path &path) {
 #endif
 }
 
+bool isConfirmedMissingPath(const std::filesystem::path &path) noexcept {
+  if (path.empty()) {
+    return true;
+  }
+  std::error_code ec;
+  if (std::filesystem::exists(path, ec)) {
+    return false;
+  }
+  return !ec || ec == std::errc::no_such_file_or_directory ||
+         ec == std::errc::not_a_directory;
+}
+
 std::filesystem::path findFileInDirIgnoreCase(const std::filesystem::path &dir,
                                               std::string_view filename) {
   if (dir.empty() || filename.empty()) {

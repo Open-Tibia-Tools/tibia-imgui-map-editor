@@ -103,6 +103,9 @@ public:
   // === State queries ===
   bool isIgnoreSignatures() const { return ignore_signatures_; }
   bool isManualClientOverride() const { return manual_client_override_; }
+  bool isSelectedMapMissing() const noexcept { return selected_map_missing_; }
+  bool isClientNotConfigured() const noexcept { return client_not_configured_; }
+  bool isSignatureMismatch() const noexcept { return signature_mismatch_; }
   bool canLoadNow() const;
   int getSelectedIndex() const { return selected_recent_index_; }
   const SelectedMapInfo &getSelectedMapInfo() const {

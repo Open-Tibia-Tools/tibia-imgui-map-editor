@@ -5,6 +5,7 @@
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "UI/Dialogs/Startup/AvailableClientsPanel.h"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -67,6 +68,9 @@ public:
 
   void refreshRecentMapsCache();
 
+  [[nodiscard]] int stageBrowsedMap(const std::filesystem::path &path);
+  bool evictStagedBrowsedMap(const std::filesystem::path &path);
+
   [[nodiscard]] std::vector<UI::ClientRowCache> buildClientRows() const;
 
   [[nodiscard]] const Domain::ClientVersion *
@@ -101,8 +105,12 @@ public:
   probeSecMapFolder(const std::filesystem::path &folder);
 
 private:
+  [[nodiscard]] static UI::RecentMapEntry
+  buildRecentMapEntry(const std::filesystem::path &path, bool ephemeral);
+
   Services::ConfigService &config_;
   Services::ClientVersionRegistry &registry_;
+  std::optional<std::filesystem::path> staged_browsed_path_;
   std::vector<UI::RecentMapEntry> cached_recent_maps_;
 };
 

@@ -504,9 +504,6 @@ void RenderOrchestrator::renderDialogs(
       case UI::MapCompatibilityPopup::Result::ForceLoad: {
         const std::string utf8_path = Utils::fromUtf8Path(map_path);
         spdlog::info("Force loading incompatible map: {}", utf8_path);
-        if (config) {
-          config->addRecentFile(utf8_path);
-        }
         ui->map_operations->requestDeferredMapLoad(
             map_path, ui->map_operations->getCurrentVersion());
         break;

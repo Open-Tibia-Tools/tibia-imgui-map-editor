@@ -53,10 +53,11 @@ void StartupDialog::initialize(Services::ClientVersionRegistry *registry,
       });
 
   recent_maps_panel_.setDoubleClickCallback(
-      [this](int /*index*/, const RecentMapEntry &entry) {
-        if (entry.exists && canLoadNow()) {
-          pending_result_.action = Action::LoadMap;
-        }
+      [this](int index, const RecentMapEntry &entry) {
+        selected_recent_index_ = index;
+        pending_result_.action = Action::LoadMap;
+        pending_result_.selected_path = entry.path;
+        pending_result_.selected_index = index;
       });
 
   recent_maps_panel_.setRemoveCallback(

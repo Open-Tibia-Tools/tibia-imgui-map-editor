@@ -16,6 +16,7 @@ struct RecentMapEntry {
   std::string last_modified;
   uint32_t detected_version = 0;
   bool exists = true;
+  bool ephemeral = false;
 };
 
 } // namespace UI

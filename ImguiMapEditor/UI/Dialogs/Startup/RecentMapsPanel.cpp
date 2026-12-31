@@ -119,8 +119,7 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
       if (on_selection_) {
         on_selection_(static_cast<int>(idx), entry);
       }
-      if (card_res.double_clicked && entry.exists && load_enabled_ &&
-          on_double_click_) {
+      if (card_res.double_clicked && on_double_click_) {
         on_double_click_(static_cast<int>(idx), entry);
       }
     }

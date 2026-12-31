@@ -1,4 +1,5 @@
 #include "StartupController.h"
+#include "Core/Feedback/FeedbackHelpers.h"
 #include "Domain/NewMapConfig.h"
 #include "Domain/OtbmVersion.h"
 #include "Utils/AsciiStringUtils.h"
@@ -13,6 +14,13 @@
 
 namespace MapEditor {
 namespace AppLogic {
+
+namespace {
+[[nodiscard]] bool isConfirmedMissingError(const std::error_code &ec) noexcept {
+  return !ec || ec == std::errc::no_such_file_or_directory ||
+         ec == std::errc::not_a_directory;
+}
+} // namespace
 
 StartupController::~StartupController() = default;
 
@@ -70,6 +78,10 @@ void StartupController::update() {
     break;
 
   case UI::StartupDialog::Action::LoadMap:
+    if (!result.selected_path.empty() &&
+        result.selected_path != selected_map_path_) {
+      handleMapSelection(result.selected_path, result.selected_index);
+    }
     handleLoadMap();
     break;
 
@@ -155,6 +167,10 @@ void StartupController::clearSelectionState() {
 }
 
 void StartupController::reportLoadError(std::string_view message) {
+  if (!selected_map_path_.empty() &&
+      dashboard_service_.evictStagedBrowsedMap(selected_map_path_)) {
+    clearSelectionState();
+  }
   dialog_.setStatusMessage(std::string(message), true);
 }
 
@@ -170,18 +186,27 @@ void StartupController::handleMapSelection(const std::filesystem::path &path,
 
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
-    UI::SelectedMapInfo missing_info;
-    missing_info.name = Utils::fromUtf8Path(path.filename());
-    missing_info.valid = false;
-    missing_info.description = "Selected map file is missing on disk.";
-    dialog_.setSelectedMapMissing(true);
-    dialog_.setSelectedMapInfo(missing_info);
+    const bool confirmed_missing = isConfirmedMissingError(ec);
+    const std::string err_desc =
+        confirmed_missing
+            ? std::string("Selected map file is missing on disk.")
+            : std::format("Cannot access map file: {}",
+                          Utils::formatErrorCode(ec));
+    UI::SelectedMapInfo err_info;
+    err_info.name = Utils::fromUtf8Path(path.filename());
+    err_info.valid = false;
+    err_info.description = err_desc;
+    dialog_.setSelectedMapMissing(confirmed_missing);
+    dialog_.setSelectedMapInfo(err_info);
     matched_client_index_ = 0;
     dialog_.setClientInfo({});
     dialog_.setSignatureMismatch(false, "");
     dialog_.setClientNotConfigured(false);
     dialog_.setLoadEnabled(false);
-    dialog_.setStatusMessage("Selected map file is missing on disk");
+    dialog_.setStatusMessage(
+        confirmed_missing ? std::string("Selected map file is missing on disk")
+                          : err_desc,
+        true);
     return;
   }
 
@@ -195,7 +220,10 @@ void StartupController::handleMapSelection(const std::filesystem::path &path,
     dialog_.setSignatureMismatch(false, "");
     dialog_.setClientNotConfigured(false);
     dialog_.setLoadEnabled(false);
-    dialog_.setStatusMessage("Failed to read OTBM header");
+    dialog_.setStatusMessage(map_info.description.empty()
+                                 ? "Failed to read OTBM header"
+                                 : map_info.description,
+                             true);
     spdlog::warn("Failed to read map header: {}", map_info.description);
     return;
   }
@@ -307,11 +335,39 @@ void StartupController::handleBrowseMap() {
         }
         const std::filesystem::path &path = res.firstPath();
 
-        config_.addRecentFile(Utils::fromUtf8Path(path));
-        refreshRecentMapsCache();
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(path, ec) && !ec;
+        const UI::SelectedMapInfo map_info =
+            exists ? peekSelectedMapInfo(path, registry_)
+                   : UI::SelectedMapInfo{};
+        if (!exists || !map_info.valid) {
+          const std::string filename = Utils::fromUtf8Path(path.filename());
+          const bool confirmed_missing = isConfirmedMissingError(ec);
+          const std::string reason =
+              !exists
+                  ? (confirmed_missing
+                         ? std::string(
+                               "Selected map file does not exist on disk.")
+                         : std::format("Cannot access map file: {}",
+                                       Utils::formatErrorCode(ec)))
+                  : (map_info.description.empty()
+                         ? std::string("Failed to read OTBM map header.")
+                         : map_info.description);
+          clearSelectionState();
+          dialog_.setStatusMessage(reason, true);
+          Core::UserFeedback::postAlertOrLog(
+              feedback_sink_, Core::UserFeedback::Severity::Error, "Startup",
+              "Invalid Map File",
+              std::format("Cannot open '{}': {}",
+                          filename.empty() ? Utils::fromUtf8Path(path)
+                                           : filename,
+                          reason),
+              {Utils::fromUtf8Path(path)});
+          return;
+        }
 
-        handleMapSelection(path, 0);
-        recent_locations_.addRecentMap(path, matched_client_index_);
+        const int staged_index = dashboard_service_.stageBrowsedMap(path);
+        handleMapSelection(path, staged_index);
       });
 }
 
@@ -364,12 +420,13 @@ void StartupController::handleBrowseSecMap() {
 
         if (probe.status ==
             Presentation::SecFolderProbeResult::Status::Valid) {
+          const int staged_index = dashboard_service_.stageBrowsedMap(path);
+          dialog_.setSelectedIndex(staged_index);
+          dialog_.setSelectedMapMissing(false);
+          dialog_.setManualClientOverride(false);
+          dialog_.setIgnoreSignatures(false);
           dialog_.setStatusMessage("");
-          config_.addRecentFile(Utils::fromUtf8Path(path));
-          refreshRecentMapsCache();
-
           selectSECMapFolder(path);
-          recent_locations_.addRecentMap(path, matched_client_index_);
         } else {
           // Clear stale selection & footer state so prior map's status never
           // leaks onto an invalid or unreadable SEC folder.
@@ -385,6 +442,16 @@ void StartupController::handleBrowseSecMap() {
           dialog_.setClientNotConfigured(false);
           dialog_.setLoadEnabled(false);
           dialog_.setStatusMessage(probe.map_info.description, true);
+
+          const std::string folder_name = Utils::fromUtf8Path(path.filename());
+          Core::UserFeedback::postAlertOrLog(
+              feedback_sink_, Core::UserFeedback::Severity::Error, "Startup",
+              "Invalid SEC Map Folder",
+              std::format("Cannot open '{}': {}",
+                          folder_name.empty() ? Utils::fromUtf8Path(path)
+                                              : folder_name,
+                          probe.map_info.description),
+              {Utils::fromUtf8Path(path)});
 
           if (probe.status ==
               Presentation::SecFolderProbeResult::Status::Unreadable) {
@@ -471,8 +538,8 @@ void StartupController::handleNewMapConfirmed(
         }
         const std::filesystem::path &save_path = res.firstPath();
         if (map_ops_.createAndSaveNewMap(map_config, save_path)) {
-          refreshRecentMapsCache();
-          handleMapSelection(save_path, 0);
+          const int new_index = dashboard_service_.stageBrowsedMap(save_path);
+          handleMapSelection(save_path, new_index);
           if (selected_client_index != 0u) {
             handleClientSelection(selected_client_index);
           }
@@ -481,6 +548,92 @@ void StartupController::handleNewMapConfirmed(
 }
 
 void StartupController::handleLoadMap() {
+  if (!dialog_.canLoadNow()) {
+    if (selected_map_path_.empty()) {
+      Core::UserFeedback::postAlertOrLog(
+          feedback_sink_, Core::UserFeedback::Severity::Info, "Startup",
+          "Load Map", "Select a map before loading.");
+      return;
+    }
+    const std::string filename =
+        Utils::fromUtf8Path(selected_map_path_.filename());
+    const std::string display_name =
+        filename.empty() ? Utils::fromUtf8Path(selected_map_path_) : filename;
+    if (dialog_.isSelectedMapMissing()) {
+      Core::UserFeedback::postAlertOrLog(
+          feedback_sink_, Core::UserFeedback::Severity::Error, "Startup",
+          "Map File Not Found",
+          std::format("Cannot open '{}': Selected map file does not exist on "
+                      "disk.",
+                      display_name),
+          {Utils::fromUtf8Path(selected_map_path_)});
+      return;
+    }
+    if (!dialog_.getSelectedMapInfo().valid) {
+      const std::string reason =
+          dialog_.getSelectedMapInfo().description.empty()
+              ? "Failed to read OTBM map header."
+              : dialog_.getSelectedMapInfo().description;
+      Core::UserFeedback::postAlertOrLog(
+          feedback_sink_, Core::UserFeedback::Severity::Error, "Startup",
+          "Invalid Map File",
+          std::format("Cannot open '{}': {}", display_name, reason),
+          {Utils::fromUtf8Path(selected_map_path_)});
+      return;
+    }
+    if (dialog_.isClientNotConfigured()) {
+      Core::UserFeedback::postAlertOrLog(
+          feedback_sink_, Core::UserFeedback::Severity::Warning, "Startup",
+          "Client Not Configured",
+          "Select or configure a ready client profile before loading.");
+      return;
+    }
+    if (dialog_.isSignatureMismatch()) {
+      const bool is_sec = dialog_.getSelectedMapInfo().is_sec;
+      Core::UserFeedback::postAlertOrLog(
+          feedback_sink_, Core::UserFeedback::Severity::Warning, "Startup",
+          "Client Mismatch",
+          is_sec ? "SEC maps require an SRV client. Select an SRV client "
+                   "profile before loading."
+                 : "The selected client does not match the map items version. "
+                   "Enable 'Force Load' to load anyway.");
+      return;
+    }
+    Core::UserFeedback::postAlertOrLog(
+        feedback_sink_, Core::UserFeedback::Severity::Warning, "Startup",
+        "Load Map",
+        "Unable to load the selected map with the current configuration.");
+    return;
+  }
+
+  if (Utils::isConfirmedMissingPath(selected_map_path_)) {
+    const std::filesystem::path missing_path = selected_map_path_;
+    const std::string filename = Utils::fromUtf8Path(missing_path.filename());
+    const std::string display_name =
+        filename.empty() ? Utils::fromUtf8Path(missing_path) : filename;
+    const int target_idx = dashboard_service_.stageBrowsedMap(missing_path);
+    if (target_idx < 0) {
+      clearSelectionState();
+      dialog_.setStatusMessage("Selected map file is missing on disk", true);
+    } else {
+      handleMapSelection(missing_path, target_idx);
+    }
+    Core::UserFeedback::postAlertOrLog(
+        feedback_sink_, Core::UserFeedback::Severity::Error, "Startup",
+        "Map File Not Found",
+        std::format("Cannot open '{}': Selected map file does not exist on "
+                    "disk.",
+                    display_name),
+        {Utils::fromUtf8Path(missing_path)});
+    return;
+  }
+
+  if (const int target_idx =
+          dashboard_service_.stageBrowsedMap(selected_map_path_);
+      target_idx >= 0) {
+    dialog_.setSelectedIndex(target_idx);
+  }
+
   dialog_.setStatusMessage("");
   spdlog::info("Loading map: {} (ignore_signatures={})",
                Utils::fromUtf8Path(selected_map_path_),
@@ -539,11 +692,19 @@ void StartupController::handleRemoveRecentMap(
   if (dashboard_service_.removeRecentMap(path, selected_map_path_)) {
     clearSelectionState();
   }
+  if (recent_locations_.removeRecentMap(path)) {
+    recent_locations_.saveToConfig(config_);
+    config_.save();
+  }
 }
 
 void StartupController::handleClearMissingRecentMaps() {
   const auto clear_result =
       dashboard_service_.clearMissingRecentMaps(selected_map_path_);
+  if (recent_locations_.removeMissingRecentMaps() > 0u) {
+    recent_locations_.saveToConfig(config_);
+    config_.save();
+  }
   if (selected_map_path_.empty()) {
     return;
   }

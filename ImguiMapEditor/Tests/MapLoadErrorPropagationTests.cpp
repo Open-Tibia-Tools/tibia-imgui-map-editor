@@ -33,6 +33,7 @@
 #include "Tests/SyntheticClientFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
+#include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -349,6 +350,17 @@ void testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError() {
   require(dialog.getStatusMessage().find(".sec") != std::string::npos &&
               dialog.isStatusError(),
           "Invalid SEC folder must populate StartupDialog error status");
+  require(config.getRecentFiles().empty() && recent.getRecentMaps().empty() &&
+              controller.getRecentMaps().empty(),
+          "Invalid SEC folder must never be persisted or staged in Recent Maps");
+  require(feedback.hasPendingModals(),
+          "Invalid SEC folder must queue an error alert modal");
+  const auto sec_modal = feedback.frontModal();
+  require(sec_modal != nullptr && sec_modal->title == "Invalid SEC Map Folder" &&
+              sec_modal->severity == Severity::Error,
+          "Invalid SEC folder modal must report Error severity and clear title");
+  require(feedback.resolveFrontAlert(sec_modal->id),
+          "Failed to resolve SEC error alert modal");
 
   controller.reportLoadError("Client load failed for Canary 15.25");
   require(dialog.getStatusMessage().find("Canary 15.25") != std::string::npos &&
@@ -356,6 +368,605 @@ void testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError() {
           "StartupController::reportLoadError must populate StartupDialog error status");
 
   std::cout << "[PASS] StartupController invalid SEC folder clears stale state & surfaces error\n";
+}
+
+void testStartupBrowseInvalidMapShowsModalAndNeverSavesRecent() {
+  TestHarness::ScopedTempDir tmp("tme_startup_browse_invalid");
+  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage_paths(&platform_paths);
+  Services::ConfigService config;
+  config.setConfigPath(tmp.path / "config.toml");
+  Services::ClientVersionRegistry registry(storage_paths);
+  Services::RecentLocationsService recent;
+  AppLogic::MapTabManager tab_manager;
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  AppStateManager state_manager;
+  FeedbackService feedback;
+  TestSupport::MockFileDialogService file_dialogs;
+
+  AppLogic::OperationCoordinator op_coord;
+  AppLogic::MapOperationHandler map_ops(config, registry, recent, tab_manager,
+                                        brush_registry, tileset_service,
+                                        op_coord);
+  UI::StartupDialog dialog;
+  dialog.initialize(&registry, &config);
+  AppLogic::StartupController controller(dialog, map_ops, config, registry,
+                                         recent, state_manager);
+  controller.setFileDialogService(&file_dialogs);
+  controller.setFeedbackSink(&feedback);
+
+  auto clickToolbarButton = [&](const char *label) {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *toolbar_win =
+        PropertiesUiTestSupport::findWindowContaining("##ToolbarCard");
+    require(toolbar_win != nullptr, "StartupDialog toolbar child must exist");
+    PropertiesUiTestSupport::activateItem(toolbar_win,
+                                          toolbar_win->GetID(label), step);
+    controller.update();
+    file_dialogs.drainMainThreadCallbacks();
+  };
+
+  // 1. Browsing an MHTML file disguised as Torena.otbm must NOT save it to
+  //    Recent Maps and must show an Error alert modal via FeedbackModalHost.
+  const fs::path fake_map = tmp.path / "Torena.otbm";
+  {
+    std::ofstream out(fake_map, std::ios::binary | std::ios::trunc);
+    out << "From: <Saved by Blink>\r\n"
+           "Snapshot-Content-Location: https://torena.rookgaard.pl/world/rook.otbm\r\n"
+           "MIME-Version: 1.0\r\n";
+    require(out.good(), "Failed to write fake MHTML OTBM fixture");
+  }
+  file_dialogs.next_open_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {fake_map},
+  };
+  clickToolbarButton(ICON_FA_FOLDER_OPEN " Browse Map");
+
+  require(config.getRecentFiles().empty() && recent.getRecentMaps().empty() &&
+              controller.getRecentMaps().empty(),
+          "Invalid MHTML map must never be added to config, RecentLocationsService, or Startup list");
+  require(!dialog.canLoadNow() && !dialog.getSelectedMapInfo().valid &&
+              dialog.isStatusError(),
+          "Invalid MHTML map must leave StartupDialog non-loadable with error status");
+  require(feedback.hasPendingModals(),
+          "Invalid MHTML map browse must queue an error alert modal");
+  const auto alert = feedback.frontModal();
+  require(alert != nullptr && alert->kind == ModalKind::Alert &&
+              alert->severity == Severity::Error &&
+              alert->title == "Invalid Map File" &&
+              alert->message.find("Torena.otbm") != std::string::npos &&
+              alert->message.find("MHTML") != std::string::npos,
+          "Invalid map alert must name Torena.otbm and identify MHTML");
+
+  // Render FeedbackModalHost and dismiss [OK].
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    UI::FeedbackModalHost modal_host;
+    auto step = [&]() {
+      TestHarness::runImGuiFrame([&]() { modal_host.render(feedback); });
+    };
+    step();
+    step();
+    ImGuiWindow *popup = ImGui::GetTopMostAndVisiblePopupModal();
+    require(popup != nullptr && modal_host.isModalOpen(),
+            "FeedbackModalHost must open Invalid Map File modal");
+    PropertiesUiTestSupport::activateItem(
+        popup, popup->GetID("###FeedbackOpt_0"), step);
+    step();
+    require(!modal_host.isModalOpen() && !feedback.hasPendingModals(),
+            "Clicking OK must dismiss Invalid Map File modal");
+  }
+
+  // 2. Browsing a valid minimal OTBM file must stage it ephemerally in memory
+  //    without persisting it to config/RecentLocationsService before Load Map,
+  //    and reportLoadError() must evict the staged entry.
+  const fs::path valid_map = tmp.path / "valid_minimal.otbm";
+  {
+    Domain::ChunkedMap map;
+    map.createNew(64, 64, 1098, 2u, 3u, 57u, "ValidMinimal");
+    Domain::ItemDefinitionStore store;
+    const auto wr = IO::OtbmWriter::write(valid_map, map,
+                                          Domain::OtbmVersion::V3, &store);
+    require(wr.success, "Failed to write valid minimal OTBM fixture: " + wr.error);
+  }
+  file_dialogs.next_open_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {valid_map},
+  };
+  clickToolbarButton(ICON_FA_FOLDER_OPEN " Browse Map");
+
+  require(controller.getRecentMaps().size() == 1u &&
+              controller.getRecentMaps().front().ephemeral &&
+              dialog.getSelectedIndex() == 0 &&
+              config.getRecentFiles().empty() &&
+              recent.getRecentMaps().empty(),
+          "Valid browsed map must be staged ephemerally only until Load Map succeeds");
+
+  controller.reportLoadError("Truncated OTBM stream");
+  require(controller.getRecentMaps().empty() &&
+              config.getRecentFiles().empty() &&
+              recent.getRecentMaps().empty(),
+          "reportLoadError must evict ephemerally staged map entry");
+  require(dialog.getSelectedIndex() == -1 && !dialog.canLoadNow() &&
+              dialog.isStatusError(),
+          "reportLoadError must clear selection index, disable load, and set error status");
+
+  // 3. Removing a persisted entry via StartupDialog Action::RemoveRecentMap
+  //    must remove it from BOTH config.getRecentFiles() and RecentLocationsService.
+  config.addRecentFile(Utils::fromUtf8Path(fake_map));
+  recent.addRecentMap(fake_map, 0u);
+  recent.saveToConfig(config);
+  config.save();
+  controller.refreshCaches();
+  require(controller.getRecentMaps().size() == 1u &&
+              config.getRecentFiles().size() == 1u &&
+              recent.getRecentMaps().size() == 1u,
+          "Precondition: persisted recent entry must exist in both stores");
+
+  // Use the real RecentMapsPanel context-menu / remove flow via headless input:
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *list_win =
+        PropertiesUiTestSupport::findWindowContaining("##RecentMapsList");
+    require(list_win != nullptr, "RecentMapsList window must exist");
+    const ImVec2 row_pos(list_win->Pos.x + 80.0f, list_win->Pos.y + 20.0f);
+    ImGui::GetIO().AddMousePosEvent(row_pos.x, row_pos.y);
+    step();
+    ImGui::GetIO().AddMouseButtonEvent(1, true);
+    step();
+    ImGui::GetIO().AddMouseButtonEvent(1, false);
+    step();
+    step();
+    ImGuiWindow *ctx = nullptr;
+    for (ImGuiWindow *w : ImGui::GetCurrentContext()->Windows) {
+      if (w && w->Active && (w->Flags & ImGuiWindowFlags_Popup)) {
+        ctx = w;
+        break;
+      }
+    }
+    require(ctx != nullptr, "Recent Maps context menu must open on right-click");
+    PropertiesUiTestSupport::activateItem(
+        ctx, ctx->GetID("Remove from Recent Maps"), step);
+    controller.update();
+  }
+  require(config.getRecentFiles().empty() && recent.getRecentMaps().empty() &&
+              controller.getRecentMaps().empty(),
+          "Remove from Recent Maps must delete entry from both config and RecentLocationsService");
+
+  std::cout << "[PASS] StartupController Browse Map validates before staging, shows modal on invalid file, and syncs removal\n";
+}
+
+void testStartupLoadAlertsNewMapAndClearMissing() {
+  TestHarness::ScopedTempDir tmp("tme_startup_alerts_matrix");
+  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage_paths(&platform_paths);
+  Services::ConfigService config;
+  config.setConfigPath(tmp.path / "config.toml");
+  Services::ClientVersionRegistry registry(storage_paths);
+  Services::RecentLocationsService recent;
+  AppLogic::MapTabManager tab_manager;
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  AppStateManager state_manager;
+  FeedbackService feedback;
+  TestSupport::MockFileDialogService file_dialogs;
+
+  AppLogic::OperationCoordinator op_coord;
+  AppLogic::MapOperationHandler map_ops(config, registry, recent, tab_manager,
+                                        brush_registry, tileset_service,
+                                        op_coord);
+  UI::StartupDialog dialog;
+  dialog.initialize(&registry, &config);
+  AppLogic::StartupController controller(dialog, map_ops, config, registry,
+                                         recent, state_manager);
+  controller.setFileDialogService(&file_dialogs);
+  controller.setFeedbackSink(&feedback);
+
+  // 1. stageBrowsedMap must return -1 for a non-existent unpersisted path.
+  {
+    Presentation::StartupDashboardService dash(config, registry);
+    require(dash.stageBrowsedMap(tmp.path / "does_not_exist.otbm") == -1,
+            "stageBrowsedMap must return -1 when unpersisted path does not exist");
+  }
+
+  auto writeValidOtbm = [&](const fs::path &p, uint32_t items_major,
+                            uint32_t items_minor, std::string_view name) {
+    Domain::ChunkedMap map;
+    map.createNew(64, 64, 1098, 2u, items_major, items_minor, std::string(name));
+    Domain::ItemDefinitionStore store;
+    const auto wr =
+        IO::OtbmWriter::write(p, map, Domain::OtbmVersion::V3, &store);
+    require(wr.success, "Failed to write OTBM fixture: " + wr.error);
+  };
+
+  auto doubleClickFirstRow = [&]() {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *list_win =
+        PropertiesUiTestSupport::findWindowContaining("##RecentMapsList");
+    require(list_win != nullptr, "RecentMapsList window must exist");
+    PropertiesUiTestSupport::doubleClickScreenPos(
+        step, list_win->Pos.x + 80.0f, list_win->Pos.y + 20.0f);
+    controller.update();
+  };
+
+  auto expectAlert = [&](std::string_view expected_title,
+                         std::string_view msg_substr = {}) {
+    const auto modal = feedback.frontModal();
+    require(modal != nullptr && modal->kind == ModalKind::Alert &&
+                modal->title == expected_title,
+            std::string("Expected alert modal '") +
+                std::string(expected_title) + "', got: " +
+                (modal ? modal->title : "<none>"));
+    if (!msg_substr.empty()) {
+      require(modal->message.find(msg_substr) != std::string::npos,
+              std::string("Alert '") + std::string(expected_title) +
+                  "' missing substring '" + std::string(msg_substr) +
+                  "': " + modal->message);
+    }
+    require(feedback.resolveFrontAlert(modal->id),
+            "Failed to resolve expected alert modal");
+  };
+
+  // 2. Double-clicking missing persisted entry shows "Map File Not Found".
+  const fs::path missing_map = tmp.path / "gone_map.otbm";
+  config.set("general.recent_files",
+             std::vector<std::string>{Utils::fromUtf8Path(missing_map)});
+  controller.refreshCaches();
+  doubleClickFirstRow();
+  expectAlert("Map File Not Found", "gone_map.otbm");
+
+  // 3. Double-clicking invalid persisted entry shows "Invalid Map File".
+  const fs::path invalid_map = tmp.path / "corrupt.otbm";
+  writeFile(invalid_map, "NOT_AN_OTBM_HEADER");
+  config.set("general.recent_files",
+             std::vector<std::string>{Utils::fromUtf8Path(invalid_map)});
+  controller.refreshCaches();
+  doubleClickFirstRow();
+  expectAlert("Invalid Map File", "corrupt.otbm");
+
+  // 4. Double-clicking valid entry with no configured client shows "Client Not Configured".
+  const fs::path valid_357_map = tmp.path / "valid_357.otbm";
+  writeValidOtbm(valid_357_map, 3u, 57u, "Valid357");
+  config.set("general.recent_files",
+             std::vector<std::string>{Utils::fromUtf8Path(valid_357_map)});
+  controller.refreshCaches();
+  doubleClickFirstRow();
+  expectAlert("Client Not Configured");
+
+  // Register a ready OTB 3.58 client (passes validateClientFilesForLoad).
+  const fs::path ready_client_dir = tmp.path / "ready_otb_358";
+  writeFile(ready_client_dir / "Tibia.dat", "DAT");
+  writeFile(ready_client_dir / "Tibia.spr", "SPR");
+  writeFile(ready_client_dir / "items.otb", "OTBI");
+  auto cv = makeProfile(1u, "Ready OTB 358", ready_client_dir,
+                        Domain::ItemDataSource::OTB);
+  cv.setOtbMajor(3u);
+  cv.setOtbVersion(58u);
+  cv.setCustomItemsDbPath(ready_client_dir / "items.otb");
+  require(registry.addClient(cv), "addClient failed for Ready OTB 358");
+  const uint32_t otb_idx = registry.getAllVersions().back()->getIndex();
+  controller.refreshCaches();
+
+  // 5. Double-clicking valid OTB 3.57 entry with OTB 3.58 client shows "Client Mismatch".
+  controller.selectClientForSwitch(otb_idx);
+  require(dialog.isSignatureMismatch() && !dialog.getSelectedMapInfo().is_sec,
+          "Precondition: OTB 3.57 map with OTB 3.58 client must set signature_mismatch");
+  doubleClickFirstRow();
+  expectAlert("Client Mismatch", "Force Load");
+
+  // 6. Double-clicking valid .sec folder with non-SRV OTB client shows tailored .sec mismatch.
+  const fs::path valid_sec_dir = tmp.path / "valid_sec_folder";
+  writeFile(valid_sec_dir / "1000-1000-07.sec", "");
+  config.set("general.recent_files",
+             std::vector<std::string>{Utils::fromUtf8Path(valid_sec_dir)});
+  controller.refreshCaches();
+  doubleClickFirstRow();
+  // autoMatchClient finds no SRV client -> select the ready OTB client manually first.
+  expectAlert("Client Not Configured");
+  controller.selectClientForSwitch(otb_idx);
+  require(dialog.isSignatureMismatch() && dialog.getSelectedMapInfo().is_sec,
+          "Precondition: .sec folder with OTB client must set signature_mismatch");
+  doubleClickFirstRow();
+  expectAlert("Client Mismatch", "SEC maps require an SRV client");
+
+  // 7. New Map after staged Browse Map clears staged entry and selects index 0 (created_map, !ephemeral).
+  const fs::path staged_map = tmp.path / "staged_a.otbm";
+  const fs::path created_map = tmp.path / "created_map.otbm";
+  writeValidOtbm(staged_map, 3u, 57u, "StagedA");
+  config.set("general.recent_files", std::vector<std::string>{});
+  recent.removeRecentMap(valid_sec_dir);
+  controller.refreshCaches();
+
+  file_dialogs.next_open_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {staged_map},
+  };
+  file_dialogs.next_save_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {created_map},
+  };
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *toolbar_win =
+        PropertiesUiTestSupport::findWindowContaining("##ToolbarCard");
+    require(toolbar_win != nullptr, "StartupDialog toolbar child must exist");
+    PropertiesUiTestSupport::activateItem(
+        toolbar_win, toolbar_win->GetID(ICON_FA_FOLDER_OPEN " Browse Map"),
+        step);
+    controller.update();
+    file_dialogs.drainMainThreadCallbacks();
+    require(controller.getRecentMaps().size() == 1u &&
+                controller.getRecentMaps().front().ephemeral &&
+                controller.getRecentMaps().front().path == staged_map,
+            "Precondition: staged_a must be staged ephemerally at index 0");
+
+    PropertiesUiTestSupport::activateItem(
+        toolbar_win, toolbar_win->GetID(ICON_FA_FILE " New Map"), step);
+    controller.update();
+    step();
+    step();
+
+    ImGuiWindow *left_win =
+        PropertiesUiTestSupport::findWindowContaining("##left");
+    require(left_win != nullptr, "NewMapDialog ##left child must exist");
+    PropertiesUiTestSupport::setInputTextValue(
+        left_win, left_win->GetID("##mapname"), "created_map", step);
+
+    // Select Ready OTB 358 from ##ver combo under ConfiguredClients -> otb_idx.
+    ImGui::FocusWindow(left_win);
+    ImGui::ActivateItemByID(left_win->GetID("##ver"));
+    step();
+    ImGui::ClearActiveID();
+    ImGuiWindow *combo_popup = PropertiesUiTestSupport::activePopupWindow();
+    require(combo_popup != nullptr, "NewMapDialog client combo popup must open");
+    const ImGuiID group_id = combo_popup->GetID("ConfiguredClients");
+    const ImGuiID opt_id =
+        ImHashStr("Ready OTB 358 (1098) [Ready]", 0,
+                  ImHashData(&otb_idx, sizeof(otb_idx), group_id));
+    PropertiesUiTestSupport::activateItem(combo_popup, opt_id, step);
+
+    ImGuiWindow *new_map_win =
+        PropertiesUiTestSupport::findWindowContaining("New Map##EditorModal");
+    require(new_map_win != nullptr, "New Map modal must be open");
+    PropertiesUiTestSupport::activateItem(
+        new_map_win, new_map_win->GetID(ICON_FA_CHECK " Create Map"), step);
+    controller.update();
+    file_dialogs.drainMainThreadCallbacks();
+  }
+  require(controller.getRecentMaps().size() == 1u &&
+              !controller.getRecentMaps().front().ephemeral &&
+              Utils::equalsPathIgnoreCase(
+                  controller.getRecentMaps().front().path, created_map) &&
+              dialog.getSelectedIndex() == 0,
+          "New Map must clear earlier staged map and select persisted created_map at index 0");
+
+  // 8. Clear Missing Maps preserves valid staged map at index 0 while clearing
+  //    missing persisted entries from both config and RecentLocationsService.
+  config.set("general.recent_files",
+             std::vector<std::string>{Utils::fromUtf8Path(missing_map)});
+  recent.removeRecentMap(created_map);
+  recent.addRecentMap(missing_map, 0u);
+  recent.saveToConfig(config);
+  config.save();
+  file_dialogs.next_open_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {staged_map},
+  };
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *toolbar_win =
+        PropertiesUiTestSupport::findWindowContaining("##ToolbarCard");
+    require(toolbar_win != nullptr, "StartupDialog toolbar child must exist");
+    PropertiesUiTestSupport::activateItem(
+        toolbar_win, toolbar_win->GetID(ICON_FA_FOLDER_OPEN " Browse Map"),
+        step);
+    controller.update();
+    file_dialogs.drainMainThreadCallbacks();
+    require(controller.getRecentMaps().size() == 2u &&
+                controller.getRecentMaps().front().ephemeral &&
+                !controller.getRecentMaps()[1].exists &&
+                dialog.getSelectedIndex() == 0,
+            "Precondition: valid staged map at 0 and missing persisted map at 1");
+
+    ImGuiWindow *list_win =
+        PropertiesUiTestSupport::findWindowContaining("##RecentMapsList");
+    require(list_win != nullptr, "RecentMapsList window must exist");
+    ImGuiWindow *ctx = PropertiesUiTestSupport::openContextPopupAt(
+        step, list_win->Pos.x + 80.0f, list_win->Pos.y + 20.0f);
+    require(ctx != nullptr, "Recent Maps context menu must open");
+    PropertiesUiTestSupport::activateItem(ctx, ctx->GetID("Clear Missing Maps"),
+                                          step);
+    controller.update();
+  }
+  require(config.getRecentFiles().empty() && recent.getRecentMaps().empty() &&
+              controller.getRecentMaps().size() == 1u &&
+              controller.getRecentMaps().front().ephemeral &&
+              dialog.getSelectedIndex() == 0,
+          "Clear Missing Maps must clear missing entries from both stores and keep staged map at index 0");
+
+  // 9. Deleted staged map before Load Map cleans selection/load state and alerts.
+  const fs::path valid_358_a = tmp.path / "valid_358_a.otbm";
+  const fs::path valid_358_b = tmp.path / "valid_358_b.otbm";
+  writeValidOtbm(valid_358_a, 3u, 58u, "Valid358A");
+  writeValidOtbm(valid_358_b, 3u, 58u, "Valid358B");
+  config.set("general.recent_files", std::vector<std::string>{});
+  controller.refreshCaches();
+  file_dialogs.next_open_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {valid_358_a},
+  };
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *toolbar_win =
+        PropertiesUiTestSupport::findWindowContaining("##ToolbarCard");
+    require(toolbar_win != nullptr, "StartupDialog toolbar child must exist");
+    PropertiesUiTestSupport::activateItem(
+        toolbar_win, toolbar_win->GetID(ICON_FA_FOLDER_OPEN " Browse Map"),
+        step);
+    controller.update();
+    file_dialogs.drainMainThreadCallbacks();
+    require(controller.getRecentMaps().size() == 1u &&
+                controller.getRecentMaps().front().ephemeral &&
+                dialog.getSelectedIndex() == 0 && dialog.canLoadNow(),
+            "Precondition: valid_358_a staged ephemerally and loadable");
+
+    std::error_code rm_ec;
+    fs::remove(valid_358_a, rm_ec);
+    require(!rm_ec, "Failed to delete staged valid_358_a fixture");
+
+    ImGuiWindow *footer_win =
+        PropertiesUiTestSupport::findWindowContaining("##Footer");
+    require(footer_win != nullptr, "StartupDialog footer child must exist");
+    PropertiesUiTestSupport::activateItem(
+        footer_win, footer_win->GetID(ICON_FA_FOLDER_OPEN " Load Map"), step);
+    controller.update();
+  }
+  expectAlert("Map File Not Found", "valid_358_a.otbm");
+  require(controller.getRecentMaps().empty() &&
+              dialog.getSelectedIndex() == -1 && !dialog.canLoadNow() &&
+              dialog.isStatusError(),
+          "Deleted staged map before Load Map must clear selection, disable load, and set error status");
+
+  // 9b. Browsing a non-existent path reports confirmed missing message and never stages.
+  file_dialogs.next_open_result = {
+      .outcome = Core::FileDialogOutcome::Selected,
+      .paths = {tmp.path / "missing_browsed.otbm"},
+  };
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *toolbar_win =
+        PropertiesUiTestSupport::findWindowContaining("##ToolbarCard");
+    require(toolbar_win != nullptr, "StartupDialog toolbar child must exist");
+    PropertiesUiTestSupport::activateItem(
+        toolbar_win, toolbar_win->GetID(ICON_FA_FOLDER_OPEN " Browse Map"),
+        step);
+    controller.update();
+    file_dialogs.drainMainThreadCallbacks();
+  }
+  expectAlert("Invalid Map File", "Selected map file does not exist on disk.");
+  require(controller.getRecentMaps().empty(),
+          "Browsing a missing path must never stage or persist an entry");
+
+  // 10. Fallback !canLoadNow() && !isSignatureMismatch() alert on double-click.
+  writeValidOtbm(valid_358_a, 3u, 58u, "Valid358A");
+  config.set("general.recent_files",
+             std::vector<std::string>{Utils::fromUtf8Path(valid_358_b)});
+  controller.refreshCaches();
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *list_win =
+        PropertiesUiTestSupport::findWindowContaining("##RecentMapsList");
+    require(list_win != nullptr, "RecentMapsList window must exist");
+    PropertiesUiTestSupport::clickScreenPos(
+        step, list_win->Pos.x + 80.0f, list_win->Pos.y + 20.0f);
+    controller.update();
+    require(dialog.canLoadNow() && !dialog.isSignatureMismatch(),
+            "Precondition: valid_358_b matches Ready OTB 358");
+  }
+  dialog.setLoadEnabled(false);
+  doubleClickFirstRow();
+  expectAlert("Load Map", "Unable to load the selected map");
+
+  // 11. Loading a different persisted entry evicts an abandoned staged map.
+  {
+    ScopedRegistryUnbindGuard unbind_guard{brush_registry, tileset_service};
+    file_dialogs.next_open_result = {
+        .outcome = Core::FileDialogOutcome::Selected,
+        .paths = {valid_358_a},
+    };
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 720.0f));
+    auto step = [&]() {
+      TestHarness::runImGuiFrame(
+          [&]() { dialog.render(controller.getRecentMaps(), 0u); });
+    };
+    step();
+    ImGuiWindow *toolbar_win =
+        PropertiesUiTestSupport::findWindowContaining("##ToolbarCard");
+    require(toolbar_win != nullptr, "StartupDialog toolbar child must exist");
+    PropertiesUiTestSupport::activateItem(
+        toolbar_win, toolbar_win->GetID(ICON_FA_FOLDER_OPEN " Browse Map"),
+        step);
+    controller.update();
+    file_dialogs.drainMainThreadCallbacks();
+    require(controller.getRecentMaps().size() == 2u &&
+                controller.getRecentMaps().front().ephemeral &&
+                !controller.getRecentMaps()[1].ephemeral,
+            "Precondition: staged valid_358_a at 0 and persisted valid_358_b at 1");
+
+    // Refresh frame so row 1 is rendered, then select row 1 and click Load Map.
+    step();
+    ImGuiWindow *list_win =
+        PropertiesUiTestSupport::findWindowContaining("##RecentMapsList");
+    require(list_win != nullptr, "RecentMapsList window must exist");
+    PropertiesUiTestSupport::clickScreenPos(
+        step, list_win->Pos.x + 80.0f, list_win->Pos.y + 72.0f);
+    controller.update();
+    require(dialog.getSelectedMapInfo().name == "valid_358_b" &&
+                dialog.canLoadNow(),
+            "Row 1 click must select persisted valid_358_b before Load Map");
+
+    ImGuiWindow *footer_win =
+        PropertiesUiTestSupport::findWindowContaining("##Footer");
+    require(footer_win != nullptr, "StartupDialog footer child must exist");
+    PropertiesUiTestSupport::activateItem(
+        footer_win, footer_win->GetID(ICON_FA_FOLDER_OPEN " Load Map"), step);
+    controller.update();
+    if (op_coord.isRunning()) {
+      MapEditor::TestSupport::drainCoordinator(op_coord);
+    }
+    if (const auto m = feedback.frontModal()) {
+      (void)feedback.resolveFrontAlert(m->id);
+    }
+  }
+  require(controller.getRecentMaps().size() == 1u &&
+              !controller.getRecentMaps().front().ephemeral &&
+              Utils::equalsPathIgnoreCase(
+                  controller.getRecentMaps().front().path, valid_358_b) &&
+              dialog.getSelectedIndex() == 0,
+          "Loading persisted valid_358_b must evict abandoned staged map and reset selected index to 0");
+
+  std::cout << "[PASS] StartupController load alerts, New Map staged eviction, and Clear Missing Maps\n";
 }
 
 void testReplaceRuleSetPersistenceFailureSurfacesFeedback() {
@@ -686,6 +1297,8 @@ int main() {
     testClientDataSynchronizerExactErrors();
     testMapOperationHandlerFailureSurfacesAlertAndStartupBanner();
     testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError();
+    testStartupBrowseInvalidMapShowsModalAndNeverSavesRecent();
+    testStartupLoadAlertsNewMapAndClearMissing();
     testReplaceRuleSetPersistenceFailureSurfacesFeedback();
     testItemDefinitionStoreEnsureMetaItemPointerStability();
     testOperationCoordinatorChainedStartPreservesModalDelay();

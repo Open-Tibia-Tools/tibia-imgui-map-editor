@@ -35,6 +35,32 @@ void RecentLocationsService::addRecentMap(const std::filesystem::path& path, uin
     }
 }
 
+bool RecentLocationsService::removeRecentMap(const std::filesystem::path& path) {
+    const std::string target_key = Utils::pathComparisonKey(path);
+    const size_t before = recent_maps_.size();
+    recent_maps_.erase(
+        std::remove_if(recent_maps_.begin(), recent_maps_.end(),
+            [&path, &target_key](const RecentEntry& e) {
+                if (!target_key.empty()) {
+                    return Utils::pathComparisonKey(e.path) == target_key;
+                }
+                return e.path == path;
+            }),
+        recent_maps_.end());
+    return recent_maps_.size() != before;
+}
+
+size_t RecentLocationsService::removeMissingRecentMaps() {
+    const size_t before = recent_maps_.size();
+    recent_maps_.erase(
+        std::remove_if(recent_maps_.begin(), recent_maps_.end(),
+            [](const RecentEntry& e) {
+                return Utils::isConfirmedMissingPath(e.path);
+            }),
+        recent_maps_.end());
+    return before - recent_maps_.size();
+}
+
 void RecentLocationsService::loadFromConfig(const ConfigService& config) {
     recent_maps_.clear();
 

@@ -1,4 +1,5 @@
 #include "Presentation/Dialogs/StartupDashboardService.h"
+#include "Core/Config.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/OtbmVersion.h"
 #include "IO/MapFormatDetector.h"
@@ -99,51 +100,102 @@ StartupDashboardService::StartupDashboardService(
     Services::ConfigService &config, Services::ClientVersionRegistry &registry)
     : config_(config), registry_(registry) {}
 
+UI::RecentMapEntry
+StartupDashboardService::buildRecentMapEntry(const std::filesystem::path &path,
+                                             bool ephemeral) {
+  UI::RecentMapEntry entry;
+  entry.path = path;
+  entry.ephemeral = ephemeral;
+
+  std::error_code ec;
+  const auto status = std::filesystem::status(path, ec);
+  const bool is_directory = !ec && std::filesystem::is_directory(status);
+  const std::string filename_utf8 = Utils::fromUtf8Path(path.filename());
+  if (is_directory) {
+    entry.filename = Utils::fromUtf8Path(
+        std::filesystem::path("..") / path.filename() / "sec");
+  } else {
+    entry.filename = filename_utf8;
+  }
+  entry.exists = !ec && std::filesystem::exists(status);
+
+  if (entry.exists) {
+    const auto ftime = std::filesystem::last_write_time(path, ec);
+    if (!ec) {
+      const auto sctp =
+          std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+              ftime - std::filesystem::file_time_type::clock::now() +
+              std::chrono::system_clock::now());
+      const auto time = std::chrono::system_clock::to_time_t(sctp);
+      const auto local_time = toLocalTime(time);
+
+      std::stringstream ss;
+      ss << std::put_time(&local_time, "%Y-%m-%d %H:%M");
+      entry.last_modified = ss.str();
+    } else {
+      entry.last_modified = "Unknown";
+    }
+  } else {
+    entry.last_modified = "File not found";
+  }
+
+  return entry;
+}
+
 void StartupDashboardService::refreshRecentMapsCache() {
   cached_recent_maps_.clear();
   const auto recent_files = config_.getRecentFiles();
-  cached_recent_maps_.reserve(recent_files.size());
+  cached_recent_maps_.reserve(recent_files.size() + 1u);
 
   for (const auto &file_path : recent_files) {
-    const std::filesystem::path path = Utils::toUtf8Path(file_path);
-
-    UI::RecentMapEntry entry;
-    entry.path = path;
-
-    std::error_code ec;
-    const auto status = std::filesystem::status(path, ec);
-    const bool is_directory = !ec && std::filesystem::is_directory(status);
-    const std::string filename_utf8 = Utils::fromUtf8Path(path.filename());
-    if (is_directory) {
-      entry.filename = Utils::fromUtf8Path(
-          std::filesystem::path("..") / path.filename() / "sec");
-    } else {
-      entry.filename = filename_utf8;
-    }
-    entry.exists = !ec && std::filesystem::exists(status);
-
-    if (entry.exists) {
-      const auto ftime = std::filesystem::last_write_time(path, ec);
-      if (!ec) {
-        const auto sctp =
-            std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-                ftime - std::filesystem::file_time_type::clock::now() +
-                std::chrono::system_clock::now());
-        const auto time = std::chrono::system_clock::to_time_t(sctp);
-        const auto local_time = toLocalTime(time);
-
-        std::stringstream ss;
-        ss << std::put_time(&local_time, "%Y-%m-%d %H:%M");
-        entry.last_modified = ss.str();
-      } else {
-        entry.last_modified = "Unknown";
-      }
-    } else {
-      entry.last_modified = "File not found";
-    }
-
-    cached_recent_maps_.push_back(std::move(entry));
+    cached_recent_maps_.push_back(
+        buildRecentMapEntry(Utils::toUtf8Path(file_path), false));
   }
+
+  if (staged_browsed_path_.has_value()) {
+    const bool already_persisted = std::any_of(
+        cached_recent_maps_.begin(), cached_recent_maps_.end(),
+        [&](const UI::RecentMapEntry &e) {
+          return pathsEqual(e.path, *staged_browsed_path_);
+        });
+    if (already_persisted ||
+        Utils::isConfirmedMissingPath(*staged_browsed_path_)) {
+      staged_browsed_path_.reset();
+    } else {
+      cached_recent_maps_.insert(
+          cached_recent_maps_.begin(),
+          buildRecentMapEntry(*staged_browsed_path_, true));
+      if (cached_recent_maps_.size() > Config::Data::MAX_RECENT_MAPS) {
+        cached_recent_maps_.resize(Config::Data::MAX_RECENT_MAPS);
+      }
+    }
+  }
+}
+
+int StartupDashboardService::stageBrowsedMap(
+    const std::filesystem::path &path) {
+  const auto recent_files = config_.getRecentFiles();
+  for (size_t i = 0; i < recent_files.size(); ++i) {
+    if (pathsEqual(Utils::toUtf8Path(recent_files[i]), path)) {
+      staged_browsed_path_.reset();
+      refreshRecentMapsCache();
+      return static_cast<int>(i);
+    }
+  }
+  staged_browsed_path_ = path;
+  refreshRecentMapsCache();
+  return staged_browsed_path_.has_value() ? 0 : -1;
+}
+
+bool StartupDashboardService::evictStagedBrowsedMap(
+    const std::filesystem::path &path) {
+  if (!staged_browsed_path_.has_value() ||
+      !pathsEqual(*staged_browsed_path_, path)) {
+    return false;
+  }
+  staged_browsed_path_.reset();
+  refreshRecentMapsCache();
+  return true;
 }
 
 std::vector<UI::ClientRowCache>
@@ -480,12 +532,18 @@ StartupClientCompatibility StartupDashboardService::evaluateCompatibility(
 bool StartupDashboardService::removeRecentMap(
     const std::filesystem::path &path,
     const std::filesystem::path &selected_map_path) {
+  if (staged_browsed_path_.has_value() &&
+      pathsEqual(*staged_browsed_path_, path)) {
+    staged_browsed_path_.reset();
+  }
   auto files = config_.getRecentFiles();
-  std::erase_if(files, [&](const std::string &p) {
+  const size_t removed = std::erase_if(files, [&](const std::string &p) {
     return pathsEqual(Utils::toUtf8Path(p), path);
   });
-  config_.set("recent_files", files);
-  config_.save();
+  if (removed > 0u) {
+    config_.set("general.recent_files", files);
+    config_.save();
+  }
   refreshRecentMapsCache();
 
   return !selected_map_path.empty() && pathsEqual(selected_map_path, path);
@@ -493,13 +551,18 @@ bool StartupDashboardService::removeRecentMap(
 
 ClearMissingRecentResult StartupDashboardService::clearMissingRecentMaps(
     const std::filesystem::path &selected_map_path) {
+  if (staged_browsed_path_.has_value() &&
+      Utils::isConfirmedMissingPath(*staged_browsed_path_)) {
+    staged_browsed_path_.reset();
+  }
   auto files = config_.getRecentFiles();
-  std::erase_if(files, [](const std::string &p) {
-    std::error_code ec;
-    return !std::filesystem::exists(Utils::toUtf8Path(p), ec);
+  const size_t removed = std::erase_if(files, [](const std::string &p) {
+    return Utils::isConfirmedMissingPath(Utils::toUtf8Path(p));
   });
-  config_.set("recent_files", files);
-  config_.save();
+  if (removed > 0u) {
+    config_.set("general.recent_files", files);
+    config_.save();
+  }
   refreshRecentMapsCache();
 
   ClearMissingRecentResult result;
@@ -507,14 +570,13 @@ ClearMissingRecentResult StartupDashboardService::clearMissingRecentMaps(
     return result;
   }
 
-  std::error_code ec;
-  if (!std::filesystem::exists(selected_map_path, ec)) {
+  if (Utils::isConfirmedMissingPath(selected_map_path)) {
     result.selected_was_missing = true;
     return result;
   }
 
-  for (size_t i = 0; i < files.size(); ++i) {
-    if (pathsEqual(Utils::toUtf8Path(files[i]), selected_map_path)) {
+  for (size_t i = 0; i < cached_recent_maps_.size(); ++i) {
+    if (pathsEqual(cached_recent_maps_[i].path, selected_map_path)) {
       result.updated_selected_index = static_cast<int>(i);
       break;
     }
