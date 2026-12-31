@@ -272,31 +272,4 @@ bool renderInlineNotice(Core::UserFeedback::Severity severity,
   return clicked;
 }
 
-OkCancelFooterResult renderOkCancelFooter(const OkCancelFooterOptions &opts) {
-  OkCancelFooterResult result{};
-
-  const char *ok_label = opts.ok_label ? opts.ok_label : ICON_FA_CHECK " OK";
-  const char *cancel_label = opts.cancel_label ? opts.cancel_label : "Cancel";
-  const float button_width = computeClusterButtonWidth(
-      {ok_label, cancel_label}, Config::UI::MODAL_BUTTON_W);
-  const ImVec2 button_size(button_width, ImGui::GetFrameHeight());
-
-  alignRightCluster(2u, button_width);
-
-  result.ok_clicked = renderAccentButton(ok_label, SemanticColors::INFO,
-                                         button_size, opts.ok_disabled);
-  if (opts.ok_tooltip && opts.ok_tooltip[0] != '\0') {
-    SetTooltipOnHover(opts.ok_tooltip, ImGuiHoveredFlags_AllowWhenDisabled);
-  }
-
-  ImGui::SameLine();
-
-  result.cancel_clicked = renderSubtleDismissButton(cancel_label, button_size);
-  if (opts.cancel_tooltip && opts.cancel_tooltip[0] != '\0') {
-    SetTooltipOnHover(opts.cancel_tooltip);
-  }
-
-  return result;
-}
-
 } // namespace MapEditor::UI::Utils

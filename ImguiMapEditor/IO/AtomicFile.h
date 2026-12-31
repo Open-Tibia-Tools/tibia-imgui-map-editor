@@ -50,7 +50,6 @@ public:
 
     bool rollback(std::string* error_out = nullptr);
 
-    [[nodiscard]] bool isCommitted() const noexcept { return committed_; }
     [[nodiscard]] const std::vector<std::filesystem::path>& backedUpPaths() const noexcept {
         return backed_up_paths_;
     }

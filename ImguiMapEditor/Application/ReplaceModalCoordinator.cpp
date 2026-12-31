@@ -104,12 +104,6 @@ void ReplaceModalCoordinator::confirmDeleteRuleSet(Controllers::SessionID sid,
       });
 }
 
-void ReplaceModalCoordinator::requestClearAllRules(Controllers::SessionID sid) {
-  if (refs_.controller && sid != 0u) {
-    (void)refs_.controller->clearAllRules(sid);
-  }
-}
-
 void ReplaceModalCoordinator::requestSaveActiveRuleSet(
     Controllers::SessionID sid) {
   if (!refs_.controller) {
@@ -130,27 +124,6 @@ void ReplaceModalCoordinator::requestSaveRuleSetAs(Controllers::SessionID sid) {
   const auto *st = refs_.controller->findSessionState(sid);
   openSaveAs(sid, st ? std::string_view(st->active_rule_set_name)
                      : std::string_view{});
-}
-
-void ReplaceModalCoordinator::requestLoadRuleSet(Controllers::SessionID sid,
-                                                 std::string rule_name) {
-  if (!refs_.controller || rule_name.empty()) {
-    return;
-  }
-  (void)refs_.controller->loadRuleSet(sid, rule_name);
-}
-
-bool ReplaceModalCoordinator::requestOpenForSelectedItems(
-    Controllers::SessionID sid) {
-  if (!refs_.controller) {
-    return false;
-  }
-  refs_.controller->openForSelectedItems(sid);
-  return true;
-}
-
-void ReplaceModalCoordinator::requestClose(Controllers::SessionID sid) {
-  closeReplaceWindow(sid);
 }
 
 void ReplaceModalCoordinator::render(Controllers::SessionID active_sid) {
@@ -205,18 +178,6 @@ void ReplaceModalCoordinator::reset() {
 
   if (refs_.rule_name_dialog) {
     refs_.rule_name_dialog->reset();
-  }
-}
-
-void ReplaceModalCoordinator::closeReplaceWindow(Controllers::SessionID sid) {
-  if (refs_.controller && sid != 0u) {
-    refs_.controller->close(sid);
-  }
-  if (refs_.replace_dialog) {
-    refs_.replace_dialog->close();
-  }
-  if (refs_.oklab_tuning_dialog) {
-    refs_.oklab_tuning_dialog->close();
   }
 }
 

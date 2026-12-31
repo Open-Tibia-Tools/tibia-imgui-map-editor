@@ -58,6 +58,85 @@ void reportHardIdSpaceBlock(const ImportMapController::Context &ctx,
   }
 }
 
+ChoiceRequest buildOutOfBoundsChoiceRequest(
+    uint16_t target_width, uint16_t target_height,
+    const Services::MapMergeService::BoundsAnalysis &bounds,
+    std::function<void()> on_expand, std::function<void()> on_skip,
+    std::function<void()> on_cancel) {
+  ChoiceRequest req;
+  req.severity = Severity::Warning;
+  req.priority = ModalPriority::Front;
+  req.title = "Imported Tiles Out of Bounds";
+  req.source = "ImportMap";
+  req.message = std::format(
+      "{} of {} imported tile(s) fall outside the current {}x{} map bounds.\n\n"
+      "Expand the map to {}x{} to keep them, or skip out-of-bounds tiles?",
+      bounds.oob_xy_expandable_tiles, bounds.total_tiles, target_width,
+      target_height, bounds.required_width, bounds.required_height);
+  if (bounds.oob_unrecoverable_tiles > 0u) {
+    req.details.push_back(std::format(
+        "{} tile(s) have negative coordinates, invalid floors, or exceed 65535 "
+        "and will always be skipped.",
+        bounds.oob_unrecoverable_tiles));
+  }
+  req.options.push_back(ChoiceOption{
+      .label = "Expand Map",
+      .icon = ICON_FA_EXPAND,
+      .tooltip = "Resize target map to fit imported tiles",
+      .emphasis = ButtonEmphasis::PrimaryAccent,
+      .on_selected = std::move(on_expand),
+  });
+  req.options.push_back(ChoiceOption{
+      .label = "Skip Out-of-Bounds",
+      .icon = ICON_FA_FILTER,
+      .tooltip = "Import only tiles inside current map dimensions",
+      .emphasis = ButtonEmphasis::SecondaryNeutral,
+      .on_selected = std::move(on_skip),
+  });
+  req.options.push_back(ChoiceOption{
+      .label = "Cancel",
+      .icon = ICON_FA_XMARK,
+      .tooltip = "Abort import without modifying the active map",
+      .emphasis = ButtonEmphasis::SubtleDismiss,
+      .on_selected = on_cancel,
+  });
+  req.on_escape = std::move(on_cancel);
+  return req;
+}
+
+ChoiceRequest buildOverUndoBudgetChoiceRequest(
+    size_t planned_tiles, size_t max_undo_tiles,
+    std::function<void()> on_import_without_undo,
+    std::function<void()> on_cancel) {
+  ChoiceRequest req;
+  req.severity = Severity::Warning;
+  req.priority = ModalPriority::Front;
+  req.title = "Import Exceeds Undo Budget";
+  req.source = "ImportMap";
+  req.message = std::format(
+      "This import affects {} tile(s), which exceeds the {}-tile undo budget.\n\n"
+      "Proceeding will clear your existing undo history and cannot be undone "
+      "or cancelled mid-merge. Cancel and save first (Ctrl+S) if you want a "
+      "backup.",
+      planned_tiles, max_undo_tiles);
+  req.options.push_back(ChoiceOption{
+      .label = "Import Without Undo",
+      .icon = ICON_FA_TRIANGLE_EXCLAMATION,
+      .tooltip = "Import directly without undo (clears undo history)",
+      .emphasis = ButtonEmphasis::DestructiveAccent,
+      .on_selected = std::move(on_import_without_undo),
+  });
+  req.options.push_back(ChoiceOption{
+      .label = "Cancel",
+      .icon = ICON_FA_XMARK,
+      .tooltip = "Abort import without modifying the active map or undo history",
+      .emphasis = ButtonEmphasis::SubtleDismiss,
+      .on_selected = on_cancel,
+  });
+  req.on_escape = std::move(on_cancel);
+  return req;
+}
+
 } // namespace
 
 struct ImportMapController::PendingImport {
@@ -118,85 +197,6 @@ ImportMapController::detectIdSpaceMismatch(
         "same item ID space.";
   }
   return info;
-}
-
-ChoiceRequest ImportMapController::buildOutOfBoundsChoiceRequest(
-    uint16_t target_width, uint16_t target_height,
-    const Services::MapMergeService::BoundsAnalysis &bounds,
-    std::function<void()> on_expand, std::function<void()> on_skip,
-    std::function<void()> on_cancel) {
-  ChoiceRequest req;
-  req.severity = Severity::Warning;
-  req.priority = ModalPriority::Front;
-  req.title = "Imported Tiles Out of Bounds";
-  req.source = "ImportMap";
-  req.message = std::format(
-      "{} of {} imported tile(s) fall outside the current {}x{} map bounds.\n\n"
-      "Expand the map to {}x{} to keep them, or skip out-of-bounds tiles?",
-      bounds.oob_xy_expandable_tiles, bounds.total_tiles, target_width,
-      target_height, bounds.required_width, bounds.required_height);
-  if (bounds.oob_unrecoverable_tiles > 0u) {
-    req.details.push_back(std::format(
-        "{} tile(s) have negative coordinates, invalid floors, or exceed 65535 "
-        "and will always be skipped.",
-        bounds.oob_unrecoverable_tiles));
-  }
-  req.options.push_back(ChoiceOption{
-      .label = "Expand Map",
-      .icon = ICON_FA_EXPAND,
-      .tooltip = "Resize target map to fit imported tiles",
-      .emphasis = ButtonEmphasis::PrimaryAccent,
-      .on_selected = std::move(on_expand),
-  });
-  req.options.push_back(ChoiceOption{
-      .label = "Skip Out-of-Bounds",
-      .icon = ICON_FA_FILTER,
-      .tooltip = "Import only tiles inside current map dimensions",
-      .emphasis = ButtonEmphasis::SecondaryNeutral,
-      .on_selected = std::move(on_skip),
-  });
-  req.options.push_back(ChoiceOption{
-      .label = "Cancel",
-      .icon = ICON_FA_XMARK,
-      .tooltip = "Abort import without modifying the active map",
-      .emphasis = ButtonEmphasis::SubtleDismiss,
-      .on_selected = on_cancel,
-  });
-  req.on_escape = std::move(on_cancel);
-  return req;
-}
-
-ChoiceRequest ImportMapController::buildOverUndoBudgetChoiceRequest(
-    size_t planned_tiles, size_t max_undo_tiles,
-    std::function<void()> on_import_without_undo,
-    std::function<void()> on_cancel) {
-  ChoiceRequest req;
-  req.severity = Severity::Warning;
-  req.priority = ModalPriority::Front;
-  req.title = "Import Exceeds Undo Budget";
-  req.source = "ImportMap";
-  req.message = std::format(
-      "This import affects {} tile(s), which exceeds the {}-tile undo budget.\n\n"
-      "Proceeding will clear your existing undo history and cannot be undone "
-      "or cancelled mid-merge. Cancel and save first (Ctrl+S) if you want a "
-      "backup.",
-      planned_tiles, max_undo_tiles);
-  req.options.push_back(ChoiceOption{
-      .label = "Import Without Undo",
-      .icon = ICON_FA_TRIANGLE_EXCLAMATION,
-      .tooltip = "Import directly without undo (clears undo history)",
-      .emphasis = ButtonEmphasis::DestructiveAccent,
-      .on_selected = std::move(on_import_without_undo),
-  });
-  req.options.push_back(ChoiceOption{
-      .label = "Cancel",
-      .icon = ICON_FA_XMARK,
-      .tooltip = "Abort import without modifying the active map or undo history",
-      .emphasis = ButtonEmphasis::SubtleDismiss,
-      .on_selected = on_cancel,
-  });
-  req.on_escape = std::move(on_cancel);
-  return req;
 }
 
 std::string ImportMapController::formatSummaryMessage(
@@ -356,7 +356,7 @@ void ImportMapController::startImport(
           .cancellable = true,
           .determinate = true,
           .cancel_overrides_completion = true,
-          .lock_session_id = target_session_id,
+          .session_id = target_session_id,
           .owner_token = feedback_owner_.token(),
           .worker =
               [source_path = options.source_path, header, const_client_data,
@@ -546,37 +546,12 @@ void ImportMapController::continueAfterBoundsDecision(
     ChoiceRequest req = buildOverUndoBudgetChoiceRequest(
         planned_tiles, max_undo,
         [this, pending, expand_to_fit]() {
-          executeImport(pending, expand_to_fit);
+          launchMergeTask(pending, expand_to_fit);
         },
         []() {});
     req.scope_session_id = pending->session_id;
     req.owner_token = feedback_owner_.token();
     pending->ctx.feedback->requestChoice(std::move(req));
-    return;
-  }
-
-  executeImport(pending, expand_to_fit);
-}
-
-void ImportMapController::executeImport(
-    const std::shared_ptr<PendingImport> &pending, bool expand_to_fit) {
-  if (!pending || !pending->loaded.map) {
-    return;
-  }
-  auto *session =
-      pending->ctx.tab_manager
-          ? pending->ctx.tab_manager->findSessionById(pending->session_id)
-          : nullptr;
-  if (!session || !session->getMap()) {
-    return;
-  }
-
-  const auto &ctx = pending->ctx;
-  if (!ctx.operation_runner) {
-    Core::UserFeedback::postAlertOrLog(
-        ctx.feedback, Severity::Error, "ImportMap", "Import Map Failed",
-        "Operation runner is unavailable.", {}, ModalPriority::Normal,
-        pending->session_id);
     return;
   }
 
@@ -599,6 +574,10 @@ void ImportMapController::launchMergeTask(
   const auto &ctx = pending->ctx;
   const auto &options = pending->options;
   if (!ctx.operation_runner) {
+    Core::UserFeedback::postAlertOrLog(
+        ctx.feedback, Severity::Error, "ImportMap", "Import Map Failed",
+        "Operation runner is unavailable.", {}, ModalPriority::Normal,
+        pending->session_id);
     return;
   }
 
@@ -644,7 +623,7 @@ void ImportMapController::launchMergeTask(
           .task = std::move(merge_task),
           .title = "Importing Map",
           .initial_stage = "Merging map tiles...",
-          .lock_session_id = pending->session_id,
+          .session_id = pending->session_id,
           .owner_token = feedback_owner_.token(),
           .feedback_sink = ctx.feedback,
           .feedback_source = "ImportMap",

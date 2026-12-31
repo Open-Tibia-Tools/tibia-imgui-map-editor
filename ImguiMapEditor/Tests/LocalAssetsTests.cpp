@@ -636,7 +636,8 @@ size_t testWave5AsyncLoadProgressAndSaveCancel1525(const fs::path &root_dir) {
           .progress =
               [&](int pct, const std::string &status) {
                 scaled(pct, status);
-                callback_fractions.push_back(load_ch.fraction());
+                callback_fractions.push_back(
+                    static_cast<float>(std::clamp(pct, 0, 100)) / 100.0f);
               },
           .is_cancelled =
               [&, stop_token]() {
@@ -659,9 +660,12 @@ size_t testWave5AsyncLoadProgressAndSaveCancel1525(const fs::path &root_dir) {
   }
   require(loaded.success && loaded.map != nullptr && loaded.tile_count > 1000u,
           "Async 15.25 world.otbm load failed: " + loaded.error);
+  uint64_t final_ver = 0u;
+  MapEditor::Core::UserFeedback::ProgressSnapshot final_snap{};
+  (void)load_ch.snapshotIfChanged(final_ver, final_snap);
   require(callback_fractions.size() >= 4u && callback_fractions.front() >= 0.0f &&
               callback_fractions.back() >= 0.999f &&
-              load_ch.snapshot().fraction >= 0.999f,
+              final_snap.fraction >= 0.999f,
           "Async 15.25 load must emit monotonic 0% -> 100% progress");
   for (size_t i = 1u; i < callback_fractions.size(); ++i) {
     require(callback_fractions[i] >= callback_fractions[i - 1u] - 1e-5f,
@@ -682,7 +686,8 @@ size_t testWave5AsyncLoadProgressAndSaveCancel1525(const fs::path &root_dir) {
               MapEditor::Core::UserFeedback::makeCancelPredicate(save_ch),
           .progress =
               [&](int pct, const std::string &status) {
-                save_ch.reportPercent(pct, status);
+                save_ch.report(static_cast<float>(std::clamp(pct, 0, 100)) / 100.0f,
+                               status);
                 if (pct >= 25) {
                   save_ch.requestCancel();
                 }
@@ -702,7 +707,7 @@ size_t testWave5AsyncLoadProgressAndSaveCancel1525(const fs::path &root_dir) {
   }
   std::cout << "[LocalAssets Wave5 15.25] load_updates="
             << callback_fractions.size()
-            << " final=" << static_cast<int>(load_ch.fraction() * 100.0f)
+            << " final=" << static_cast<int>(final_snap.fraction * 100.0f)
             << "% cancel_rollback_files_preserved=" << baseline_bytes.size()
             << "\n";
   return 1;

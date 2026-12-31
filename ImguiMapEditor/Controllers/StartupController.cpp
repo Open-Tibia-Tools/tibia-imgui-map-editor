@@ -407,10 +407,7 @@ void StartupController::selectSECMapFolder(const std::filesystem::path &folder) 
 void StartupController::handleNewMapFlow() {
   spdlog::info("Opening new map modal");
 
-  const auto detected_fluid =
-      detected_fluid_mapping_provider_ ? detected_fluid_mapping_provider_()
-                                       : map_ops_.getDetectedFluidMapping();
-  dialog_.setDetectedFluidMapping(detected_fluid);
+  dialog_.setDetectedFluidMapping(map_ops_.getDetectedFluidMapping());
   dialog_.showNewMapModal();
 }
 

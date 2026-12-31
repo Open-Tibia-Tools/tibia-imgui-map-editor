@@ -397,7 +397,7 @@ ReplaceApplyResult ReplaceController::confirmPendingExecute() {
         .title = "Replacing Items",
         .initial_stage = "Replacing items...",
         .cancellable = (b.history != nullptr),
-        .lock_session_id = sid,
+        .session_id = sid,
         .owner_token = async_owner_.token(),
         .feedback_sink = feedback_sink_,
         .feedback_source = "Replace",
@@ -650,18 +650,6 @@ ReplaceController::deleteRuleSet(std::string_view name) {
   postStatusOrLog(feedback_sink_, Core::UserFeedback::Severity::Success,
                   std::format("Deleted replace rule set '{}'.", name));
   return res;
-}
-
-void ReplaceController::resetRulesToEmpty(SessionID session_id) {
-  auto it = sessions_.find(session_id);
-  if (it == sessions_.end()) {
-    return;
-  }
-  SessionState &s = it->second;
-  const ReplaceSessionBinding b = resolveBinding(session_id);
-  s.applyLoadedRuleSet({}, {});
-  s.clearBanner();
-  markRulesChangedInternal(session_id, s, b, /*mark_dirty=*/false);
 }
 
 // === Lifecycle Hooks ===

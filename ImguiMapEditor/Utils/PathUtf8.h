@@ -260,32 +260,6 @@ safeAbsolutePath(const std::filesystem::path &path) {
 }
 
 /**
- * Canonicalize a path without throwing (weakly_canonical with
- * safeAbsolutePath().lexically_normal() fallback, stripping redundant trailing
- * separators on non-root paths).
- */
-[[nodiscard]] inline std::filesystem::path
-normalizeCanonicalPath(const std::filesystem::path &path) {
-  if (path.empty()) {
-    return {};
-  }
-  std::error_code ec;
-  std::filesystem::path norm = std::filesystem::weakly_canonical(path, ec);
-  if (ec || norm.empty()) {
-    norm = safeAbsolutePath(path).lexically_normal();
-  }
-  while (!norm.empty() && norm.filename().empty() && norm != norm.root_path()) {
-    const auto parent = norm.parent_path();
-    if (parent == norm) {
-      break;
-    }
-    norm = parent;
-  }
-  norm.make_preferred();
-  return norm;
-}
-
-/**
  * Pass through valid UTF-8 unchanged; otherwise convert legacy Windows-1252
  * bytes into valid UTF-8.
  */

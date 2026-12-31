@@ -13,7 +13,7 @@ namespace MapEditor::Platform {
 
 struct SdlFileDialogService::DialogRequestContext {
     std::weak_ptr<SharedQueue> queue;
-    Core::FileDialogOwnerToken owner;
+    Core::ScopedOwnerToken owner;
     Callback callback;
     std::vector<std::pair<std::string, std::string>> filter_strings;
     std::vector<SDL_DialogFileFilter> sdl_filters;
@@ -244,7 +244,7 @@ std::unique_ptr<SdlFileDialogService::DialogRequestContext>
 SdlFileDialogService::buildRequestContext(
     const std::vector<Core::FileFilter>& filters,
     std::string default_location,
-    Core::FileDialogOwnerToken owner,
+    Core::ScopedOwnerToken owner,
     Callback callback) const {
     auto ctx = std::make_unique<DialogRequestContext>();
     ctx->queue = queue_;
@@ -267,7 +267,7 @@ SdlFileDialogService::buildRequestContext(
 
 void SdlFileDialogService::deliverToQueue(
     const std::weak_ptr<SharedQueue>& weak_queue,
-    Core::FileDialogOwnerToken owner,
+    Core::ScopedOwnerToken owner,
     Callback callback,
     const char* const* filelist,
     const char* sdl_error) {
@@ -307,7 +307,7 @@ void SdlFileDialogService::sdlDialogCallback(void* userdata,
 }
 
 void SdlFileDialogService::deliverDialogResult(
-    Core::FileDialogOwnerToken owner,
+    Core::ScopedOwnerToken owner,
     Callback callback,
     const char* const* filelist,
     const char* sdl_error) {
@@ -316,7 +316,7 @@ void SdlFileDialogService::deliverDialogResult(
 
 void SdlFileDialogService::showOpenFileDialog(
     const Core::OpenFileDialogOptions& options,
-    Core::FileDialogOwnerToken owner,
+    Core::ScopedOwnerToken owner,
     Callback callback) {
     if (!owner.isAlive() || !callback) {
         return;
@@ -345,7 +345,7 @@ void SdlFileDialogService::showOpenFileDialog(
 
 void SdlFileDialogService::showSaveFileDialog(
     const Core::SaveFileDialogOptions& options,
-    Core::FileDialogOwnerToken owner,
+    Core::ScopedOwnerToken owner,
     Callback callback) {
     if (!owner.isAlive() || !callback) {
         return;
@@ -374,7 +374,7 @@ void SdlFileDialogService::showSaveFileDialog(
 
 void SdlFileDialogService::showOpenFolderDialog(
     const Core::OpenFolderDialogOptions& options,
-    Core::FileDialogOwnerToken owner,
+    Core::ScopedOwnerToken owner,
     Callback callback) {
     if (!owner.isAlive() || !callback) {
         return;

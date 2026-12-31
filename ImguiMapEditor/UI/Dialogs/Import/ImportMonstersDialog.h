@@ -44,7 +44,6 @@ public:
   void setOptions(const ImportOptions &options);
   void setSourcePath(const std::filesystem::path &path);
   void setInlineError(std::string error);
-  void clearInlineError() noexcept { inline_error_.clear(); }
   [[nodiscard]] const std::string &getInlineError() const noexcept {
     return inline_error_;
   }
@@ -59,7 +58,7 @@ private:
   void renderImportModeSection();
   void renderFileSection(float frame_h);
   void renderMergeModeSection();
-  Result renderFooter(float frame_h);
+  Result renderFooter();
 
   bool is_open_ = false;
   bool should_open_ = false;
@@ -72,7 +71,7 @@ private:
   bool source_file_exists_ = false;
   IO::CreatureXmlFileKind detected_kind_ = IO::CreatureXmlFileKind::Unknown;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::ScopedOwner file_dialog_owner_;
 };
 
 } // namespace MapEditor::UI

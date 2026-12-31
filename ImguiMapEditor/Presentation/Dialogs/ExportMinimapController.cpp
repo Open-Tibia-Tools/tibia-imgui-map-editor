@@ -5,33 +5,16 @@
 #include "Services/Map/MinimapExportService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
 #include "Utils/PathUtf8.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <algorithm>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
-#include <vector>
 
 namespace MapEditor::Presentation {
 
 void ExportMinimapController::processResult(const Context &ctx) {
   if (!ctx.dialog) {
     return;
-  }
-
-  if (confirmed_export_opts_.has_value()) {
-    const auto opts = std::move(*confirmed_export_opts_);
-    const uint64_t confirmed_sid = confirmed_export_session_id_;
-    confirmed_export_opts_.reset();
-    confirmed_export_session_id_ = 0u;
-    if (confirmed_sid != 0u && ctx.session_id != confirmed_sid) {
-      return;
-    }
-    if (ctx.map) {
-      executeExport(ctx, opts);
-    } else {
-      ctx.dialog->setStatus("No active map loaded.", true);
-    }
   }
 
   const auto result = ctx.dialog->render(ctx.map);
@@ -47,54 +30,7 @@ void ExportMinimapController::processResult(const Context &ctx) {
     return;
   }
 
-  const auto opts = ctx.dialog->getOptions();
-  const auto existing =
-      Services::MinimapExportService::collectExistingOutputPaths(*ctx.map, opts);
-  if (!existing.empty() && ctx.feedback) {
-    constexpr size_t kMaxListedPaths = 32u;
-    std::vector<std::string> details;
-    const size_t shown = std::min(existing.size(), kMaxListedPaths);
-    details.reserve(shown + (existing.size() > kMaxListedPaths ? 1u : 0u));
-    for (size_t i = 0; i < shown; ++i) {
-      details.push_back(Utils::fromUtf8Path(existing[i]));
-    }
-    if (existing.size() > kMaxListedPaths) {
-      details.push_back(
-          std::format("... and {} more file(s)", existing.size() - kMaxListedPaths));
-    }
-
-    const uint64_t origin_sid = ctx.session_id;
-    Core::UserFeedback::requestConfirmChoice(
-        *ctx.feedback,
-        Core::UserFeedback::ConfirmChoiceSpec{
-            .severity = Core::UserFeedback::Severity::Warning,
-            .priority = Core::UserFeedback::ModalPriority::Front,
-            .title = "Overwrite Existing Files",
-            .message = std::format(
-                "{} output file(s) already exist in the target folder.\n\n"
-                "Overwrite existing minimap files?",
-                existing.size()),
-            .details = std::move(details),
-            .source = "MinimapExport",
-            .scope_session_id =
-                origin_sid != 0u ? std::optional<uint64_t>{origin_sid}
-                                 : std::nullopt,
-            .owner_token = feedback_owner_.token(),
-            .confirm_label = "Overwrite",
-            .confirm_icon = ICON_FA_FLOPPY_DISK,
-            .confirm_emphasis =
-                Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
-            .on_confirm =
-                [this, origin_sid, opts]() {
-                  confirmed_export_opts_ = opts;
-                  confirmed_export_session_id_ = origin_sid;
-                },
-            .cancel_icon = ICON_FA_XMARK,
-        });
-    return;
-  }
-
-  executeExport(ctx, opts);
+  executeExport(ctx, ctx.dialog->getOptions());
 }
 
 void ExportMinimapController::executeExport(
@@ -125,7 +61,7 @@ void ExportMinimapController::executeExport(
           .initial_stage = "Preparing minimap export...",
           .cancellable = true,
           .determinate = true,
-          .lock_session_id =
+          .session_id =
               ctx.session_id != 0u ? std::optional<uint64_t>{ctx.session_id}
                                    : std::nullopt,
           .owner_token = feedback_owner_.token(),

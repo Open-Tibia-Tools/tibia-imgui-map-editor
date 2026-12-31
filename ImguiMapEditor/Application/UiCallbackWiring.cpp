@@ -276,7 +276,7 @@ void wireRibbonCallbacks(const AppWiringContext &ctx) {
   });
   file_panel->SetCheckLoadingCallback(
       [oc = ctx.operation_coordinator]() -> bool {
-        return oc && oc->isBlockingUi();
+        return oc && oc->isRunning();
       });
 }
 

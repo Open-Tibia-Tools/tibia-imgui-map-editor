@@ -18,7 +18,7 @@ namespace {
 using Services::ClientConfig::ClientConfigTextField;
 
 void openFileAndApplyPath(Core::IFileDialogService* file_dialog_service,
-                          Core::FileDialogOwnerToken owner_token,
+                          Core::ScopedOwnerToken owner_token,
                           Services::ClientConfig::IClientConfigEditorModel& model,
                           uint32_t target_client_index,
                           ClientConfigTextField field,

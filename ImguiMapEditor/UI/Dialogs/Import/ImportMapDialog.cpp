@@ -227,7 +227,7 @@ void ImportMapDialog::renderEntityBehaviourSection() {
   ImGui::PopItemWidth();
 }
 
-ImportMapDialog::Result ImportMapDialog::renderFooter(float /*frame_h*/) {
+ImportMapDialog::Result ImportMapDialog::renderFooter() {
   const auto action = ImportDialogHelpers::renderImportDialogFooter(
       {
           .primary_label = ICON_FA_FILE_IMPORT " Import",
@@ -303,7 +303,7 @@ ImportMapDialog::Result ImportMapDialog::render() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    result = renderFooter(frame_h);
+    result = renderFooter();
   }
   ImGui::End();
 

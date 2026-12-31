@@ -188,14 +188,13 @@ void testOperationCoordinatorStartTimeSlicedTaskDeferredOpenAndCancel() {
               .task = std::move(task),
               .title = "Custom Title",
               .cancellable = true,
-              .lock_session_id = 11u,
+              .session_id = 11u,
               .feedback_source = "UnitTest",
               .on_complete = [&](JobState st, const std::string &,
                                  const std::vector<std::string> &) { final_state = st; },
           }),
           "startTimeSlicedTask must succeed");
-  require(runner.isBlockingUi() && runner.getLockedSessionId() == 11u &&
-              !coord.shouldShowProgressModal(),
+  require(runner.isRunning() && !coord.shouldShowProgressModal(),
           "Task must block immediately while keeping modal hidden at t=0ms");
   fake_ms.store(1149);
   require(!coord.shouldShowProgressModal(), "Modal must stay hidden at 149ms");
@@ -207,9 +206,8 @@ void testOperationCoordinatorStartTimeSlicedTaskDeferredOpenAndCancel() {
   require(coord.isRunning(), "Task should still run after 2 ticks");
   coord.tick();
   require(final_state == JobState::Completed && task_ptr->committed_ &&
-              !task_ptr->cancelled_ && !runner.isRunning() &&
-              !runner.getLockedSessionId().has_value(),
-          "Completed Track B task must commit and release lock");
+              !task_ptr->cancelled_ && !runner.isRunning(),
+          "Completed Track B task must commit and return to idle");
   require(feedback.frontModal() != nullptr &&
               feedback.frontModal()->title == "Custom Title Warnings",
           "Non-empty warnings must surface through IFeedbackSink");

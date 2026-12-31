@@ -32,10 +32,6 @@ public:
     return ptr && ptr->load(std::memory_order_acquire) == expected_generation_;
   }
 
-  [[nodiscard]] bool isBound() const noexcept {
-    return expected_generation_ != 0u && !generation_.expired();
-  }
-
 private:
   friend class ScopedOwner;
 

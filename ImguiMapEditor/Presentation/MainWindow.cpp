@@ -164,8 +164,6 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
   }
 
   const bool tabs_frozen = tab_mutations_frozen_ || input_blocked_;
-  const bool session_locked =
-      locked_session_id_.has_value() && session.getID() == *locked_session_id_;
 
   prepareCentralMapWindow(static_cast<ImGuiID>(map_dock_id));
   const bool can_focus_window =
@@ -196,8 +194,7 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
     }
 
     if (tab_manager_->getActiveTabIndex() == tab_index) {
-      const bool freeze_canvas = session_locked || input_blocked_;
-      if (freeze_canvas) {
+      if (input_blocked_) {
         ImGui::BeginDisabled();
         renderLightingToolbar();
         ImGui::EndDisabled();
@@ -259,8 +256,7 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
 void MainWindow::renderIngamePreview(
     Domain::ChunkedMap *current_map, Rendering::MapRenderer *map_renderer,
     const Rendering::AnimationTicks *anim_ticks) {
-  if (!view_settings_.show_ingame_box || !current_map ||
-      locked_session_id_.has_value() || input_blocked_) {
+  if (!view_settings_.show_ingame_box || !current_map || input_blocked_) {
     return;
   }
 

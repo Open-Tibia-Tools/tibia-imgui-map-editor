@@ -87,11 +87,8 @@ uint8_t translateFluidByte(uint8_t raw_val, const Domain::ItemType *type,
     return raw_val;
   }
   const uint16_t translated = Domain::translateFluidId(raw_val, src, dst);
-  if (translated != raw_val) {
-    ++ctx.remapped_fluid_items;
-    if (translated == Domain::LIQUID_NONE) {
-      ++ctx.dropped_unmapped_fluids;
-    }
+  if (translated != raw_val && translated == Domain::LIQUID_NONE) {
+    ++ctx.dropped_unmapped_fluids;
   }
   return static_cast<uint8_t>(translated);
 }
@@ -185,7 +182,6 @@ void processItemNode(FastPayload &payload, NodeFileWriteHandle &writer,
       return;
     }
     ctx.stripped_item_attrs += filtered.stripped_attrs;
-    ctx.remapped_fluid_items += filtered.remapped_fluids;
     ctx.dropped_unmapped_fluids += filtered.dropped_unmapped_fluids;
     if (!filtered.filtered_bytes.empty()) {
       writer.writeRAW(filtered.filtered_bytes.data(),

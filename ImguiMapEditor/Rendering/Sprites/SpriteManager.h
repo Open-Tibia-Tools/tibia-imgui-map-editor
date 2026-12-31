@@ -163,10 +163,6 @@ public:
   [[nodiscard]] std::shared_ptr<IO::ISpriteSource>
   getSecondarySpriteSource() const;
 
-  [[nodiscard]] bool hasSecondarySpriteSource() const {
-    return getSecondarySpriteSource() != nullptr;
-  }
-
   const Rendering::AtlasRegion *
   getInvalidItemPlaceholder(SDL_GPUCopyPass *copy_pass = nullptr);
 

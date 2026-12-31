@@ -127,7 +127,7 @@ void Application::initializeWorkspace() {
               AppLogic::CloseFlowCoordinator::ActionHooks{
                   .quit_application = [this]() { quit(); },
                   .is_operation_blocking =
-                      [this]() { return operation_coordinator_.isBlockingUi(); },
+                      [this]() { return operation_coordinator_.isRunning(); },
               },
       });
 }
@@ -178,7 +178,7 @@ int Application::run() {
 
     update();
     render();
-    if (!operation_coordinator_.isBlockingUi()) {
+    if (!operation_coordinator_.isRunning()) {
       processDeferredActions();
 
       if (ui_.map_operations && ui_.map_operations->hasPendingMapLoad() &&
@@ -196,9 +196,9 @@ void Application::update() {
   operation_coordinator_.tick();
   version_manager_.update();
 
-  if (!operation_coordinator_.isBlockingUi()) {
+  if (!operation_coordinator_.isRunning()) {
     platform_manager_.getFileDialogService().drainMainThreadCallbacks();
-    if (!operation_coordinator_.isBlockingUi()) {
+    if (!operation_coordinator_.isRunning()) {
       if (ui_.search_controller) ui_.search_controller->processFrame();
       if (ui_.replace_controller) ui_.replace_controller->processFrame();
       dialogs_.map_parity_validator_controller.processFrame();

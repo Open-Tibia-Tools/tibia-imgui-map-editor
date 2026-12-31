@@ -49,9 +49,9 @@ using MapEditor::AppLogic::MapOperationHandler;
 using MapEditor::AppLogic::MapTabManager;
 using MapEditor::Brushes::BrushRegistry;
 using MapEditor::Core::FileDialogOutcome;
-using MapEditor::Core::FileDialogOwnerToken;
+using MapEditor::Core::ScopedOwnerToken;
 using MapEditor::Core::FileDialogResult;
-using MapEditor::Core::ScopedFileDialogOwner;
+using MapEditor::Core::ScopedOwner;
 using MapEditor::Domain::ChunkedMap;
 using MapEditor::Domain::OtbmVersion;
 using MapEditor::Domain::ServerFamily;
@@ -167,7 +167,7 @@ void testWorkerEnqueueDrainAndCancellation() {
 
     // 1. Live owner across worker thread -> main thread drain
     {
-        ScopedFileDialogOwner owner;
+        ScopedOwner owner;
         std::atomic<bool> callback_ran{false};
         fs::path received_path;
 
@@ -199,7 +199,7 @@ void testWorkerEnqueueDrainAndCancellation() {
     {
         bool destroyed_owner_callback_ran = false;
         {
-            ScopedFileDialogOwner ephemeral_owner;
+            ScopedOwner ephemeral_owner;
             const char* const files[] = {"/maps/late.otbm", nullptr};
             svc.deliverDialogResult(
                 ephemeral_owner.token(),
@@ -208,12 +208,12 @@ void testWorkerEnqueueDrainAndCancellation() {
         }
         svc.drainMainThreadCallbacks();
         require(!destroyed_owner_callback_ran,
-                "Callback must be dropped when ScopedFileDialogOwner is destroyed");
+                "Callback must be dropped when ScopedOwner is destroyed");
     }
 
     // 3. cancelPending() invalidates prior tokens, keeps future tokens valid
     {
-        ScopedFileDialogOwner owner;
+        ScopedOwner owner;
         bool stale_ran = false;
         bool fresh_ran = false;
 
@@ -309,44 +309,48 @@ void testSequentialSaveAllModifiedAsync() {
     tabs.openMap(makeTestMap("Untitled", {}), {});
     tabs.getSession(1)->setModified(true);
 
-    // 1. User cancels Save dialog for untitled tab -> overall callback returns false
+    // 1. Named tab saves directly; untitled tab prompts Save dialog -> Cancel reports false
     got_result = false;
-    all_saved = true;
-    ops.saveAllModifiedAsync([&](bool ok) {
+    all_saved = false;
+    ops.saveSessionAsync(tabs.getSession(0)->getID(), [&](bool ok) {
         got_result = true;
         all_saved = ok;
     });
     drainOps();
+    require(got_result && all_saved && fs::exists(map0_path) &&
+                !tabs.getSession(0)->isModified(),
+            "Named modified tab must save directly via saveSessionAsync");
 
-    require(fs::exists(map0_path) && !tabs.getSession(0)->isModified(),
-            "Named modified tab must save before prompting untitled tab");
-    require(!got_result && mock_dialogs.pending_saves.size() == 1u,
-            "Untitled modified tab must await async Save dialog");
-
-    mock_dialogs.resolveNextSave(FileDialogResult{FileDialogOutcome::Cancelled, {}, {}});
-    require(got_result && !all_saved,
-            "Cancelling Save dialog for untitled tab must report failure");
-    require(tabs.getSession(1)->isModified(),
-            "Cancelled untitled tab must remain modified");
-
-    // 2. User picks path -> saves and reports true
     got_result = false;
-    all_saved = false;
-    ops.saveAllModifiedAsync([&](bool ok) {
+    all_saved = true;
+    ops.saveSessionAsync(tabs.getSession(1)->getID(), [&](bool ok) {
         got_result = true;
         all_saved = ok;
     });
     require(!got_result && mock_dialogs.pending_saves.size() == 1u,
-            "Second run must prompt for untitled tab again");
+            "Untitled modified tab must await async Save dialog");
+
+    mock_dialogs.resolveNextSave(FileDialogResult{FileDialogOutcome::Cancelled, {}, {}});
+    require(got_result && !all_saved && tabs.getSession(1)->isModified(),
+            "Cancelling Save dialog for untitled tab must report failure and keep modified");
+
+    // 2. Picking a path saves untitled tab and clears modified flag
+    got_result = false;
+    all_saved = false;
+    ops.saveSessionAsync(tabs.getSession(1)->getID(), [&](bool ok) {
+        got_result = true;
+        all_saved = ok;
+    });
+    require(!got_result && mock_dialogs.pending_saves.size() == 1u,
+            "Second save must prompt for untitled tab again");
 
     const fs::path map1_path = tmp.path / "saved_untitled.otbm";
     mock_dialogs.resolveNextSave(
         FileDialogResult{FileDialogOutcome::Selected, {map1_path}, {}});
     drainOps();
-    require(got_result && all_saved,
-            "Selecting path for untitled tab must complete saveAllModifiedAsync(true)");
-    require(fs::exists(map1_path) && !tabs.hasUnsavedChanges(),
-            "All tabs must be clean after saveAllModifiedAsync succeeds");
+    require(got_result && all_saved && fs::exists(map1_path) &&
+                !tabs.getSession(1)->isModified(),
+            "Selecting path for untitled tab must save and clear modified state");
 
     // 3. Closing session before async Save dialog completes is safe (no UAF)
     tabs.openMap(makeTestMap("Closing", {}), {});
@@ -455,17 +459,17 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
     svc.drainMainThreadCallbacks(); // empty queue noop
 
     // Empty/expired owner & null callbacks must safely noop
-    svc.showOpenFileDialog({}, FileDialogOwnerToken{}, {});
-    svc.showSaveFileDialog({}, FileDialogOwnerToken{}, {});
-    svc.showOpenFolderDialog({}, FileDialogOwnerToken{}, {});
+    svc.showOpenFileDialog({}, ScopedOwnerToken{}, {});
+    svc.showSaveFileDialog({}, ScopedOwnerToken{}, {});
+    svc.showOpenFolderDialog({}, ScopedOwnerToken{}, {});
 
     bool expired_owner_called = false;
     svc.deliverDialogResult(
-        FileDialogOwnerToken{},
+        ScopedOwnerToken{},
         [&](const FileDialogResult&) { expired_owner_called = true; },
         sdl_files);
 
-    ScopedFileDialogOwner live_owner;
+    ScopedOwner live_owner;
     svc.deliverDialogResult(live_owner.token(), {}, sdl_files); // null callback
 
     bool valid_called = false;
@@ -482,7 +486,7 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
 
     svc.drainMainThreadCallbacks();
     require(!expired_owner_called,
-            "Expired/empty FileDialogOwnerToken callback must be dropped");
+            "Expired/empty ScopedOwnerToken callback must be dropped");
     require(valid_called && drained_path == disk_file &&
                 MapEditor::Utils::fromUtf8Path(drained_path) == disk_file_utf8,
             "Live owner must receive lossless Polish UTF-8 path on drain");

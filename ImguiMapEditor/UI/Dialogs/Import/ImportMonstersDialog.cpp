@@ -227,7 +227,7 @@ void ImportMonstersDialog::renderMergeModeSection() {
   }
 }
 
-ImportMonstersDialog::Result ImportMonstersDialog::renderFooter(float /*frame_h*/) {
+ImportMonstersDialog::Result ImportMonstersDialog::renderFooter() {
   const bool isDefs = (options_.import_mode == ImportMode::Definitions);
   const bool isDestructiveReplace =
       !isDefs && (options_.merge_mode == MergeMode::ReplaceAll);
@@ -310,7 +310,7 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    result = renderFooter(frame_h);
+    result = renderFooter();
   }
   ImGui::End();
 

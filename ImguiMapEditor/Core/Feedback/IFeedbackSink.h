@@ -10,9 +10,6 @@
 
 namespace MapEditor::Core::UserFeedback {
 
-using FeedbackOwnerToken = Core::ScopedOwnerToken;
-using ScopedFeedbackOwner = Core::ScopedOwner;
-
 enum class Severity : uint8_t {
   Info = 0,
   Success = 1,

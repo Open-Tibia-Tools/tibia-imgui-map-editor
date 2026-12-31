@@ -58,12 +58,7 @@ MapOperationHandler::MapOperationHandler(
       save_coordinator_(std::make_unique<MapSaveCoordinator>(
           tab_manager, *loading_service_, operation_runner)),
       compatibility_(std::make_unique<MapCompatibilityCoordinator>(
-          versions_, *loading_service_)) {
-  conversion_handler_->setSaveSessionAsyncCallback(
-      [this](SessionID sid, std::function<void(bool)> cb) {
-        saveSessionAsync(sid, std::move(cb));
-      });
-}
+          versions_, *loading_service_)) {}
 
 // Destructor must be defined in .cpp where forward-declared collaborators are
 // complete
@@ -238,12 +233,6 @@ void MapOperationHandler::saveSessionAsync(SessionID session_id,
 void MapOperationHandler::handleSaveAsMap() {
   save_coordinator_->saveActiveMapAs();
 }
-void MapOperationHandler::handleSaveAllMaps() {
-  save_coordinator_->saveAllModifiedAsync(nullptr);
-}
-void MapOperationHandler::saveAllModifiedAsync(std::function<void(bool)> cb) {
-  save_coordinator_->saveAllModifiedAsync(std::move(cb));
-}
 
 void MapOperationHandler::handleSaveConvertedCopy(
     SessionID session_id, const Domain::MapFormatProfile &target_profile,
@@ -272,7 +261,7 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
                                               uint32_t index,
                                               bool ignore_signatures,
                                               bool skip_compat_check) {
-  if (operation_runner_.isBlockingUi()) {
+  if (operation_runner_.isRunning()) {
     return;
   }
   if (tryFocusAlreadyOpenMap(path)) {
@@ -316,7 +305,7 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
 
 void MapOperationHandler::handleNewMapDirect(
     const Domain::NewMapConfig &config) {
-  if (operation_runner_.isBlockingUi()) {
+  if (operation_runner_.isRunning()) {
     return;
   }
 
@@ -419,7 +408,7 @@ bool MapOperationHandler::createAndSaveNewMap(
 
 void MapOperationHandler::handleOpenSecMapDirect(
     const std::filesystem::path &sec_folder, uint32_t index) {
-  if (operation_runner_.isBlockingUi()) {
+  if (operation_runner_.isRunning()) {
     return;
   }
   if (tryFocusAlreadyOpenMap(sec_folder)) {
@@ -518,7 +507,7 @@ void MapOperationHandler::handleConvertToClientId() {
 
 void MapOperationHandler::handleSecondMapOpen(
     const std::filesystem::path &path) {
-  if (operation_runner_.isBlockingUi()) {
+  if (operation_runner_.isRunning()) {
     return;
   }
   if (tryFocusAlreadyOpenMap(path)) {
@@ -555,7 +544,7 @@ UI::MapCompatibilityResult MapOperationHandler::checkMapCompatibility(
 void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
                                           uint32_t index,
                                           bool ignore_signatures) {
-  if (operation_runner_.isBlockingUi()) {
+  if (operation_runner_.isRunning()) {
     return;
   }
 
@@ -701,7 +690,7 @@ void MapOperationHandler::requestDeferredMapLoad(
 
 void MapOperationHandler::processPendingMapLoad() {
   if (!deferred_load_pending_) return;
-  if (operation_runner_.isBlockingUi()) return;
+  if (operation_runner_.isRunning()) return;
   if (is_tab_mutation_frozen_ && is_tab_mutation_frozen_()) return;
   spdlog::info("Processing deferred map load: {}",
                Utils::fromUtf8Path(deferred_load_path_));

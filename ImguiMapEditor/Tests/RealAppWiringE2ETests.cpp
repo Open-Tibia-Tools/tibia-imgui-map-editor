@@ -363,7 +363,7 @@ struct RealAppWiringRig {
                 AppLogic::CloseFlowCoordinator::ActionHooks{
                     .quit_application = [this]() { quit_requested = true; },
                     .is_operation_blocking =
-                        [this]() { return op_coord.isBlockingUi(); },
+                        [this]() { return op_coord.isRunning(); },
                 },
         });
 
@@ -609,9 +609,8 @@ void testScenario1FullProductionLifecycle() {
 
   // Worker completion drains strictly on main thread in tick(), so right after
   // starting async save the OperationCoordinator MUST hold the session lock!
-  require(rig.op_coord.isRunning() && rig.op_coord.getLockedSessionId() == sid,
-          "Real MapSaveCoordinator::performSaveAsync must lock active session "
-          "on OperationCoordinator");
+  require(rig.op_coord.isRunning(),
+          "Real MapSaveCoordinator::performSaveAsync must run on OperationCoordinator");
   rig.drainOperations();
   require(rig.close_flow->state() ==
               AppLogic::CloseFlowCoordinator::State::ReadyToCommit,
@@ -769,7 +768,7 @@ void testScenario2RenderOrchestratorReadFreezeAndModalArbitration() {
           .initial_stage = "Writing chunks...",
           .cancellable = true,
           .determinate = true,
-          .lock_session_id = active_sid,
+          .session_id = active_sid,
           .worker =
               [gate](IProgressReporter &reporter) -> JobState {
                 reporter.report(0.45f, "Writing chunks...");
@@ -800,9 +799,8 @@ void testScenario2RenderOrchestratorReadFreezeAndModalArbitration() {
 
   // Advance fake clock past 150ms deferred-open threshold
   fake_now += std::chrono::milliseconds{200};
-  require(rig.op_coord.shouldShowProgressModal() &&
-              rig.op_coord.getLockedSessionId() == active_sid,
-          "OperationCoordinator must show ProgressModal and hold Read-Freeze lock");
+  require(rig.op_coord.shouldShowProgressModal() && rig.op_coord.isRunning(),
+          "OperationCoordinator must show ProgressModal while operation is running");
 
   step();
   step();

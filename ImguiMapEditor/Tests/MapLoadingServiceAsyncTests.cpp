@@ -141,12 +141,6 @@ struct StageGateRunner final : IOperationRunner {
   AppLogic::OperationCoordinator inner;
 
   bool isRunning() const noexcept override { return inner.isRunning(); }
-  bool isBlockingUi() const noexcept override {
-    return inner.isBlockingUi();
-  }
-  std::optional<uint64_t> getLockedSessionId() const noexcept override {
-    return inner.getLockedSessionId();
-  }
   bool startAsync(AsyncOperationSpec spec) override {
     require(spec.cancel_overrides_completion,
             "MapLoadingService must set cancel_overrides_completion");
@@ -742,12 +736,6 @@ void testCommitThenCancelRacePreservesCommittedSave() {
     AppLogic::OperationCoordinator inner;
 
     bool isRunning() const noexcept override { return inner.isRunning(); }
-    bool isBlockingUi() const noexcept override {
-      return inner.isBlockingUi();
-    }
-    std::optional<uint64_t> getLockedSessionId() const noexcept override {
-      return inner.getLockedSessionId();
-    }
     bool startAsync(AsyncOperationSpec spec) override {
       auto orig_worker = std::move(spec.worker);
       spec.worker = [this, w = std::move(orig_worker)](
@@ -783,7 +771,7 @@ void testCommitThenCancelRacePreservesCommittedSave() {
     require(runner.injected_cancel.load(std::memory_order_acquire),
             "Test harness must trigger cancel right after commit");
     require(cb_called && cb_ok && fs::exists(map_path) &&
-                !session->isModified() && session->getDiskMtime().has_value(),
+                !session->isModified(),
             "P0-13: Committed map save must stay Completed even if cancel raced after commit");
     const auto status = feedback.activeStatus();
     require(status.has_value() && status->severity == Severity::Success,
@@ -802,7 +790,7 @@ void testCommitThenCancelRacePreservesCommittedSave() {
 
     Domain::MapFormatProfile target_prof =
         Domain::resolveDefaultProfileForFamily(Domain::ServerFamily::Tfs);
-    converter.saveConvertedCopy(target_prof, 3u, 57u, false,
+    converter.saveConvertedCopy(session->getID(), target_prof, 3u, 57u, false,
                                 &loader.zoneCodecs(), nullptr);
     drainCoordinator(runner.inner);
 

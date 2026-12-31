@@ -137,13 +137,7 @@ void prepareMergeEntitiesAndZones(MergeSessionState &st,
     const IO::ZoneCodecRegistry &codecs =
         IO::resolveZoneCodecRegistry(st.zone_codecs, default_codecs);
     const IO::IZoneCodec *codec = codecs.find(src_zone_sys);
-    const bool permitted =
-        (codec != nullptr && codec->isAllowedBy(target_rules)) ||
-        (src_zone_sys == Domain::ZoneSystems::kCanary &&
-         target_rules.allow_canary_tile_zone_19) ||
-        (src_zone_sys == Domain::ZoneSystems::kTfs &&
-         target_rules.allow_tfs_zone_flag_0x0040);
-    if (permitted && codec != nullptr) {
+    if (codec != nullptr && codec->isAllowedBy(target_rules)) {
       st.adopt_zone_store_on_finalize = true;
       st.adopt_zone_system_id = std::string(src_zone_sys);
     }

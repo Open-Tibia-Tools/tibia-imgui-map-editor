@@ -604,8 +604,10 @@ void testOperationCoordinatorChainedStartPreservesModalDelay() {
                     });
                     stage2_modal_visible_immediately =
                         coord.shouldShowProgressModal();
-                    stage2_initial_fraction =
-                        coord.currentProgressSnapshot().fraction;
+                    uint64_t jid = 0u, ver = 0u;
+                    Core::UserFeedback::ProgressSnapshot snap{};
+                    (void)coord.pollProgressSnapshot(jid, ver, snap);
+                    stage2_initial_fraction = snap.fraction;
                   },
           }),
           "Stage 1 startAsync failed");

@@ -50,9 +50,6 @@ class MapPropertiesController final {
 public:
   using SessionID = uint64_t;
   using FormatProfileChangedCallback = std::function<void(SessionID)>;
-  using SaveConvertedCopyCallback = std::function<void(
-      const Domain::MapFormatProfile &, uint32_t items_major,
-      uint32_t items_minor, bool remap_fluid_subtypes)>;
   using SaveConvertedCopyForSessionCallback = std::function<void(
       SessionID session_id, const Domain::MapFormatProfile &,
       uint32_t items_major, uint32_t items_minor, bool remap_fluid_subtypes,
@@ -92,23 +89,6 @@ public:
   void setSaveConvertedCopyCallback(
       SaveConvertedCopyForSessionCallback callback) {
     on_save_converted_copy_ = std::move(callback);
-  }
-  void setSaveConvertedCopyCallback(SaveConvertedCopyCallback callback) {
-    if (!callback) {
-      on_save_converted_copy_ = nullptr;
-      return;
-    }
-    on_save_converted_copy_ =
-        [cb = std::move(callback)](
-            SessionID, const Domain::MapFormatProfile &profile,
-            uint32_t items_major, uint32_t items_minor,
-            bool remap_fluid_subtypes,
-            std::function<void(bool accepted)> on_dialog_resolved) {
-          cb(profile, items_major, items_minor, remap_fluid_subtypes);
-          if (on_dialog_resolved) {
-            on_dialog_resolved(true);
-          }
-        };
   }
   void setFormatProfileChangedCallback(FormatProfileChangedCallback callback) {
     on_format_profile_changed_ = std::move(callback);

@@ -99,7 +99,6 @@ public:
 
   // === Queries ===
   [[nodiscard]] State state() const noexcept { return state_; }
-  [[nodiscard]] Intent activeIntent() const noexcept { return intent_; }
   [[nodiscard]] bool isActive() const noexcept { return state_ != State::Idle; }
   [[nodiscard]] bool isTabMutationFrozen() const noexcept {
     return state_ != State::Idle;
@@ -107,9 +106,11 @@ public:
 
 private:
   [[nodiscard]] bool rejectIfOperationBlocking() const;
+  [[nodiscard]] bool validateTargetClientPreflight(
+      uint32_t target_client_index,
+      Core::UserFeedback::ModalPriority alert_priority) const;
   void beginFlow(Intent intent, std::optional<SessionID> target_session,
                  std::optional<uint32_t> target_client, bool effective_exit);
-  void beginDirtyMapStage();
   void advanceDirtyMapPrompts();
   void abortFlow();
   void resetFlowState() noexcept;
@@ -126,7 +127,7 @@ private:
   std::vector<SessionID> pending_dirty_maps_;
   size_t current_dirty_map_index_ = 0;
 
-  Core::UserFeedback::ScopedFeedbackOwner flow_owner_;
+  Core::ScopedOwner flow_owner_;
 };
 
 } // namespace AppLogic

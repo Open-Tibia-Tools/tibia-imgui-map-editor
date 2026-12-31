@@ -23,7 +23,6 @@ namespace Services {
  */
 struct CleanupResult {
     size_t items_removed = 0;
-    size_t tiles_removed = 0;
     size_t tiles_processed = 0;
     size_t total_tiles = 0;
 };

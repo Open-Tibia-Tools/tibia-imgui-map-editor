@@ -81,10 +81,6 @@ public:
   void setExitCallback(std::function<void()> callback) {
     on_exit_ = std::move(callback);
   }
-  void setDetectedFluidMappingProvider(
-      std::function<std::optional<Domain::FluidMapping>()> provider) {
-    detected_fluid_mapping_provider_ = std::move(provider);
-  }
   void setFileDialogService(Core::IFileDialogService *service) noexcept {
     file_dialog_service_ = service;
   }
@@ -145,7 +141,7 @@ private:
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ISystemLauncher *system_launcher_ = nullptr;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::ScopedOwner file_dialog_owner_;
 
   // === State ===
   std::filesystem::path selected_map_path_;
@@ -155,8 +151,6 @@ private:
   std::function<void()> on_open_preferences_;
   std::function<void()> on_open_client_config_;
   std::function<void()> on_exit_;
-  std::function<std::optional<Domain::FluidMapping>()>
-      detected_fluid_mapping_provider_;
 };
 
 } // namespace AppLogic

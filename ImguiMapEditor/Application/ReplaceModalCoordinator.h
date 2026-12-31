@@ -43,13 +43,8 @@ public:
   void confirmDeleteRuleSet(Controllers::SessionID sid, std::string name);
 
   // High-level workflow requests
-  void requestClearAllRules(Controllers::SessionID sid);
   void requestSaveActiveRuleSet(Controllers::SessionID sid);
   void requestSaveRuleSetAs(Controllers::SessionID sid);
-  void requestLoadRuleSet(Controllers::SessionID sid, std::string rule_name);
-  [[nodiscard]] bool
-  requestOpenForSelectedItems(Controllers::SessionID sid);
-  void requestClose(Controllers::SessionID sid);
 
   void render(Controllers::SessionID active_sid);
 
@@ -59,8 +54,6 @@ public:
   void reset();
 
 private:
-  void closeReplaceWindow(Controllers::SessionID sid);
-
   Refs refs_{};
   Core::ScopedOwner execute_confirm_owner_{};
   Core::ScopedOwner modal_owner_{};

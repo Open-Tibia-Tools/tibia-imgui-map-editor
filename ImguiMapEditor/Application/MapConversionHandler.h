@@ -43,12 +43,6 @@ public:
     
     void convertToServerId();
     void convertToClientId();
-    void saveConvertedCopy(const Domain::MapFormatProfile& target_profile,
-                           uint32_t items_major,
-                           uint32_t items_minor,
-                           bool remap_fluid_subtypes,
-                           const IO::ZoneCodecRegistry* zone_codecs,
-                           const Domain::ClientVersion* loaded_cv);
     void saveConvertedCopy(
         EditorSession::SessionID target_session_id,
         const Domain::MapFormatProfile& target_profile,
@@ -75,12 +69,6 @@ public:
         feedback_sink_ = sink;
     }
 
-    using SaveSessionAsyncCallback =
-        std::function<void(EditorSession::SessionID, std::function<void(bool)>)>;
-    void setSaveSessionAsyncCallback(SaveSessionAsyncCallback cb) {
-        save_session_async_ = std::move(cb);
-    }
-
     void cancelPendingDialogs() noexcept {
         file_dialog_owner_.cancelPending();
         feedback_owner_.cancelPending();
@@ -102,9 +90,8 @@ private:
     Core::UserFeedback::IOperationRunner& operation_runner_;
     Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
     Core::IFileDialogService* file_dialog_service_ = nullptr;
-    SaveSessionAsyncCallback save_session_async_;
-    Core::ScopedFileDialogOwner file_dialog_owner_;
-    Core::UserFeedback::ScopedFeedbackOwner feedback_owner_;
+    Core::ScopedOwner file_dialog_owner_;
+    Core::ScopedOwner feedback_owner_;
 };
 
 } // namespace AppLogic

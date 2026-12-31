@@ -33,7 +33,7 @@ struct FilePickerSpec {
   const char *filter_spec = "*";
   float frame_height = 0.0f;
   Core::IFileDialogService *file_dialog_service = nullptr;
-  Core::FileDialogOwnerToken owner_token{};
+  Core::ScopedOwnerToken owner_token{};
   std::function<void(const std::filesystem::path &)> on_async_picked;
   std::function<void(const std::string &)> on_async_error;
 };

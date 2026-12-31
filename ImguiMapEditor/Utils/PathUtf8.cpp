@@ -23,6 +23,27 @@ namespace MapEditor::Utils {
 
 namespace {
 
+[[nodiscard]] std::filesystem::path
+normalizeCanonicalPath(const std::filesystem::path &path) {
+  if (path.empty()) {
+    return {};
+  }
+  std::error_code ec;
+  std::filesystem::path norm = std::filesystem::weakly_canonical(path, ec);
+  if (ec || norm.empty()) {
+    norm = safeAbsolutePath(path).lexically_normal();
+  }
+  while (!norm.empty() && norm.filename().empty() && norm != norm.root_path()) {
+    const auto parent = norm.parent_path();
+    if (parent == norm) {
+      break;
+    }
+    norm = parent;
+  }
+  norm.make_preferred();
+  return norm;
+}
+
 #ifndef _WIN32
 [[nodiscard]] char32_t foldLatinCodepoint(char32_t cp) noexcept {
   if (cp >= U'A' && cp <= U'Z') {

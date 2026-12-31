@@ -352,8 +352,6 @@ void wireSecondaryClientPreferences(const AppWiringContext &ctx) {
                 .cancellable = true,
                 .determinate = false,
                 .cancel_overrides_completion = true,
-                .lock_session_id = std::nullopt,
-                .freeze_scope = Core::UserFeedback::FreezeScope::Workspace,
                 .worker =
                     [folder_path, snapshot = std::move(snapshot), state](
                         Core::UserFeedback::IProgressReporter &reporter)

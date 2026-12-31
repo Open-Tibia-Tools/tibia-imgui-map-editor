@@ -150,8 +150,8 @@ void testFeedbackChoiceModalPickBannerAndPatternAFooter() {
   pressKey(stepBanner, ImGuiKey_Escape);
   require(banner_cancel, "Esc cancels PickModeBanner when no popup is open");
 
-  // 3. Pattern A renderOkCancelFooter: equal-width [OK] [Cancel], ok_disabled
-  UI::Utils::OkCancelFooterResult foot_res{};
+  // 3. Pattern A renderPatternAFooter: equal-width [OK] [Cancel], ok_disabled
+  int foot_clicked = -1;
   bool ok_disabled = false;
   ImVec2 ok_center{}, cancel_center{};
   auto renderFooterWin = [&]() {
@@ -160,17 +160,22 @@ void testFeedbackChoiceModalPickBannerAndPatternAFooter() {
       ImGui::SetNextWindowSize(ImVec2(420.0f, 90.0f), ImGuiCond_Always);
       ImGui::Begin("##PatternAFooterTest", nullptr,
                    ImGuiWindowFlags_NoDecoration);
-      foot_res = UI::Utils::renderOkCancelFooter(
-          {.ok_label = "Save Changes",
-           .cancel_label = "Cancel",
-           .ok_disabled = ok_disabled});
+      const std::array<UI::Utils::ModalButtonSpec, 2> specs{{
+          {.label = "Save Changes",
+           .emphasis = UI::Utils::ModalButtonEmphasis::PrimaryAccent,
+           .disabled = ok_disabled},
+          {.label = "Cancel",
+           .emphasis = UI::Utils::ModalButtonEmphasis::SubtleDismiss},
+      }};
+      foot_clicked = UI::Utils::renderPatternAFooter(
+          specs, nullptr, Config::UI::MODAL_BUTTON_W);
       const ImGuiStyle &st = ImGui::GetStyle();
       const float pad_x = st.FramePadding.x * 2.0f + 16.0f;
-      const float bw = std::max(
+      const float bw = std::ceil(std::max(
           Config::UI::MODAL_BUTTON_W,
           std::max(ImGui::CalcTextSize("Save Changes").x,
                    ImGui::CalcTextSize("Cancel").x) +
-              pad_x);
+              pad_x));
       const ImVec2 cancel_min = ImGui::GetItemRectMin();
       const ImVec2 cancel_max = ImGui::GetItemRectMax();
       require(std::abs((cancel_max.x - cancel_min.x) - bw) < 0.5f,
@@ -184,16 +189,16 @@ void testFeedbackChoiceModalPickBannerAndPatternAFooter() {
   };
   renderFooterWin();
   clickScreenPos(renderFooterWin, ok_center.x, ok_center.y);
-  require(foot_res.ok_clicked && !foot_res.cancel_clicked,
-          "Pattern A footer left button emits ok_clicked");
+  require(foot_clicked == 0,
+          "Pattern A footer left button emits index 0");
 
   ok_disabled = true;
   renderFooterWin();
   clickScreenPos(renderFooterWin, ok_center.x, ok_center.y);
-  require(!foot_res.ok_clicked && !foot_res.cancel_clicked,
+  require(foot_clicked == -1,
           "Pattern A footer with ok_disabled=true blocks OK clicks");
   clickScreenPos(renderFooterWin, cancel_center.x, cancel_center.y);
-  require(!foot_res.ok_clicked && foot_res.cancel_clicked,
+  require(foot_clicked == 1,
           "Pattern A footer Cancel button on the right remains clickable");
 }
 

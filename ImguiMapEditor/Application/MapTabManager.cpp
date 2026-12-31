@@ -27,7 +27,6 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   auto document = std::make_unique<Domain::MapInstance>(std::move(map));
   if (!path.empty()) {
     document->setFilePath(path);
-    document->refreshDiskMtimeFromPath();
   }
 
   // 2. Generate Session ID
@@ -235,15 +234,6 @@ int MapTabManager::findSessionByPath(const std::filesystem::path &path) const {
     }
   }
   return -1;
-}
-
-bool MapTabManager::hasUnsavedChanges() const {
-  for (const auto &session : sessions_) {
-    if (session->isModified()) {
-      return true;
-    }
-  }
-  return false;
 }
 
 } // namespace MapEditor::AppLogic

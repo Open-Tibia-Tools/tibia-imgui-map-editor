@@ -111,7 +111,6 @@ public:
                   int *out_index = nullptr) const noexcept;
   [[nodiscard]] int
   findSessionByPath(const std::filesystem::path &path) const;
-  bool hasUnsavedChanges() const;
 
   // Clipboard (shared across all tabs)
   Services::ClipboardService &getClipboard() { return clipboard_; }

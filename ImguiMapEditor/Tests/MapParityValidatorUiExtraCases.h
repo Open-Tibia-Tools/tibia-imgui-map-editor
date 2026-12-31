@@ -378,22 +378,6 @@ inline void testDirectSaveBeforeCloseAndSaveAllWithoutModal() {
                    tabs.getTabCount() == 1 &&
                    tabs.getSession(0)->getMap()->getName() == "tab1_clean",
                "Direct Save-Before-Close must save & close Tab 0 immediately and leave active Tab 1 untouched");
-
-  // 2) Save All executes across all 3 tabs without any Pre-Save Gate modal
-  std::error_code ec;
-  fs::remove(p0, ec);
-  tabs.openMap(makeCleanMap("tab0_clean", p0), p0);
-  tabs.openMap(makeCanaryErrorMap("tab2_err", p2), p2);
-  tabs.getSession(0)->setModified(true);
-  tabs.getSession(1)->setModified(true);
-  tabs.getSession(2)->setModified(true);
-
-  ops.handleSaveAllMaps();
-  drainOps();
-  requireExtra(fs::exists(p0) && !tabs.getSession(0)->isModified() &&
-                   fs::exists(p1) && !tabs.getSession(1)->isModified() &&
-                   fs::exists(p2) && !tabs.getSession(2)->isModified(),
-               "Save All must save all dirty tabs directly without any modal");
 }
 
 } // namespace MapParityValidatorUiExtra

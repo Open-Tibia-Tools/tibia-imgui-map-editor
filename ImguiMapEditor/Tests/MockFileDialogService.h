@@ -29,19 +29,19 @@ public:
 
   struct PendingOpen {
     Core::OpenFileDialogOptions options;
-    Core::FileDialogOwnerToken owner;
+    Core::ScopedOwnerToken owner;
     Callback callback;
   };
 
   struct PendingSave {
     Core::SaveFileDialogOptions options;
-    Core::FileDialogOwnerToken owner;
+    Core::ScopedOwnerToken owner;
     Callback callback;
   };
 
   struct PendingFolder {
     Core::OpenFolderDialogOptions options;
-    Core::FileDialogOwnerToken owner;
+    Core::ScopedOwnerToken owner;
     Callback callback;
   };
 
@@ -62,7 +62,7 @@ public:
   }
 
   void showOpenFileDialog(const Core::OpenFileDialogOptions &options,
-                          Core::FileDialogOwnerToken owner,
+                          Core::ScopedOwnerToken owner,
                           Callback callback) override {
     last_open_options = options;
     ++open_dialog_calls;
@@ -76,7 +76,7 @@ public:
   }
 
   void showSaveFileDialog(const Core::SaveFileDialogOptions &options,
-                          Core::FileDialogOwnerToken owner,
+                          Core::ScopedOwnerToken owner,
                           Callback callback) override {
     last_save_options = options;
     ++save_dialog_calls;
@@ -90,7 +90,7 @@ public:
   }
 
   void showOpenFolderDialog(const Core::OpenFolderDialogOptions &options,
-                            Core::FileDialogOwnerToken owner,
+                            Core::ScopedOwnerToken owner,
                             Callback callback) override {
     last_folder_options = options;
     ++folder_dialog_calls;
@@ -147,7 +147,7 @@ public:
 
 private:
   struct QueuedCallback {
-    Core::FileDialogOwnerToken owner;
+    Core::ScopedOwnerToken owner;
     Callback callback;
     Core::FileDialogResult result;
   };
@@ -173,7 +173,7 @@ private:
     return fallback;
   }
 
-  void dispatchOrQueue(Core::FileDialogOwnerToken owner, Callback callback,
+  void dispatchOrQueue(Core::ScopedOwnerToken owner, Callback callback,
                        Core::FileDialogResult result) {
     if (dispatch_mode_ == DispatchMode::Immediate) {
       if (owner.isAlive() && callback) {

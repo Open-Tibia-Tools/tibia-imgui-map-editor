@@ -1,7 +1,6 @@
 #include "MapInstance.h"
 
 #include "Utils/PathUtf8.h"
-#include <system_error>
 
 namespace MapEditor::Domain {
 
@@ -13,20 +12,6 @@ MapInstance::~MapInstance() = default;
 
 void MapInstance::setFilePath(const std::filesystem::path &path) {
   file_path_ = path;
-}
-
-void MapInstance::refreshDiskMtimeFromPath() noexcept {
-  if (file_path_.empty()) {
-    disk_mtime_.reset();
-    return;
-  }
-  std::error_code ec;
-  const auto mtime = std::filesystem::last_write_time(file_path_, ec);
-  if (!ec) {
-    disk_mtime_ = mtime;
-  } else {
-    disk_mtime_.reset();
-  }
 }
 
 std::string MapInstance::getDisplayName() const {

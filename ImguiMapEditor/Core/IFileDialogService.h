@@ -35,9 +35,6 @@ struct FileDialogResult {
     }
 };
 
-using FileDialogOwnerToken = ScopedOwnerToken;
-using ScopedFileDialogOwner = ScopedOwner;
-
 struct OpenFileDialogOptions {
     std::vector<FileFilter> filters;
     std::filesystem::path default_directory;
@@ -65,15 +62,15 @@ public:
     virtual ~IFileDialogService() = default;
 
     virtual void showOpenFileDialog(const OpenFileDialogOptions& options,
-                                    FileDialogOwnerToken owner,
+                                    ScopedOwnerToken owner,
                                     Callback callback) = 0;
 
     virtual void showSaveFileDialog(const SaveFileDialogOptions& options,
-                                    FileDialogOwnerToken owner,
+                                    ScopedOwnerToken owner,
                                     Callback callback) = 0;
 
     virtual void showOpenFolderDialog(const OpenFolderDialogOptions& options,
-                                      FileDialogOwnerToken owner,
+                                      ScopedOwnerToken owner,
                                       Callback callback) = 0;
 
     virtual void drainMainThreadCallbacks() = 0;

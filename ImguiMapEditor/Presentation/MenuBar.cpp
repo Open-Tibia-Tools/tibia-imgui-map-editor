@@ -180,12 +180,6 @@ std::string MenuBar::formatActionShortcut(const char* action_id,
     return fallback ? fallback : "";
 }
 
-void MenuBar::setMenuTooltip(const char* text) {
-    if (text && *text) {
-        UI::Utils::SetActionTooltip(true, text, text);
-    }
-}
-
 void MenuBar::render() {
     if (rendered_menus_.empty()) {
         renderFallbackMenu();
@@ -343,7 +337,9 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
                     feedback_sink_, Core::UserFeedback::Severity::Info,
                     "MenuBar", "Cleared recent files list");
             }
-            setMenuTooltip("Clear all entries from the recent files list.");
+            UI::Utils::SetActionTooltip(
+                true, "Clear all entries from the recent files list.",
+                "Clear all entries from the recent files list.");
         }
 
         ImGui::EndMenu();

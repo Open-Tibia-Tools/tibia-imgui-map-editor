@@ -311,7 +311,6 @@ void CleanupController::executeCleanup(CleanupType type, uint64_t session_id,
     }
 
     const bool changed = (cleanup_res->items_removed > 0u ||
-                          cleanup_res->tiles_removed > 0u ||
                           brush_res->mutated_tiles > 0u);
     if (changed && live && live->getMap()) {
       live->setModified(true);
@@ -339,7 +338,7 @@ void CleanupController::executeCleanup(CleanupType type, uint64_t session_id,
   const bool started = runner->startTimeSlicedTask(
       Core::UserFeedback::TimeSlicedJobSpec{
           .task = std::move(task),
-          .lock_session_id = session_id,
+          .session_id = session_id,
           .owner_token = owner_.token(),
           .feedback_sink = ctx.feedback,
           .feedback_source = "Cleanup",

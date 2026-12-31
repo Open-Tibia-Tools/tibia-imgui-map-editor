@@ -48,7 +48,6 @@ public:
   void saveActiveMap();
   void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
   void saveActiveMapAs();
-  void saveAllModifiedAsync(std::function<void(bool)> cb);
 
   /**
    * Creates an empty map configured with its resolved 3-axis MapFormatProfile
@@ -80,7 +79,6 @@ public:
   }
   void cancelPendingDialogs() noexcept {
     file_dialog_owner_.cancelPending();
-    mtime_prompt_owner_.cancelPending();
     async_save_owner_.cancelPending();
     save_in_progress_ = false;
   }
@@ -94,17 +92,12 @@ public:
       Core::UserFeedback::IFeedbackSink *feedback_sink, std::string_view source,
       std::string_view error_title);
 
-  [[nodiscard]] static bool
-  hasExternalDiskModification(const EditorSession &session,
-                              const std::filesystem::path &save_path) noexcept;
-
 private:
   struct SaveCompletionGuard;
 
   [[nodiscard]] bool isSaveBusy(bool reject_during_close_flow) const noexcept;
   [[nodiscard]] EditorSession *
   findSessionById(SessionID session_id, int *out_tab_index = nullptr) const;
-  [[nodiscard]] std::vector<SessionID> collectModifiedSessionIds() const;
   [[nodiscard]] bool
   finalizeSaveResult(EditorSession *session,
                      const std::filesystem::path &save_path,
@@ -116,8 +109,6 @@ private:
   void saveSessionAsAsync(SessionID session_id,
                           std::shared_ptr<SaveCompletionGuard> guard,
                           bool is_save_as);
-  void saveModifiedQueueStep(std::vector<SessionID> modified_ids, size_t index,
-                             std::shared_ptr<SaveCompletionGuard> guard);
 
   MapTabManager &tab_manager_;
   const MapLoadingService &loading_service_;
@@ -130,9 +121,8 @@ private:
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   std::function<bool()> is_close_flow_active_;
   bool save_in_progress_ = false;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
-  Core::UserFeedback::ScopedFeedbackOwner mtime_prompt_owner_;
-  Core::UserFeedback::ScopedFeedbackOwner async_save_owner_;
+  Core::ScopedOwner file_dialog_owner_;
+  Core::ScopedOwner async_save_owner_;
 };
 
 } // namespace AppLogic

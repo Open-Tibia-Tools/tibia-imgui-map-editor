@@ -128,17 +128,6 @@ public:
   void setFilePath(const std::filesystem::path &path) {
     document_->setFilePath(path);
   }
-  [[nodiscard]] const std::optional<std::filesystem::file_time_type> &
-  getDiskMtime() const noexcept {
-    return document_->getDiskMtime();
-  }
-  void setDiskMtime(
-      std::optional<std::filesystem::file_time_type> mtime) noexcept {
-    document_->setDiskMtime(mtime);
-  }
-  void refreshDiskMtimeFromPath() noexcept {
-    document_->refreshDiskMtimeFromPath();
-  }
   std::string getDisplayName() const override { return document_->getDisplayName(); }
 
   // Dirty state (Delegated)

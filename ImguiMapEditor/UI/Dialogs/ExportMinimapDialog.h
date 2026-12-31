@@ -60,7 +60,7 @@ private:
   std::string status_msg_;
   bool status_is_error_ = false;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::ScopedOwner file_dialog_owner_;
 };
 
 } // namespace MapEditor::UI

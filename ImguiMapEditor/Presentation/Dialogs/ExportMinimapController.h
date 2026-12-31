@@ -4,7 +4,6 @@
 #include "Core/Feedback/IOperationRunner.h"
 #include "Services/Map/MinimapExportService.h"
 #include <cstdint>
-#include <optional>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
@@ -36,11 +35,7 @@ public:
   };
 
   void processResult(const Context &ctx);
-  void cancelPending() noexcept {
-    feedback_owner_.cancelPending();
-    confirmed_export_opts_.reset();
-    confirmed_export_session_id_ = 0u;
-  }
+  void cancelPending() noexcept { feedback_owner_.cancelPending(); }
 
 private:
   void executeExport(const Context &ctx,
@@ -49,9 +44,7 @@ private:
                           const Services::MinimapExportOptions &opts,
                           const Services::MinimapExportResult &export_res);
 
-  Core::UserFeedback::ScopedFeedbackOwner feedback_owner_;
-  std::optional<Services::MinimapExportOptions> confirmed_export_opts_;
-  uint64_t confirmed_export_session_id_ = 0u;
+  Core::ScopedOwner feedback_owner_;
 };
 
 } // namespace MapEditor::Presentation

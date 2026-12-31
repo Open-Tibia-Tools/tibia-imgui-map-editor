@@ -437,7 +437,7 @@ public:
     }
 
     void commit() override {
-        if (result_.items_removed > 0u || result_.tiles_removed > 0u) {
+        if (result_.items_removed > 0u) {
             if (request_.history) {
                 request_.history->clear();
             }

@@ -76,8 +76,6 @@ public:
   void handleSaveMap();   // Saves active map
   void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
   void handleSaveAsMap(); // Save as dialog
-  void handleSaveAllMaps();
-  void saveAllModifiedAsync(std::function<void(bool)> cb);
   void handleSaveConvertedCopy(
       SessionID session_id, const Domain::MapFormatProfile &target_profile,
       uint32_t items_major, uint32_t items_minor,
@@ -222,7 +220,7 @@ private:
   std::function<bool()> is_tab_mutation_frozen_;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::ScopedOwner file_dialog_owner_;
   Core::ScopedOwner async_owner_;
 };
 

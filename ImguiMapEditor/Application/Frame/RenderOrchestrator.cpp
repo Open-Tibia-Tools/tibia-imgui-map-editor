@@ -88,19 +88,13 @@ formatStatusBaseline(std::array<char, 96> &buf,
 } // namespace
 
 void RenderOrchestrator::render(const AppWiringContext &ctx) {
-  const bool blocking_ui =
-      ctx.operation_coordinator && ctx.operation_coordinator->isBlockingUi();
+  const bool op_running =
+      ctx.operation_coordinator && ctx.operation_coordinator->isRunning();
   const bool top_modal_active =
-      blocking_ui ||
+      op_running ||
       (ctx.feedback_service && ctx.feedback_service->hasPendingModals());
-  const std::optional<uint64_t> locked_sid =
-      ctx.operation_coordinator
-          ? ctx.operation_coordinator->getLockedSessionId()
-          : std::nullopt;
-  const bool read_frozen =
-      ctx.operation_coordinator && ctx.operation_coordinator->isReadFrozen();
 
-  if (!beginFrame(ctx, top_modal_active || read_frozen)) {
+  if (!beginFrame(ctx, top_modal_active)) {
     return;
   }
 
@@ -165,7 +159,7 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
     if (ctx.rendering_manager) {
       ctx.rendering_manager->setClientVersion(client_version);
     }
-    if (!read_frozen && current_map && ctx.version_manager &&
+    if (!op_running && current_map && ctx.version_manager &&
         ctx.version_manager->getSpriteManager()) {
       ctx.version_manager->getSpriteManager()->setActiveFluidMapping(
           current_map->getFormatProfile().fluid_mapping);
@@ -186,24 +180,23 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
       ctx.rendering_manager->setCurrentHouseId(active_house_id);
     }
 
-    if (!read_frozen && ctx.replace_mediator) {
+    if (!op_running && ctx.replace_mediator) {
       auto *cd =
           ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
       ctx.replace_mediator->syncPreviewOverlay(session, cd);
     }
 
     if (ui && ui->main_window) {
-      ui->main_window->setInputBlocked(blocking_ui);
-      ui->main_window->setLockedSessionId(locked_sid);
+      ui->main_window->setInputBlocked(op_running);
       ui->main_window->setTabMutationsFrozen(
-          blocking_ui ||
+          op_running ||
           (ctx.close_flow && ctx.close_flow->isTabMutationFrozen()));
       std::array<char, 96> baseline_buf{};
       const std::string_view baseline =
           formatStatusBaseline(baseline_buf, client_version);
       const UI::MapContextAction context_action = ui->main_window->renderEditor(
           current_map, ctx.rendering_manager, &anim_ticks, baseline);
-      if (!blocking_ui && !read_frozen &&
+      if (!op_running &&
           !std::holds_alternative<std::monostate>(context_action) && session) {
         (void)Presentation::MapContextActionDispatcher::dispatch(
             context_action,
@@ -212,9 +205,9 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
     }
 
     renderEditorState(ctx, session, ui_elapsed_ms, &anim_ticks,
-                      top_modal_active, read_frozen);
+                      top_modal_active, op_running);
   } else {
-    if (!read_frozen && ctx.replace_mediator) {
+    if (!op_running && ctx.replace_mediator) {
       ctx.replace_mediator->syncPreviewOverlay(nullptr, nullptr);
     }
     if (ctx.dialogs && ctx.dialogs->replace_dialog.isOpen()) {
@@ -225,10 +218,10 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
     }
   }
 
-  renderDialogs(ctx, &anim_ticks, blocking_ui, top_modal_active, read_frozen);
+  renderDialogs(ctx, &anim_ticks, op_running, top_modal_active, op_running);
 
   const bool want_crosshair =
-      !blocking_ui && !read_frozen && ctx.state_manager &&
+      !op_running && ctx.state_manager &&
       ctx.state_manager->isInState(AppStateManager::State::Editor) &&
       ctx.dialogs &&
       ctx.dialogs->entity_properties_controller.isPickingTeleportDestination() &&

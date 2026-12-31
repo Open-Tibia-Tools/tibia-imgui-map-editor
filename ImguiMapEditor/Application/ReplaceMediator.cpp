@@ -297,12 +297,11 @@ void ReplaceMediator::openForActiveSession(bool selection_only) {
 
 void ReplaceMediator::openForActiveSelectedItems() {
   auto *session = prepareActiveSession();
-  if (!session) {
+  if (!session || !ctx_.replace_controller) {
     return;
   }
-  if (modals_.requestOpenForSelectedItems(session->getID())) {
-    presentDialogForCurrentFocus();
-  }
+  ctx_.replace_controller->openForSelectedItems(session->getID());
+  presentDialogForCurrentFocus();
 }
 
 void ReplaceMediator::syncPreviewFromController() const {
@@ -504,7 +503,11 @@ void ReplaceMediator::dispatchAction(
           [&](const DistributeEvenlyAction &a) { (void)ctrl->distributeEvenly(sid, a.row, a.locked_flags); },
           [&](const RuleUndoAction &) { (void)ctrl->undoRules(sid); },
           [&](const RuleRedoAction &) { (void)ctrl->redoRules(sid); },
-          [&](const ClearAllRulesRequestedAction &) { modals_.requestClearAllRules(sid); },
+          [&](const ClearAllRulesRequestedAction &) {
+            if (sid != 0u) {
+              (void)ctrl->clearAllRules(sid);
+            }
+          },
           [&](const AutoMatchBrushAction &a) {
             if (a.target_brush_id == Core::InvalidBrushId) {
               return;
@@ -530,7 +533,11 @@ void ReplaceMediator::dispatchAction(
           },
           [&](const SaveActiveRuleSetAction &) { modals_.requestSaveActiveRuleSet(sid); },
           [&](const OpenSaveAsDialogAction &) { modals_.requestSaveRuleSetAs(sid); },
-          [&](const LoadRuleSetAction &a) { modals_.requestLoadRuleSet(sid, a.name); },
+          [&](const LoadRuleSetAction &a) {
+            if (!a.name.empty()) {
+              (void)ctrl->loadRuleSet(sid, a.name);
+            }
+          },
           [&](const OpenRenameDialogAction &a) { modals_.openRename(a.name); },
           [&](const DeleteRuleSetRequestedAction &a) { modals_.confirmDeleteRuleSet(sid, a.name); },
           [&](const ChangeScopeAction &a) { ctrl->setScope(sid, a.scope); },
@@ -541,7 +548,12 @@ void ReplaceMediator::dispatchAction(
           [&](const SetPostBorderizeAction &a) { ctrl->setPostBorderize(sid, a.enabled); },
           [&](const CancelPlanningAction &) { ctrl->cancelActivePlan(); },
           [&](const ExecuteReplaceAction &) { (void)ctrl->requestExecute(sid); },
-          [&](const RequestCloseAction &) { modals_.requestClose(sid); },
+          [&](const RequestCloseAction &) {
+            if (sid != 0u) {
+              ctrl->close(sid);
+            }
+            closeReplaceWindows();
+          },
           [&](const DismissBannerAction &) { ctrl->dismissSessionBanner(sid); },
       },
       action);

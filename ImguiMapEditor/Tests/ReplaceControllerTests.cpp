@@ -680,10 +680,6 @@ void testTimeSlicedCancelLeavesCleanMapCleanAndBusyRunnerWarning() {
   // 1) Busy runner must preserve pending plan and post a Warning via IFeedbackSink
   struct BusyRunner final : IOperationRunner {
     bool isRunning() const noexcept override { return true; }
-    bool isBlockingUi() const noexcept override { return true; }
-    std::optional<uint64_t> getLockedSessionId() const noexcept override {
-      return std::nullopt;
-    }
     bool startAsync(AsyncOperationSpec) override { return false; }
     bool startTimeSlicedTask(TimeSlicedJobSpec) override { return false; }
     void requestCancel() noexcept override {}
@@ -706,10 +702,6 @@ void testTimeSlicedCancelLeavesCleanMapCleanAndBusyRunnerWarning() {
   };
   struct StepOnceCancelRunner final : IOperationRunner {
     bool isRunning() const noexcept override { return false; }
-    bool isBlockingUi() const noexcept override { return false; }
-    std::optional<uint64_t> getLockedSessionId() const noexcept override {
-      return std::nullopt;
-    }
     bool startAsync(AsyncOperationSpec) override { return false; }
     bool startTimeSlicedTask(TimeSlicedJobSpec spec) override {
       NullReporter rep;

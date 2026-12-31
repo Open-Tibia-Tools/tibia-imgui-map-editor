@@ -71,12 +71,6 @@ public:
   computeBounds(const Domain::ChunkedMap &map,
                 const std::array<bool, 16> &floors, bool show_all_floors);
 
-  /// Predicts which output paths that exportMap() would write already exist on
-  /// disk, so UI controllers can confirm overwrites before mutating files.
-  [[nodiscard]] static std::vector<std::filesystem::path>
-  collectExistingOutputPaths(const Domain::ChunkedMap &map,
-                             const MinimapExportOptions &opts);
-
   static MinimapExportResult
   exportMap(const Domain::ChunkedMap &map,
             const ClientDataService *client_data,

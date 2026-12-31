@@ -95,12 +95,6 @@ bool SdlWindow::consumeQuitRequest() noexcept {
     return std::exchange(quit_requested_, false);
 }
 
-bool SdlWindow::consumeCloseRequest() noexcept {
-    const bool win_close = std::exchange(window_close_requested_, false);
-    const bool quit_req = std::exchange(quit_requested_, false);
-    return win_close || quit_req;
-}
-
 void SdlWindow::setTitle(std::string_view title) {
     if (!window_ || title == cached_title_) {
         return;

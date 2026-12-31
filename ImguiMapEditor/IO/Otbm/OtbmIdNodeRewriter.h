@@ -42,7 +42,6 @@ struct OtbmIdConvertContext {
   size_t stripped_tfs_zone_flags = 0;
   size_t stripped_item_attrs = 0;
   size_t stripped_tile_attrs = 0;
-  size_t remapped_fluid_items = 0;
   size_t dropped_unmapped_fluids = 0;
 
   std::unordered_set<uint32_t> ambiguous_client_ids;

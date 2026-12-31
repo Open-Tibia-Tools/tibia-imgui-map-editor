@@ -73,32 +73,16 @@ bool OperationCoordinator::startAsync(
     return false;
   }
 
-  // Ensure any previously joined thread handle is clean.
   if (worker_thread_.joinable()) {
     worker_thread_.join();
   }
 
-  const Core::UserFeedback::FreezeScope effective_freeze_scope =
-      spec.lock_session_id.has_value()
-          ? (spec.freeze_scope == Core::UserFeedback::FreezeScope::Workspace
-                 ? Core::UserFeedback::FreezeScope::Workspace
-                 : Core::UserFeedback::FreezeScope::Session)
-          : spec.freeze_scope;
-
-  // Pre-Lock hook runs synchronously on the main thread BEFORE spawning worker.
-  if (effective_freeze_scope != Core::UserFeedback::FreezeScope::None &&
-      pre_lock_hook_) {
-    const uint64_t hook_sid =
-        (effective_freeze_scope == Core::UserFeedback::FreezeScope::Workspace)
-            ? 0u
-            : spec.lock_session_id.value_or(0u);
-    pre_lock_hook_(hook_sid);
+  if (pre_lock_hook_) {
+    pre_lock_hook_(spec.session_id.value_or(0u));
   }
 
   const uint64_t job_id = next_job_id_++;
   current_job_id_ = job_id;
-  locked_session_id_ = spec.lock_session_id;
-  active_freeze_scope_ = effective_freeze_scope;
   async_cancel_overrides_completion_ = spec.cancel_overrides_completion;
   async_owner_token_ = spec.owner_token;
   async_on_complete_ = std::move(spec.on_complete);
@@ -111,7 +95,7 @@ bool OperationCoordinator::startAsync(
   channel_ = std::make_shared<Core::UserFeedback::AtomicProgressChannel>(
       spec.title, spec.cancellable, spec.determinate,
       Core::UserFeedback::AtomicProgressChannel::kDefaultThrottleInterval,
-      Core::UserFeedback::AtomicProgressChannel::ClockFn{}, job_id);
+      job_id);
   if (spec.determinate) {
     channel_->report(std::clamp(spec.initial_progress, 0.0f, 1.0f),
                      spec.initial_stage);
@@ -171,13 +155,6 @@ bool OperationCoordinator::startTimeSlicedTask(
     return false;
   }
 
-  const Core::UserFeedback::FreezeScope effective_freeze_scope =
-      spec.lock_session_id.has_value()
-          ? (spec.freeze_scope == Core::UserFeedback::FreezeScope::Workspace
-                 ? Core::UserFeedback::FreezeScope::Workspace
-                 : Core::UserFeedback::FreezeScope::Session)
-          : spec.freeze_scope;
-
   const std::string effective_title =
       !spec.title.empty() ? spec.title : spec.task->title();
   const bool effective_cancellable =
@@ -192,7 +169,7 @@ bool OperationCoordinator::startTimeSlicedTask(
   channel_ = std::make_shared<Core::UserFeedback::AtomicProgressChannel>(
       effective_title, effective_cancellable, true,
       Core::UserFeedback::AtomicProgressChannel::kDefaultThrottleInterval,
-      Core::UserFeedback::AtomicProgressChannel::ClockFn{}, job_id);
+      job_id);
   channel_->report(0.0f, spec.initial_stage.empty() ? "Starting..."
                                                     : spec.initial_stage);
 
@@ -218,7 +195,7 @@ bool OperationCoordinator::startTimeSlicedTask(
     const auto warns = spec.task->warnings();
     const auto on_complete = std::move(spec.on_complete);
     const auto owner = spec.owner_token;
-    const auto scope_sid = spec.lock_session_id;
+    const auto scope_sid = spec.session_id;
     const std::string fb_src = spec.feedback_source;
     channel_.reset();
     if (!owner.has_value() || owner->isAlive()) {
@@ -231,20 +208,12 @@ bool OperationCoordinator::startTimeSlicedTask(
     return false;
   }
 
-  // Run Pre-Lock hook only after begin() succeeds so rejected/failed tasks
-  // never cancel active Search/Replace scans or strokes unnecessarily.
-  if (effective_freeze_scope != Core::UserFeedback::FreezeScope::None &&
-      pre_lock_hook_) {
-    const uint64_t hook_sid =
-        (effective_freeze_scope == Core::UserFeedback::FreezeScope::Workspace)
-            ? 0u
-            : spec.lock_session_id.value_or(0u);
-    pre_lock_hook_(hook_sid);
+  if (pre_lock_hook_) {
+    pre_lock_hook_(spec.session_id.value_or(0u));
   }
 
   current_job_id_ = job_id;
-  locked_session_id_ = spec.lock_session_id;
-  active_freeze_scope_ = effective_freeze_scope;
+  task_session_id_ = spec.session_id;
   active_task_ = std::move(spec.task);
   active_task_title_ = effective_title;
   active_task_budget_ = effective_budget;
@@ -302,9 +271,6 @@ void OperationCoordinator::finishAsyncWorkerOnMainThread() {
   const auto owner_token = async_owner_token_;
   const auto prev_started_at = started_at_;
 
-  // Release lock and reset active job BEFORE invoking on_complete so chained
-  // operations (e.g. two-stage client+map load, CloseFlow next map save, or
-  // Save & Convert) can start seamlessly without flickering the modal delay.
   clearActiveJobState();
 
   if (shutting_down_) {
@@ -362,7 +328,7 @@ void OperationCoordinator::stepTimeSlicedOnMainThread() {
   auto task = std::move(active_task_);
   const std::string title = std::move(active_task_title_);
   const auto owner_token = task_owner_token_;
-  const auto scope_sid = locked_session_id_;
+  const auto scope_sid = task_session_id_;
   auto *sink = task_feedback_sink_;
   const std::string fb_source = std::move(task_feedback_source_);
   auto on_complete = std::move(task_on_complete_);
@@ -445,14 +411,13 @@ void OperationCoordinator::shutdown() noexcept {
 void OperationCoordinator::clearActiveJobState() noexcept {
   state_ = JobState::Idle;
   current_job_id_ = 0u;
-  locked_session_id_.reset();
-  active_freeze_scope_ = Core::UserFeedback::FreezeScope::None;
   async_cancel_overrides_completion_ = false;
   async_owner_token_.reset();
   async_on_complete_ = nullptr;
   active_task_.reset();
   active_task_title_.clear();
   active_task_budget_ = kDefaultTimeSliceBudget;
+  task_session_id_.reset();
   task_owner_token_.reset();
   task_feedback_sink_ = nullptr;
   task_feedback_source_.clear();
@@ -485,11 +450,6 @@ bool OperationCoordinator::pollProgressSnapshot(
     last_seen_version = 0u;
   }
   return channel_->snapshotIfChanged(last_seen_version, out);
-}
-
-OperationCoordinator::ProgressSnapshot
-OperationCoordinator::currentProgressSnapshot() const {
-  return channel_ ? channel_->snapshot() : ProgressSnapshot{};
 }
 
 } // namespace MapEditor::AppLogic

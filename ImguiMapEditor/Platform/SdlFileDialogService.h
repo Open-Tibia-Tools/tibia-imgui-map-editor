@@ -28,15 +28,15 @@ public:
     void setWindow(SdlWindow* window) noexcept { window_ = window; }
 
     void showOpenFileDialog(const Core::OpenFileDialogOptions& options,
-                            Core::FileDialogOwnerToken owner,
+                            Core::ScopedOwnerToken owner,
                             Callback callback) override;
 
     void showSaveFileDialog(const Core::SaveFileDialogOptions& options,
-                            Core::FileDialogOwnerToken owner,
+                            Core::ScopedOwnerToken owner,
                             Callback callback) override;
 
     void showOpenFolderDialog(const Core::OpenFolderDialogOptions& options,
-                              Core::FileDialogOwnerToken owner,
+                              Core::ScopedOwnerToken owner,
                               Callback callback) override;
 
     void drainMainThreadCallbacks() override;
@@ -45,7 +45,7 @@ public:
      * Parse and enqueue an SDL file dialog callback completion for main-thread
      * dispatch via drainMainThreadCallbacks(). Shared by sdlDialogCallback().
      */
-    void deliverDialogResult(Core::FileDialogOwnerToken owner,
+    void deliverDialogResult(Core::ScopedOwnerToken owner,
                              Callback callback,
                              const char* const* filelist,
                              const char* sdl_error = nullptr);
@@ -63,7 +63,7 @@ public:
 
 private:
     struct CompletedDialog {
-        Core::FileDialogOwnerToken owner;
+        Core::ScopedOwnerToken owner;
         Callback callback;
         Core::FileDialogResult result;
     };
@@ -77,7 +77,7 @@ private:
     struct DialogRequestContext;
 
     static void deliverToQueue(const std::weak_ptr<SharedQueue>& weak_queue,
-                               Core::FileDialogOwnerToken owner,
+                               Core::ScopedOwnerToken owner,
                                Callback callback,
                                const char* const* filelist,
                                const char* sdl_error);
@@ -89,7 +89,7 @@ private:
     [[nodiscard]] std::unique_ptr<DialogRequestContext> buildRequestContext(
         const std::vector<Core::FileFilter>& filters,
         std::string default_location,
-        Core::FileDialogOwnerToken owner,
+        Core::ScopedOwnerToken owner,
         Callback callback) const;
 
     SdlWindow* window_ = nullptr;

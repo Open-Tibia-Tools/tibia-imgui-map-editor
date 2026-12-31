@@ -423,7 +423,7 @@ struct RealGpuWorldRig {
             .hooks =
                 AppLogic::CloseFlowCoordinator::ActionHooks{
                     .is_operation_blocking =
-                        [this]() { return op_coord.isBlockingUi(); },
+                        [this]() { return op_coord.isRunning(); },
                 },
         });
 
@@ -636,15 +636,19 @@ bool testAsyncWorldOtbmLoadAndRender1525(const fs::path &client_dir,
             "Real 15.25 world.otbm load must start on OperationCoordinator");
 
     float prev_frac = 0.0f;
+    uint64_t poll_jid = 0u;
+    uint64_t poll_ver = 0u;
+    Core::UserFeedback::ProgressSnapshot snap{};
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds{60};
     while (rig.op_coord.isRunning()) {
       require(std::chrono::steady_clock::now() < deadline,
               "Timed out waiting for async 15.25 world.otbm load");
-      const auto snap = rig.op_coord.currentProgressSnapshot();
-      require(snap.fraction >= prev_frac - 1e-4f,
-              "Two-stage async world.otbm progress regressed");
-      prev_frac = std::max(prev_frac, snap.fraction);
+      if (rig.op_coord.pollProgressSnapshot(poll_jid, poll_ver, snap)) {
+        require(snap.fraction >= prev_frac - 1e-4f,
+                "Two-stage async world.otbm progress regressed");
+        prev_frac = std::max(prev_frac, snap.fraction);
+      }
       rig.op_coord.tick();
       std::this_thread::sleep_for(std::chrono::milliseconds{2});
     }

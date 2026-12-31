@@ -13,7 +13,6 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Utils/PathUtf8.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -57,7 +56,7 @@ MapSaveCoordinator::MapSaveCoordinator(
 
 bool MapSaveCoordinator::isSaveBusy(
     bool reject_during_close_flow) const noexcept {
-  if (save_in_progress_ || operation_runner_.isBlockingUi()) {
+  if (save_in_progress_ || operation_runner_.isRunning()) {
     return true;
   }
   return reject_during_close_flow && is_close_flow_active_ &&
@@ -95,18 +94,6 @@ MapSaveCoordinator::findSessionById(SessionID session_id,
   return tab_manager_.findSessionById(session_id, out_tab_index);
 }
 
-std::vector<MapSaveCoordinator::SessionID>
-MapSaveCoordinator::collectModifiedSessionIds() const {
-  std::vector<SessionID> modified_ids;
-  for (int i = 0; i < tab_manager_.getTabCount(); ++i) {
-    if (auto *session = tab_manager_.getSession(i);
-        session && session->isModified()) {
-      modified_ids.push_back(session->getID());
-    }
-  }
-  return modified_ids;
-}
-
 void MapSaveCoordinator::saveActiveMap() {
   if (isSaveBusy(/*reject_during_close_flow=*/true)) {
     Core::UserFeedback::postStatusOrLog(
@@ -120,20 +107,6 @@ void MapSaveCoordinator::saveActiveMap() {
     return;
   }
   saveSessionAsync(session->getID(), nullptr);
-}
-
-bool MapSaveCoordinator::hasExternalDiskModification(
-    const EditorSession &session,
-    const std::filesystem::path &save_path) noexcept {
-  if (save_path.empty() || !session.getDiskMtime().has_value()) {
-    return false;
-  }
-  std::error_code ec;
-  const auto disk_mtime = std::filesystem::last_write_time(save_path, ec);
-  if (ec) {
-    return false;
-  }
-  return disk_mtime != *session.getDiskMtime();
 }
 
 void MapSaveCoordinator::saveSessionAsync(SessionID session_id,
@@ -157,61 +130,6 @@ void MapSaveCoordinator::saveSessionAsync(SessionID session_id,
       Utils::toUtf8Path(session->getMap()->getFilename());
   if (save_path.empty()) {
     saveSessionAsAsync(session_id, std::move(guard), /*is_save_as=*/false);
-    return;
-  }
-
-  if (hasExternalDiskModification(*session, save_path) && feedback_sink_) {
-    mtime_prompt_owner_.cancelPending();
-    const auto tok = mtime_prompt_owner_.token();
-    const std::string filename = Utils::fromUtf8Path(save_path.filename());
-
-    Core::UserFeedback::ChoiceRequest req;
-    req.severity = Core::UserFeedback::Severity::Warning;
-    req.priority = Core::UserFeedback::ModalPriority::Front;
-    req.title = "File Changed on Disk";
-    req.message = std::format(
-        "The file \"{}\" has been modified on disk by another program since "
-        "it was loaded or last saved.\n\nOverwriting will replace the "
-        "external changes.",
-        filename);
-    req.details.push_back(Utils::fromUtf8Path(save_path));
-    req.source = "MapSave";
-    req.scope_session_id = session_id;
-    req.owner_token = tok;
-    req.options.push_back(Core::UserFeedback::ChoiceOption{
-        .label = "Overwrite Disk File",
-        .icon = ICON_FA_FLOPPY_DISK,
-        .emphasis = Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
-        .on_selected =
-            [this, session_id, save_path, tok, guard]() {
-              if (!tok.isAlive()) {
-                guard->resolve(false);
-                return;
-              }
-              performSaveAsync(session_id, save_path, false, guard);
-            },
-    });
-    req.options.push_back(Core::UserFeedback::ChoiceOption{
-        .label = "Save As...",
-        .icon = ICON_FA_FILE_EXPORT,
-        .emphasis = Core::UserFeedback::ButtonEmphasis::PrimaryAccent,
-        .on_selected =
-            [this, session_id, tok, guard]() {
-              if (!tok.isAlive()) {
-                guard->resolve(false);
-                return;
-              }
-              saveSessionAsAsync(session_id, guard, /*is_save_as=*/true);
-            },
-    });
-    req.options.push_back(Core::UserFeedback::ChoiceOption{
-        .label = "Cancel",
-        .icon = ICON_FA_XMARK,
-        .emphasis = Core::UserFeedback::ButtonEmphasis::SubtleDismiss,
-        .on_selected = [guard]() { guard->resolve(false); },
-    });
-    req.on_escape = [guard]() { guard->resolve(false); };
-    feedback_sink_->requestChoice(std::move(req));
     return;
   }
 
@@ -398,7 +316,6 @@ bool MapSaveCoordinator::finalizeSaveResult(
     const std::string filename = Utils::fromUtf8Path(save_path.filename());
     map->setFilename(Utils::fromUtf8Path(save_path));
     session->setFilePath(save_path);
-    session->refreshDiskMtimeFromPath();
     spdlog::info("Map saved successfully. {} tiles, {} items",
                  save_result.tiles_saved, save_result.items_saved);
     session->setModified(false);
@@ -496,7 +413,7 @@ void MapSaveCoordinator::performSaveAsync(
           .initial_stage = "Saving map...",
           .cancellable = true,
           .determinate = true,
-          .lock_session_id = session_id,
+          .session_id = session_id,
           .owner_token = async_save_owner_.token(),
           .worker =
               [const_map, save_path, client_data, zone_codecs, loaded_cv_copy,
@@ -563,47 +480,6 @@ void MapSaveCoordinator::performSaveAsync(
         "Cannot save map while another operation is in progress.");
     guard->resolve(false);
   }
-}
-
-void MapSaveCoordinator::saveAllModifiedAsync(std::function<void(bool)> cb) {
-  auto guard = std::make_shared<SaveCompletionGuard>(std::move(cb));
-  if (isSaveBusy(/*reject_during_close_flow=*/true)) {
-    Core::UserFeedback::postStatusOrLog(
-        feedback_sink_, Core::UserFeedback::Severity::Warning, "MapSave",
-        "Cannot save maps while another save or close operation is in progress.");
-    guard->resolve(false);
-    return;
-  }
-  saveModifiedQueueStep(collectModifiedSessionIds(), 0, std::move(guard));
-}
-
-void MapSaveCoordinator::saveModifiedQueueStep(
-    std::vector<SessionID> modified_ids, size_t index,
-    std::shared_ptr<SaveCompletionGuard> guard) {
-  while (index < modified_ids.size()) {
-    const SessionID target_id = modified_ids[index];
-    int tab_idx = -1;
-    EditorSession *session = findSessionById(target_id, &tab_idx);
-    if (!session || !session->getMap() || !session->isModified()) {
-      ++index;
-      continue;
-    }
-    if (tab_idx >= 0) {
-      tab_manager_.setActiveTab(tab_idx);
-    }
-    saveSessionAsync(
-        target_id, [this, modified_ids = std::move(modified_ids), index,
-                    guard](bool saved) mutable {
-          if (!saved) {
-            guard->resolve(false);
-            return;
-          }
-          saveModifiedQueueStep(std::move(modified_ids), index + 1,
-                                std::move(guard));
-        });
-    return;
-  }
-  guard->resolve(true);
 }
 
 } // namespace AppLogic

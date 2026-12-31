@@ -23,15 +23,13 @@ namespace MapEditor::AppLogic {
  *  - Track B: main-thread time-sliced ITimeSlicedTask jobs
  *
  * Guarantees:
- *  - Only one exclusive job runs at a time.
- *  - isBlockingUi() returns true immediately on job start (t = 0 ms).
+ *  - Only one exclusive job runs at a time; isRunning() is true immediately.
  *  - shouldShowProgressModal() waits kDefaultDeferredOpenDelay (150 ms) to
  *    avoid flicker on fast operations.
- *  - Pre-Lock hook runs synchronously on the main thread before acquiring
- *    locked_session_id (pausing/cancelling Search/Replace fork-join scans).
+ *  - Pre-Lock hook runs synchronously on the main thread before starting each
+ *    job (pausing/cancelling active Search/Replace scans & strokes).
  *  - Worker completion drains strictly on the main thread inside tick() AFTER
- *    joining the thread and releasing locked_session_id (enabling safe job
- *    chaining from on_complete).
+ *    joining the thread and clearing active state (enabling safe job chaining).
  *  - shutdown() cancels and synchronously joins any active worker thread
  *    without firing UI callbacks.
  */
@@ -63,17 +61,6 @@ public:
   [[nodiscard]] bool isRunning() const noexcept override {
     return state_ == JobState::Running || state_ == JobState::Cancelling;
   }
-  [[nodiscard]] bool isBlockingUi() const noexcept override {
-    return isRunning();
-  }
-  [[nodiscard]] bool isReadFrozen() const noexcept override {
-    return locked_session_id_.has_value() ||
-           active_freeze_scope_ != Core::UserFeedback::FreezeScope::None;
-  }
-  [[nodiscard]] std::optional<uint64_t>
-  getLockedSessionId() const noexcept override {
-    return locked_session_id_;
-  }
   [[nodiscard]] bool
   startAsync(Core::UserFeedback::AsyncOperationSpec spec) override;
   [[nodiscard]] bool
@@ -93,7 +80,6 @@ public:
   [[nodiscard]] bool pollProgressSnapshot(uint64_t &last_seen_job_id,
                                           uint64_t &last_seen_version,
                                           ProgressSnapshot &out) const;
-  [[nodiscard]] ProgressSnapshot currentProgressSnapshot() const;
 
 private:
   void finishAsyncWorkerOnMainThread();
@@ -113,9 +99,6 @@ private:
   uint64_t current_job_id_ = 0u;
   Clock::time_point started_at_{};
   std::optional<Clock::time_point> chained_started_at_;
-  std::optional<uint64_t> locked_session_id_;
-  Core::UserFeedback::FreezeScope active_freeze_scope_ =
-      Core::UserFeedback::FreezeScope::None;
   bool shutting_down_ = false;
 
   std::shared_ptr<Core::UserFeedback::AtomicProgressChannel> channel_;
@@ -133,6 +116,7 @@ private:
   std::string active_task_title_;
   std::chrono::steady_clock::duration active_task_budget_{
       kDefaultTimeSliceBudget};
+  std::optional<uint64_t> task_session_id_;
   std::optional<Core::ScopedOwnerToken> task_owner_token_;
   Core::UserFeedback::IFeedbackSink *task_feedback_sink_ = nullptr;
   std::string task_feedback_source_;

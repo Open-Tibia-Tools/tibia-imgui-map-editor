@@ -26,10 +26,8 @@ public:
     void pollEvents();
     [[nodiscard]] bool consumeWindowCloseRequest() noexcept;
     [[nodiscard]] bool consumeQuitRequest() noexcept;
-    [[nodiscard]] bool consumeCloseRequest() noexcept;
     [[nodiscard]] bool isWindowDestroyed() const noexcept { return window_ == nullptr; }
     void setTitle(std::string_view title);
-    [[nodiscard]] const std::string& getTitle() const noexcept { return cached_title_; }
 
     void getSize(int& width, int& height) const;
     [[nodiscard]] float getDisplayScale() const;

@@ -94,9 +94,6 @@ public:
           cb(stroke_.boundSessionId(), positions);
         });
   }
-  void setTilesVisualRollbackCallback(TilesMutatedCallback callback) {
-    stroke_.setTilesVisualRollbackCallback(std::move(callback));
-  }
   void setSessionTilesVisualRollbackCallback(
       SessionTilesMutatedCallback callback) {
     if (!callback) {

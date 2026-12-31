@@ -464,13 +464,19 @@ void EntityPropertiesWindow::renderContainerStackColumn(
 
 void EntityPropertiesWindow::renderFooter(WindowAction &action,
                                           bool has_unsaved_changes) {
-  const auto footer = Utils::renderOkCancelFooter({
-      .ok_tooltip = "Save property changes (Enter)",
-      .cancel_tooltip =
-          has_unsaved_changes ? "Discard changes (Esc)" : "Close (Esc)",
-  });
-  action.commit_requested |= footer.ok_clicked;
-  action.cancel_requested |= footer.cancel_clicked;
+  const std::array<Utils::ModalButtonSpec, 2> buttons{{
+      {.label = ICON_FA_CHECK " OK",
+       .emphasis = Utils::ModalButtonEmphasis::PrimaryAccent,
+       .enabled_tooltip = "Save property changes (Enter)"},
+      {.label = "Cancel",
+       .emphasis = Utils::ModalButtonEmphasis::SubtleDismiss,
+       .enabled_tooltip =
+           has_unsaved_changes ? "Discard changes (Esc)" : "Close (Esc)"},
+  }};
+  const int clicked =
+      Utils::renderPatternAFooter(buttons, nullptr, Config::UI::MODAL_BUTTON_W);
+  action.commit_requested |= (clicked == 0);
+  action.cancel_requested |= (clicked == 1);
 }
 
 } // namespace MapEditor::UI

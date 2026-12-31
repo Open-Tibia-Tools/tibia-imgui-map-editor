@@ -176,118 +176,6 @@ void testDuplicateOpenPathDedup() {
   std::cout << "[PASS] Duplicate open-path deduplication\n";
 }
 
-void testExternalDiskMtimeGuard() {
-  TestHarness::ScopedTempDir tmp("tme_safety_mtime");
-  const fs::path map_path = tmp.path / "guarded.otbm";
-  const fs::path save_as_path = tmp.path / "guarded_copy.otbm";
-
-  TempPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
-  Services::StoragePaths storage_paths(&platform_paths);
-  Services::ClientVersionRegistry registry(storage_paths);
-  Services::ViewSettings view_settings;
-  Brushes::BrushRegistry brush_registry;
-  Services::TilesetService tileset_service(brush_registry);
-  MapTabManager tabs;
-  MapLoadingService loader(registry, brush_registry,
-                           tileset_service);
-  FeedbackService feedback;
-  TestSupport::MockFileDialogService file_dialogs(
-      TestSupport::MockFileDialogService::DispatchMode::Immediate);
-
-  OperationCoordinator op_coord;
-  MapSaveCoordinator saver(tabs, loader, op_coord);
-  saver.setFeedbackSink(&feedback);
-  saver.setFileDialogService(&file_dialogs);
-
-  tabs.openMap(makeSimpleMap(map_path, 100u), map_path);
-  auto *session = tabs.getSession(0);
-
-  bool cb_called = false;
-  bool cb_saved = false;
-
-  saver.saveSessionAsync(session->getID(), [&](bool ok) {
-    cb_called = true;
-    cb_saved = ok;
-  });
-  drainCoordinator(op_coord);
-  require(cb_called && cb_saved, "Initial save failed");
-  require(session->getDiskMtime().has_value(),
-          "Initial save must capture disk_mtime_");
-  const auto initial_mtime = *session->getDiskMtime();
-
-  // Simulate another program modifying the file on disk (bump mtime +10s)
-  writeTextFile(map_path, "EXTERNAL_PROGRAM_EDIT");
-  std::error_code ec;
-  fs::last_write_time(map_path, initial_mtime + std::chrono::seconds(10), ec);
-  require(!ec, "Failed bumping external file mtime");
-  require(MapSaveCoordinator::hasExternalDiskModification(*session, map_path),
-          "hasExternalDiskModification must detect changed disk mtime");
-
-  session->setModified(true);
-
-  // 1) Ctrl+S (saveSessionAsync) -> prompts "File Changed on Disk"; Cancel preserves external file
-  cb_called = false;
-  cb_saved = true;
-  saver.saveSessionAsync(session->getID(), [&](bool ok) {
-    cb_called = true;
-    cb_saved = ok;
-  });
-  const auto m1 = feedback.frontModal();
-  require(m1 != nullptr && m1->kind == ModalKind::Choice &&
-              m1->title == "File Changed on Disk" && m1->options.size() == 3u,
-          "External mtime change must post 3-option 'File Changed on Disk' ChoiceRequest");
-  require(feedback.resolveFrontChoice(2u, m1->id), "Cancel click failed");
-  require(cb_called && !cb_saved && session->isModified(),
-          "Cancelling mtime conflict must abort save and keep modified state");
-  {
-    std::ifstream in(map_path, std::ios::binary);
-    std::string content((std::istreambuf_iterator<char>(in)),
-                        std::istreambuf_iterator<char>());
-    require(content == "EXTERNAL_PROGRAM_EDIT",
-            "Cancelling mtime conflict must not overwrite external disk file");
-  }
-
-  // 2) Choose [Save As...] (option 1) -> writes new copy and leaves original external edit intact
-  file_dialogs.next_save_result = {
-      .outcome = Core::FileDialogOutcome::Selected,
-      .paths = {save_as_path},
-  };
-  cb_called = false;
-  cb_saved = false;
-  saver.saveSessionAsync(session->getID(), [&](bool ok) {
-    cb_called = true;
-    cb_saved = ok;
-  });
-  const auto m2 = feedback.frontModal();
-  require(m2 != nullptr && feedback.resolveFrontChoice(1u, m2->id),
-          "Save As click failed");
-  drainCoordinator(op_coord);
-  require(cb_called && cb_saved && fs::exists(save_as_path) &&
-              !session->isModified(),
-          "Save As on mtime conflict must save to new path and clear modified");
-
-  // 3) Re-point to map_path with stale mtime, choose [Overwrite Disk File] (option 0)
-  session->getMap()->setFilename(Utils::fromUtf8Path(map_path));
-  session->setFilePath(map_path);
-  session->setDiskMtime(initial_mtime);
-  session->setModified(true);
-  cb_called = false;
-  cb_saved = false;
-  saver.saveSessionAsync(session->getID(), [&](bool ok) {
-    cb_called = true;
-    cb_saved = ok;
-  });
-  const auto m3 = feedback.frontModal();
-  require(m3 != nullptr && feedback.resolveFrontChoice(0u, m3->id),
-          "Overwrite click failed");
-  drainCoordinator(op_coord);
-  require(cb_called && cb_saved && !session->isModified() &&
-              !MapSaveCoordinator::hasExternalDiskModification(*session, map_path),
-          "Overwrite must write map and refresh disk_mtime_");
-
-  std::cout << "[PASS] External disk mtime conflict guard\n";
-}
-
 void testSessionIdBackgroundAttributionAndZeroInvalidateAllOnSetModified() {
   Rendering::RenderingManager rendering;
   MapTabManager tabs;
@@ -429,10 +317,6 @@ void testMinimapOverwriteDetectionAndAtomicStaging() {
   png_opts.export_chunks = false;
   png_opts.export_full_image = true;
 
-  // Before export: no existing outputs
-  require(MinimapExportService::collectExistingOutputPaths(*map, png_opts).empty(),
-          "No existing PNG outputs expected before first export");
-
   // Export PNG atomically
   const auto res_png = MinimapExportService::exportMap(*map, nullptr, png_opts);
   require(res_png.success && res_png.files_written == 1 &&
@@ -445,23 +329,12 @@ void testMinimapOverwriteDetectionAndAtomicStaging() {
             "Atomic PNG staging left temp file behind: " + name);
   }
 
-  // Second check detects collision
-  const auto collisions =
-      MinimapExportService::collectExistingOutputPaths(*map, png_opts);
-  require(collisions.size() == 1u &&
-              collisions[0].filename() == Utils::toUtf8Path("world_z7.png"),
-          "collectExistingOutputPaths must detect existing world_z7.png");
-
-  // Export OTMM atomically and verify collision detection
+  // Export OTMM atomically
   MinimapExportOptions otmm_opts = png_opts;
   otmm_opts.format = MinimapExportFormat::Otmm;
-  require(MinimapExportService::collectExistingOutputPaths(*map, otmm_opts).empty(),
-          "No existing OTMM output expected before first export");
   const auto res_otmm = MinimapExportService::exportMap(*map, nullptr, otmm_opts);
   require(res_otmm.success && fs::exists(out_dir / "world.otmm"),
           "OTMM export failed: " + res_otmm.error);
-  require(MinimapExportService::collectExistingOutputPaths(*map, otmm_opts).size() == 1u,
-          "collectExistingOutputPaths must detect existing world.otmm");
 
   // Failed OTMM export (target path is an existing directory) must leave zero temp files!
   const fs::path bad_otmm_dir = out_dir / "blocked.otmm";
@@ -476,7 +349,7 @@ void testMinimapOverwriteDetectionAndAtomicStaging() {
             "Failed OTMM export must clean up staged temp file: " + name);
   }
 
-  std::cout << "[PASS] MinimapExportService collectExistingOutputPaths & atomic staging\n";
+  std::cout << "[PASS] MinimapExportService atomic staging\n";
 }
 
 void testCleanupControllerHistoryClearAndCopy() {
@@ -585,49 +458,22 @@ void testMapConversionHandlerDirtyGuard() {
   converter.setFeedbackSink(&feedback);
   converter.setFileDialogService(&file_dialogs);
 
-  int save_calls = 0;
-  converter.setSaveSessionAsyncCallback(
-      [&](EditorSession::SessionID sid, std::function<void(bool)> cb) {
-        ++save_calls;
-        if (auto *s = tabs.findSessionById(sid)) {
-          s->setModified(false);
-        }
-        cb(true);
-      });
-
-  // 1) Dirty map -> prompts "Unsaved Map Changes" with 3 options
+  // 1) Dirty map -> posts "Unsaved Map Changes" Warning Alert without opening save dialog
   converter.convertToClientId();
   require(file_dialogs.save_dialog_calls == 0,
-          "Dirty map must prompt before opening conversion save dialog");
+          "Dirty map must block before opening conversion save dialog");
   const auto m1 = feedback.frontModal();
-  require(m1 != nullptr && m1->kind == ModalKind::Choice &&
-              m1->title == "Unsaved Map Changes" && m1->options.size() == 3u &&
-              m1->options[0].label == "Save & Convert" &&
-              m1->options[1].label == "Convert Disk File" &&
-              m1->options[2].label == "Cancel",
-          "Dirty map conversion must offer [Save & Convert] [Convert Disk File] [Cancel]");
+  require(m1 != nullptr && m1->kind == ModalKind::Alert &&
+              m1->severity == Severity::Warning &&
+              m1->title == "Unsaved Map Changes",
+          "Dirty map conversion must post Warning Alert asking user to save first");
+  require(feedback.resolveFrontAlert(m1->id), "Resolve alert failed");
 
-  // Cancel -> neither saves nor opens save dialog
-  require(feedback.resolveFrontChoice(2u, m1->id), "Cancel failed");
-  require(save_calls == 0 && file_dialogs.save_dialog_calls == 0,
-          "Cancelling dirty convert must not save or open file dialog");
-
-  // 2) Convert Disk File (option 1) -> skips save and opens file dialog directly
+  // 2) Clean map -> opens save dialog directly
+  session->setModified(false);
   converter.convertToClientId();
-  const auto m2 = feedback.frontModal();
-  require(m2 != nullptr && feedback.resolveFrontChoice(1u, m2->id),
-          "Convert Disk File click failed");
-  require(save_calls == 0 && file_dialogs.save_dialog_calls == 1,
-          "Convert Disk File must bypass save and open file dialog");
-
-  // 3) Save & Convert (option 0) -> saves map first, then opens file dialog
-  converter.convertToClientId();
-  const auto m3 = feedback.frontModal();
-  require(m3 != nullptr && feedback.resolveFrontChoice(0u, m3->id),
-          "Save & Convert click failed");
-  require(save_calls == 1 && file_dialogs.save_dialog_calls == 2 &&
-              !session->isModified(),
-          "Save & Convert must save session then open file dialog");
+  require(file_dialogs.save_dialog_calls == 1,
+          "Clean map conversion must open save dialog directly");
 
   std::cout << "[PASS] MapConversionHandler dirty map guard\n";
 }
@@ -878,10 +724,6 @@ void testExportMinimapOverwriteScopeAndTabSwitchGuard() {
   struct TrackingRunner final : IOperationRunner {
     int async_starts = 0;
     bool isRunning() const noexcept override { return false; }
-    bool isBlockingUi() const noexcept override { return false; }
-    std::optional<uint64_t> getLockedSessionId() const noexcept override {
-      return std::nullopt;
-    }
     bool startAsync(AsyncOperationSpec) override {
       ++async_starts;
       return true;
@@ -915,34 +757,11 @@ void testExportMinimapOverwriteScopeAndTabSwitchGuard() {
     PropertiesUiTestSupport::activateItem(
         win, export_btn, [&]() { stepWith(10u, map1.get()); });
 
-    const auto front = feedback.frontModal();
-    require(front != nullptr && front->kind == ModalKind::Choice &&
-                front->title == "Overwrite Existing Files",
-            "P1-4: ExportMinimap overwrite prompt must appear");
-    feedback.cancelForSession(999u);
-    require(feedback.frontModal() != nullptr &&
-                feedback.frontModal()->id == front->id,
-            "P1-4: Cancelling an unrelated session must not dismiss session 10's overwrite prompt");
-
-    // Resolve Overwrite (option 0), then switch active tab to session 20 before next processResult!
-    require(feedback.resolveFrontChoice(0u, front->id),
-            "Failed resolving Overwrite choice");
-    stepWith(20u, map2.get());
-    require(runner.async_starts == 0,
-            "P1-4: Tab switch after Overwrite confirmation must NOT export the wrong tab");
-
-    // Verify closing/cancelling originating session 10 cancels the scoped prompt cleanly.
-    PropertiesUiTestSupport::activateItem(
-        win, export_btn, [&]() { stepWith(10u, map1.get()); });
-    require(feedback.frontModal() != nullptr &&
-                feedback.frontModal()->title == "Overwrite Existing Files",
-            "Re-triggered overwrite prompt must open");
-    feedback.cancelForSession(10u);
-    require(feedback.frontModal() == nullptr,
-            "P1-4: ExportMinimap overwrite prompt must be scoped to session 10");
+    require(!feedback.hasPendingModals() && runner.async_starts == 1,
+            "ExportMinimapController must start async export directly without overwrite pre-scan modal");
   }
 
-  std::cout << "[PASS] ExportMinimapController overwrite scope_session_id & tab-switch guard\n";
+  std::cout << "[PASS] ExportMinimapController starts async export directly\n";
 }
 
 void testCleanupBorderizeCancelLeavesCleanMapClean() {
@@ -1032,10 +851,6 @@ void testCleanupBorderizeCancelLeavesCleanMapClean() {
   };
   struct StepOnceCancelRunner final : IOperationRunner {
     bool isRunning() const noexcept override { return false; }
-    bool isBlockingUi() const noexcept override { return false; }
-    std::optional<uint64_t> getLockedSessionId() const noexcept override {
-      return std::nullopt;
-    }
     bool startAsync(AsyncOperationSpec) override { return false; }
     bool startTimeSlicedTask(TimeSlicedJobSpec spec) override {
       NullReporter rep;
@@ -1219,7 +1034,6 @@ void testMapPropertiesTabAConvertedCopyTargetsTabAAndPreservesDraftOnCancel() {
 int main() {
   try {
     testDuplicateOpenPathDedup();
-    testExternalDiskMtimeGuard();
     testSessionIdBackgroundAttributionAndZeroInvalidateAllOnSetModified();
     testMinimapOverwriteDetectionAndAtomicStaging();
     testCleanupControllerHistoryClearAndCopy();

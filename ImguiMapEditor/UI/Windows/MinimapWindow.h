@@ -103,7 +103,7 @@ private:
   Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::ScopedOwner file_dialog_owner_;
 
   ViewportSyncCallback viewport_sync_callback_;
   std::function<void()> on_export_minimap_;

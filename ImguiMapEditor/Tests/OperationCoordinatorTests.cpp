@@ -57,11 +57,9 @@ void waitUntilTickCompletes(OperationCoordinator &coord,
 }
 
 void testAtomicProgressChannelThrottleAndScaling() {
-  std::atomic<int64_t> fake_ms{1000};
-  auto clock = [&fake_ms]() { return msPoint(fake_ms.load()); };
-
+  // Long throttle interval verifies delta/stage-change bypass deterministically without sleeps.
   AtomicProgressChannel channel("Test Job", true, true,
-                                std::chrono::milliseconds{30}, clock);
+                                std::chrono::milliseconds{10000});
   ProgressSnapshot snap{};
   uint64_t seen = 0u;
   require(channel.snapshotIfChanged(seen, snap),
@@ -78,30 +76,21 @@ void testAtomicProgressChannelThrottleAndScaling() {
           "Stage/detail mismatch on first report");
   require(std::fabs(snap.fraction - 0.10f) < 1e-4f, "Fraction mismatch");
 
-  // Small delta (< 0.01) within < 30 ms on same stage must be throttled
-  fake_ms.store(1010);
+  // Small delta (< 0.01) within throttle interval on same stage must be throttled
   channel.report(0.104f, "Stage A", "10.4 / 100");
   require(!channel.snapshotIfChanged(seen, snap),
-          "Sub-threshold report within 30ms must be throttled");
+          "Sub-threshold report within throttle interval must be throttled");
 
-  // Stage change MUST bypass throttle even at 15 ms & tiny delta
-  fake_ms.store(1015);
+  // Stage change MUST bypass throttle even on tiny delta
   channel.report(0.105f, "Stage B", "switched");
   require(channel.snapshotIfChanged(seen, snap),
           "Stage change must bypass throttle");
   require(snap.stage == "Stage B", "Updated stage missing");
 
   // Delta >= 0.01 publishes immediately
-  fake_ms.store(1016);
   channel.report(0.12f, "Stage B", "12 / 100");
   require(channel.snapshotIfChanged(seen, snap),
           ">= 0.01 fraction delta must publish");
-
-  // Time >= 30 ms publishes even on tiny delta
-  fake_ms.store(1050);
-  channel.report(0.121f, "Stage B", "12.1 / 100");
-  require(channel.snapshotIfChanged(seen, snap),
-          ">= 30ms interval must publish");
 
   // Indeterminate switch publishes
   channel.setIndeterminate("Parsing XML...");
@@ -110,16 +99,29 @@ void testAtomicProgressChannelThrottleAndScaling() {
   require(!snap.determinate && snap.stage == "Parsing XML...",
           "Indeterminate state mismatch");
 
-  // reportPercent restores determinate mode
-  channel.reportPercent(75, "Finalizing", "3 / 4");
+  // Determinate report restores determinate mode
+  channel.report(0.75f, "Finalizing", "3 / 4");
   require(channel.snapshotIfChanged(seen, snap),
-          "reportPercent must publish");
+          "Determinate report must publish");
   require(snap.determinate && std::fabs(snap.fraction - 0.75f) < 1e-4f &&
               snap.detail == "3 / 4",
-          "reportPercent values mismatch");
+          "Determinate report values mismatch");
 
-  // Scaled helpers + cancel predicate
-  fake_ms.store(2000);
+  // Zero-interval channel publishes even on tiny delta (time-met path)
+  {
+    AtomicProgressChannel fast_ch("Fast Job", false, true,
+                                  std::chrono::milliseconds{0});
+    uint64_t fast_seen = 0u;
+    ProgressSnapshot fast_snap{};
+    fast_ch.report(0.12f, "Stage B");
+    require(fast_ch.snapshotIfChanged(fast_seen, fast_snap),
+            "First report must publish on zero-interval channel");
+    fast_ch.report(0.121f, "Stage B", "12.1 / 100");
+    require(fast_ch.snapshotIfChanged(fast_seen, fast_snap),
+            "Time-met interval must publish even on tiny delta");
+  }
+
+  // Scaled helper + cancel predicate
   auto scaled_int = makeScaledIntProgress(channel, 0.40f, 0.85f, "OTBM");
   scaled_int(0, "Reading OTBM");
   require(channel.snapshotIfChanged(seen, snap), "Scaled int 0% must publish");
@@ -128,13 +130,6 @@ void testAtomicProgressChannelThrottleAndScaling() {
   require(channel.snapshotIfChanged(seen, snap),
           "Scaled int 100% must publish");
   require(std::fabs(snap.fraction - 0.85f) < 1e-4f, "Scaled int high bound");
-
-  auto scaled_float = makeScaledFloatProgress(channel, 0.85f, 1.0f, "Sidecars");
-  scaled_float(0.5f);
-  require(channel.snapshotIfChanged(seen, snap),
-          "Scaled float 50% must publish");
-  require(std::fabs(snap.fraction - 0.925f) < 1e-4f,
-          "Scaled float midpoint mismatch");
 
   auto pred = makeCancelPredicate(channel);
   require(!pred(), "Cancel predicate should be false initially");
@@ -182,8 +177,8 @@ void testAsyncCompleteAndDeferredOpenTimer() {
       },
   });
   require(started, "startAsync must succeed when idle");
-  require(coord.isBlockingUi(),
-          "isBlockingUi() must be true immediately at t=0ms");
+  require(coord.isRunning(),
+          "isRunning() must be true immediately at t=0ms");
   require(!coord.shouldShowProgressModal(),
           "ProgressModal must stay hidden at t=0ms");
 
@@ -220,11 +215,8 @@ void testAsyncCompleteAndDeferredOpenTimer() {
   waitUntilTickCompletes(coord, completed);
 
   require(final_state == JobState::Completed, "Expected Completed final state");
-  require(!coord.isBlockingUi() && !coord.isRunning() &&
-              !coord.shouldShowProgressModal(),
+  require(!coord.isRunning() && !coord.shouldShowProgressModal(),
           "Coordinator must return to Idle after completion");
-  require(!coord.getLockedSessionId().has_value(),
-          "Lock must remain empty after completion");
 
   std::cout << "[PASS] Async complete & 150ms deferred-open timer\n";
 }
@@ -234,7 +226,7 @@ void testAsyncCancelPreLockAndRelease() {
   std::promise<void> worker_entered;
   std::atomic<bool> saw_cancel{false};
   std::atomic<bool> done{false};
-  std::optional<uint64_t> lock_during_on_complete;
+  bool running_during_on_complete = true;
   JobState final_state = JobState::Idle;
 
   OperationCoordinator coord;
@@ -245,7 +237,7 @@ void testAsyncCancelPreLockAndRelease() {
       .initial_stage = "Writing OTBM...",
       .cancellable = true,
       .determinate = true,
-      .lock_session_id = 42u,
+      .session_id = 42u,
       .worker =
           [&](IProgressReporter &reporter) -> JobState {
         worker_entered.set_value();
@@ -257,7 +249,7 @@ void testAsyncCancelPreLockAndRelease() {
       },
       .on_complete =
           [&](JobState st) {
-        lock_during_on_complete = coord.getLockedSessionId();
+        running_during_on_complete = coord.isRunning();
         final_state = st;
         done.store(true, std::memory_order_release);
       },
@@ -265,8 +257,7 @@ void testAsyncCancelPreLockAndRelease() {
   require(started, "Locked async job must start");
   require(pre_lock_called_for == 42u,
           "Pre-Lock hook must fire synchronously for session 42");
-  require(coord.getLockedSessionId() == 42u,
-          "Locked session ID must be exposed while running");
+  require(coord.isRunning(), "Coordinator must be running while worker executes");
 
   require(worker_entered.get_future().wait_for(std::chrono::seconds{10}) ==
               std::future_status::ready,
@@ -278,10 +269,10 @@ void testAsyncCancelPreLockAndRelease() {
   waitUntilTickCompletes(coord, done);
   require(saw_cancel.load(), "Worker must observe cancellation");
   require(final_state == JobState::Cancelled, "Expected Cancelled state");
-  require(!lock_during_on_complete.has_value(),
-          "Session lock must be released BEFORE on_complete fires");
-  require(!coord.getLockedSessionId().has_value(),
-          "Session lock must stay released after cancel");
+  require(!running_during_on_complete,
+          "Active state must be released BEFORE on_complete fires");
+  require(!coord.isRunning(),
+          "Coordinator must stay idle after cancel");
 
   std::cout << "[PASS] Async cancel, Pre-Lock hook & lock release\n";
 }
@@ -295,7 +286,7 @@ void testAsyncFailureReleaseAndJobChaining() {
 
   const bool started = coord.startAsync(AsyncOperationSpec{
       .title = "Failing Job",
-      .lock_session_id = 77u,
+      .session_id = 77u,
       .worker =
           [](IProgressReporter &) -> JobState {
         throw std::runtime_error("simulated disk error");
@@ -303,8 +294,8 @@ void testAsyncFailureReleaseAndJobChaining() {
       .on_complete =
           [&](JobState st) {
         first_state = st;
-        require(!coord.getLockedSessionId().has_value(),
-                "Lock must be released on failure before on_complete");
+        require(!coord.isRunning(),
+                "Coordinator must be idle on failure before on_complete");
         chained_started = coord.startAsync(AsyncOperationSpec{
             .title = "Chained Job",
             .worker = [](IProgressReporter &) { return JobState::Completed; },
@@ -355,7 +346,7 @@ void testCloseFlowRejectedWhileOperationBlocking() {
       .hooks =
           CloseFlowCoordinator::ActionHooks{
               .quit_application = [&]() { quit_called = true; },
-              .is_operation_blocking = [&]() { return coord.isBlockingUi(); },
+              .is_operation_blocking = [&]() { return coord.isRunning(); },
           },
   });
 
@@ -386,107 +377,6 @@ void testCloseFlowRejectedWhileOperationBlocking() {
   waitUntilTickCompletes(coord, done);
 
   std::cout << "[PASS] CloseFlowCoordinator rejects close during exclusive job\n";
-}
-
-class MockSlicedTask final : public ITimeSlicedTask {
-public:
-  explicit MockSlicedTask(int total_steps) : total_steps_(total_steps) {}
-
-  [[nodiscard]] std::string title() const override { return "Mock Slice"; }
-  [[nodiscard]] bool isCancellable() const noexcept override { return true; }
-
-  bool begin(IProgressReporter &reporter) override {
-    began_ = true;
-    reporter.report(0.0f, "Starting slice...");
-    return true;
-  }
-
-  TaskStepStatus step(Duration, IProgressReporter &reporter) override {
-    ++steps_;
-    reporter.report(static_cast<float>(steps_) /
-                        static_cast<float>(total_steps_),
-                    "Stepping...");
-    return steps_ >= total_steps_ ? TaskStepStatus::Completed
-                                  : TaskStepStatus::Running;
-  }
-
-  void cancel() override { cancelled_ = true; }
-  void commit() override { committed_ = true; }
-
-  [[nodiscard]] std::string error() const override { return error_; }
-  [[nodiscard]] std::vector<std::string> warnings() const override {
-    return warnings_;
-  }
-
-  bool began_ = false;
-  bool cancelled_ = false;
-  bool committed_ = false;
-  int steps_ = 0;
-
-private:
-  int total_steps_ = 3;
-  std::string error_;
-  std::vector<std::string> warnings_{"sample warning"};
-};
-
-void testTimeSlicedTrackB() {
-  // 1) Normal completion
-  {
-    auto task = std::make_unique<MockSlicedTask>(3);
-    auto *task_ptr = task.get();
-    bool finished = false;
-    JobState final_state = JobState::Idle;
-    size_t warn_count = 0u;
-    OperationCoordinator coord;
-    require(coord.startTimeSlicedTask(TimeSlicedJobSpec{
-                .task = std::move(task),
-                .lock_session_id = 9u,
-                .on_complete =
-                    [&](JobState st, const std::string &,
-                        const std::vector<std::string> &w) {
-                  finished = true;
-                  final_state = st;
-                  warn_count = w.size();
-                },
-            }),
-            "startTimeSlicedTask failed");
-    require(task_ptr->began_ && coord.getLockedSessionId() == 9u,
-            "Track B begin/lock mismatch");
-    coord.tick();
-    require(!finished, "Should still be running after step 1");
-    coord.tick();
-    require(!finished, "Should still be running after step 2");
-    coord.tick();
-    require(finished && final_state == JobState::Completed && warn_count == 1u,
-            "Track B completion mismatch");
-    require(!coord.getLockedSessionId().has_value(),
-            "Track B must release lock on completion");
-  }
-
-  // 2) Cancellation
-  {
-    auto task2 = std::make_unique<MockSlicedTask>(5);
-    bool cancelled_cb = false;
-    JobState cancel_state = JobState::Idle;
-    OperationCoordinator coord;
-    require(coord.startTimeSlicedTask(TimeSlicedJobSpec{
-                .task = std::move(task2),
-                .on_complete =
-                    [&](JobState st, const std::string &,
-                        const std::vector<std::string> &) {
-                  cancelled_cb = true;
-                  cancel_state = st;
-                },
-            }),
-            "startTimeSlicedTask (cancel case) failed");
-    coord.tick();
-    coord.requestCancel();
-    coord.tick();
-    require(cancelled_cb && cancel_state == JobState::Cancelled,
-            "Track B cancel mismatch");
-  }
-
-  std::cout << "[PASS] Track B ITimeSlicedTask complete & cancel\n";
 }
 
 void testCrossJobProgressVersionCollisionReset() {
@@ -626,7 +516,6 @@ void testAtomicProgressChannelNoTornOrLostSnapshots() {
     if (channel.snapshotIfChanged(seen_version, snap)) {
       verifyConsistent(snap);
     }
-    verifyConsistent(channel.snapshot());
   }
   producer.join();
 
@@ -671,7 +560,7 @@ void testShutdownCancelsAndJoinsWithoutCallback() {
   require(worker_exited.load(), "shutdown() must synchronously join worker");
   require(!callback_fired.load(),
           "shutdown() must NOT invoke UI on_complete callback");
-  require(!coord.isRunning() && !coord.isBlockingUi(),
+  require(!coord.isRunning(),
           "Coordinator must be idle after shutdown()");
 
   std::cout << "[PASS] shutdown() cancels and joins without firing callbacks\n";
@@ -767,7 +656,6 @@ int main() {
     testAsyncCancelPreLockAndRelease();
     testAsyncFailureReleaseAndJobChaining();
     testCloseFlowRejectedWhileOperationBlocking();
-    testTimeSlicedTrackB();
     testCrossJobProgressVersionCollisionReset();
     testAtomicProgressChannelNoTornOrLostSnapshots();
     testShutdownCancelsAndJoinsWithoutCallback();

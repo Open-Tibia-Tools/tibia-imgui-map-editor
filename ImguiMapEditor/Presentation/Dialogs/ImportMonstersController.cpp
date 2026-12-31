@@ -647,7 +647,6 @@ void ImportMonstersController::processDefinitionImport(
           .cancellable = true,
           .determinate = false,
           .cancel_overrides_completion = true,
-          .freeze_scope = Core::UserFeedback::FreezeScope::Workspace,
           .owner_token = async_owner_.token(),
           .worker =
               [source_path = options.source_path, shared_parsed](
@@ -786,7 +785,7 @@ void ImportMonstersController::processSpawnImport(
           .cancellable = true,
           .determinate = false,
           .cancel_overrides_completion = true,
-          .lock_session_id = target_session_id,
+          .session_id = target_session_id,
           .owner_token = async_owner_.token(),
           .worker =
               [source_path = options.source_path, base_opts, shared_parsed](

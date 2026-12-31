@@ -52,17 +52,6 @@ public:
   void setFilePath(const std::filesystem::path &path);
   std::string getDisplayName() const;
 
-  // Last observed disk modification time (for external-change guard on Ctrl+S)
-  [[nodiscard]] const std::optional<std::filesystem::file_time_type> &
-  getDiskMtime() const noexcept {
-    return disk_mtime_;
-  }
-  void setDiskMtime(
-      std::optional<std::filesystem::file_time_type> mtime) noexcept {
-    disk_mtime_ = mtime;
-  }
-  void refreshDiskMtimeFromPath() noexcept;
-
   bool isModified() const { return modified_; }
   void setModified(bool modified);
   void markDirtyWithoutHistory();
@@ -102,7 +91,6 @@ private:
   std::unique_ptr<ChunkedMap> map_;
   History::HistoryManager history_manager_;
   std::filesystem::path file_path_;
-  std::optional<std::filesystem::file_time_type> disk_mtime_;
   bool modified_ = false;
   ModifiedCallback on_modified_callback_;
   TilesMutatedCallback on_tiles_mutated_callback_;

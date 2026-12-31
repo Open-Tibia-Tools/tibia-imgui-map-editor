@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Domain/FormatRules.h"
-#include "IO/AtomicFile.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>

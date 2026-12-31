@@ -22,12 +22,6 @@ enum class JobState : uint8_t {
   Failed = 5,
 };
 
-enum class FreezeScope : uint8_t {
-  None = 0,
-  Session = 1,
-  Workspace = 2,
-};
-
 struct ProgressSnapshot {
   uint64_t job_id = 0;        // Monotonic per-job ID assigned by OperationCoordinator
   uint64_t version = 0;       // Monotonic; main thread skips copy when unchanged
@@ -48,14 +42,6 @@ public:
                       std::string_view detail = {}) = 0;
   virtual void setIndeterminate(std::string_view stage) = 0;
   [[nodiscard]] virtual bool isCancelled() const noexcept = 0;
-
-  // Non-virtual convenience wrapper delegating to report(...).
-  void reportPercent(int percent, std::string_view stage,
-                     std::string_view detail = {}) {
-    const float clamped =
-        static_cast<float>(std::clamp(percent, 0, 100)) / 100.0f;
-    report(clamped, stage, detail);
-  }
 };
 
 /**
@@ -66,7 +52,6 @@ public:
 class AtomicProgressChannel final : public IProgressReporter {
 public:
   using Clock = std::chrono::steady_clock;
-  using ClockFn = std::function<Clock::time_point()>;
 
   static constexpr std::chrono::milliseconds kDefaultThrottleInterval{30};
   static constexpr float kMinFractionDelta = 0.01f;
@@ -75,10 +60,8 @@ public:
       std::string title = {}, bool cancellable = false,
       bool determinate = true,
       std::chrono::milliseconds throttle_interval = kDefaultThrottleInterval,
-      ClockFn clock = {}, uint64_t job_id = 0u)
-      : cancellable_atomic_(cancellable),
-        throttle_interval_(throttle_interval),
-        clock_(clock ? std::move(clock) : ClockFn{&Clock::now}),
+      uint64_t job_id = 0u)
+      : throttle_interval_(throttle_interval),
         job_id_(job_id),
         title_(std::move(title)),
         determinate_(determinate),
@@ -100,25 +83,14 @@ public:
     return cancel_requested_.load(std::memory_order_acquire);
   }
 
-  [[nodiscard]] bool isCancellable() const noexcept {
-    return cancellable_atomic_.load(std::memory_order_acquire);
-  }
-
-  [[nodiscard]] uint64_t version() const noexcept {
-    return version_.load(std::memory_order_acquire);
-  }
-
-  [[nodiscard]] float fraction() const noexcept {
-    return fraction_.load(std::memory_order_acquire);
-  }
+  [[nodiscard]] bool isCancellable() const noexcept { return cancellable_; }
 
   void report(float fraction, std::string_view stage,
               std::string_view detail = {}) override {
     const float clamped =
         std::isfinite(fraction) ? std::clamp(fraction, 0.0f, 1.0f) : 0.0f;
-    const Clock::time_point now = clock_ ? clock_() : Clock::now();
+    const Clock::time_point now = Clock::now();
     std::lock_guard<std::mutex> lock(text_mutex_);
-    fraction_.store(clamped, std::memory_order_release);
 
     const bool stage_changed = !stage.empty() && (stage != stage_);
     const bool mode_changed = !determinate_;
@@ -145,7 +117,7 @@ public:
   }
 
   void setIndeterminate(std::string_view stage) override {
-    const Clock::time_point now = clock_ ? clock_() : Clock::now();
+    const Clock::time_point now = Clock::now();
     std::lock_guard<std::mutex> lock(text_mutex_);
     const bool stage_changed = !stage.empty() && (stage != stage_);
     const bool mode_changed = determinate_;
@@ -185,28 +157,10 @@ public:
     return true;
   }
 
-  [[nodiscard]] ProgressSnapshot snapshot() const {
-    ProgressSnapshot out;
-    std::lock_guard<std::mutex> lock(text_mutex_);
-    out.job_id = job_id_;
-    out.version = version_.load(std::memory_order_relaxed);
-    out.fraction = last_published_fraction_;
-    out.determinate = determinate_;
-    out.cancellable = cancellable_;
-    out.cancel_requested = cancelled_;
-    out.title = title_;
-    out.stage = stage_;
-    out.detail = detail_;
-    return out;
-  }
-
 private:
   std::atomic<bool> cancel_requested_{false};
-  std::atomic<bool> cancellable_atomic_{false};
   std::atomic<uint64_t> version_{0u};
-  std::atomic<float> fraction_{0.0f};
   std::chrono::milliseconds throttle_interval_{kDefaultThrottleInterval};
-  ClockFn clock_;
 
   mutable std::mutex text_mutex_;
   uint64_t job_id_ = 0u;
@@ -214,7 +168,7 @@ private:
   std::string stage_;
   std::string detail_;
   bool determinate_ = true;
-  bool cancellable_ = false;
+  const bool cancellable_ = false;
   bool cancelled_ = false;
   bool has_published_ = false;
   float last_published_fraction_ = 0.0f;
@@ -230,18 +184,6 @@ makeScaledIntProgress(IProgressReporter &reporter, float start, float end,
              int percent, const std::string &status) {
     const float t = static_cast<float>(std::clamp(percent, 0, 100)) / 100.0f;
     reporter.report(lo + (hi - lo) * t, status, detail);
-  };
-}
-
-[[nodiscard]] inline std::function<void(float)>
-makeScaledFloatProgress(IProgressReporter &reporter, float start, float end,
-                        std::string stage = {}) {
-  const float lo = std::clamp(start, 0.0f, 1.0f);
-  const float hi = std::clamp(end, lo, 1.0f);
-  return [&reporter, lo, hi, stage = std::move(stage)](float fraction) {
-    const float t =
-        std::isfinite(fraction) ? std::clamp(fraction, 0.0f, 1.0f) : 0.0f;
-    reporter.report(lo + (hi - lo) * t, stage);
   };
 }
 

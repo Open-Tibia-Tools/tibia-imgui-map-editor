@@ -114,10 +114,6 @@ public:
 
   void setInputBlocked(bool blocked) noexcept { input_blocked_ = blocked; }
 
-  void setLockedSessionId(std::optional<uint64_t> session_id) noexcept {
-    locked_session_id_ = session_id;
-  }
-
 private:
   void renderLightingToolbar();
   bool renderMapTab(int tab_index, Core::IEditorSessionView &session,
@@ -147,7 +143,6 @@ private:
   std::optional<int> pending_active_tab_index_;
   std::optional<uint64_t> last_rendered_active_session_id_;
   std::optional<uint64_t> user_focused_session_id_;
-  std::optional<uint64_t> locked_session_id_;
 
   UI::MapContextMenu context_menu_;
   StatusBar status_bar_;

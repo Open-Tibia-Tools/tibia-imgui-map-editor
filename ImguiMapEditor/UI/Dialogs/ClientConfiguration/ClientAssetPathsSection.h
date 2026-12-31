@@ -47,7 +47,7 @@ private:
 
     PathScratchBuffers scratch_;
     Core::IFileDialogService* file_dialog_service_ = nullptr;
-    Core::ScopedFileDialogOwner file_dialog_owner_;
+    Core::ScopedOwner file_dialog_owner_;
     uint32_t last_selected_client_index_ = 0;
 };
 

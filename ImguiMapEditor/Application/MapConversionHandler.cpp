@@ -11,7 +11,6 @@
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <format>
 #include <memory>
 #include <optional>
@@ -94,76 +93,13 @@ void MapConversionHandler::executeConversion(
         return;
     }
 
-    if (session->isModified() && feedback_sink_) {
-        const auto sid = session->getID();
-        const auto tok = feedback_owner_.token();
-        Core::UserFeedback::ChoiceRequest req;
-        req.severity = Core::UserFeedback::Severity::Warning;
-        req.priority = Core::UserFeedback::ModalPriority::Front;
-        req.title = "Unsaved Map Changes";
-        req.message = std::format(
-            "The map \"{}\" has unsaved changes. Convert Map ID reads the "
-            "saved file on disk.\n\nSave the map before converting?",
-            session->getDisplayName());
-        req.source = "MapConvert";
-        req.scope_session_id = sid;
-        req.owner_token = tok;
-        req.options.push_back(Core::UserFeedback::ChoiceOption{
-            .label = "Save & Convert",
-            .icon = ICON_FA_FLOPPY_DISK,
-            .emphasis = Core::UserFeedback::ButtonEmphasis::PrimaryAccent,
-            .on_selected =
-                [this, sid, direction, suffix, label, input_path, tok]() {
-                    if (!tok.isAlive()) {
-                        return;
-                    }
-                    if (!save_session_async_) {
-                        Core::UserFeedback::postAlertOrLog(
-                            feedback_sink_, Core::UserFeedback::Severity::Error,
-                            "MapConvert", "Cannot Save Map",
-                            "Save handler is unavailable for Save & Convert.");
-                        return;
-                    }
-                    save_session_async_(
-                        sid, [this, sid, direction, suffix, label, input_path,
-                              tok](bool saved) {
-                            if (!tok.isAlive() || !saved) {
-                                return;
-                            }
-                            std::filesystem::path live_path = input_path;
-                            if (auto* target = tab_manager_.findSessionById(sid);
-                                target && target->getMap()) {
-                                const auto latest = Utils::toUtf8Path(
-                                    target->getMap()->getFilename());
-                                if (!latest.empty()) {
-                                    live_path = latest;
-                                }
-                            }
-                            promptAndRunConversion(direction, suffix, label,
-                                                   live_path);
-                        });
-                },
-        });
-        req.options.push_back(Core::UserFeedback::ChoiceOption{
-            .label = "Convert Disk File",
-            .icon = ICON_FA_ARROW_RIGHT_ARROW_LEFT,
-            .emphasis = Core::UserFeedback::ButtonEmphasis::SecondaryNeutral,
-            .on_selected =
-                [this, direction, suffix, label, input_path, tok]() {
-                    if (tok.isAlive()) {
-                        promptAndRunConversion(direction, suffix, label,
-                                               input_path);
-                    }
-                },
-        });
-        req.options.push_back(Core::UserFeedback::ChoiceOption{
-            .label = "Cancel",
-            .icon = ICON_FA_XMARK,
-            .emphasis = Core::UserFeedback::ButtonEmphasis::SubtleDismiss,
-            .on_selected = []() {},
-        });
-        req.on_escape = []() {};
-        feedback_sink_->requestChoice(std::move(req));
+    if (session->isModified()) {
+        Core::UserFeedback::postAlertOrLog(
+            feedback_sink_, Core::UserFeedback::Severity::Warning, "MapConvert",
+            "Unsaved Map Changes",
+            std::format("Save \"{}\" (Ctrl+S) before converting item IDs on disk.",
+                        session->getDisplayName()),
+            {}, Core::UserFeedback::ModalPriority::Front, session->getID());
         return;
     }
 
@@ -286,7 +222,6 @@ void MapConversionHandler::promptAndRunConversion(
                     .initial_stage = "Converting map item IDs...",
                     .cancellable = true,
                     .determinate = true,
-                    .freeze_scope = Core::UserFeedback::FreezeScope::Workspace,
                     .owner_token = feedback_owner_.token(),
                     .worker =
                         [input_path, output_path, direction, item_store,
@@ -328,18 +263,6 @@ void MapConversionHandler::promptAndRunConversion(
                     "Cannot convert map while another operation is in progress.");
             }
         });
-}
-
-void MapConversionHandler::saveConvertedCopy(
-    const Domain::MapFormatProfile& target_profile,
-    uint32_t items_major,
-    uint32_t items_minor,
-    bool remap_fluid_subtypes,
-    const IO::ZoneCodecRegistry* zone_codecs,
-    const Domain::ClientVersion* loaded_cv)
-{
-    saveConvertedCopy(0u, target_profile, items_major, items_minor,
-                      remap_fluid_subtypes, zone_codecs, loaded_cv, nullptr);
 }
 
 void MapConversionHandler::saveConvertedCopy(
@@ -573,7 +496,7 @@ void MapConversionHandler::saveConvertedCopy(
                     .initial_stage = "Writing converted OTBM copy...",
                     .cancellable = true,
                     .determinate = true,
-                    .lock_session_id = target_sid,
+                    .session_id = target_sid,
                     .owner_token = feedback_owner_.token(),
                     .worker =
                         [save_path, const_map, client_data, zone_codecs,

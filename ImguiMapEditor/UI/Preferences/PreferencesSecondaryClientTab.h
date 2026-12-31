@@ -92,7 +92,7 @@ private:
   std::string folder_path_;
   std::string error_message_;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
-  Core::ScopedFileDialogOwner file_dialog_owner_;
+  Core::ScopedOwner file_dialog_owner_;
   bool dialog_open_ = false;
 
   LoadSecondaryCallback on_load_secondary_;

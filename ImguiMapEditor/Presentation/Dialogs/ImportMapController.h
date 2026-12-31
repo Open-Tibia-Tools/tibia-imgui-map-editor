@@ -98,22 +98,6 @@ public:
       const IO::OtbmResult &source_header,
       const IO::ZoneCodecRegistry *zone_codecs = nullptr);
 
-  [[nodiscard]] static Core::UserFeedback::ChoiceRequest
-  buildOutOfBoundsChoiceRequest(
-      uint16_t target_width,
-      uint16_t target_height,
-      const Services::MapMergeService::BoundsAnalysis &bounds,
-      std::function<void()> on_expand,
-      std::function<void()> on_skip,
-      std::function<void()> on_cancel = {});
-
-  [[nodiscard]] static Core::UserFeedback::ChoiceRequest
-  buildOverUndoBudgetChoiceRequest(
-      size_t planned_tiles,
-      size_t max_undo_tiles,
-      std::function<void()> on_import_without_undo,
-      std::function<void()> on_cancel = {});
-
   [[nodiscard]] static std::string
   formatSummaryMessage(const Services::MapMergeService::MergeResult &result);
 
@@ -124,8 +108,6 @@ private:
   void continueAfterFormatGuard(std::shared_ptr<PendingImport> pending);
   void continueAfterBoundsDecision(std::shared_ptr<PendingImport> pending,
                                    bool expand_to_fit);
-  void executeImport(const std::shared_ptr<PendingImport> &pending,
-                     bool expand_to_fit);
   void launchMergeTask(const std::shared_ptr<PendingImport> &pending,
                        bool expand_to_fit);
   void finalizeImportResult(

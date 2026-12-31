@@ -573,9 +573,12 @@ void testMapPropertiesFormatWorkflowAndO1Checks() {
   ctrl.setDetectedFluidMappingProvider([]() { return std::optional<FluidMapping>(FluidMapping::Canary); });
   ctrl.setWorkspaceIntentLockedProvider([&]() { return workspace_locked; });
   ctrl.setSaveConvertedCopyCallback(
-      [&](const MapFormatProfile &p, uint32_t maj, uint32_t min, bool remap_fluid) {
+      [&](MapPropertiesController::SessionID, const MapFormatProfile &p,
+          uint32_t maj, uint32_t min, bool remap_fluid,
+          std::function<void(bool)> on_resolved) {
         ++convert_calls; converted_profile = p; converted_major = maj;
         converted_minor = min; converted_remap_fluid = remap_fluid;
+        if (on_resolved) on_resolved(true);
       });
 
   auto stepCanary = [&]() {

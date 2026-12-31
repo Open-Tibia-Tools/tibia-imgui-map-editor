@@ -290,7 +290,6 @@ public:
       return true;
     });
   }
-  void resetRulesToEmpty(SessionID session_id);
   [[nodiscard]] bool hasCompleteRule(SessionID session_id) const noexcept {
     const SessionState *s = findSessionState(session_id);
     return s != nullptr && s->hasCompleteRule();

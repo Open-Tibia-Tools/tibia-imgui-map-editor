@@ -97,6 +97,36 @@ void CloseFlowCoordinator::requestCloseAllMaps() {
   beginFlow(Intent::CloseAllMaps, std::nullopt, std::nullopt, false);
 }
 
+bool CloseFlowCoordinator::validateTargetClientPreflight(
+    uint32_t target_client_index, ModalPriority alert_priority) const {
+  if (target_client_index == 0u) {
+    return true;
+  }
+  std::string error;
+  const bool ok =
+      deps_.version_registry != nullptr &&
+      ClientVersionManager::preflightTargetClient(
+          *deps_.version_registry, target_client_index, &error);
+  if (ok) {
+    return true;
+  }
+  if (error.empty()) {
+    error = "Client registry unavailable; cannot switch client.";
+  }
+  if (deps_.feedback_sink) {
+    deps_.feedback_sink->postAlert({
+        .severity = Severity::Error,
+        .priority = alert_priority,
+        .title = "Cannot Switch Client",
+        .summary = std::move(error),
+        .source = "ClientSwitch",
+    });
+  } else {
+    spdlog::error("[CloseFlow] Client switch preflight failed: {}", error);
+  }
+  return false;
+}
+
 void CloseFlowCoordinator::requestClientSwitch(
     std::optional<uint32_t> target_client_index) {
   if (state_ != State::Idle || rejectIfOperationBlocking()) {
@@ -104,28 +134,10 @@ void CloseFlowCoordinator::requestClientSwitch(
     return;
   }
 
-  if (target_client_index.has_value() && *target_client_index != 0u) {
-    std::string error;
-    const bool ok =
-        deps_.version_registry != nullptr &&
-        ClientVersionManager::preflightTargetClient(
-            *deps_.version_registry, *target_client_index, &error);
-    if (!ok) {
-      if (error.empty()) {
-        error = "Client registry unavailable; cannot switch client.";
-      }
-      if (deps_.feedback_sink) {
-        deps_.feedback_sink->postAlert({
-            .severity = Severity::Error,
-            .title = "Cannot Switch Client",
-            .summary = std::move(error),
-            .source = "ClientSwitch",
-        });
-      } else {
-        spdlog::error("[CloseFlow] Client switch preflight failed: {}", error);
-      }
-      return;
-    }
+  if (target_client_index.has_value() &&
+      !validateTargetClientPreflight(*target_client_index,
+                                     ModalPriority::Normal)) {
+    return;
   }
 
   beginFlow(Intent::ClientSwitch, std::nullopt, target_client_index, false);
@@ -170,13 +182,6 @@ void CloseFlowCoordinator::beginFlow(Intent intent,
   target_session_id_ = target_session;
   target_client_index_ = target_client;
   effective_exit_ = effective_exit;
-  pending_dirty_maps_.clear();
-  current_dirty_map_index_ = 0;
-
-  beginDirtyMapStage();
-}
-
-void CloseFlowCoordinator::beginDirtyMapStage() {
   pending_dirty_maps_.clear();
   current_dirty_map_index_ = 0;
 
@@ -356,43 +361,24 @@ void CloseFlowCoordinator::processDeferredCommit() {
   }
 
   // CloseAllMaps / ClientSwitch / EditorWindowClose (ReturnToStartupMenu)
-  if (committed_intent == Intent::ClientSwitch && target_client != 0u) {
-    std::string error;
-    const bool ok =
-        deps_.version_registry != nullptr &&
-        ClientVersionManager::preflightTargetClient(
-            *deps_.version_registry, target_client, &error);
-    if (!ok) {
-      if (error.empty()) {
-        error = "Client registry unavailable; cannot switch client.";
-      }
-      if (deps_.feedback_sink) {
-        deps_.feedback_sink->postAlert({
-            .severity = Severity::Error,
-            .priority = ModalPriority::Front,
-            .title = "Cannot Switch Client",
-            .summary = std::move(error),
-            .source = "ClientSwitch",
-        });
-      } else {
-        spdlog::error("[CloseFlow] Client switch deferred preflight failed: {}",
-                      error);
-      }
-      return;
-    }
+  if (committed_intent == Intent::ClientSwitch &&
+      !validateTargetClientPreflight(target_client, ModalPriority::Front)) {
+    return;
   }
 
   if (deps_.hooks.close_client_config_dialog) {
     deps_.hooks.close_client_config_dialog();
   }
-  if (deps_.hooks.close_properties_dialogs) {
-    deps_.hooks.close_properties_dialogs();
-  }
   if (deps_.hooks.commit_workspace_close) {
     deps_.hooks.commit_workspace_close(target_client);
-  } else if (deps_.tab_manager && deps_.session_lifecycle) {
-    deps_.session_lifecycle->queueSessionsForDestruction(
-        deps_.tab_manager->extractAllSessions());
+  } else {
+    if (deps_.hooks.close_properties_dialogs) {
+      deps_.hooks.close_properties_dialogs();
+    }
+    if (deps_.tab_manager && deps_.session_lifecycle) {
+      deps_.session_lifecycle->queueSessionsForDestruction(
+          deps_.tab_manager->extractAllSessions());
+    }
   }
 }
 

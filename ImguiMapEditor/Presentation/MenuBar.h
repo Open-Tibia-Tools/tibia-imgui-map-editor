@@ -178,7 +178,6 @@ private:
     void renderRecentFilesSubmenu(const char* label);
     void renderPaletteSubmenu(const char* label);
     void renderThemeMenu(const char* label);
-    static void setMenuTooltip(const char* text);
     [[nodiscard]] bool hasActiveSession() const noexcept;
     [[nodiscard]] std::string formatActionShortcut(const char* action_id,
                                                    const char* fallback = nullptr) const;

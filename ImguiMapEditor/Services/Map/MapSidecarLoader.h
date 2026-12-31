@@ -33,10 +33,6 @@ struct SidecarLoadSummary {
   int loaded_creatures = 0;
   std::vector<PendingMissingCreature> missing_creatures;
   std::vector<Domain::CreatureType> map_local_creatures;
-
-  [[nodiscard]] bool hasPendingCatalogWork() const noexcept {
-    return !missing_creatures.empty() || !map_local_creatures.empty();
-  }
 };
 
 struct SidecarLoadOptions {

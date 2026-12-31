@@ -82,7 +82,6 @@ struct CommittedClientBindingGuard {
       .cancellable = true,
       .determinate = true,
       .cancel_overrides_completion = true,
-      .freeze_scope = Core::UserFeedback::FreezeScope::Workspace,
       .owner_token = owner_token,
       .worker =
           [client_req, client_out, progress_end](
@@ -192,7 +191,6 @@ template <typename MapOutT, typename RunMapFn, typename CommitMapFn>
             .cancellable = true,
             .determinate = true,
             .cancel_overrides_completion = true,
-            .freeze_scope = Core::UserFeedback::FreezeScope::Workspace,
             .owner_token = owner_token,
             .worker =
                 [map_out, committed = std::move(committed), committed_cv,

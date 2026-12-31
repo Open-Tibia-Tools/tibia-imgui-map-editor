@@ -26,11 +26,8 @@ struct AsyncOperationSpec {
   // instead of committing and chaining follow-up stages.
   bool cancel_overrides_completion = false;
 
-  // When set (Track A2), OperationCoordinator invokes its pre-lock hook to
-  // pause/cancel Search & Replace scans and engages the centralized Read-Freeze
-  // concurrency gate for this session until the worker finishes & joins.
-  std::optional<uint64_t> lock_session_id;
-  FreezeScope freeze_scope = FreezeScope::None;
+  // Optional session scope passed to the pre-lock hook (0 = workspace-wide).
+  std::optional<uint64_t> session_id;
 
   // If set and expired when the worker finishes, on_complete is skipped safely.
   std::optional<Core::ScopedOwnerToken> owner_token;
@@ -39,7 +36,7 @@ struct AsyncOperationSpec {
   std::function<JobState(IProgressReporter &)> worker;
 
   // Runs strictly on the main thread from OperationCoordinator::tick() AFTER
-  // the worker thread has joined and locked_session_id has been released.
+  // the worker thread has joined and active state has been cleared.
   std::function<void(JobState final_state)> on_complete;
 };
 
@@ -48,8 +45,7 @@ struct TimeSlicedJobSpec {
   std::string title; // Optional override; defaults to task->title()
   std::string initial_stage = "Starting...";
   std::optional<bool> cancellable; // Intersected with task->isCancellable()
-  std::optional<uint64_t> lock_session_id;
-  FreezeScope freeze_scope = FreezeScope::None;
+  std::optional<uint64_t> session_id;
   std::optional<Core::ScopedOwnerToken> owner_token;
   std::chrono::steady_clock::duration frame_budget{
       std::chrono::milliseconds{12}};
@@ -71,12 +67,6 @@ public:
   virtual ~IOperationRunner() = default;
 
   [[nodiscard]] virtual bool isRunning() const noexcept = 0;
-  [[nodiscard]] virtual bool isBlockingUi() const noexcept = 0;
-  [[nodiscard]] virtual bool isReadFrozen() const noexcept {
-    return getLockedSessionId().has_value();
-  }
-  [[nodiscard]] virtual std::optional<uint64_t>
-  getLockedSessionId() const noexcept = 0;
 
   [[nodiscard]] virtual bool startAsync(AsyncOperationSpec spec) = 0;
   [[nodiscard]] virtual bool startTimeSlicedTask(TimeSlicedJobSpec spec) = 0;
