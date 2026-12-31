@@ -69,33 +69,53 @@ void evaluateProtobufAssetsReadiness(const ClientConfigDraft& draft,
                                      ClientReadinessInfo& info) {
     const auto& cv = draft.client;
     const auto catalog = IO::CatalogContentCodec::findCatalogPath(cv);
-    const auto appearances = IO::CatalogContentCodec::resolveAppearancesPath(cv);
+    const bool catalog_exists = isRegularFile(catalog);
     std::string proto_err;
-    const bool proto_valid =
-        isRegularFile(catalog) &&
-        IO::CatalogContentCodec::validateClientProtobufFiles(cv, &proto_err);
+    bool doc_valid = false;
+    if (catalog_exists) {
+        IO::CatalogContentDocument doc;
+        std::vector<std::string> warnings;
+        doc_valid =
+            IO::CatalogContentCodec::loadFromFile(catalog, doc, proto_err) &&
+            doc.validate(warnings, proto_err);
+    }
 
-    info.has_sprites = isRegularFile(catalog);
-    info.resolved_sprites_path = info.has_sprites
+    info.has_sprites = catalog_exists && doc_valid;
+    info.resolved_sprites_path = catalog_exists
         ? formatNativePath(catalog)
         : (!cv.getSpritesFile().empty() ? formatNativePath(cv.getSprPath()) : std::string{});
-    info.sprites_origin = resolveOrigin(draft.sprites_origin, info.has_sprites);
+    info.sprites_origin = resolveOrigin(draft.sprites_origin, catalog_exists);
 
+    info.has_items_db = true;
+    info.items_db_hint = "Not used for DAT / Protobuf";
+    if (!catalog_exists) {
+        info.has_metadata = false;
+        info.resolved_metadata_path =
+            !cv.getMetadataFile().empty() ? formatNativePath(cv.getDatPath()) : std::string{};
+        info.metadata_origin = resolveOrigin(draft.metadata_origin, false);
+        info.missing_files.push_back("catalog-content.json");
+        info.missing_files.push_back("appearances-*.dat");
+        return;
+    }
+
+    if (!doc_valid) {
+        info.has_metadata = false;
+        info.resolved_metadata_path =
+            !cv.getMetadataFile().empty() ? formatNativePath(cv.getDatPath()) : std::string{};
+        info.metadata_origin = resolveOrigin(draft.metadata_origin, false);
+        info.missing_files.push_back("catalog-content.json (invalid)");
+        return;
+    }
+
+    const auto appearances = IO::CatalogContentCodec::resolveAppearancesPath(cv);
     info.has_metadata = isRegularFile(appearances);
     info.resolved_metadata_path = info.has_metadata
         ? formatNativePath(appearances)
         : (!cv.getMetadataFile().empty() ? formatNativePath(cv.getDatPath()) : std::string{});
     info.metadata_origin = resolveOrigin(draft.metadata_origin, info.has_metadata);
-
-    info.has_items_db = true;
-    info.items_db_hint = "Not used for DAT / Protobuf";
-    if (!info.has_sprites) {
-        info.missing_files.push_back("catalog-content.json");
-    } else if (info.has_metadata && !proto_valid) {
-        info.has_sprites = false;
-        info.missing_files.push_back("catalog-content.json (invalid)");
+    if (!info.has_metadata) {
+        info.missing_files.push_back("appearances-*.dat");
     }
-    if (!info.has_metadata) info.missing_files.push_back("appearances-*.dat");
 }
 
 void evaluateLegacyItemsDbReadiness(const ClientConfigDraft& draft,

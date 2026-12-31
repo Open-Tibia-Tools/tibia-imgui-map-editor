@@ -6,6 +6,7 @@
 #include "Application/MapSaveCoordinator.h"
 #include "Core/Feedback/FeedbackHelpers.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
 #include "Utils/PathUtf8.h"
@@ -292,7 +293,9 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   }
 
   auto *client_version = versions_.getVersion(index);
-  if (client_version && client_version->validateFiles(data_root)) {
+  if (client_version &&
+      Services::ClientConfig::ClientReadinessEvaluator::
+          validateClientFilesForLoad(*client_version, data_root)) {
     loadMapFromPath(path, index, ignore_signatures);
   } else {
     reportLoadError(
@@ -436,7 +439,8 @@ void MapOperationHandler::handleOpenSecMapDirect(
     const auto *cv = versions_.getVersion(target_index);
     if (target_index == 0 || !cv ||
         cv->getDataSource() != Domain::ItemDataSource::SRV ||
-        !cv->validateFiles(data_root)) {
+        !Services::ClientConfig::ClientReadinessEvaluator::
+            validateClientFilesForLoad(*cv, data_root)) {
       target_index = compatibility_->findFirstValidSrvClientIndex(data_root);
     }
   }

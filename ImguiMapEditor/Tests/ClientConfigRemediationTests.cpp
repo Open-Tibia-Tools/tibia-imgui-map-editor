@@ -30,6 +30,7 @@
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -556,6 +557,7 @@ void testStartupUiHelpers() {
     mapInfo.items_major_version = 0u;
     mapInfo.items_minor_version = 0u;
     clientInfo.version = 1525u;
+    clientInfo.config_type = "PROTO";
     clientInfo.otbm_matches = true;
     clientInfo.signatures_match = true;
     clientInfo.items_major_version = 4u;
@@ -666,22 +668,40 @@ void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
                   R"([{"type":"appearances","file":"../outside_app.dat"}])");
     require(!MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(badProtoCv, &err),
             "validateClientProtobufFiles must reject '../' appearances traversal");
+    MapEditor::Services::ClientConfig::ClientConfigDraft badDraft;
+    badDraft.client = badProtoCv;
+    MapEditor::Services::ClientConfig::ClientReadinessEvaluator::
+        refreshDraftReadiness(badDraft, bundled);
+    require(!badDraft.readiness.has_sprites &&
+                std::find(badDraft.readiness.missing_files.begin(),
+                          badDraft.readiness.missing_files.end(),
+                          "catalog-content.json (invalid)") !=
+                    badDraft.readiness.missing_files.end(),
+            "refreshDraftReadiness must mark unsafe catalog-content.json invalid instead of masking it as appearances-*.dat");
 
     const fs::path protoDir = tmp / "custom_proto_client" / "assets";
     fs::create_directories(protoDir);
     writeTextFile(protoDir / "catalog-content.json",
                   R"([{"type":"appearances","file":"my_objects.dat"}])");
     writeTextFile(protoDir / "my_objects.dat", "a");
+    const fs::path otherProtoDir = tmp / "other_proto_client" / "assets";
+    fs::create_directories(otherProtoDir);
+    writeTextFile(otherProtoDir / "catalog-content.json",
+                  R"([{"type":"appearances","file":"appearances.dat"}])");
+    writeTextFile(otherProtoDir / "appearances.dat", "a");
     ClientVersion protoCv;
     protoCv.setDataSource(ItemDataSource::Protobuf);
     protoCv.setClientPath(protoDir.parent_path());
     require(MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(protoCv, &err),
             "CatalogContentCodec::validateClientProtobufFiles must accept custom appearances filename");
     // Out-of-base absolute sprites_file must NOT be silently redirected to client_path/assets/catalog-content.json
+    // (for both same-path and distinct client_path_override).
     const fs::path missingExtCat = tmp / "missing_ext_dir" / "catalog-content.json";
     protoCv.setSpritesFile(MapEditor::Utils::fromUtf8Path(missingExtCat));
     require(!MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(
                 protoCv, &err, protoCv.getClientPath()) &&
+                !MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(
+                    protoCv, &err, otherProtoDir.parent_path()) &&
                 !MapEditor::AppLogic::ClientDataWorkerLoader::validateClientFiles(
                     1u, protoCv, ItemDataSource::Protobuf, bundled, resolvedMeta, loadErr),
             "Missing explicit out-of-base absolute catalog-content.json must fail closed without redirecting to client_path/assets/");
@@ -703,17 +723,25 @@ void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
             "AvailableClientsPanel must match Protobuf client on Canary V3 (3.62)");
     ClientInfo protoCi;
     protoCi.version = 1525u;
+    protoCi.config_type = "PROTO";
     protoCi.otbm_matches = true;
     protoCi.signatures_match = true;
     const auto v3Compat = computeStartupCompatibility(canaryV3, protoCi);
     require(v3Compat.major_match && v3Compat.minor_match,
             "computeStartupCompatibility must accept Canary V3 (3.62) for Protobuf client");
+    ClientInfo otbCi = protoCi;
+    otbCi.config_type = "OTB";
+    require(!computeStartupCompatibility(canaryV3, otbCi).major_match,
+            "computeStartupCompatibility must NOT apply Protobuf compatibility to OTB clients");
     SelectedMapInfo canaryV4 = canaryV3;
     canaryV4.otbm_version = 3u;
     canaryV4.items_major_version = 4u;
     canaryV4.items_minor_version = 4u;
     require(AvailableClientsPanel::doesClientMatchMap(protoRow, &canaryV4),
             "AvailableClientsPanel must match Protobuf client on Canary V4 (4.4)");
+    const auto v4Compat = computeStartupCompatibility(canaryV4, protoCi);
+    require(v4Compat.major_match && v4Compat.minor_match,
+            "computeStartupCompatibility must accept Canary V4 (4.4) for Protobuf client");
 }
 
 } // namespace

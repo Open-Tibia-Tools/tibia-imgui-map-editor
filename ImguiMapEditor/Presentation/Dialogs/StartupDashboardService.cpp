@@ -3,7 +3,6 @@
 #include "Domain/OtbmVersion.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
-#include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientSignatureDetector.h"

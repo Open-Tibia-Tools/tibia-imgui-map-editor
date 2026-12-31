@@ -455,26 +455,34 @@ namespace {
     return (fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat");
 }
 
-} // namespace
-
-std::filesystem::path CatalogContentCodec::findCatalogPath(
+[[nodiscard]] std::filesystem::path findCatalogPathImpl(
     const std::filesystem::path& client_path,
     std::string_view metadata_file,
-    std::string_view sprites_file) {
+    std::string_view sprites_file,
+    bool fail_closed_on_explicit) {
     if (!sprites_file.empty()) {
         const auto spr = resolveConfiguredFile(client_path, sprites_file,
                                                !client_path.empty());
-        if (isJsonFilePath(spr) && isRegularFile(spr)) {
-            return spr;
+        if (isJsonFilePath(Utils::toUtf8Path(sprites_file))) {
+            if (isJsonFilePath(spr) && isRegularFile(spr)) {
+                return spr;
+            }
+            if (fail_closed_on_explicit) {
+                return {};
+            }
         }
     }
     if (!metadata_file.empty()) {
         const auto meta = resolveConfiguredFile(client_path, metadata_file,
                                                 !client_path.empty());
-        if (isJsonFilePath(meta) && isRegularFile(meta)) {
-            return meta;
-        }
-        if (!meta.empty()) {
+        if (isJsonFilePath(Utils::toUtf8Path(metadata_file))) {
+            if (isJsonFilePath(meta) && isRegularFile(meta)) {
+                return meta;
+            }
+            if (fail_closed_on_explicit) {
+                return {};
+            }
+        } else if (!meta.empty()) {
             const auto sibling = (meta.parent_path() / "catalog-content.json").lexically_normal();
             if (isRegularFile(sibling)) {
                 return sibling;
@@ -492,14 +500,27 @@ std::filesystem::path CatalogContentCodec::findCatalogPath(
     return {};
 }
 
+} // namespace
+
+std::filesystem::path CatalogContentCodec::findCatalogPath(
+    const std::filesystem::path& client_path,
+    std::string_view metadata_file,
+    std::string_view sprites_file) {
+    // Non-strict fallback supports folder-browsing discovery (ClientAssetDetector)
+    // when a previously configured JSON path does not exist inside a new folder.
+    return findCatalogPathImpl(client_path, metadata_file, sprites_file,
+                               /*fail_closed_on_explicit=*/false);
+}
+
 std::filesystem::path CatalogContentCodec::findCatalogPath(
     const Domain::ClientVersion& client_version,
     const std::filesystem::path& client_path_override) {
     if (isDistinctPathOverride(client_version.getClientPath(),
                                client_path_override)) {
-        return findCatalogPath(client_path_override,
-                               client_version.getMetadataFile(),
-                               client_version.getSpritesFile());
+        return findCatalogPathImpl(client_path_override,
+                                   client_version.getMetadataFile(),
+                                   client_version.getSpritesFile(),
+                                   /*fail_closed_on_explicit=*/true);
     }
     if (!client_version.getSpritesFile().empty() &&
         isJsonFilePath(Utils::toUtf8Path(client_version.getSpritesFile()))) {

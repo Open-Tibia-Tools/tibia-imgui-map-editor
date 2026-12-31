@@ -4,6 +4,7 @@
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Domain/CreatureType.h"
+#include "Domain/Palette/Palette.h"
 #include "Brushes/Xml/BrushXmlCommon.h"
 #include "Brushes/Xml/BrushXmlReader.h"
 #include "Brushes/Xml/PaletteXmlReader.h"
@@ -59,6 +60,7 @@ MaterialsXmlReader::MaterialsXmlReader(
 MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
   MaterialsLoadReport report;
   pendingPlaceholders_.clear();
+  sectionLoadedFiles_.clear();
 
   std::error_code ec;
   if (!fs::exists(path, ec) || ec) {
@@ -129,6 +131,11 @@ MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
   if (!pendingPlaceholders_.empty()) {
     (void)TilesetXmlReader::resolvePendingPlaceholders(
         pendingPlaceholders_, tilesetRegistry_, brushRegistry_);
+  }
+  for (auto *palette : paletteRegistry_.getAllPalettes()) {
+    if (palette) {
+      palette->syncMergedTilesets();
+    }
   }
 
   report.ok = true;
@@ -313,12 +320,13 @@ bool MaterialsXmlReader::processPalettesNode(const pugi::xml_node &node,
 void MaterialsXmlReader::processIncludes(
     const pugi::xml_node &node, const fs::path &basePath,
     std::function<void(const fs::path &)> fileProcessor) {
-  std::unordered_set<std::string> sectionLoadedFiles;
   std::vector<fs::path> resolvedFiles;
   const std::string_view sectionName = node.name();
   const bool optionalFolder =
       Utils::equalsIgnoreCaseAscii(sectionName, "tilesets") ||
       Utils::equalsIgnoreCaseAscii(sectionName, "palettes");
+  auto &sectionLoadedFiles =
+      sectionLoadedFiles_[Utils::toLowerAscii(sectionName)];
   IO::appendMaterialSectionIncludes(node, basePath, sectionName, optionalFolder,
                                     sectionLoadedFiles, resolvedFiles);
   for (const auto &xmlFile : resolvedFiles) {

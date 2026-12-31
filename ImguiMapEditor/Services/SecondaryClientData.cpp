@@ -58,6 +58,11 @@ SecondaryClientResult SecondaryClientData::loadProtobufFromFolder(
         result.error = "Failed to load catalog-content.json: " + err;
         return result;
     }
+    std::vector<std::string> catalog_warnings;
+    if (!catalog_doc.validate(catalog_warnings, err)) {
+        result.error = "Invalid catalog-content.json: " + err;
+        return result;
+    }
     if (cancelled()) {
         result.cancelled = true;
         result.error = "Secondary client loading cancelled";

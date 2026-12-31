@@ -1,4 +1,5 @@
 #include "ClientVersionManager.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/StoragePaths.h"
 #include <format>
@@ -101,7 +102,8 @@ bool ClientVersionManager::preflightTargetClient(
   }
 
   const auto data_root = registry.getStoragePaths().getBundledDataDir();
-  if (!target->isConfigured() || !target->validateFiles(data_root)) {
+  if (!Services::ClientConfig::ClientReadinessEvaluator::
+          validateClientFilesForLoad(*target, data_root)) {
     const std::string display_name =
         target->getName().empty()
             ? std::format("Client #{}", target_client_index)

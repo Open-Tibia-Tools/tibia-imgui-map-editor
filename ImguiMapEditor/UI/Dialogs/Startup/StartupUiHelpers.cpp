@@ -2,6 +2,7 @@
 #include "IO/MapFormatDetector.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/StringCopy.h"
 #include <algorithm>
 #include <cmath>
@@ -53,8 +54,11 @@ computeStartupCompatibility(const SelectedMapInfo &map_info,
   flags.otbm_match = client_info.otbm_matches ||
                      (client_info.otbm_version == map_info.otbm_version);
 
+  const bool is_proto_client =
+      Utils::equalsIgnoreCaseAscii(client_info.config_type, "PROTO") ||
+      Utils::equalsIgnoreCaseAscii(client_info.config_type, "Protobuf");
   const bool proto_compat =
-      client_info.signatures_match &&
+      is_proto_client && client_info.signatures_match &&
       IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
           map_info.otbm_version, map_info.items_major_version,
           map_info.items_minor_version);

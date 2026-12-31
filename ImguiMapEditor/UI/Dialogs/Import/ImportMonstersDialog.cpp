@@ -202,12 +202,13 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
     }
   }
 
-  if (source_file_exists_ &&
-      detected_kind_ != IO::CreatureXmlFileKind::Unknown) {
-    std::error_code dir_ec;
-    const bool is_dir =
-        !options_.source_path.empty() &&
-        std::filesystem::is_directory(options_.source_path, dir_ec) && !dir_ec;
+  std::error_code hint_dir_ec;
+  const bool is_dir =
+      !options_.source_path.empty() &&
+      std::filesystem::is_directory(options_.source_path, hint_dir_ec) &&
+      !hint_dir_ec;
+  if (is_dir || (source_file_exists_ &&
+                 detected_kind_ != IO::CreatureXmlFileKind::Unknown)) {
     Typography::ScopedFont smallFont(Typography::Role::Small);
     const bool mismatch =
         is_dir

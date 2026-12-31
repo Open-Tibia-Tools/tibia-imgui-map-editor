@@ -1,5 +1,6 @@
 #include "ClientVersionRegistry.h"
 #include "ClientVersionPersistence.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "StoragePaths.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -221,7 +222,10 @@ ClientVersionRegistry::findBestMatch(uint32_t otb_minor, uint32_t items_major) c
   const auto data_root = storage_paths_.getBundledDataDir();
   const Domain::ClientVersion *best = nullptr;
   auto score = [&data_root](const Domain::ClientVersion &cv) {
-    return std::tuple<bool, bool, bool>(cv.validateFiles(data_root), cv.hasValidPaths(), cv.isDefault());
+    return std::tuple<bool, bool, bool>(
+        ClientConfig::ClientReadinessEvaluator::validateClientFilesForLoad(
+            cv, data_root),
+        cv.hasValidPaths(), cv.isDefault());
   };
   for (const auto &[index, cv] : versions_) {
     (void)index;
@@ -253,7 +257,10 @@ ClientVersionRegistry::findBestByVersion(uint32_t version) const {
   const auto data_root = storage_paths_.getBundledDataDir();
   const Domain::ClientVersion *best = nullptr;
   auto score = [&data_root](const Domain::ClientVersion &cv) {
-    return std::tuple<bool, bool, bool>(cv.validateFiles(data_root), cv.hasValidPaths(), cv.isDefault());
+    return std::tuple<bool, bool, bool>(
+        ClientConfig::ClientReadinessEvaluator::validateClientFilesForLoad(
+            cv, data_root),
+        cv.hasValidPaths(), cv.isDefault());
   };
   for (const auto &[index, cv] : versions_) {
     (void)index;

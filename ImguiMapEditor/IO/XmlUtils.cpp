@@ -41,14 +41,19 @@ void skipQuoted(std::string_view buf, size_t& i) noexcept {
 }
 
 void inspectChildTag(std::string_view tag_name_lower,
+                     std::string_view parent_tag_lower,
                      std::string_view attr_slice,
                      size_t depth,
                      XmlRootPeek& out) noexcept {
     const bool check_spawn_coords = (depth == 1u);
-    const bool check_file_include =
-        (depth == 1u || depth == 2u) &&
+    const bool is_creature_tag =
         (tag_name_lower == "monster" || tag_name_lower == "npc" ||
          tag_name_lower == "creature");
+    const bool check_file_include =
+        is_creature_tag &&
+        (depth == 1u ||
+         (depth == 2u &&
+          (parent_tag_lower == "monsters" || parent_tag_lower == "npcs")));
     if (!check_spawn_coords && !check_file_include) {
         return;
     }
@@ -251,6 +256,7 @@ XmlRootPeek XmlUtils::peekRootElement(const fs::path& path) {
     bool saw_root = false;
     bool root_closed = false;
     size_t depth = 0;
+    std::string depth1_tag_lower;
     size_t i = 0;
     while (i < sv.size()) {
         const size_t lt = sv.find('<', i);
@@ -313,6 +319,9 @@ XmlRootPeek XmlUtils::peekRootElement(const fs::path& path) {
             }
             if (depth > 0) {
                 --depth;
+                if (depth < 2u) {
+                    depth1_tag_lower.clear();
+                }
                 if (saw_root && depth == 0) {
                     root_closed = true;
                     break;
@@ -371,12 +380,15 @@ XmlRootPeek XmlUtils::peekRootElement(const fs::path& path) {
         if (depth == 1u || depth == 2u) {
             const std::string_view attr_slice =
                 sv.substr(attr_start, (i - 1) - attr_start);
-            inspectChildTag(tag_lower, attr_slice, depth, out);
+            inspectChildTag(tag_lower, depth1_tag_lower, attr_slice, depth, out);
             if (out.has_spawn_coords && out.has_ot_file_include) {
                 break;
             }
         }
         if (!self_closing) {
+            if (depth == 1u) {
+                depth1_tag_lower = tag_lower;
+            }
             ++depth;
         }
     }
@@ -385,7 +397,7 @@ XmlRootPeek XmlUtils::peekRootElement(const fs::path& path) {
         truncated && !root_closed &&
         (out.root_name_lower == "monsters" || out.root_name_lower == "npcs" ||
          out.root_name_lower == "creatures") &&
-        (!out.has_spawn_coords || !out.has_ot_file_include);
+        !out.has_spawn_coords;
     if ((!saw_root && truncated && !root_closed) || needs_deep_classification) {
         return peekRootDomFallback(path);
     }

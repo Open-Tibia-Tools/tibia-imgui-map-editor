@@ -9,6 +9,7 @@
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Utils/PathUtf8.h"
@@ -83,16 +84,15 @@ std::string MapCompatibilityCoordinator::formatMissingClientReason(
       if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
         missing_files.push_back(Utils::fromUtf8Path(spr.filename()));
       }
-      if (IO::CatalogContentCodec::resolveAppearancesPath(*cv).empty()) {
+      IO::CatalogContentDocument doc;
+      std::string proto_err;
+      std::vector<std::string> warnings;
+      if (!IO::CatalogContentCodec::loadFromFile(catalog, doc, proto_err) ||
+          !doc.validate(warnings, proto_err)) {
+        missing_files.push_back(
+            proto_err.empty() ? "catalog-content.json (invalid)" : proto_err);
+      } else if (IO::CatalogContentCodec::resolveAppearancesPath(*cv).empty()) {
         missing_files.push_back("appearances-*.dat");
-      } else {
-        std::string proto_err;
-        if (!IO::CatalogContentCodec::validateClientProtobufFiles(*cv,
-                                                                  &proto_err)) {
-          missing_files.push_back(
-              proto_err.empty() ? "catalog-content.json (invalid)"
-                                : proto_err);
-        }
       }
     }
   } else {
@@ -141,21 +141,42 @@ uint32_t MapCompatibilityCoordinator::detectRecentClientIndex(
   if (!header.success) {
     return 0;
   }
-  const bool is_otbm_v5 =
-      (header.version.otbm_version >=
-       Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
+  const bool is_proto_map =
+      IO::MapFormatDetector::isHeaderProtobufMap(path, header) ||
+      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+          header.version.otbm_version, header.version.client_version_major,
+          header.version.client_version_minor);
   const Domain::ClientVersion *matched = nullptr;
-  if (!is_otbm_v5 || header.version.client_version_minor != 0 ||
+  if (!is_proto_map || header.version.client_version_minor != 0 ||
       header.version.client_version_major != 0) {
     matched = versions_.findBestMatch(header.version.client_version_minor,
                                       header.version.client_version_major);
   }
-  if (!matched && is_otbm_v5) {
+  if (is_proto_map &&
+      (!matched ||
+       matched->getDataSource() != Domain::ItemDataSource::Protobuf ||
+       !Services::ClientConfig::ClientReadinessEvaluator::
+           validateClientFilesForLoad(*matched, data_root))) {
+    auto isBetter = [](const Domain::ClientVersion *cand,
+                       const Domain::ClientVersion *cur) {
+      if (!cur) return true;
+      if (cand->isDefault() != cur->isDefault()) return cand->isDefault();
+      if (cand->getVersion() != cur->getVersion()) {
+        return cand->getVersion() > cur->getVersion();
+      }
+      return cand->getIndex() < cur->getIndex();
+    };
+    const Domain::ClientVersion *best_proto = nullptr;
     for (const auto *cv : versions_.getAllVersions()) {
       if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
-          cv->validateFiles(data_root) && (!matched || cv->isDefault())) {
-        matched = cv;
+          Services::ClientConfig::ClientReadinessEvaluator::
+              validateClientFilesForLoad(*cv, data_root) &&
+          isBetter(cv, best_proto)) {
+        best_proto = cv;
       }
+    }
+    if (best_proto) {
+      matched = best_proto;
     }
   }
   if (!matched) {
@@ -170,7 +191,8 @@ uint32_t MapCompatibilityCoordinator::findFirstValidSrvClientIndex(
     const std::filesystem::path &data_root) const {
   for (const auto *cv : versions_.getAllVersions()) {
     if (cv && cv->getDataSource() == Domain::ItemDataSource::SRV &&
-        cv->validateFiles(data_root)) {
+        Services::ClientConfig::ClientReadinessEvaluator::
+            validateClientFilesForLoad(*cv, data_root)) {
       return cv->getIndex();
     }
   }

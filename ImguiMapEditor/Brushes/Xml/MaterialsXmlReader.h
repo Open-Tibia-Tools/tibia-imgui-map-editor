@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace pugi {
@@ -123,6 +125,8 @@ private:
   Domain::Palette::PaletteRegistry &paletteRegistry_;
   DataHooks hooks_;
   std::vector<TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
+  std::unordered_map<std::string, std::unordered_set<std::string>>
+      sectionLoadedFiles_;
 };
 
 } // namespace MapEditor::Brushes::Xml
