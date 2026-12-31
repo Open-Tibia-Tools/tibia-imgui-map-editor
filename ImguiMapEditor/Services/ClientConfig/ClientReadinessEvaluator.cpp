@@ -230,6 +230,13 @@ bool ClientReadinessEvaluator::validateClientFilesForLoad(
         }
     }
     if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
+        if (!cv.getSpritesFile().empty() && !isRegularFile(cv.getSprPath())) {
+            if (out_error) {
+                *out_error = "Configured sprites file does not exist: " +
+                             Utils::fromUtf8Path(cv.getSprPath());
+            }
+            return false;
+        }
         return IO::CatalogContentCodec::validateClientProtobufFiles(cv, out_error);
     }
     if (!cv.validateFiles(data_root)) {
@@ -303,7 +310,7 @@ void ClientReadinessEvaluator::refreshDraftReadiness(ClientConfigDraft& draft,
         info.status = ClientReadinessStatus::NeedsSetup;
         info.summary =
             "Select a Client Folder to auto-detect files, or pick a Client Version template below.";
-    } else if (cv.validateFiles(data_root)) {
+    } else if (validateClientFilesForLoad(cv, data_root)) {
         info.status = ClientReadinessStatus::Ready;
         info.summary = "Ready - all required client files verified.";
     } else {

@@ -670,14 +670,17 @@ void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
             "validateClientProtobufFiles must reject '../' appearances traversal");
     MapEditor::Services::ClientConfig::ClientConfigDraft badDraft;
     badDraft.client = badProtoCv;
+    badDraft.client.setVersion(1525u);
     MapEditor::Services::ClientConfig::ClientReadinessEvaluator::
         refreshDraftReadiness(badDraft, bundled);
-    require(!badDraft.readiness.has_sprites &&
+    require(badDraft.readiness.status ==
+                MapEditor::Services::ClientConfig::ClientReadinessStatus::MissingFiles &&
+                !badDraft.readiness.has_sprites &&
                 std::find(badDraft.readiness.missing_files.begin(),
                           badDraft.readiness.missing_files.end(),
                           "catalog-content.json (invalid)") !=
                     badDraft.readiness.missing_files.end(),
-            "refreshDraftReadiness must mark unsafe catalog-content.json invalid instead of masking it as appearances-*.dat");
+            "refreshDraftReadiness must mark unsafe catalog-content.json as MissingFiles instead of Ready");
 
     const fs::path protoDir = tmp / "custom_proto_client" / "assets";
     fs::create_directories(protoDir);
