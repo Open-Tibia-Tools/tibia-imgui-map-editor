@@ -70,6 +70,10 @@ void evaluateProtobufAssetsReadiness(const ClientConfigDraft& draft,
     const auto& cv = draft.client;
     const auto catalog = IO::CatalogContentCodec::findCatalogPath(cv);
     const auto appearances = IO::CatalogContentCodec::resolveAppearancesPath(cv);
+    std::string proto_err;
+    const bool proto_valid =
+        isRegularFile(catalog) &&
+        IO::CatalogContentCodec::validateClientProtobufFiles(cv, &proto_err);
 
     info.has_sprites = isRegularFile(catalog);
     info.resolved_sprites_path = info.has_sprites
@@ -85,7 +89,12 @@ void evaluateProtobufAssetsReadiness(const ClientConfigDraft& draft,
 
     info.has_items_db = true;
     info.items_db_hint = "Not used for DAT / Protobuf";
-    if (!info.has_sprites) info.missing_files.push_back("catalog-content.json");
+    if (!info.has_sprites) {
+        info.missing_files.push_back("catalog-content.json");
+    } else if (info.has_metadata && !proto_valid) {
+        info.has_sprites = false;
+        info.missing_files.push_back("catalog-content.json (invalid)");
+    }
     if (!info.has_metadata) info.missing_files.push_back("appearances-*.dat");
 }
 
@@ -179,6 +188,38 @@ void evaluateItemsXmlReadiness(const Domain::ClientVersion& cv,
 }
 
 } // namespace
+
+bool ClientReadinessEvaluator::validateClientFilesForLoad(
+    const Domain::ClientVersion& cv,
+    const std::filesystem::path& data_root,
+    std::string* out_error) {
+    if (!cv.isConfigured()) {
+        if (out_error) {
+            *out_error = "Client path is not configured.";
+        }
+        return false;
+    }
+    if (!cv.getCustomItemsXmlPath().empty()) {
+        const auto xml_path = cv.getResolvedCustomItemsXmlPath();
+        if (!isRegularFile(xml_path)) {
+            if (out_error) {
+                *out_error = "Configured custom items.xml does not exist: " +
+                             Utils::fromUtf8Path(xml_path);
+            }
+            return false;
+        }
+    }
+    if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
+        return IO::CatalogContentCodec::validateClientProtobufFiles(cv, out_error);
+    }
+    if (!cv.validateFiles(data_root)) {
+        if (out_error) {
+            *out_error = "Required client files are missing.";
+        }
+        return false;
+    }
+    return true;
+}
 
 void ClientReadinessEvaluator::initDraftOrigins(ClientConfigDraft& draft,
                                                 const std::filesystem::path& data_root) {

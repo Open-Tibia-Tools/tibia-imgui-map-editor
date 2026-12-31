@@ -69,15 +69,6 @@ public:
   [[nodiscard]] static ClientDataWorkerOutput
   load(const ClientDataWorkerRequest &request);
 
-  [[nodiscard]] static bool hasAuthoritativeItemsXml(
-      const std::filesystem::path &map_dir,
-      const std::filesystem::path &client_path,
-      const std::filesystem::path &custom_items_xml_path);
-
-  [[nodiscard]] static bool hasAuthoritativeCreatureXml(
-      const std::filesystem::path &map_dir,
-      const std::filesystem::path &client_path);
-
   static bool tryLoadItems(
       Services::ClientDataService &client_data,
       const std::filesystem::path &map_dir,

@@ -15,6 +15,7 @@
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Services/AsyncClientDetector.h"
 #include "Services/ClientAssetDetector.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
@@ -598,23 +599,40 @@ void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
     cv.setClientPath(clientDir);
     cv.setMetadataFile("Tibia.dat");
     cv.setSpritesFile("Tibia.spr");
-    require(cv.getResolvedDatPath().filename() == "tibia.dat" ||
-                MapEditor::Utils::equalsIgnoreCaseAscii(
-                    MapEditor::Utils::fromUtf8Path(cv.getResolvedDatPath().filename()), "tibia.dat"),
+    require(MapEditor::Utils::equalsIgnoreCaseAscii(
+                MapEditor::Utils::fromUtf8Path(cv.getResolvedDatPath().filename()),
+                "tibia.dat"),
             "Configured Tibia.dat must match tibia.dat case-insensitively");
+    std::filesystem::path resolvedMeta;
+    std::string loadErr;
     cv.setMetadataFile("custom_missing.dat");
-    require(cv.getResolvedDatPath().empty() && !cv.validateFiles(bundled),
-            "Missing explicit custom_missing.dat must fail closed instead of loading tibia.dat");
+    require(cv.getResolvedDatPath().empty() && !cv.validateFiles(bundled) &&
+                !MapEditor::AppLogic::ClientDataWorkerLoader::validateClientFiles(
+                    1u, cv, ItemDataSource::OTB, bundled, resolvedMeta, loadErr),
+            "Missing explicit custom_missing.dat must fail closed in validateFiles and ClientDataWorkerLoader");
     cv.setMetadataFile("Tibia.dat");
     cv.setCustomItemsDbPath("missing_custom.otb");
-    require(!cv.validateFiles(bundled),
+    require(!cv.validateFiles(bundled) &&
+                !MapEditor::AppLogic::ClientDataWorkerLoader::validateClientFiles(
+                    1u, cv, ItemDataSource::OTB, bundled, resolvedMeta, loadErr),
             "Missing explicit custom_items_db_path must fail closed instead of using bundled items.otb");
     cv.setCustomItemsDbPath({});
     cv.setCustomItemsXmlPath("missing_custom_items.xml");
-    require(!cv.validateFiles(bundled),
+    require(!cv.validateFiles(bundled) &&
+                !MapEditor::AppLogic::ClientDataWorkerLoader::validateClientFiles(
+                    1u, cv, ItemDataSource::OTB, bundled, resolvedMeta, loadErr),
             "Missing explicit custom_items_xml_path must fail closed");
+    writeTextFile(clientDir / "rel_items.xml", "<items/>");
+    cv.setCustomItemsXmlPath("rel_items.xml");
+    require(cv.getResolvedCustomItemsXmlPath() ==
+                (clientDir / "rel_items.xml").lexically_normal() &&
+                cv.validateFiles(bundled) &&
+                MapEditor::Services::ClientConfig::ClientReadinessEvaluator::
+                    validateClientFilesForLoad(cv, bundled),
+            "Relative custom_items_xml_path must resolve against client_path consistently");
 
-    // 3) CatalogContentCodec rejects ../ sheet traversal and accepts custom appearances file
+    // 3) CatalogContentCodec rejects ../ sheet/appearances traversal, invalid range,
+    //    and missing external absolute catalog path (never rewriting to client_path/filename)
     MapEditor::IO::CatalogContentDocument badDoc;
     badDoc.entries.push_back(MapEditor::IO::CatalogRawEntry{
         .kind = MapEditor::IO::CatalogEntryKind::Sprite,
@@ -632,6 +650,23 @@ void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
     require(!badDoc.validate(warnings, err),
             "CatalogContentDocument::validate must reject '../' sprite sheet traversal");
 
+    const fs::path badProtoDir = tmp / "bad_proto_client" / "assets";
+    fs::create_directories(badProtoDir);
+    writeTextFile(badProtoDir / "appearances.dat", "a");
+    writeTextFile(badProtoDir / "catalog-content.json",
+                  R"([{"type":"appearances","file":"appearances.dat"},{"type":"sprite","file":"../evil.bmp.lzma","spritetype":0,"firstspriteid":1,"lastspriteid":1}])");
+    ClientVersion badProtoCv;
+    badProtoCv.setDataSource(ItemDataSource::Protobuf);
+    badProtoCv.setClientPath(badProtoDir.parent_path());
+    require(!MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(badProtoCv, &err) &&
+                !MapEditor::Services::ClientConfig::ClientReadinessEvaluator::
+                    validateClientFilesForLoad(badProtoCv, bundled, &err),
+            "validateClientProtobufFiles and ClientReadinessEvaluator must reject unsafe sprite sheet traversal");
+    writeTextFile(badProtoDir / "catalog-content.json",
+                  R"([{"type":"appearances","file":"../outside_app.dat"}])");
+    require(!MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(badProtoCv, &err),
+            "validateClientProtobufFiles must reject '../' appearances traversal");
+
     const fs::path protoDir = tmp / "custom_proto_client" / "assets";
     fs::create_directories(protoDir);
     writeTextFile(protoDir / "catalog-content.json",
@@ -642,6 +677,43 @@ void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
     protoCv.setClientPath(protoDir.parent_path());
     require(MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(protoCv, &err),
             "CatalogContentCodec::validateClientProtobufFiles must accept custom appearances filename");
+    // Out-of-base absolute sprites_file must NOT be silently redirected to client_path/assets/catalog-content.json
+    const fs::path missingExtCat = tmp / "missing_ext_dir" / "catalog-content.json";
+    protoCv.setSpritesFile(MapEditor::Utils::fromUtf8Path(missingExtCat));
+    require(!MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(
+                protoCv, &err, protoCv.getClientPath()) &&
+                !MapEditor::AppLogic::ClientDataWorkerLoader::validateClientFiles(
+                    1u, protoCv, ItemDataSource::Protobuf, bundled, resolvedMeta, loadErr),
+            "Missing explicit out-of-base absolute catalog-content.json must fail closed without redirecting to client_path/assets/");
+    protoCv.setSpritesFile({});
+    protoCv.setCustomItemsXmlPath("missing_proto_items.xml");
+    require(!MapEditor::Services::ClientConfig::ClientReadinessEvaluator::
+                validateClientFilesForLoad(protoCv, bundled, &err),
+            "Startup/Load readiness must reject Protobuf client with missing custom_items_xml_path");
+
+    // 4) AvailableClientsPanel & computeStartupCompatibility recognize Canary V3 (3.62) & V4 (4.4)
+    ClientRowCache protoRow;
+    protoRow.data_source = ItemDataSource::Protobuf;
+    SelectedMapInfo canaryV3;
+    canaryV3.valid = true;
+    canaryV3.otbm_version = 2u;
+    canaryV3.items_major_version = 3u;
+    canaryV3.items_minor_version = 62u;
+    require(AvailableClientsPanel::doesClientMatchMap(protoRow, &canaryV3),
+            "AvailableClientsPanel must match Protobuf client on Canary V3 (3.62)");
+    ClientInfo protoCi;
+    protoCi.version = 1525u;
+    protoCi.otbm_matches = true;
+    protoCi.signatures_match = true;
+    const auto v3Compat = computeStartupCompatibility(canaryV3, protoCi);
+    require(v3Compat.major_match && v3Compat.minor_match,
+            "computeStartupCompatibility must accept Canary V3 (3.62) for Protobuf client");
+    SelectedMapInfo canaryV4 = canaryV3;
+    canaryV4.otbm_version = 3u;
+    canaryV4.items_major_version = 4u;
+    canaryV4.items_minor_version = 4u;
+    require(AvailableClientsPanel::doesClientMatchMap(protoRow, &canaryV4),
+            "AvailableClientsPanel must match Protobuf client on Canary V4 (4.4)");
 }
 
 } // namespace

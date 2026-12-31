@@ -46,31 +46,6 @@ const char *dataSourceLabel(Domain::ItemDataSource src) {
 
 } // namespace
 
-bool ClientDataWorkerLoader::hasAuthoritativeItemsXml(
-    const std::filesystem::path &map_dir,
-    const std::filesystem::path &client_path,
-    const std::filesystem::path &custom_items_xml_path) {
-  if (!custom_items_xml_path.empty()) {
-    return true;
-  }
-  for (const auto &base_dir : {map_dir, client_path}) {
-    if (!base_dir.empty() &&
-        !IO::ItemXmlReader::collectCandidatePaths(base_dir).empty()) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
-    const std::filesystem::path & /*map_dir*/,
-    const std::filesystem::path &client_path) {
-  // Only client_path replaces bundled version_data_path; map_dir creature XMLs
-  // always overlay on top (matching Tab 2+ MapSidecarLoader behavior).
-  return !client_path.empty() &&
-         !IO::CreatureXmlReader::collectCandidatePaths(client_path).empty();
-}
-
 bool ClientDataWorkerLoader::validateClientFiles(
     uint32_t client_index, const Domain::ClientVersion &version_info,
     Domain::ItemDataSource effective_source,
@@ -84,7 +59,7 @@ bool ClientDataWorkerLoader::validateClientFiles(
   spdlog::info("Checking client files (source mode: {}):",
                dataSourceLabel(effective_source));
 
-  const auto custom_items_xml_path = version_info.getCustomItemsXmlPath();
+  const auto custom_items_xml_path = version_info.getResolvedCustomItemsXmlPath();
   if (!custom_items_xml_path.empty() && !isRegularFile(custom_items_xml_path)) {
     error_out = std::format(
         "Configured custom items.xml '{}' does not exist for '{}' "
@@ -97,7 +72,7 @@ bool ClientDataWorkerLoader::validateClientFiles(
   if (effective_source == Domain::ItemDataSource::Protobuf) {
     std::string proto_err;
     if (!IO::CatalogContentCodec::validateClientProtobufFiles(
-            version_info, &proto_err, client_path)) {
+            version_info, &proto_err)) {
       error_out = std::format(
           "Protobuf assets invalid for '{}' in '{}': {}", display_name,
           Utils::fromUtf8Path(client_path), proto_err);
@@ -372,7 +347,7 @@ ClientDataWorkerLoader::load(const ClientDataWorkerRequest &request) {
     return output;
   }
 
-  const auto custom_items_xml_path = version_info.getCustomItemsXmlPath();
+  const auto custom_items_xml_path = version_info.getResolvedCustomItemsXmlPath();
   if (request.progress) {
     request.progress(85, "Loading item & creature definitions...");
   }

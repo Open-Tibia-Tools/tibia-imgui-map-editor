@@ -174,7 +174,21 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
 
   if (path_buffer_ != last_classified_path_) {
     last_classified_path_ = path_buffer_;
-    if (source_file_exists_ && !options_.source_path.empty()) {
+    std::error_code dir_ec;
+    const std::filesystem::path candidate_path =
+        !options_.source_path.empty()
+            ? options_.source_path
+            : MapEditor::Utils::toUtf8Path(path_buffer_);
+    const bool typed_is_dir =
+        !candidate_path.empty() &&
+        std::filesystem::is_directory(candidate_path, dir_ec) && !dir_ec;
+    if (typed_is_dir) {
+      options_.source_path = candidate_path;
+      options_.import_mode = ImportMode::Definitions;
+      detected_kind_ = IO::CreatureXmlFileKind::CreatureDefinitions;
+      source_file_exists_ = true;
+      last_checked_path_.clear();
+    } else if (source_file_exists_ && !options_.source_path.empty()) {
       detected_kind_ =
           IO::OtCreatureXmlReader::classifyXmlFile(options_.source_path);
       if (detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements) {
@@ -190,20 +204,31 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
 
   if (source_file_exists_ &&
       detected_kind_ != IO::CreatureXmlFileKind::Unknown) {
+    std::error_code dir_ec;
+    const bool is_dir =
+        !options_.source_path.empty() &&
+        std::filesystem::is_directory(options_.source_path, dir_ec) && !dir_ec;
     Typography::ScopedFont smallFont(Typography::Role::Small);
     const bool mismatch =
-        (detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements &&
-         options_.import_mode == ImportMode::Definitions) ||
-        (detected_kind_ == IO::CreatureXmlFileKind::CreatureDefinitions &&
-         options_.import_mode == ImportMode::Spawns);
+        is_dir
+            ? (options_.import_mode == ImportMode::Spawns)
+            : ((detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements &&
+                options_.import_mode == ImportMode::Definitions) ||
+               (detected_kind_ ==
+                    IO::CreatureXmlFileKind::CreatureDefinitions &&
+                options_.import_mode == ImportMode::Spawns));
     const char *hint =
-        (detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements)
+        is_dir
             ? (mismatch
-                   ? "Hint: Selected XML looks like map spawns - consider switching to 'Map Spawns (XML)'."
-                   : "Detected: Map spawn placement XML")
-            : (mismatch
-                   ? "Hint: Selected XML looks like monster/NPC definitions - consider switching to 'Monster/NPC Definitions (XML)'."
-                   : "Detected: Monster/NPC definition XML");
+                   ? "Hint: Selected path is a folder - switch to 'Monster/NPC Definitions (XML)'."
+                   : "Detected: Monster/NPC definitions folder")
+            : ((detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements)
+                   ? (mismatch
+                          ? "Hint: Selected XML looks like map spawns - consider switching to 'Map Spawns (XML)'."
+                          : "Detected: Map spawn placement XML")
+                   : (mismatch
+                          ? "Hint: Selected XML looks like monster/NPC definitions - consider switching to 'Monster/NPC Definitions (XML)'."
+                          : "Detected: Monster/NPC definition XML"));
     if (mismatch) {
       ImGui::TextColored(SemanticColors::WarningText(), "%s", hint);
     } else {
@@ -265,7 +290,9 @@ ImportMonstersDialog::Result ImportMonstersDialog::renderFooter() {
                   : (isDestructiveReplace
                          ? "Remove all existing spawns and import from XML"
                          : "Import spawns into the active map (Enter)"),
-          .disabled_tooltip = "Select an existing XML file to import first",
+          .disabled_tooltip =
+              isDefs ? "Select an existing XML file or folder to import first"
+                     : "Select an existing spawns XML file to import first",
           .cancel_tooltip = "Cancel import (Esc)",
           .can_confirm = !options_.source_path.empty() && source_file_exists_,
           .destructive_primary = isDestructiveReplace,

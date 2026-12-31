@@ -245,13 +245,19 @@ bool ClientVersion::hasValidPaths() const {
   return !getResolvedDatPath().empty();
 }
 
+std::filesystem::path ClientVersion::getResolvedCustomItemsXmlPath() const {
+  if (custom_items_xml_path_.empty()) {
+    return {};
+  }
+  if (custom_items_xml_path_.is_relative() && !client_path_.empty()) {
+    return (client_path_ / custom_items_xml_path_).lexically_normal();
+  }
+  return custom_items_xml_path_.lexically_normal();
+}
+
 bool ClientVersion::validateFiles(const std::filesystem::path &data_root) const {
   if (!custom_items_xml_path_.empty()) {
-    std::filesystem::path xml_path = custom_items_xml_path_;
-    if (xml_path.is_relative() && !client_path_.empty()) {
-      xml_path = client_path_ / xml_path;
-    }
-    if (!isRegularFile(xml_path)) {
+    if (!isRegularFile(getResolvedCustomItemsXmlPath())) {
       return false;
     }
   }

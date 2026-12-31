@@ -1,4 +1,6 @@
 #include "AvailableClientsPanel.h"
+#include "IO/MapFormatDetector.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
@@ -15,16 +17,12 @@ namespace SC = SemanticColors;
 
 namespace {
 
-constexpr uint32_t kOtbmVersionV5Raw = 4u;
-
-bool isOtbmV5ProtobufMatch(Domain::ItemDataSource source,
-                           const SelectedMapInfo &map_info) noexcept {
+bool isOtbmProtobufMatch(Domain::ItemDataSource source,
+                         const SelectedMapInfo &map_info) noexcept {
   return source == Domain::ItemDataSource::Protobuf &&
-         map_info.otbm_version == kOtbmVersionV5Raw &&
-         ((map_info.items_major_version == 0u &&
-           map_info.items_minor_version == 0u) ||
-          (map_info.items_major_version == 4u &&
-           map_info.items_minor_version == 4u));
+         IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+             map_info.otbm_version, map_info.items_major_version,
+             map_info.items_minor_version);
 }
 
 std::string extractFolderLeaf(const std::filesystem::path &path) {
@@ -101,7 +99,7 @@ bool AvailableClientsPanel::doesClientMatchMap(
   if (map_info->is_sec) {
     return row.data_source == Domain::ItemDataSource::SRV;
   }
-  if (isOtbmV5ProtobufMatch(row.data_source, *map_info)) {
+  if (isOtbmProtobufMatch(row.data_source, *map_info)) {
     return true;
   }
   return row.otb_major == map_info->items_major_version &&
@@ -122,7 +120,10 @@ ClientRowCache AvailableClientsPanel::buildRowCache(
   const auto resolved_root = data_root.empty()
                                  ? Services::StoragePaths{}.getBundledDataDir()
                                  : data_root;
-  cache.files_valid = cache.configured && client.validateFiles(resolved_root);
+  cache.files_valid =
+      cache.configured &&
+      Services::ClientConfig::ClientReadinessEvaluator::
+          validateClientFilesForLoad(client, resolved_root);
   cache.is_default =
       client.isDefault() ||
       (default_index != 0 && client.getIndex() == default_index);

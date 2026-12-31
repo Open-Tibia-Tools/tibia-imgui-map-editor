@@ -803,6 +803,36 @@ void testWave3SidecarAndFormatRegressions(const fs::path &root,
                 fs::exists(dir / "old_map-waypoint.xml"),
             "OTBM V2 save with waypoints must write *-waypoint.xml");
 
+    // V2 map with empty waypoint_file header and 0 waypoints must overwrite stale disk XML
+    ChunkedMap v2_cleared;
+    v2_cleared.createNew(64, 64, 800, toRawOtbmVersion(OtbmVersion::V2), 1, 3);
+    const auto v2_cleared_res = saver.save(v2_path, v2_cleared);
+    require(v2_cleared_res.success &&
+                v2_cleared_res.planned_sidecars.write_waypoints &&
+                readFile(dir / "old_map-waypoint.xml").find("Start") ==
+                    std::string::npos,
+            "OTBM V2 save after deleting all waypoints must clear stale *-waypoint.xml on disk");
+
+    // Canary map loaded with legacy unified world-spawn.xml (<spawns>) must NOT overwrite it
+    const fs::path legacy_dir = root / "canary_legacy_spawns_save";
+    fs::create_directories(legacy_dir);
+    ChunkedMap legacy_canary;
+    legacy_canary.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+    legacy_canary.setFormatProfile(resolveDefaultProfileForFamily(ServerFamily::Canary));
+    legacy_canary.setSpawnFile("world-spawn.xml");
+    const std::string legacy_xml =
+        "<spawns><spawn centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"1\">"
+        "<monster name=\"Dragon\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+        "</spawn></spawns>";
+    writeFile(legacy_dir / "world-spawn.xml", legacy_xml);
+    const fs::path legacy_otbm = legacy_dir / "world.otbm";
+    const auto legacy_save = saver.save(legacy_otbm, legacy_canary);
+    require(legacy_save.success &&
+                legacy_save.planned_sidecars.monster_file == "world-monster.xml" &&
+                fs::exists(legacy_dir / "world-monster.xml") &&
+                readFile(legacy_dir / "world-spawn.xml") == legacy_xml,
+            "Canary save with legacy unified world-spawn.xml must write world-monster.xml and leave world-spawn.xml untouched");
+
     ChunkedMap v3;
     v3.createNew(64, 64, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);
     v3.setWaypointFile("modern-waypoint.xml");

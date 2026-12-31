@@ -1,5 +1,4 @@
 #include "Application/MapCompatibilityCoordinator.h"
-#include "IO/MapFormatDetector.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 
 #include "Application/ClientVersionManager.h"
@@ -64,6 +63,13 @@ std::string MapCompatibilityCoordinator::formatMissingClientReason(
   }
 
   std::vector<std::string> missing_files;
+  if (!cv->getCustomItemsXmlPath().empty()) {
+    const auto xml_path = cv->getResolvedCustomItemsXmlPath();
+    ec.clear();
+    if (!std::filesystem::is_regular_file(xml_path, ec) || ec) {
+      missing_files.push_back(Utils::fromUtf8Path(xml_path.filename()));
+    }
+  }
   const bool is_proto =
       (cv->getDataSource() == Domain::ItemDataSource::Protobuf);
   if (is_proto) {
@@ -79,6 +85,14 @@ std::string MapCompatibilityCoordinator::formatMissingClientReason(
       }
       if (IO::CatalogContentCodec::resolveAppearancesPath(*cv).empty()) {
         missing_files.push_back("appearances-*.dat");
+      } else {
+        std::string proto_err;
+        if (!IO::CatalogContentCodec::validateClientProtobufFiles(*cv,
+                                                                  &proto_err)) {
+          missing_files.push_back(
+              proto_err.empty() ? "catalog-content.json (invalid)"
+                                : proto_err);
+        }
       }
     }
   } else {

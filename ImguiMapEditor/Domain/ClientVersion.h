@@ -158,6 +158,7 @@ public:
   std::filesystem::path getItemMetadataPath(
       std::optional<ItemDataSource> source_override = std::nullopt,
       const std::filesystem::path &data_root = {}) const;
+  std::filesystem::path getResolvedCustomItemsXmlPath() const;
 
   // Configuration and file validation
   bool isConfigured() const;

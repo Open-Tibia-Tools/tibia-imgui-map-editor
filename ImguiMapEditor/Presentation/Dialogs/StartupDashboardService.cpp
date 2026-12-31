@@ -5,6 +5,7 @@
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientSignatureDetector.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
@@ -53,13 +54,8 @@ std::string normalizeSidecarDisplayName(std::string_view raw) {
 
 bool isClientValidForStartup(const Domain::ClientVersion &cv,
                              const std::filesystem::path &data_root) {
-  if (!cv.isConfigured()) {
-    return false;
-  }
-  if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
-    return IO::CatalogContentCodec::validateClientProtobufFiles(cv);
-  }
-  return cv.validateFiles(data_root);
+  return Services::ClientConfig::ClientReadinessEvaluator::
+      validateClientFilesForLoad(cv, data_root);
 }
 
 const Domain::ClientVersion *
@@ -341,7 +337,7 @@ const Domain::ClientVersion *StartupDashboardService::autoMatchClient(
   if (is_proto_map &&
       (!matched_version ||
        matched_version->getDataSource() != Domain::ItemDataSource::Protobuf ||
-       !matched_version->validateFiles(data_root))) {
+       !isClientValidForStartup(*matched_version, data_root))) {
     if (const auto *proto = findBestProtobufClient(registry_, data_root)) {
       matched_version = proto;
     }
@@ -351,7 +347,7 @@ const Domain::ClientVersion *StartupDashboardService::autoMatchClient(
   if (!matched_version && is_sec) {
     for (const auto *cv : registry_.getAllVersions()) {
       if (cv && cv->getDataSource() == Domain::ItemDataSource::SRV &&
-          cv->isConfigured() && cv->validateFiles(data_root)) {
+          isClientValidForStartup(*cv, data_root)) {
         if (!matched_version || cv->getIndex() < matched_version->getIndex()) {
           matched_version = cv;
         }

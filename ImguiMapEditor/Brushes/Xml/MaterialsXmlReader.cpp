@@ -195,7 +195,11 @@ void MaterialsXmlReader::processBordersNode(const pugi::xml_node &node,
                                        "optional")) {
         block.setOptional(true);
       }
-      for (const auto borderItem : borderNode.children("borderitem")) {
+      for (const auto borderItem : borderNode.children()) {
+        if (borderItem.type() != pugi::node_element ||
+            !Utils::equalsIgnoreCaseAscii(borderItem.name(), "borderitem")) {
+          continue;
+        }
         const auto edge =
             Brushes::parseEdgeName(borderItem.attribute("edge").as_string());
         const uint16_t itemId = borderItem.attribute("item")
@@ -246,7 +250,11 @@ bool MaterialsXmlReader::processItemsNode(const pugi::xml_node &node,
                                           const fs::path &basePath) {
   spdlog::debug("[MaterialsXmlReader] Processing items section");
 
-  for (const auto metaNode : node.children("metaitem")) {
+  for (const auto metaNode : node.children()) {
+    if (metaNode.type() != pugi::node_element ||
+        !Utils::equalsIgnoreCaseAscii(metaNode.name(), "metaitem")) {
+      continue;
+    }
     processMetaItemNode(metaNode, hooks_);
   }
 
@@ -306,74 +314,15 @@ void MaterialsXmlReader::processIncludes(
     const pugi::xml_node &node, const fs::path &basePath,
     std::function<void(const fs::path &)> fileProcessor) {
   std::unordered_set<std::string> sectionLoadedFiles;
-  const std::string baseKey = Utils::pathComparisonKey(basePath);
-
-  for (pugi::xml_node include : node.children()) {
-    if (include.type() != pugi::node_element ||
-        !Utils::equalsIgnoreCaseAscii(include.name(), "include")) {
-      continue;
-    }
-
-    // Check for file include
-    std::string file = include.attribute("file").as_string();
-    if (!file.empty()) {
-      if (!IO::isSafeMaterialIncludePath(file)) {
-        spdlog::warn("[MaterialsXmlReader] Ignored unsafe include file: {}",
-                     file);
-        continue;
-      }
-      const fs::path filePath = basePath / Utils::toUtf8Path(file);
-      std::error_code ec;
-      if (fs::is_regular_file(filePath, ec) && !ec) {
-        const std::string key = Utils::pathComparisonKey(filePath);
-        if (sectionLoadedFiles.insert(key).second) {
-          fileProcessor(filePath);
-        } else {
-          spdlog::warn("[MaterialsXmlReader] Skipping already loaded in section: {}",
-                       file);
-        }
-      } else {
-        spdlog::warn("[MaterialsXmlReader] Include file not found: {}",
-                     Utils::toGenericUtf8Path(filePath));
-      }
-      continue;
-    }
-
-    // Check for folder include
-    std::string folder = include.attribute("folder").as_string();
-    if (!folder.empty()) {
-      if (!IO::isSafeMaterialIncludePath(folder)) {
-        spdlog::warn("[MaterialsXmlReader] Ignored unsafe include folder: {}",
-                     folder);
-        continue;
-      }
-      const fs::path folderPath = basePath / Utils::toUtf8Path(folder);
-      if (Utils::pathComparisonKey(folderPath) == baseKey) {
-        spdlog::warn(
-            "[MaterialsXmlReader] Ignored include folder collapsing to manifest root: {}",
-            folder);
-        continue;
-      }
-      const bool recursive = include.attribute("subfolders").as_bool(false);
-
-      std::error_code ec;
-      if (fs::exists(folderPath, ec) && !ec &&
-          fs::is_directory(folderPath, ec) && !ec) {
-        auto files = IO::XmlUtils::collectXmlFiles(folderPath, recursive);
-        spdlog::debug("[MaterialsXmlReader] Found {} XML files in {}",
-                      files.size(), Utils::toGenericUtf8Path(folderPath));
-
-        for (const auto &xmlFile : files) {
-          const std::string key = Utils::pathComparisonKey(xmlFile);
-          if (sectionLoadedFiles.insert(key).second) {
-            fileProcessor(xmlFile);
-          }
-        }
-      } else {
-        spdlog::warn("[MaterialsXmlReader] Include folder not found: {}",
-                     Utils::toGenericUtf8Path(folderPath));
-      }
-    }
+  std::vector<fs::path> resolvedFiles;
+  const std::string_view sectionName = node.name();
+  const bool optionalFolder =
+      Utils::equalsIgnoreCaseAscii(sectionName, "tilesets") ||
+      Utils::equalsIgnoreCaseAscii(sectionName, "palettes");
+  IO::appendMaterialSectionIncludes(node, basePath, sectionName, optionalFolder,
+                                    sectionLoadedFiles, resolvedFiles);
+  for (const auto &xmlFile : resolvedFiles) {
+    fileProcessor(xmlFile);
   }
 }
 

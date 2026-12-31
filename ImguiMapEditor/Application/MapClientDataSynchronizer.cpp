@@ -7,6 +7,7 @@
 #include "Domain/ClientVersion.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/CreatureImportService.h"
 #include "Services/StoragePaths.h"
@@ -151,7 +152,8 @@ bool MapClientDataSynchronizer::resolveClientIndexForOtbm(
   if (is_protobuf_map) {
     for (const auto *cv : version_registry_.getAllVersions()) {
       if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
-          cv->validateFiles(data_root)) {
+          Services::ClientConfig::ClientReadinessEvaluator::
+              validateClientFilesForLoad(*cv, data_root)) {
         if (!version || cv->isDefault() ||
             cv->getVersion() > version->getVersion()) {
           version = cv;

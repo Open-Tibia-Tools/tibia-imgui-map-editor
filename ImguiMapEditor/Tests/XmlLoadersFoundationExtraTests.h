@@ -11,6 +11,7 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/CreatureXmlReader.h"
 #include "IO/ItemXmlReader.h"
+#include "IO/XmlUtils.h"
 #include "Brushes/Xml/PaletteXmlReader.h"
 #include "Brushes/Xml/TilesetXmlReader.h"
 #include "Services/ClientDataService.h"
@@ -363,14 +364,8 @@ inline void runAll(const fs::path &tmp) {
     requireExtra(!hasFilename("world-monster.xml") && !hasFilename("world-npc.xml"),
                  "collectCandidatePaths must exclude root spawn sidecar XML files");
 
-    // Verify ClientDataWorkerLoader treats map_dir as overlay (not authoritative
-    // replacement), while client_path replaces bundled creatures.
-    requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
-                     {}, mapDir),
-                 "hasAuthoritativeCreatureXml must detect modular creatures/*.xml in client_path");
-    requireExtra(!MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
-                     mapDir, {}),
-                 "hasAuthoritativeCreatureXml must treat map_dir as overlay, not replacement");
+    // Verify ClientDataWorkerLoader::tryLoadCreatures loads modular XMLs
+    // while excluding spawn sidecars and traversal paths.
     MapEditor::Services::ClientDataService cd;
     requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::tryLoadCreatures(
                      cd, mapDir, {}, {}),
@@ -410,9 +405,6 @@ inline void runAll(const fs::path &tmp) {
     requireExtra(MapEditor::IO::CreatureXmlReader::collectCandidatePaths(
                      humansOnlyDir).size() == 2u,
                  "collectCandidatePaths without materials.xml must discover creatures/ recursively");
-    requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
-                     {}, humansOnlyDir),
-                 "hasAuthoritativeCreatureXml must recognize creatures/humans.xml alone in client_path");
   }
 
   // Wave 1 regressions: modular items/*.xml, subfolders="false", folder=".",
@@ -493,16 +485,79 @@ inline void runAll(const fs::path &tmp) {
     requireExtra(!MapEditor::IO::CreatureXmlReader::read(poisonDir / "npcs.xml").success,
                  "CreatureXmlReader::read must fail on spawn placement XML");
 
-    // 3) Tab 1 vs Tab 2 parity: map_dir/creatures/humans.xml overlays onto client/version data
+    // 3) Tab 1 vs Tab 2 parity: exercise ClientDataWorkerLoader::load end-to-end
+    //    for version_data_path + map_dir overlay vs client_path replacement.
     const fs::path verDir = tmp / "tab1_ver_data";
     const fs::path tabMapDir = tmp / "tab1_map_dir";
+    const fs::path tabClientNoCreatures = tmp / "tab1_client_empty";
+    const fs::path tabClientWithCreatures = tmp / "tab1_client_override";
     writeExtraFile(verDir / "creatures" / "base.xml",
                    "<creatures><monster name=\"BaseRat\" looktype=\"21\"/></creatures>");
     writeExtraFile(tabMapDir / "creatures" / "humans.xml",
                    "<creatures><npc name=\"MapHuman\" looktype=\"128\"/></creatures>");
-    requireExtra(!MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
-                     tabMapDir, {}),
-                 "map_dir alone must not replace bundled version_data_path creatures");
+    writeExtraFile(tabMapDir / "world.otbm", "stub");
+    writeExtraFile(tabClientWithCreatures / "creatures" / "humans.xml",
+                   "<creatures><npc name=\"ClientHuman\" looktype=\"130\"/></creatures>");
+
+    MapEditor::Domain::ClientVersion tabVerEmpty;
+    fs::path tabOtbEmpty;
+    TestHarness::writeSyntheticClientDataFiles(
+        tabClientNoCreatures,
+        {{.server_id = 100, .client_id = 100, .group = 1}},
+        {{.minimap_color = 10}}, tabVerEmpty, tabOtbEmpty);
+    const auto outOverlay = MapEditor::AppLogic::ClientDataWorkerLoader::load({
+        .client_index = 1u,
+        .version_info = tabVerEmpty,
+        .effective_source = ItemDataSource::OTB,
+        .pending_path = tabMapDir / "world.otbm",
+        .data_root = verDir,
+        .version_data_path = verDir,
+        .ignore_signatures = true,
+    });
+    requireExtra(outOverlay.success && outOverlay.client_data != nullptr &&
+                     outOverlay.client_data->getCreatureType("BaseRat", false) != nullptr &&
+                     outOverlay.client_data->getCreatureType("BaseRat", false)->standard &&
+                     outOverlay.client_data->getCreatureType("MapHuman", true) != nullptr &&
+                     !outOverlay.client_data->getCreatureType("MapHuman", true)->standard &&
+                     !outOverlay.has_override_creatures_xml,
+                 "map_dir creatures must overlay onto bundled version_data_path without suppressing BaseRat");
+
+    MapEditor::Domain::ClientVersion tabVerOverride;
+    fs::path tabOtbOverride;
+    TestHarness::writeSyntheticClientDataFiles(
+        tabClientWithCreatures,
+        {{.server_id = 100, .client_id = 100, .group = 1}},
+        {{.minimap_color = 10}}, tabVerOverride, tabOtbOverride);
+    const auto outOverride = MapEditor::AppLogic::ClientDataWorkerLoader::load({
+        .client_index = 1u,
+        .version_info = tabVerOverride,
+        .effective_source = ItemDataSource::OTB,
+        .pending_path = tabMapDir / "world.otbm",
+        .data_root = verDir,
+        .version_data_path = verDir,
+        .ignore_signatures = true,
+    });
+    requireExtra(outOverride.success && outOverride.client_data != nullptr &&
+                     outOverride.client_data->getCreatureType("BaseRat", false) == nullptr &&
+                     outOverride.client_data->getCreatureType("ClientHuman", true) != nullptr &&
+                     outOverride.client_data->getCreatureType("MapHuman", true) != nullptr &&
+                     outOverride.has_override_creatures_xml,
+                 "client_path creatures must replace bundled BaseRat while map_dir still overlays");
+
+    // 3b) >64 KiB comment-padded spawn XML must still be detected as spawn coords
+    const fs::path bigSpawnDir = tmp / "big_spawn_header";
+    std::string padding(70000u, 'x');
+    writeExtraFile(bigSpawnDir / "monsters.xml",
+                   "<monsters><!-- " + padding + " -->"
+                   "<monster centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"1\">"
+                   "  <monster name=\"LateRat\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+                   "</monster></monsters>");
+    const auto bigPeek =
+        MapEditor::IO::XmlUtils::peekRootElement(bigSpawnDir / "monsters.xml");
+    requireExtra(bigPeek.root_name_lower == "monsters" && bigPeek.has_spawn_coords,
+                 "XmlUtils::peekRootElement must detect spawn coords past 64 KiB prologue");
+    requireExtra(MapEditor::IO::CreatureXmlReader::collectCandidatePaths(bigSpawnDir).empty(),
+                 "CreatureXmlReader must reject >64 KiB padded spawn XML");
 
     // 4) MaterialsXmlReader section-scoped dedup & deferred <tilesets>/<palettes>
     const fs::path matPack = tmp / "section_dedup_pack";

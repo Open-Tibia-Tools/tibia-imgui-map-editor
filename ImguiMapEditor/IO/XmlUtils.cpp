@@ -42,10 +42,16 @@ void skipQuoted(std::string_view buf, size_t& i) noexcept {
 
 void inspectChildTag(std::string_view tag_name_lower,
                      std::string_view attr_slice,
+                     size_t depth,
                      XmlRootPeek& out) noexcept {
+    const bool check_spawn_coords = (depth == 1u);
     const bool check_file_include =
+        (depth == 1u || depth == 2u) &&
         (tag_name_lower == "monster" || tag_name_lower == "npc" ||
          tag_name_lower == "creature");
+    if (!check_spawn_coords && !check_file_include) {
+        return;
+    }
     size_t i = 0;
     while (i < attr_slice.size()) {
         while (i < attr_slice.size() && isXmlWhitespace(attr_slice[i])) {
@@ -71,8 +77,9 @@ void inspectChildTag(std::string_view tag_name_lower,
         }
         const bool has_eq = (i < attr_slice.size() && attr_slice[i] == '=');
         if (has_eq) {
-            if (Utils::equalsIgnoreCaseAscii(attr_name, "centerx") ||
-                Utils::equalsIgnoreCaseAscii(attr_name, "centery")) {
+            if (check_spawn_coords &&
+                (Utils::equalsIgnoreCaseAscii(attr_name, "centerx") ||
+                 Utils::equalsIgnoreCaseAscii(attr_name, "centery"))) {
                 out.has_spawn_coords = true;
             } else if (check_file_include &&
                        Utils::equalsIgnoreCaseAscii(attr_name, "file")) {
@@ -118,6 +125,29 @@ void inspectChildTag(std::string_view tag_name_lower,
                 } else if (is_creature_tag &&
                            Utils::equalsIgnoreCaseAscii(attr.name(), "file")) {
                     out.has_ot_file_include = true;
+                }
+            }
+            if (child_lower == "monsters" || child_lower == "npcs") {
+                for (const pugi::xml_node grandchild : child.children()) {
+                    if (grandchild.type() != pugi::node_element) {
+                        continue;
+                    }
+                    const std::string gc_lower =
+                        Utils::toLowerAscii(grandchild.name());
+                    if (gc_lower == "monster" || gc_lower == "npc" ||
+                        gc_lower == "creature") {
+                        for (const pugi::xml_attribute attr :
+                             grandchild.attributes()) {
+                            if (Utils::equalsIgnoreCaseAscii(attr.name(),
+                                                             "file")) {
+                                out.has_ot_file_include = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (out.has_ot_file_include) {
+                        break;
+                    }
                 }
             }
             if (out.has_spawn_coords && out.has_ot_file_include) {
@@ -338,10 +368,10 @@ XmlRootPeek XmlUtils::peekRootElement(const fs::path& path) {
             continue;
         }
 
-        if (depth >= 1) {
+        if (depth == 1u || depth == 2u) {
             const std::string_view attr_slice =
                 sv.substr(attr_start, (i - 1) - attr_start);
-            inspectChildTag(tag_lower, attr_slice, out);
+            inspectChildTag(tag_lower, attr_slice, depth, out);
             if (out.has_spawn_coords && out.has_ot_file_include) {
                 break;
             }
@@ -351,7 +381,12 @@ XmlRootPeek XmlUtils::peekRootElement(const fs::path& path) {
         }
     }
 
-    if (!saw_root && truncated && !root_closed) {
+    const bool needs_deep_classification =
+        truncated && !root_closed &&
+        (out.root_name_lower == "monsters" || out.root_name_lower == "npcs" ||
+         out.root_name_lower == "creatures") &&
+        (!out.has_spawn_coords || !out.has_ot_file_include);
+    if ((!saw_root && truncated && !root_closed) || needs_deep_classification) {
         return peekRootDomFallback(path);
     }
     return out;

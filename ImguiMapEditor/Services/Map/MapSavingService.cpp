@@ -9,9 +9,11 @@
 #include "IO/SidecarPathUtils.h"
 #include "IO/SpawnXmlWriter.h"
 #include "IO/WaypointXmlWriter.h"
+#include "IO/XmlUtils.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapBackupService.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <memory>
@@ -333,8 +335,17 @@ PlannedSidecars MapSavingService::planSidecars(
     if (plan.split_spawns) {
       if (options.emit_empty_sidecars || !cfg_monster.empty() ||
           !cfg_npc.empty() || !cfg_spawn.empty() || has_spawns) {
-        const std::string &effective_cfg_monster =
-            !cfg_monster.empty() ? cfg_monster : cfg_spawn;
+        const bool cfg_spawn_is_monster_scoped =
+            !cfg_spawn.empty() &&
+            (Utils::endsWithInsensitive(cfg_spawn, "-monster.xml") ||
+             Utils::endsWithInsensitive(cfg_spawn, "-monsters.xml") ||
+             (!dir.empty() && IO::isSafeSidecarPath(cfg_spawn) &&
+              IO::XmlUtils::peekRootElement(dir / Utils::toUtf8Path(cfg_spawn))
+                      .root_name_lower == "monsters"));
+        const std::string effective_cfg_monster =
+            !cfg_monster.empty()
+                ? cfg_monster
+                : (cfg_spawn_is_monster_scoped ? cfg_spawn : std::string{});
         plan.monster_file = resolveSafeSidecarFilename(
             effective_cfg_monster, stem + "-monster.xml", plan.warnings,
             "monster");
@@ -390,15 +401,25 @@ namespace {
 
 [[nodiscard]] Domain::OtbmWriteTarget resolveEffectiveWaypointTarget(
     std::optional<Domain::OtbmWriteTarget> explicit_target,
-    Domain::OtbmVersion otbm_ver, const Domain::ChunkedMap &map,
-    bool derive_fresh_sidecar_names) noexcept {
+    Domain::OtbmVersion otbm_ver, const std::filesystem::path &path,
+    const Domain::ChunkedMap &map, bool derive_fresh_sidecar_names) {
   if (explicit_target.has_value()) {
     return *explicit_target;
   }
   const bool has_existing_wp_file =
       !derive_fresh_sidecar_names && !map.getWaypointFile().empty();
+  bool has_disk_wp_sidecar = has_existing_wp_file;
+  if (!has_disk_wp_sidecar && !derive_fresh_sidecar_names &&
+      otbm_ver < Domain::OtbmVersion::V3 && !path.empty()) {
+    const std::string stem = Utils::fromUtf8Path(path.stem());
+    const auto wp_path =
+        path.parent_path() / Utils::toUtf8Path(stem + "-waypoint.xml");
+    std::error_code ec;
+    has_disk_wp_sidecar =
+        std::filesystem::is_regular_file(wp_path, ec) && !ec;
+  }
   if (otbm_ver < Domain::OtbmVersion::V3) {
-    return (!map.getWaypoints().empty() || has_existing_wp_file)
+    return (!map.getWaypoints().empty() || has_disk_wp_sidecar)
                ? Domain::OtbmWriteTarget::Xml
                : Domain::OtbmWriteTarget::Otbm;
   }
@@ -420,8 +441,8 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const Domain::OtbmWriteTarget effective_waypoint_target =
       resolveEffectiveWaypointTarget(
           options.waypoint_target,
-          static_cast<Domain::OtbmVersion>(map.getVersion().otbm_version), map,
-          options.derive_fresh_sidecar_names);
+          static_cast<Domain::OtbmVersion>(map.getVersion().otbm_version), path,
+          map, options.derive_fresh_sidecar_names);
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
@@ -477,8 +498,8 @@ MapSaveResult MapSavingService::saveConvertedCopy(
 
   const Domain::OtbmWriteTarget effective_waypoint_target =
       resolveEffectiveWaypointTarget(options.waypoint_target,
-                                     options.target_profile.otbm_version, map,
-                                     /*derive_fresh_sidecar_names=*/true);
+                                     options.target_profile.otbm_version, path,
+                                     map, /*derive_fresh_sidecar_names=*/true);
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,

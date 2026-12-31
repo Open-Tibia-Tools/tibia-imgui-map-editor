@@ -1,4 +1,5 @@
 #include "StartupUiHelpers.h"
+#include "IO/MapFormatDetector.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "Utils/StringCopy.h"
@@ -52,12 +53,13 @@ computeStartupCompatibility(const SelectedMapInfo &map_info,
   flags.otbm_match = client_info.otbm_matches ||
                      (client_info.otbm_version == map_info.otbm_version);
 
-  const bool proto_v5 =
-      client_info.signatures_match && map_info.otbm_version == kOtbmVersionV5Raw &&
-      ((map_info.items_major_version == 0u && map_info.items_minor_version == 0u) ||
-       (map_info.items_major_version == 4u && map_info.items_minor_version == 4u));
-  flags.major_match = proto_v5 || (client_info.items_major_version == map_info.items_major_version);
-  flags.minor_match = proto_v5 || (client_info.items_minor_version == map_info.items_minor_version);
+  const bool proto_compat =
+      client_info.signatures_match &&
+      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+          map_info.otbm_version, map_info.items_major_version,
+          map_info.items_minor_version);
+  flags.major_match = proto_compat || (client_info.items_major_version == map_info.items_major_version);
+  flags.minor_match = proto_compat || (client_info.items_minor_version == map_info.items_minor_version);
   return flags;
 }
 

@@ -29,6 +29,14 @@ public:
     static void refreshDraftReadiness(ClientConfigDraft& draft,
                                       const std::filesystem::path& data_root);
 
+    // Single source of truth for Startup/Load/Auto-match client validation.
+    // Enforces configured paths, resolved custom items.xml, and full Protobuf
+    // catalog-content.json validation (including doc.validate() checks).
+    [[nodiscard]] static bool validateClientFilesForLoad(
+        const Domain::ClientVersion& cv,
+        const std::filesystem::path& data_root = {},
+        std::string* out_error = nullptr);
+
     // === Template Matching & Runtime Change Detection ===
     [[nodiscard]] static const Domain::ClientTemplate* findBestTemplateForDetection(
         const DetailedAssetDetection& detailed,
