@@ -1,0 +1,7 @@
+build*/**
+ImguiMapEditor/build*/**
+ImguiMapEditor/out/**
+ImguiMapEditor/ext/**
+vcpkg/**
+**/vcpkg_installed/**
+vcproj/**

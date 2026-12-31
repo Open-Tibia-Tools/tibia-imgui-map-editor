@@ -39,7 +39,7 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
   ```
   - GPU-labeled tests (`gpu`, via `Tests/GpuTestContext.cpp`) require a Vulkan/D3D12/Metal adapter and are skipped by `-LE gpu` (e.g., `BrushSettingsTests`, `SdlGpuValidationAndLifecycleTests`, `HidpiFramebufferSizingTests`, `ImGuiNearestSamplerTests`, `RenderCacheParityTests`).
 - **Portability & build quirks**:
-  - CI (`.github/workflows/build.yml`) runs `python3 tools/check_arch.py` and `python3 tools/compile_shaders.py --check`, then builds and runs `ctest -LE gpu` on Linux (`ubuntu-24.04`, Ninja) and Windows (`windows-2025`, VS 2022).
+  - CI (`.github/workflows/build.yml`) runs `python3 tools/check_arch.py` and `python3 tools/compile_shaders.py --check`, then builds and runs `ctest -LE gpu` on Linux (`ubuntu-26.04`, Ninja) and Windows (`windows-2025`, Ninja).
   - Compiler warnings are enabled (`/W3 /we4715 /external:anglebrackets /external:W0` on MSVC, `-Wall -Wextra -Werror=return-type` on GCC/Clang; `ext/` and `IMGUI_SOURCES` marked `SYSTEM` / suppressed).
   - `PchEngine.h` (`TibiaMapEditorEngine`) and `PchUi.h` (`TibiaMapEditorCore`) are attached `PRIVATE` — still keep every file self-contained with its own `#include`s.
   - `TME_UNITY_BUILD` is `OFF` by default; `TibiaMapEditorAssets` syncs `clients_templates.toml`, `shaders/`, FontAwesome, `../assets/`, and `../data/` into `<output>/`.

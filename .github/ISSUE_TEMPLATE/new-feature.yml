@@ -1,6 +1,6 @@
 name: New feature
 description: Suggest or request a new feature
-labels: ["enhancement"]
+labels: ["Type: Enhancement"]
 body:
   - type: markdown
     attributes:
@@ -33,4 +33,4 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for your suggestion! 
+        Thanks for your suggestion!
