@@ -1,4 +1,3 @@
-#include "Core/Feedback/IDirtyDraftGuard.h"
 #include "Core/Feedback/IFeedbackSink.h"
 #include "Core/IFileDialogService.h"
 #include "Core/ScopedOwnerToken.h"

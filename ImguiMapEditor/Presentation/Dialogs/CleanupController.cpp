@@ -120,17 +120,9 @@ void CleanupController::requestCleanup(CleanupType type, const Context &ctx) {
     break;
 
   case CleanupType::BorderizeMap:
-    title = "Borderize Map";
-    message = "This will recalculate ground borders across the entire map.\n\n"
-              "This operation can be undone in a single Undo step.";
-    break;
-
   case CleanupType::RandomizeMap:
-    title = "Randomize Map";
-    message = "This will randomize multi-variant ground tiles across the "
-              "entire map.\n\n"
-              "This operation can be undone in a single Undo step.";
-    break;
+    executeCleanup(type, session->getID(), ctx);
+    return;
 
   case CleanupType::None:
     return;
@@ -141,35 +133,25 @@ void CleanupController::requestCleanup(CleanupType type, const Context &ctx) {
   }
 
   const char *btn = "Remove Items";
-  bool destructive = true;
   if (type == CleanupType::InvalidZones) {
     btn = "Clean Zones";
   } else if (type == CleanupType::InvalidHouses) {
     btn = "Clear Houses";
-  } else if (type == CleanupType::BorderizeMap) {
-    btn = "Borderize";
-    destructive = false;
-  } else if (type == CleanupType::RandomizeMap) {
-    btn = "Randomize";
-    destructive = false;
   }
 
   const uint64_t session_id = session->getID();
   Core::UserFeedback::requestConfirmChoice(
       *ctx.feedback,
       Core::UserFeedback::ConfirmChoiceSpec{
-          .severity = destructive ? Severity::Warning : Severity::Info,
+          .severity = Severity::Warning,
           .title = title,
           .message = message,
           .source = "Cleanup",
           .scope_session_id = session_id,
           .owner_token = owner_.token(),
           .confirm_label = btn,
-          .confirm_icon = destructive ? ICON_FA_TRASH : ICON_FA_CHECK,
-          .confirm_emphasis =
-              destructive
-                  ? Core::UserFeedback::ButtonEmphasis::DestructiveAccent
-                  : Core::UserFeedback::ButtonEmphasis::PrimaryAccent,
+          .confirm_icon = ICON_FA_TRASH,
+          .confirm_emphasis = Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
           .on_confirm =
               [this, type, session_id, exec_ctx = ctx]() {
                 executeCleanup(type, session_id, exec_ctx);

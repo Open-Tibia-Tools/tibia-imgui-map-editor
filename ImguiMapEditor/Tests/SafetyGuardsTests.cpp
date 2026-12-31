@@ -1071,9 +1071,8 @@ void testCleanupBorderizeCancelLeavesCleanMapClean() {
 
   cleanup.requestCleanup(
       Presentation::CleanupController::CleanupType::BorderizeMap, cleanup_ctx);
-  const auto m1 = feedback.frontModal();
-  require(m1 != nullptr && feedback.resolveFrontChoice(0u, m1->id),
-          "Resolving BorderizeMap confirmation failed");
+  require(!feedback.hasPendingModals(),
+          "BorderizeMap must execute immediately without confirmation modal");
 
   require(!session->isModified() && session->getHistoryManager().isAtSavePoint() &&
               !session->canUndo(),
@@ -1174,42 +1173,49 @@ void testMapPropertiesTabAConvertedCopyTargetsTabAAndPreservesDraftOnCancel() {
     require(dlg.requiresConvertedCopy(),
             "Switching Tab A Canary -> TFS must require converted copy");
 
-    // Switch active tab to Tab B -> triggers TabSwitch Unsaved Changes modal
-    tabs.setActiveTab(1);
-    stepFor(session_b);
-    const auto prompt = feedback.frontModal();
-    require(prompt != nullptr && prompt->kind == ModalKind::Choice &&
-                !prompt->options.empty() &&
-                prompt->options[0].label == "Save Converted Copy...",
-            "Switching to Tab B must prompt [Save Converted Copy...]");
-
-    // 1) User clicks [Save Converted Copy...] then CANCELS OS Save dialog:
+    // 1) User triggers [Save Converted Copy...] on Tab A then CANCELS OS Save dialog:
     //    - Must target Tab A (default filename derived from tab_a, NOT tab_b!)
     //    - Must KEEP MapPropertiesController & draft alive!
     file_dialogs.next_save_result = {.outcome = Core::FileDialogOutcome::Cancelled};
-    require(feedback.resolveFrontChoice(0u, prompt->id),
-            "Resolving Save Converted Copy failed");
+    ImGuiWindow *mp_win = PropertiesUiTestSupport::findWindowContaining("###MapPropertiesDialog");
+    require(mp_win != nullptr, "MapPropertiesDialog window must exist");
+    ImGui::FocusWindow(mp_win);
+    PropertiesUiTestSupport::pressKey([&]() { stepFor(session_a); }, ImGuiKey_Enter);
     require(file_dialogs.save_dialog_calls == 1 &&
                 file_dialogs.last_save_options.default_filename ==
                     "tab_a_tfs.otbm",
-            "P1-3: Converted copy from Tab A prompt must target Tab A, not active Tab B");
+            "P1-3: Converted copy from Tab A must target Tab A");
     require(ctrl.isOpen() && dlg.isOpen() && dlg.hasPendingChanges(),
             "P1-5: Cancelling OS Save dialog must keep MapProperties draft alive");
 
-    // 2) Trigger again and SELECT out_copy -> writes converted copy from Tab A and closes dialog
-    stepFor(session_b);
-    const auto prompt2 = feedback.frontModal();
-    require(prompt2 != nullptr && prompt2->kind == ModalKind::Choice,
-            "Expected TabSwitch prompt again after cancelled OS Save dialog");
+    // 2) Trigger again on Tab A and SELECT out_copy -> writes converted copy and closes dialog
     file_dialogs.next_save_result = {
         .outcome = Core::FileDialogOutcome::Selected,
         .paths = {out_copy},
     };
-    require(feedback.resolveFrontChoice(0u, prompt2->id),
-            "Resolving second Save Converted Copy failed");
+    mp_win = PropertiesUiTestSupport::findWindowContaining("###MapPropertiesDialog");
+    require(mp_win != nullptr, "MapPropertiesDialog must remain open");
+    ImGui::FocusWindow(mp_win);
+    PropertiesUiTestSupport::pressKey([&]() { stepFor(session_a); }, ImGuiKey_Enter);
     drainCoordinator(op_coord);
     require(!ctrl.isOpen() && !dlg.isOpen() && fs::exists(out_copy),
             "Accepting OS Save dialog must write Tab A converted copy and close dialog");
+
+    // 3) Re-open dirty MapProperties on Tab A and switch to Tab B -> closes cleanly without nagging
+    require(ctrl.open({&dlg, session_a->getMap(), nullptr, session_a->getID(),
+                       &fx.cd, nullptr, session_a, session_a, &feedback}),
+            "Failed reopening MapProperties on Tab A");
+    stepFor(session_a);
+    left_w = PropertiesUiTestSupport::findWindowByLeaf("##MapPropsLeft");
+    require(left_w != nullptr, "MapPropsLeft must exist on reopen");
+    PropertiesUiTestSupport::selectComboOption(
+        left_w, left_w->GetID("##ServerFamily"), "TFS", 0,
+        [&]() { stepFor(session_a); });
+    require(dlg.hasPendingChanges(), "Reopened MapProperties must be dirty");
+    tabs.setActiveTab(1);
+    stepFor(session_b);
+    require(!ctrl.isOpen() && !dlg.isOpen() && !feedback.hasPendingModals(),
+            "Switching tabs while MapProperties is dirty must close cleanly without nagging");
   }
 
   std::cout << "[PASS] MapPropertiesController Tab-A converted copy & draft preservation\n";

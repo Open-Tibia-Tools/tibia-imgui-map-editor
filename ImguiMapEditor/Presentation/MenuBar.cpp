@@ -338,38 +338,10 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
         if (!recent_maps.empty()) {
             ImGui::Separator();
             if (ImGui::MenuItem(ICON_FA_TRASH " Clear Recent Files")) {
-                if (feedback_sink_ != nullptr) {
-                    Core::UserFeedback::requestConfirmChoice(
-                        *feedback_sink_,
-                        Core::UserFeedback::ConfirmChoiceSpec{
-                            .severity = Core::UserFeedback::Severity::Warning,
-                            .priority = Core::UserFeedback::ModalPriority::Front,
-                            .title = "Clear Recent Files",
-                            .message =
-                                "Remove all entries from the recent files list?\n\n"
-                                "Map files on disk will not be deleted.",
-                            .source = "MenuBar",
-                            .owner_token = feedback_owner_.token(),
-                            .confirm_label = "Clear List",
-                            .confirm_icon = ICON_FA_TRASH,
-                            .confirm_tooltip = "Remove all entries from the recent files list",
-                            .confirm_emphasis =
-                                Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
-                            .on_confirm = [this]() {
-                                if (recent_service_) {
-                                    recent_service_->clearRecentMaps();
-                                }
-                                Core::UserFeedback::postStatusOrLog(
-                                    feedback_sink_,
-                                    Core::UserFeedback::Severity::Info,
-                                    "MenuBar", "Cleared recent files list");
-                            },
-                            .cancel_icon = ICON_FA_XMARK,
-                            .cancel_tooltip = "Keep recent files list (Esc)",
-                        });
-                } else {
-                    recent_service_->clearRecentMaps();
-                }
+                recent_service_->clearRecentMaps();
+                Core::UserFeedback::postStatusOrLog(
+                    feedback_sink_, Core::UserFeedback::Severity::Info,
+                    "MenuBar", "Cleared recent files list");
             }
             setMenuTooltip("Clear all entries from the recent files list.");
         }

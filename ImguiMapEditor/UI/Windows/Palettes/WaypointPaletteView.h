@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Core/ScopedOwnerToken.h"
 #include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/EntityListToolbar.h"
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
@@ -12,9 +11,8 @@ namespace MapEditor::UI {
 
 /**
  * Hardcoded "Waypoint" palette matching RME Redux layout, unplaced waypoint
- * support, Add/Rename Pattern A modals, IFeedbackSink delete confirmation,
- * PPM with Copy Position, WaypointBrush activation, and full HistoryManager
- * undo/redo.
+ * support, Add/Rename Pattern A modals, PPM with Copy Position,
+ * WaypointBrush activation, and full HistoryManager undo/redo.
  */
 class WaypointPaletteView final : public IHardcodedPalette {
 public:
@@ -49,8 +47,6 @@ public:
 private:
   void selectWaypoint(const HardcodedPaletteContext &ctx,
                       const std::string &name, bool activateBrush);
-  void requestDeleteWaypoint(const HardcodedPaletteContext &ctx,
-                             const std::string &name);
   void executeDeleteWaypoint(const HardcodedPaletteContext &ctx,
                              const std::string &delName);
   void renderNameModal(const HardcodedPaletteContext &ctx);
@@ -67,8 +63,6 @@ private:
   std::string renameSourceName_;
   std::array<char, 128> nameBuf_{};
   Utils::DialogEscapeGuard name_modal_escape_guard_{};
-
-  Core::ScopedOwner feedbackOwner_;
 };
 
 } // namespace MapEditor::UI

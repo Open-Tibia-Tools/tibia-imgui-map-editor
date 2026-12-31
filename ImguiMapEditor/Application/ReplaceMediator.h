@@ -3,14 +3,11 @@
 #include "Application/AppWiringContext.h"
 #include "Application/ReplaceModalCoordinator.h"
 #include "Controllers/ReplaceController.h"
-#include "Core/Feedback/IDirtyDraftGuard.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
 
 #include <cstdint>
-#include <functional>
-#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -66,7 +63,7 @@ class EditPanel;
  * preview overlay syncing for the Advanced Replace Tool subsystem.
  * Modal workflows delegate to ReplaceModalCoordinator.
  */
-class ReplaceMediator final : public Core::UserFeedback::IDirtyDraftGuard {
+class ReplaceMediator final {
 public:
   struct Context {
     AppLogic::MapTabManager *tab_manager = nullptr;
@@ -89,7 +86,7 @@ public:
   };
 
   ReplaceMediator();
-  ~ReplaceMediator() override;
+  ~ReplaceMediator();
 
   ReplaceMediator(const ReplaceMediator &) = delete;
   ReplaceMediator &operator=(const ReplaceMediator &) = delete;
@@ -117,17 +114,6 @@ public:
   void onAllSessionsClosed();
   void onClientUnloaded();
   void onClientLoaded();
-
-  // === Core::UserFeedback::IDirtyDraftGuard ===
-  [[nodiscard]] Core::UserFeedback::DraftGuardScope
-  guardScope() const noexcept override {
-    return Core::UserFeedback::DraftGuardScope::SessionScoped;
-  }
-  [[nodiscard]] std::optional<Core::UserFeedback::DirtyDraftInfo>
-  inspectDirtyDraft(std::optional<uint64_t> session_id_filter) const override;
-  void saveDirtyDraft(std::optional<uint64_t> session_id_filter,
-                      std::function<void(bool saved)> on_done) override;
-  void discardDirtyDraft(std::optional<uint64_t> session_id_filter) override;
 
 private:
   class SelectionChangeForwarder final
@@ -164,9 +150,6 @@ private:
   void bindSelectionObserver(Core::IEditorSessionView *session);
   void handleObservedSelectionChanged();
   void syncCanvasHotkeyBlock() const noexcept;
-  [[nodiscard]] std::vector<Controllers::SessionID>
-  collectDirtyRuleSessions(
-      std::optional<uint64_t> session_id_filter) const;
   void syncOklabPrefsToAppSettings(
       const Domain::Replace::OklabTuningParams &params);
   void flushDeferredSettingsSave();

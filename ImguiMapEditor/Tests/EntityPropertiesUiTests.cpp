@@ -332,11 +332,8 @@ void testTeleportEyedropperAndUidDoorConflicts() {
   require(ctrl.isOpen() && win.isOpen() && ctrl.getItemEdit().action_id == 2345,
           "same-frame cancelTeleportPicking + Esc must keep window and edits open");
   pressKey(step, ImGuiKey_Escape);
-  require(modalHasTitle("Unsaved Changes"),
-          "next-frame Esc with unsaved edits prompts Unsaved Changes");
-  tapPopupButton(step, 1); // Discard
   require(!ctrl.isOpen() && !win.isOpen() && !modal_host.isModalOpen(),
-          "Discard on Unsaved Changes closes EntityPropertiesWindow cleanly");
+          "next-frame Esc after picking ended must close EntityPropertiesWindow");
 
   // Eyedropper Esc cancel, LMB pick, Go To, void warning safe-Esc, walkable commit
   require(openTgt({PropertyTargetKind::Item, tp_pos,
@@ -570,13 +567,11 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
   ctrl.getSpawnEditMutable().creature_edits[0].marked_for_delete = true;
   ctrl.handleWindowAction({.cancel_requested = true}, procCtx());
   step();
-  require(modalHasTitle("Unsaved Changes"),
-          "Cancel on dirty Spawn prompts Unsaved Changes");
-  tapPopupButton(step, 1); // Discard
-  require(!ctrl.isOpen() && !doc.canUndo() && c1_tile->hasCreature() &&
+  require(!ctrl.isOpen() && !modal_host.isModalOpen() && !doc.canUndo() &&
+              c1_tile->hasCreature() &&
               c1_tile->getCreature()->spawn_time == 60 &&
               c2_tile->getCreature()->spawn_time == 75,
-          "Cancel -> Discard discards deferred delete + batch edits with zero map changes");
+          "Cancel discards deferred delete + batch edits with zero map changes");
 
   // 2. 6-item per-creature RMB context menu
   require(openTgt({PropertyTargetKind::Spawn, sp_pos, sp_id}), "reopen Spawn");

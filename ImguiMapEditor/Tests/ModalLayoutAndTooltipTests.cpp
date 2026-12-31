@@ -526,32 +526,13 @@ void testMenuBarDisabledReasonsAndClearRecentConfirm() {
     };
 
     triggerClearRecent();
-    require(recents.getRecentMaps().size() == 1u,
-            "Clear Recent Files must not wipe list before confirmation");
-    const auto front = feedback.frontModal();
-    require(front != nullptr &&
-                front->kind == Services::UserFeedback::ModalKind::Choice &&
-                front->title == "Clear Recent Files" &&
-                front->options.size() == 2u &&
-                front->options[0].label == "Clear List" &&
-                front->options[0].emphasis ==
-                    Core::UserFeedback::ButtonEmphasis::DestructiveAccent &&
-                front->options[1].label == "Cancel" &&
-                front->options[1].emphasis ==
-                    Core::UserFeedback::ButtonEmphasis::SubtleDismiss,
-            "Clear Recent Files must queue destructive [Clear List] [Cancel] ChoiceRequest");
-
-    require(feedback.resolveFrontChoice(1u, front->id) &&
-                recents.getRecentMaps().size() == 1u,
-            "Cancelling Clear Recent Files must preserve list");
-
-    triggerClearRecent();
-    const auto front2 = feedback.frontModal();
-    require(front2 != nullptr && feedback.resolveFrontChoice(0u, front2->id) &&
-                recents.getRecentMaps().empty(),
-            "Confirming Clear List must empty recent maps");
+    require(recents.getRecentMaps().empty() && !feedback.hasPendingModals(),
+            "Clear Recent Files must clear list immediately without nagging modal");
+    const auto st = feedback.activeStatus();
+    require(st.has_value() && st->summary == "Cleared recent files list",
+            "Clear Recent Files must post status notice");
   }
-  std::cout << "[PASS] MenuBar disabled reasons & Clear Recent Files confirmation\n";
+  std::cout << "[PASS] MenuBar disabled reasons & immediate Clear Recent Files\n";
 }
 
 void testFilePanelTooltipsAndCloseShortcut() {
@@ -844,18 +825,18 @@ void testModalStackingOverWorkDialogsAndPreferencesEscape() {
     require(hk_win != nullptr && prefs.isOpen(),
             "HotkeyEditorModal must open alongside PreferencesDialog");
 
-    // P1-1: Esc on clean HotkeyEditorModal closes ONLY HotkeyEditorModal, NOT PreferencesDialog!
+    // P1-1: Esc on HotkeyEditorModal closes ONLY HotkeyEditorModal, NOT PreferencesDialog!
     ImGui::FocusWindow(hk_win);
     PropertiesUiTestSupport::pressKey(step, ImGuiKey_Escape);
     step();
-    require(prefs.isOpen() &&
-                !prefs.getHotkeyDirtyDraftGuard()->inspectDirtyDraft(std::nullopt).has_value(),
+    require(prefs.isOpen() && !feedback.hasPendingModals(),
             "Esc in HotkeyEditorModal must NOT double-close PreferencesDialog (P1-1)");
     ImGuiWindow *hk_after_close = findWindowContaining("###HotkeyEditorModal");
     require(hk_after_close == nullptr || !hk_after_close->Active,
             "HotkeyEditorModal must be closed after Esc");
 
-    // Re-open HotkeyEditorModal, dirty it, press Esc -> FeedbackModalHost stacks over BOTH!
+    // Re-open HotkeyEditorModal, dirty it, and verify:
+    // 1) FeedbackModalHost stacks cleanly over BOTH PreferencesDialog and HotkeyEditorModal.
     hotkeys_body = findWindowByLeaf("##PrefsHotkeysBody");
     activateItem(hotkeys_body,
                  hotkeys_body->GetID(ICON_FA_KEYBOARD " Open Keyboard Editor"),
@@ -874,24 +855,46 @@ void testModalStackingOverWorkDialogsAndPreferencesEscape() {
     io.AddKeyEvent(ImGuiMod_Shift, false);
     io.AddKeyEvent(ImGuiMod_Ctrl, false);
     step();
-    require(prefs.getHotkeyDirtyDraftGuard()->inspectDirtyDraft(std::nullopt).has_value(),
-            "HotkeyEditorModal draft must be dirty after Ctrl+Shift+K");
+    const std::string hk_text = captureRenderedText([&]() {
+      (void)prefs.render();
+      modal_host.render(feedback);
+    });
+    require(hk_text.find("(unsaved)") != std::string::npos,
+            "HotkeyEditorModal footer must indicate unsaved draft after Ctrl+Shift+K");
 
-    PropertiesUiTestSupport::pressKey(step, ImGuiKey_Escape);
+    feedback.postAlert({
+        .severity = Core::UserFeedback::Severity::Warning,
+        .priority = Core::UserFeedback::ModalPriority::Front,
+        .title = "Stack Check",
+        .summary = "Modal stacking over Preferences + HotkeyEditor.",
+        .source = "Test",
+    });
     for (int i = 0; i < 3; ++i) {
       step();
+      hk_win = findWindowContaining("###HotkeyEditorModal");
       require(prefs.isOpen() && modal_host.isModalOpen() &&
-                  activePopupWindow() != nullptr &&
-                  prefs.getHotkeyDirtyDraftGuard()->inspectDirtyDraft(std::nullopt).has_value(),
+                  activePopupWindow() != nullptr && hk_win != nullptr &&
+                  hk_win->Active,
               "PreferencesDialog + HotkeyEditorModal must stay open beneath FeedbackModalHost (P0-3)");
     }
 
-    // Cancelling FeedbackModalHost via Esc returns to BOTH PreferencesDialog and dirty HotkeyEditorModal
+    // Dismissing FeedbackModalHost via Esc returns to BOTH PreferencesDialog and HotkeyEditorModal
     PropertiesUiTestSupport::pressKey(step, ImGuiKey_Escape);
     step();
-    require(!modal_host.isModalOpen() && prefs.isOpen() &&
-                prefs.getHotkeyDirtyDraftGuard()->inspectDirtyDraft(std::nullopt).has_value(),
-            "Dismissing Unsaved Changes modal must return user to open dirty HotkeyEditorModal & PreferencesDialog");
+    hk_win = findWindowContaining("###HotkeyEditorModal");
+    require(!modal_host.isModalOpen() && prefs.isOpen() && hk_win != nullptr &&
+                hk_win->Active,
+            "Dismissing FeedbackModalHost must return user to open HotkeyEditorModal & PreferencesDialog");
+
+    // 2) Esc on dirty HotkeyEditorModal closes it immediately without nagging modal, keeping Preferences open
+    ImGui::FocusWindow(hk_win);
+    PropertiesUiTestSupport::pressKey(step, ImGuiKey_Escape);
+    step();
+    hk_after_close = findWindowContaining("###HotkeyEditorModal");
+    require(!modal_host.isModalOpen() && !feedback.hasPendingModals() &&
+                prefs.isOpen() &&
+                (hk_after_close == nullptr || !hk_after_close->Active),
+            "Esc on dirty HotkeyEditorModal must close directly without nagging modal");
   }
 
   // 4. Non-eviction regression: FeedbackModalHost over BeginPopupModal RuleNameDialog & EditHouseDialog

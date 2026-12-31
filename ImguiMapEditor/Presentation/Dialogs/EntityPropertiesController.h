@@ -1,11 +1,10 @@
 #pragma once
 
 #include "Core/Config.h"
-#include "Core/Feedback/IDirtyDraftGuard.h"
+#include "Core/ScopedOwnerToken.h"
 #include "Core/TeleportPreviewTypes.h"
 #include "Domain/Position.h"
 #include "Presentation/Dialogs/ContainerPickCoordinator.h"
-#include "Presentation/Dialogs/DirtyDialogGuardHelper.h"
 #include "Presentation/Dialogs/EntityPropertyEditModel.h"
 #include "Presentation/Dialogs/TeleportPickCoordinator.h"
 #include "Presentation/Dialogs/ValidationWarningQueue.h"
@@ -56,14 +55,10 @@ namespace Presentation {
  * ValidationWarningQueue, TeleportPickCoordinator, and ContainerPickCoordinator,
  * and holds zero cached raw UI window/dialog pointers.
  */
-class EntityPropertiesController final
-    : public Core::UserFeedback::IDirtyDraftGuard {
+class EntityPropertiesController final {
 public:
-  ~EntityPropertiesController() override = default;
-
   using SessionID = uint64_t;
   using JumpToPositionCallback = std::function<void(const Domain::Position &)>;
-  using FocusSessionCallback = std::function<void(SessionID)>;
   using DirectContainerPickRequest =
       ContainerPickCoordinator::DirectContainerPickRequest;
 
@@ -81,8 +76,6 @@ public:
     Core::ISessionHistoryView *history = nullptr;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
-  using OpenContextResolver =
-      std::function<std::optional<OpenContext>(SessionID)>;
 
   struct ProcessContext {
     UI::EntityPropertiesWindow *window = nullptr;
@@ -102,30 +95,12 @@ public:
     std::function<bool(const UI::MapContextAction &)> on_context_action;
     Core::TeleportPreviewProvider teleport_preview_provider{};
     bool show_notifications = true;
-    bool suppress_tab_switch_prompt = false;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
   void setFeedbackSink(Core::UserFeedback::IFeedbackSink *feedback) noexcept {
-    dirty_guard_.setFeedbackSink(feedback);
+    feedback_sink_ = feedback;
   }
-  void setFocusSessionCallback(FocusSessionCallback callback) {
-    dirty_guard_.setFocusSessionCallback(std::move(callback));
-  }
-  void setOpenContextResolver(OpenContextResolver resolver) {
-    open_context_resolver_ = std::move(resolver);
-  }
-
-  // === Core::UserFeedback::IDirtyDraftGuard ===
-  [[nodiscard]] Core::UserFeedback::DraftGuardScope
-  guardScope() const noexcept override {
-    return Core::UserFeedback::DraftGuardScope::SessionScoped;
-  }
-  [[nodiscard]] std::optional<Core::UserFeedback::DirtyDraftInfo>
-  inspectDirtyDraft(std::optional<uint64_t> session_id_filter) const override;
-  void saveDirtyDraft(std::optional<uint64_t> session_id_filter,
-                      std::function<void(bool saved)> on_done) override;
-  void discardDirtyDraft(std::optional<uint64_t> session_id_filter) override;
 
   [[nodiscard]] bool
   openForTarget(const Services::Properties::PropertyTarget &target,
@@ -219,27 +194,19 @@ public:
     return warning_queue_.hasPending();
   }
   [[nodiscard]] bool hasPendingSwitchConfirmation() const noexcept {
-    return dirty_guard_.isChoicePending();
+    return switch_choice_pending_;
   }
   [[nodiscard]] bool hasUnsavedChanges() const;
 
 private:
-  enum class DirtyGuardReason : uint8_t {
-    DialogClose,
-    TabSwitch,
-    ExternalTargetSwitch,
-  };
-
-  struct PendingOpenRequest {
-    Services::Properties::PropertyTarget target{};
-    SessionID session_id = 0;
-  };
-
-  [[nodiscard]] std::optional<OpenContext>
-  resolveOpenContext(SessionID target_session_id) const;
-  [[nodiscard]] bool
-  openForTargetUnchecked(const Services::Properties::PropertyTarget &target,
-                         const OpenContext &ctx);
+  [[nodiscard]] Core::UserFeedback::IFeedbackSink *effectiveFeedback(
+      Core::UserFeedback::IFeedbackSink *frame_feedback = nullptr)
+      const noexcept {
+    if (frame_feedback) {
+      return frame_feedback;
+    }
+    return last_feedback_ ? last_feedback_ : feedback_sink_;
+  }
   void bindSessionFromProcess(const ProcessContext &ctx);
   [[nodiscard]] EntityPropertyEditModel::Context
   buildModelContext(const ProcessContext &ctx) const noexcept;
@@ -250,16 +217,11 @@ private:
   void submitCommit(const ProcessContext &ctx);
   void requestSwitchTarget(const Services::Properties::PropertyTarget &next,
                            const ProcessContext &ctx);
-  void requestDirtyChoice(DirtyGuardReason reason,
-                          SessionID mismatched_session_id,
-                          std::optional<PendingOpenRequest> pending_open,
-                          Core::UserFeedback::IFeedbackSink &sink);
   void openSwitchTarget(const Services::Properties::PropertyTarget &next,
                         const ProcessContext &ctx);
   void handleValidationWarningOutcome(
       const ValidationWarningQueue::Outcome &outcome);
   void commitToMap(const ProcessContext &ctx);
-  void completePendingDraftSave(bool saved);
 
   struct BoundSessionRefs {
     UI::EntityPropertiesWindow *window = nullptr;
@@ -279,12 +241,14 @@ private:
   bool open_ = false;
   bool pending_window_focus_ = false;
   bool pending_external_conflict_ = false;
+  bool switch_choice_pending_ = false;
   SessionID session_id_ = 0;
   uint64_t last_mutation_epoch_ = 0;
 
   BoundSessionRefs bound_{};
-  DirtyDialogGuardHelper dirty_guard_{};
-  OpenContextResolver open_context_resolver_;
+  Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
+  Core::UserFeedback::IFeedbackSink *last_feedback_ = nullptr;
+  Core::ScopedOwner feedback_owner_{};
 
   EntityPropertyEditModel model_{};
   ValidationWarningQueue warning_queue_{};
@@ -292,8 +256,6 @@ private:
   ContainerPickCoordinator container_pick_{};
   std::optional<Services::Properties::PropertyTarget>
       pending_switch_after_commit_;
-  SessionID pending_switch_session_id_ = 0;
-  std::function<void(bool saved)> pending_draft_save_cb_;
 };
 
 } // namespace Presentation

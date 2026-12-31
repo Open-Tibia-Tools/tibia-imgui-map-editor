@@ -26,7 +26,6 @@
 #include "UI/Ribbon/Panels/EditPanel.h"
 
 #include <algorithm>
-#include <format>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -639,76 +638,6 @@ void ReplaceMediator::onClientLoaded() {
   if (ctx_.replace_controller) {
     ctx_.replace_controller->onClientLoaded();
   }
-}
-
-std::vector<Controllers::SessionID> ReplaceMediator::collectDirtyRuleSessions(
-    std::optional<uint64_t> session_id_filter) const {
-  std::vector<Controllers::SessionID> out;
-  if (!ctx_.replace_controller) return out;
-  auto tryPush = [&](Controllers::SessionID sid) {
-    if (sid == 0u || std::find(out.begin(), out.end(), sid) != out.end()) {
-      return;
-    }
-    if (const auto *st = ctx_.replace_controller->findSessionState(sid);
-        st && st->rules_dirty) {
-      out.push_back(sid);
-    }
-  };
-  if (session_id_filter.has_value()) {
-    tryPush(*session_id_filter);
-    return out;
-  }
-  if (ctx_.tab_manager) {
-    for (int i = 0; i < ctx_.tab_manager->getTabCount(); ++i) {
-      if (const auto *s = ctx_.tab_manager->getSession(i)) tryPush(s->getID());
-    }
-  }
-  if (const auto active = ctx_.replace_controller->getActiveSessionId()) {
-    tryPush(*active);
-  }
-  return out;
-}
-
-std::optional<Core::UserFeedback::DirtyDraftInfo>
-ReplaceMediator::inspectDirtyDraft(
-    std::optional<uint64_t> session_id_filter) const {
-  const auto dirty_sids = collectDirtyRuleSessions(session_id_filter);
-  if (dirty_sids.empty()) return std::nullopt;
-  std::string detail;
-  if (dirty_sids.size() == 1u) {
-    const auto *st = ctx_.replace_controller->findSessionState(dirty_sids[0]);
-    const size_t n = st ? st->rule_model.getRuleCount() : 0u;
-    detail = (st && !st->active_rule_set_name.empty())
-                 ? std::format("Rule set '{}' has unsaved changes ({} rule(s)).",
-                               st->active_rule_set_name, n)
-                 : std::format("Unsaved replace rules ({} rule(s)).", n);
-  } else {
-    detail = std::format("{} tab(s) have unsaved replace rules.", dirty_sids.size());
-  }
-  return Core::UserFeedback::DirtyDraftInfo{
-      .display_name = "Replace Rules",
-      .detail_line = std::move(detail),
-      .save_label = "Save",
-  };
-}
-
-void ReplaceMediator::saveDirtyDraft(std::optional<uint64_t> session_id_filter,
-                                     std::function<void(bool saved)> on_done) {
-  auto dirty_sids = collectDirtyRuleSessions(session_id_filter);
-  if (dirty_sids.empty()) {
-    if (on_done) on_done(true);
-    return;
-  }
-  modals_.saveDirtySessions(std::move(dirty_sids), std::move(on_done));
-}
-
-void ReplaceMediator::discardDirtyDraft(
-    std::optional<uint64_t> session_id_filter) {
-  for (const auto sid : collectDirtyRuleSessions(session_id_filter)) {
-    modals_.discardDirtyRulesForSession(sid);
-  }
-  syncPreviewFromController();
-  syncCanvasHotkeyBlock();
 }
 
 void ReplaceMediator::bindSelectionObserver(Core::IEditorSessionView *session) {

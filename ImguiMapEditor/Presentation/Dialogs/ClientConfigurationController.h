@@ -9,7 +9,6 @@
 #include <string_view>
 #include <vector>
 
-#include "Core/Feedback/IDirtyDraftGuard.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Services/AsyncClientDetector.h"
@@ -20,9 +19,6 @@
 #include "Services/StoragePaths.h"
 
 namespace MapEditor {
-namespace Core::UserFeedback {
-class IFeedbackSink;
-} // namespace Core::UserFeedback
 namespace Presentation {
 
 /**
@@ -33,8 +29,7 @@ namespace Presentation {
  * AsyncClientDetector.
  */
 class ClientConfigurationController final
-    : public Services::ClientConfig::IClientConfigEditorModel,
-      public Core::UserFeedback::IDirtyDraftGuard {
+    : public Services::ClientConfig::IClientConfigEditorModel {
 public:
     using ChangeCallback = std::function<void()>;
     using ReloadCallback = std::function<void(uint32_t)>;
@@ -53,9 +48,6 @@ public:
               const Domain::ClientVersion* loaded_snapshot = nullptr);
     void close() override;
     void clearLoadedClientContext() noexcept;
-    void setFeedbackSink(Core::UserFeedback::IFeedbackSink* feedback) noexcept {
-        feedback_sink_ = feedback;
-    }
     void processAsync();
     void requestReloadActiveClient() override;
 
@@ -110,16 +102,6 @@ public:
     [[nodiscard]] bool importProfile(const std::filesystem::path& path,
                                      std::string* out_error = nullptr) override;
 
-    // === Core::UserFeedback::IDirtyDraftGuard ===
-    [[nodiscard]] Core::UserFeedback::DraftGuardScope guardScope() const noexcept override {
-        return Core::UserFeedback::DraftGuardScope::AppWide;
-    }
-    [[nodiscard]] std::optional<Core::UserFeedback::DirtyDraftInfo>
-    inspectDirtyDraft(std::optional<uint64_t> session_id_filter) const override;
-    void saveDirtyDraft(std::optional<uint64_t> session_id_filter,
-                        std::function<void(bool saved)> on_done) override;
-    void discardDirtyDraft(std::optional<uint64_t> session_id_filter) override;
-
 private:
     [[nodiscard]] Services::ClientConfig::ClientConfigDraft* selectedDraftMutable();
     [[nodiscard]] bool isClientLockedActive(uint32_t index) const noexcept {
@@ -130,7 +112,6 @@ private:
     void triggerAsyncDetection(uint32_t client_index);
 
     Services::ClientVersionRegistry* registry_ = nullptr;
-    Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
     Services::StoragePaths storage_paths_;
     ChangeCallback on_change_;
     ReloadCallback on_reload_client_;

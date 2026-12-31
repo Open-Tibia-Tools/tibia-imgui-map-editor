@@ -1,12 +1,10 @@
 #pragma once
 
 #include "Application/EditorSession.h"
-#include "Core/Feedback/IDirtyDraftGuard.h"
 #include "Core/Feedback/IFeedbackSink.h"
 #include "Core/ScopedOwnerToken.h"
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -31,9 +29,9 @@ class SessionLifecycleManager;
  * Guarantees:
  *  - Duplicate close/exit triggers while active are ignored cleanly.
  *  - Tab mutations freeze while prompting/saving maps.
- *  - Chains dirty IDirtyDraftGuard prompts followed by sequential per-dirty-map
- *    "Map i of N" prompts via IFeedbackSink::requestChoice (ModalPriority::Front),
- *    focusing each tab as the user decides on it.
+ *  - Prompts sequentially per dirty map ("Map i of N") via
+ *    IFeedbackSink::requestChoice (ModalPriority::Front), focusing each tab as
+ *    the user decides on it.
  *  - Any cancel or save failure aborts the entire flow with ZERO tabs closed.
  *  - Commits strictly post-render inside processDeferredCommit().
  */
@@ -43,7 +41,6 @@ public:
 
   enum class State : uint8_t {
     Idle,
-    CheckingDrafts,
     PromptingMaps,
     SavingMap,
     ReadyToCommit,
@@ -96,11 +93,6 @@ public:
   void requestWindowClose();
   void requestExit();
 
-  // === Dirty draft guards ===
-  void registerDirtyDraftGuard(Core::UserFeedback::IDirtyDraftGuard *guard);
-  void unregisterDirtyDraftGuard(
-      const Core::UserFeedback::IDirtyDraftGuard *guard);
-
   // === Post-render commit & cancellation ===
   void processDeferredCommit();
   void cancel();
@@ -117,26 +109,19 @@ private:
   [[nodiscard]] bool rejectIfOperationBlocking() const;
   void beginFlow(Intent intent, std::optional<SessionID> target_session,
                  std::optional<uint32_t> target_client, bool effective_exit);
-  void collectMatchingDrafts();
-  void advanceDraftPrompts();
   void beginDirtyMapStage();
   void advanceDirtyMapPrompts();
   void abortFlow();
   void resetFlowState() noexcept;
-  [[nodiscard]] bool isDirtyDraftGuardRegistered(
-      const Core::UserFeedback::IDirtyDraftGuard *guard) const noexcept;
   [[nodiscard]] int findTabIndexForSession(SessionID session_id) const noexcept;
 
   Dependencies deps_;
-  std::vector<Core::UserFeedback::IDirtyDraftGuard *> draft_guards_;
 
   State state_ = State::Idle;
   Intent intent_ = Intent::None;
   std::optional<SessionID> target_session_id_;
   std::optional<uint32_t> target_client_index_;
   bool effective_exit_ = false;
-
-  std::deque<Core::UserFeedback::IDirtyDraftGuard *> pending_draft_guards_;
 
   std::vector<SessionID> pending_dirty_maps_;
   size_t current_dirty_map_index_ = 0;

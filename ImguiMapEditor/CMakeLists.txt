@@ -962,7 +962,6 @@ add_tme_test(OperationCoordinatorTests Tests/OperationCoordinatorTests.cpp LABEL
 add_tme_test(TimeSlicedTasksTests Tests/TimeSlicedTasksTests.cpp LABELS core services ui)
 add_tme_test(HistorySavePointTests Tests/HistorySavePointTests.cpp LABELS core services)
 add_tme_test(StatusBarStreamingTests Tests/StatusBarStreamingTests.cpp LABELS core services ui)
-add_tme_test(DialogDirtyGuardTests Tests/DialogDirtyGuardTests.cpp LABELS core services ui)
 add_tme_test(OtbmWriterCancelTests Tests/OtbmWriterCancelTests.cpp LABELS core io services)
 add_tme_test(MinimapExportTests Tests/MinimapExportTests.cpp LABELS core io services)
 add_tme_test(ModalLayoutAndTooltipTests Tests/ModalLayoutAndTooltipTests.cpp LABELS core services ui)

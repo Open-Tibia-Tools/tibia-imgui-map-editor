@@ -8,7 +8,6 @@
 #include "Services/ClientVersionRegistry.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
-#include <algorithm>
 #include <format>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -19,7 +18,6 @@ namespace MapEditor::AppLogic {
 using Core::UserFeedback::ButtonEmphasis;
 using Core::UserFeedback::ChoiceOption;
 using Core::UserFeedback::ChoiceRequest;
-using Core::UserFeedback::DraftGuardScope;
 using Core::UserFeedback::ModalPriority;
 using Core::UserFeedback::Severity;
 
@@ -68,35 +66,6 @@ bool CloseFlowCoordinator::rejectIfOperationBlocking() const {
     });
   }
   return true;
-}
-
-void CloseFlowCoordinator::registerDirtyDraftGuard(
-    Core::UserFeedback::IDirtyDraftGuard *guard) {
-  if (!guard) {
-    return;
-  }
-  if (std::find(draft_guards_.begin(), draft_guards_.end(), guard) ==
-      draft_guards_.end()) {
-    draft_guards_.push_back(guard);
-  }
-}
-
-void CloseFlowCoordinator::unregisterDirtyDraftGuard(
-    const Core::UserFeedback::IDirtyDraftGuard *guard) {
-  draft_guards_.erase(
-      std::remove(draft_guards_.begin(), draft_guards_.end(), guard),
-      draft_guards_.end());
-  pending_draft_guards_.erase(
-      std::remove(pending_draft_guards_.begin(), pending_draft_guards_.end(),
-                  guard),
-      pending_draft_guards_.end());
-}
-
-bool CloseFlowCoordinator::isDirtyDraftGuardRegistered(
-    const Core::UserFeedback::IDirtyDraftGuard *guard) const noexcept {
-  return guard != nullptr &&
-         std::find(draft_guards_.begin(), draft_guards_.end(), guard) !=
-             draft_guards_.end();
 }
 
 void CloseFlowCoordinator::requestCloseTab(SessionID session_id) {
@@ -201,144 +170,8 @@ void CloseFlowCoordinator::beginFlow(Intent intent,
   target_session_id_ = target_session;
   target_client_index_ = target_client;
   effective_exit_ = effective_exit;
-  pending_draft_guards_.clear();
   pending_dirty_maps_.clear();
   current_dirty_map_index_ = 0;
-
-  state_ = State::CheckingDrafts;
-  collectMatchingDrafts();
-  advanceDraftPrompts();
-}
-
-void CloseFlowCoordinator::collectMatchingDrafts() {
-  const bool check_app_wide =
-      effective_exit_ || (intent_ == Intent::ClientSwitch);
-  const std::optional<uint64_t> session_filter =
-      (intent_ == Intent::CloseTab) ? target_session_id_ : std::nullopt;
-
-  for (auto *guard : draft_guards_) {
-    if (!guard) {
-      continue;
-    }
-    const auto scope = guard->guardScope();
-    if (scope == DraftGuardScope::AppWide && !check_app_wide) {
-      continue;
-    }
-    if (guard->inspectDirtyDraft(session_filter).has_value()) {
-      pending_draft_guards_.push_back(guard);
-    }
-  }
-}
-
-void CloseFlowCoordinator::advanceDraftPrompts() {
-  const std::optional<uint64_t> session_filter =
-      (intent_ == Intent::CloseTab) ? target_session_id_ : std::nullopt;
-
-  while (!pending_draft_guards_.empty()) {
-    auto *guard = pending_draft_guards_.front();
-    pending_draft_guards_.pop_front();
-    if (!isDirtyDraftGuardRegistered(guard)) {
-      continue;
-    }
-    const auto info = guard->inspectDirtyDraft(session_filter);
-    if (!info.has_value()) {
-      continue;
-    }
-
-    if (!deps_.feedback_sink) {
-      spdlog::error("[CloseFlow] Feedback sink unavailable for dirty draft '{}'",
-                    info->display_name);
-      abortFlow();
-      return;
-    }
-
-    const auto tok = flow_owner_.token();
-    const std::string save_label =
-        info->save_label.empty() ? "Save" : info->save_label;
-
-    ChoiceRequest req;
-    req.severity = Severity::Warning;
-    req.priority = ModalPriority::Front;
-    req.title = "Unsaved Changes";
-    req.message =
-        info->can_save
-            ? std::format("{} has unsaved changes.\n\nDo you want to save "
-                          "before continuing?",
-                          info->display_name)
-            : std::format("{} has unsaved changes that cannot be saved in "
-                          "their current state.\n\nDiscard changes before "
-                          "continuing?",
-                          info->display_name);
-    if (!info->detail_line.empty()) {
-      req.details.push_back(info->detail_line);
-    }
-    req.source = "CloseFlow";
-    req.owner_token = tok;
-    if (info->can_save) {
-      req.options.push_back(ChoiceOption{
-          .label = save_label,
-          .icon = ICON_FA_FLOPPY_DISK,
-          .emphasis = ButtonEmphasis::PrimaryAccent,
-          .on_selected =
-              [this, guard, session_filter, tok]() {
-                if (!tok.isAlive()) {
-                  return;
-                }
-                if (!isDirtyDraftGuardRegistered(guard)) {
-                  advanceDraftPrompts();
-                  return;
-                }
-                guard->saveDirtyDraft(session_filter, [this, tok](bool saved) {
-                  if (!tok.isAlive()) {
-                    return;
-                  }
-                  if (!saved) {
-                    abortFlow();
-                    return;
-                  }
-                  advanceDraftPrompts();
-                });
-              },
-      });
-    }
-    req.options.push_back(ChoiceOption{
-        .label = "Discard",
-        .icon = ICON_FA_TRASH,
-        .emphasis = info->can_save ? ButtonEmphasis::SecondaryNeutral
-                                   : ButtonEmphasis::DestructiveAccent,
-        .on_selected =
-            [this, guard, session_filter, tok]() {
-              if (!tok.isAlive()) {
-                return;
-              }
-              if (!isDirtyDraftGuardRegistered(guard)) {
-                advanceDraftPrompts();
-                return;
-              }
-              guard->discardDirtyDraft(session_filter);
-              advanceDraftPrompts();
-            },
-    });
-    req.options.push_back(ChoiceOption{
-        .label = "Cancel",
-        .icon = ICON_FA_XMARK,
-        .emphasis = ButtonEmphasis::SubtleDismiss,
-        .on_selected =
-            [this, tok]() {
-              if (tok.isAlive()) {
-                abortFlow();
-              }
-            },
-    });
-    req.on_escape = [this, tok]() {
-      if (tok.isAlive()) {
-        abortFlow();
-      }
-    };
-
-    deps_.feedback_sink->requestChoice(std::move(req));
-    return;
-  }
 
   beginDirtyMapStage();
 }
@@ -576,7 +409,6 @@ void CloseFlowCoordinator::resetFlowState() noexcept {
   target_session_id_.reset();
   target_client_index_.reset();
   effective_exit_ = false;
-  pending_draft_guards_.clear();
   pending_dirty_maps_.clear();
   current_dirty_map_index_ = 0;
 }

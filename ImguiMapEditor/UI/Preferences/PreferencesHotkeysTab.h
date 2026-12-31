@@ -4,7 +4,6 @@
 #include <memory>
 
 namespace MapEditor::Core::UserFeedback {
-class IDirtyDraftGuard;
 class IFeedbackSink;
 }
 
@@ -29,8 +28,6 @@ public:
   void setHotkeyRegistry(Services::HotkeyRegistry *registry) noexcept;
   void setFeedbackSink(Core::UserFeedback::IFeedbackSink *feedback) noexcept;
 
-  [[nodiscard]] Core::UserFeedback::IDirtyDraftGuard *
-  getDirtyDraftGuard() noexcept;
   [[nodiscard]] bool isEditorModalOpen() const;
 
   void render(bool render_editor_inline = true);

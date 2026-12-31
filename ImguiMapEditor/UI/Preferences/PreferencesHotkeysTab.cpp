@@ -69,9 +69,6 @@ PreferencesHotkeysTab::~PreferencesHotkeysTab() = default;
 void PreferencesHotkeysTab::setHotkeyRegistry(
     Services::HotkeyRegistry *registry) noexcept {
   hotkey_registry_ = registry;
-  if (hotkey_editor_modal_) {
-    hotkey_editor_modal_->setHotkeyRegistry(registry);
-  }
 }
 
 void PreferencesHotkeysTab::setFeedbackSink(
@@ -80,11 +77,6 @@ void PreferencesHotkeysTab::setFeedbackSink(
   if (hotkey_editor_modal_) {
     hotkey_editor_modal_->setFeedbackSink(feedback);
   }
-}
-
-Core::UserFeedback::IDirtyDraftGuard *
-PreferencesHotkeysTab::getDirtyDraftGuard() noexcept {
-  return hotkey_editor_modal_.get();
 }
 
 bool PreferencesHotkeysTab::isEditorModalOpen() const {

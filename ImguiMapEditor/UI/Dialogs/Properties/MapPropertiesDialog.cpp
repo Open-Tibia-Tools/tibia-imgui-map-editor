@@ -212,16 +212,12 @@ MapPropertiesDialog::render(bool modal_popup_open) {
           }
         }
       }
-      if (result == Result::Cancelled && is_supported_ && hasPendingChanges()) {
-        result = Result::CloseRequested;
-      }
     }
   }
   ImGui::End();
 
   if (!open_flag && result == Result::None) {
-    result = (is_supported_ && hasPendingChanges()) ? Result::CloseRequested
-                                                    : Result::Cancelled;
+    result = Result::Cancelled;
   }
 
   if (result == Result::Confirmed || result == Result::Cancelled) {

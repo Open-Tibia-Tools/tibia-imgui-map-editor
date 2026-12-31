@@ -1,7 +1,6 @@
 #include "Application/PropertiesWiring.h"
 
 #include "Application/ClientVersionManager.h"
-#include "Application/Coordination/CloseFlowCoordinator.h"
 #include "Application/DialogContainer.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
@@ -143,17 +142,11 @@ void PropertiesWiring::cancelForTabSwitch(DialogContainer *dialogs) {
   if (!dialogs) {
     return;
   }
-  if (!dialogs->entity_properties_controller.inspectDirtyDraft(std::nullopt)
-           .has_value()) {
-    dialogs->entity_properties_controller.cancel(&dialogs->entity_properties,
-                                                 &dialogs->find_item);
-  }
+  dialogs->entity_properties_controller.cancel(&dialogs->entity_properties,
+                                               &dialogs->find_item);
   dialogs->browse_tile_controller.cancel();
   dialogs->browse_field_controller.cancel(&dialogs->browse_field);
-  if (!dialogs->map_properties_controller.inspectDirtyDraft(std::nullopt)
-           .has_value()) {
-    dialogs->map_properties_controller.cancel(&dialogs->map_properties);
-  }
+  dialogs->map_properties_controller.cancel(&dialogs->map_properties);
   dialogs->bulk_spawn_controller.cancel(&dialogs->bulk_spawn_value);
 }
 
@@ -234,43 +227,6 @@ void PropertiesWiring::wire(const AppWiringContext &ctx) {
     ctx.dialogs->entity_properties_controller.setFeedbackSink(
         ctx.feedback_service);
     ctx.dialogs->browse_tile_controller.setFeedbackSink(ctx.feedback_service);
-    ctx.dialogs->entity_properties_controller.setFocusSessionCallback(
-        [tabs = ctx.tab_manager](
-            Presentation::EntityPropertiesController::SessionID sid) {
-          if (!tabs) {
-            return;
-          }
-          int tab_idx = -1;
-          if (tabs->findSessionById(sid, &tab_idx) != nullptr && tab_idx >= 0) {
-            tabs->setActiveTab(tab_idx);
-          }
-        });
-    ctx.dialogs->entity_properties_controller.setOpenContextResolver(
-        [ctx](Presentation::EntityPropertiesController::SessionID sid)
-            -> std::optional<
-                Presentation::EntityPropertiesController::OpenContext> {
-          if (!ctx.dialogs || !ctx.tab_manager || sid == 0u) {
-            return std::nullopt;
-          }
-          auto *session = ctx.tab_manager->findSessionById(sid);
-          if (!session || !session->getMap()) {
-            return std::nullopt;
-          }
-          return Presentation::EntityPropertiesController::OpenContext{
-              .window = &ctx.dialogs->entity_properties,
-              .find_item_dialog = &ctx.dialogs->find_item,
-              .map = session->getMap(),
-              .client_data = resolveClientData(ctx, session),
-              .brushes = resolveBrushRegistry(ctx),
-              .uniqueness_index = &session->getUniquenessIndex(),
-              .session_id = session->getID(),
-              .map_mutation_epoch = session->getMapMutationEpoch(),
-              .show_notifications = true,
-              .document = session,
-              .history = session,
-              .feedback = ctx.feedback_service,
-          };
-        });
   }
 
   if (ui && ui->workspace_controller) {
@@ -370,8 +326,6 @@ PropertiesWiring::buildEntityProcessContext(
       .teleport_preview_provider =
           buildTeleportPreviewProvider(ctx, active, anim_ticks),
       .show_notifications = true,
-      .suppress_tab_switch_prompt =
-          (ctx.close_flow && ctx.close_flow->isActive()),
       .feedback = ctx.feedback_service,
   };
 }
@@ -556,8 +510,6 @@ void PropertiesWiring::processDialogsFrame(
           .active_session_id = active ? active->getID() : 0u,
           .show_notifications = true,
           .feedback = ctx.feedback_service,
-          .suppress_tab_switch_prompt =
-              (ctx.close_flow && ctx.close_flow->isActive()),
       });
 
   ctx.dialogs->entity_properties_controller.processFrame(

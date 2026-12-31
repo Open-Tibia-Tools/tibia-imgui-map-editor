@@ -929,85 +929,16 @@ void testScenario3ReplaceSaveAsGuardAndPreferencesWiring() {
   auto step = [&]() { rig.renderHeadlessFrame(); };
   step();
 
-  // 3A: Dirty unnamed Replace rule set inside CloseFlowCoordinator
+  // 3A: Closing clean map with unnamed Replace rules closes directly without nagging
   rig.ui.replace_controller->open(sid);
   const std::array<uint16_t, 1> src_items{100u};
   require(rig.ui.replace_controller->addRulesWithSources(sid, src_items) == 1u,
           "Adding unnamed Replace rule failed");
-  require(rig.replace_mediator.inspectDirtyDraft(sid).has_value(),
-          "Unnamed Replace rule set must report dirty draft");
-
-  // 3A-1: [Save] opens RuleNameDialog -> Cancel returns CloseFlow to Idle
   rig.close_flow->requestCloseTab(sid);
-  require(rig.close_flow->state() ==
-              AppLogic::CloseFlowCoordinator::State::CheckingDrafts,
-          "CloseFlow must check dirty drafts");
-  {
-    const auto m = rig.feedback_service.frontModal();
-    require(m != nullptr && m->kind == ModalKind::Choice &&
-                rig.feedback_service.resolveFrontChoice(0u, m->id),
-            "Selecting [Save] on Replace Rules prompt failed");
-  }
-  step();
-  step();
-  ImGuiWindow *rule_win = findWindowContaining("###RuleNameDialog");
-  require(rule_win != nullptr && rig.dialogs.rule_name_dialog.isOpen() &&
+  require(!rig.feedback_service.hasPendingModals() &&
               rig.close_flow->state() ==
-                  AppLogic::CloseFlowCoordinator::State::CheckingDrafts,
-          "RuleNameDialog must open while CloseFlow awaits SaveAs");
-
-  activateItem(rule_win, rule_win->GetID(ICON_FA_XMARK " Cancel"), step);
-  require(!rig.dialogs.rule_name_dialog.isOpen() &&
-              rig.close_flow->state() ==
-                  AppLogic::CloseFlowCoordinator::State::Idle &&
-              rig.tab_manager.getTabCount() == 1,
-          "Cancelling RuleNameDialog must invoke on_done(false) and reset "
-          "CloseFlow to Idle without closing tab");
-
-  // 3A-2: reset() (via onTabChanged) while RuleNameDialog SaveAs is pending ->
-  //       invokes on_done(false) and returns CloseFlow to Idle (zero deadlock)
-  rig.close_flow->requestCloseTab(sid);
-  {
-    const auto m = rig.feedback_service.frontModal();
-    require(m != nullptr && rig.feedback_service.resolveFrontChoice(0u, m->id),
-            "Second [Save] on Replace Rules prompt failed");
-  }
-  step();
-  step();
-  require(rig.dialogs.rule_name_dialog.isOpen(),
-          "RuleNameDialog must re-open for reset() deadlock test");
-  rig.replace_mediator.onTabChanged(rig.tab_manager.getActiveSession());
-  step();
-  require(!rig.dialogs.rule_name_dialog.isOpen() &&
-              rig.close_flow->state() ==
-                  AppLogic::CloseFlowCoordinator::State::Idle &&
-              rig.tab_manager.getTabCount() == 1,
-          "ReplaceModalCoordinator::reset() must invoke pending SaveAs "
-          "callback(false) so CloseFlow returns to Idle");
-
-  // 3A-3: Name & confirm RuleNameDialog -> saves rule set and advances close!
-  rig.close_flow->requestCloseTab(sid);
-  {
-    const auto m = rig.feedback_service.frontModal();
-    require(m != nullptr && rig.feedback_service.resolveFrontChoice(0u, m->id),
-            "Third [Save] on Replace Rules prompt failed");
-  }
-  step();
-  step();
-  rule_win = findWindowContaining("###RuleNameDialog");
-  require(rule_win != nullptr && rig.dialogs.rule_name_dialog.isOpen(),
-          "RuleNameDialog must open for SaveAs confirmation");
-  setInputTextValue(rule_win, rule_win->GetID("##RuleSetNameInput"),
-                    "E2E_SavedRules", step);
-  activateItem(rule_win, rule_win->GetID(ICON_FA_FLOPPY_DISK " Save"), step);
-
-  require(!rig.dialogs.rule_name_dialog.isOpen(),
-          "RuleNameDialog must close on valid Save");
-  require(rig.ui.replace_controller->findRuleSet("E2E_SavedRules") != nullptr,
-          "Named rule set must be persisted in ReplaceController");
-  require(rig.close_flow->state() ==
-              AppLogic::CloseFlowCoordinator::State::ReadyToCommit,
-          "Confirming RuleNameDialog must advance CloseFlow to ReadyToCommit");
+                  AppLogic::CloseFlowCoordinator::State::ReadyToCommit,
+          "Closing clean tab with unnamed Replace rules must proceed directly without draft guard");
   rig.processDeferred();
   require(rig.tab_manager.getTabCount() == 0 &&
               rig.state_manager.isInStartupState(),

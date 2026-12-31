@@ -6,10 +6,8 @@
 #include "Application/MapSaveCoordinator.h"
 #include "Application/MapTabManager.h"
 #include "Application/PlatformManager.h"
-#include "Application/ReplaceModalCoordinator.h"
 #include "Application/SessionLifecycleManager.h"
 #include "Brushes/BrushRegistry.h"
-#include "Core/Feedback/IDirtyDraftGuard.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/OtbmVersion.h"
@@ -24,7 +22,6 @@
 #include "Tests/MockFileDialogService.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
-#include "UI/Dialogs/Replace/RuleNameDialog.h"
 #include "Utils/PathUtf8.h"
 
 #include <cstdint>
@@ -59,53 +56,6 @@ std::unique_ptr<Domain::ChunkedMap> makeTestMap(const std::string &name) {
   map->setName(name);
   return map;
 }
-
-class MockDirtyDraftGuard final : public IDirtyDraftGuard {
-public:
-  DraftGuardScope scope = DraftGuardScope::AppWide;
-  bool dirty = false;
-  bool save_succeeds = true;
-  std::optional<uint64_t> bound_session_id;
-  std::string name = "Mock Draft";
-  std::string detail = "1 unsaved change";
-  std::string save_lbl = "Save";
-  int save_calls = 0;
-  int discard_calls = 0;
-
-  DraftGuardScope guardScope() const noexcept override { return scope; }
-
-  std::optional<DirtyDraftInfo>
-  inspectDirtyDraft(std::optional<uint64_t> session_id_filter) const override {
-    if (!dirty) {
-      return std::nullopt;
-    }
-    if (scope == DraftGuardScope::SessionScoped && session_id_filter.has_value() &&
-        bound_session_id.has_value() && *session_id_filter != *bound_session_id) {
-      return std::nullopt;
-    }
-    return DirtyDraftInfo{
-        .display_name = name,
-        .detail_line = detail,
-        .save_label = save_lbl,
-    };
-  }
-
-  void saveDirtyDraft(std::optional<uint64_t> /*session_id_filter*/,
-                      std::function<void(bool saved)> on_done) override {
-    ++save_calls;
-    if (save_succeeds) {
-      dirty = false;
-    }
-    if (on_done) {
-      on_done(save_succeeds);
-    }
-  }
-
-  void discardDirtyDraft(std::optional<uint64_t> /*session_id_filter*/) override {
-    ++discard_calls;
-    dirty = false;
-  }
-};
 
 void testSingleDirtyTabSaveDiscardCancel() {
   MapTabManager tabs;
@@ -354,15 +304,10 @@ void testEditorCloseActionModes() {
   FeedbackService feedback;
   tabs.openMap(makeTestMap("clean"), Utils::toUtf8Path("clean.otbm"));
 
-  MockDirtyDraftGuard app_guard;
-  app_guard.scope = DraftGuardScope::AppWide;
-  app_guard.dirty = true;
-  app_guard.name = "Client Configuration";
-
   int workspace_closes = 0;
   int quits = 0;
-
   int config_close_calls = 0;
+
   CloseFlowCoordinator flow({
       .tab_manager = &tabs,
       .state_manager = &state_mgr,
@@ -375,11 +320,9 @@ void testEditorCloseActionModes() {
               .quit_application = [&]() { ++quits; },
           },
   });
-  flow.registerDirtyDraftGuard(&app_guard);
 
-  // Default: ReturnToStartupMenu -> closes workspace (does not quit, does not
-  // prompt AppWide guard since app stays running in Startup!) and invokes
-  // close_client_config_dialog on workspace exit.
+  // Default: ReturnToStartupMenu -> closes workspace without quitting and
+  // invokes close_client_config_dialog on workspace exit.
   settings.editorCloseAction = Services::EditorCloseAction::ReturnToStartupMenu;
   flow.requestWindowClose();
   require(flow.state() == CloseFlowCoordinator::State::ReadyToCommit,
@@ -394,76 +337,16 @@ void testEditorCloseActionModes() {
   require(workspace_closes == 2 && config_close_calls == 2 && quits == 0,
           "CloseAllMaps must invoke close_client_config_dialog on workspace exit");
 
-  // ExitApplication -> checks AppWide dirty draft guard, then quits!
+  // ExitApplication on clean maps -> quits immediately without extra modals!
   settings.editorCloseAction = Services::EditorCloseAction::ExitApplication;
   flow.requestEditorWindowClose();
-  require(flow.state() == CloseFlowCoordinator::State::CheckingDrafts &&
-              flow.isTabMutationFrozen(),
-          "ExitApplication must prompt AppWide dirty draft guard with frozen tab mutations");
-  const auto draft_modal = feedback.frontModal();
-  require(draft_modal != nullptr &&
-              draft_modal->message.find("Client Configuration") !=
-                  std::string::npos,
-          "Dirty AppWide draft modal must display guard name");
-  require(feedback.resolveFrontChoice(0u, draft_modal->id),
-          "Save AppWide draft failed");
+  require(flow.state() == CloseFlowCoordinator::State::ReadyToCommit,
+          "ExitApplication on clean maps must commit immediately");
   flow.processDeferredCommit();
-  require(quits == 1 && workspace_closes == 2 && app_guard.save_calls == 1,
-          "ExitApplication must save AppWide draft and quit application");
+  require(quits == 1 && workspace_closes == 2,
+          "ExitApplication must quit application");
 
   std::cout << "[PASS] EditorCloseAction ReturnToStartupMenu vs ExitApplication\n";
-}
-
-void testStartupExitWithRealClientConfigDirtyDraftGuard() {
-  TestSupport::IsolatedStorageEnv iso("tme_cf_startup_cc");
-  Services::ClientVersionRegistry registry(iso.storage_paths);
-
-  Presentation::ClientConfigurationController cc_ctrl;
-  cc_ctrl.init(&registry, nullptr, nullptr);
-  cc_ctrl.open();
-  (void)cc_ctrl.addClient(); // marks draft store dirty!
-  require(cc_ctrl.inspectDirtyDraft(std::nullopt).has_value(),
-          "Open ClientConfigurationController with added draft must be dirty");
-
-  AppStateManager state_mgr; // Starts in Startup state
-  FeedbackService feedback;
-  int quits = 0;
-
-  CloseFlowCoordinator flow({
-      .state_manager = &state_mgr,
-      .feedback_sink = &feedback,
-      .hooks =
-          CloseFlowCoordinator::ActionHooks{
-              .quit_application = [&]() { ++quits; },
-          },
-  });
-  flow.registerDirtyDraftGuard(&cc_ctrl);
-
-  // Startup X / Exit -> prompts for dirty Client Configuration draft!
-  flow.requestWindowClose();
-  require(flow.state() == CloseFlowCoordinator::State::CheckingDrafts,
-          "Startup close with dirty ClientConfiguration must enter CheckingDrafts");
-  const auto m1 = feedback.frontModal();
-  require(m1 != nullptr && m1->kind == ModalKind::Choice &&
-              m1->message.find("Client Configuration") != std::string::npos,
-          "Startup close must prompt Client Configuration dirty guard");
-
-  // Cancel keeps app alive
-  require(feedback.resolveFrontChoice(2u, m1->id), "Cancel draft failed");
-  flow.processDeferredCommit();
-  require(quits == 0 && cc_ctrl.status().is_open,
-          "Cancelling Startup exit must keep app & ClientConfig open");
-
-  // Retry and Discard -> discards draft, closes dialog, quits app!
-  flow.requestExit();
-  const auto m2 = feedback.frontModal();
-  require(m2 != nullptr && feedback.resolveFrontChoice(1u, m2->id),
-          "Discard draft failed");
-  flow.processDeferredCommit();
-  require(quits == 1 && !cc_ctrl.status().is_open && !cc_ctrl.status().has_dirty,
-          "Discarding Startup ClientConfig draft must close dialog and quit");
-
-  std::cout << "[PASS] Startup exit with real ClientConfigurationController IDirtyDraftGuard\n";
 }
 
 void testClientSwitchPreflightAndCompatPopupGuard() {
@@ -545,114 +428,7 @@ void testWindowTitleSyncFormatting() {
   std::cout << "[PASS] PlatformManager window title formatting\n";
 }
 
-void testUnregisterDraftGuardWhilePromptQueuedOrOpen() {
-  AppStateManager state_mgr;
-  state_mgr.transition(AppStateManager::State::Editor);
-  FeedbackService feedback;
-  int quits = 0;
-
-  CloseFlowCoordinator flow({
-      .state_manager = &state_mgr,
-      .feedback_sink = &feedback,
-      .hooks =
-          CloseFlowCoordinator::ActionHooks{
-              .quit_application = [&]() { ++quits; },
-          },
-  });
-
-  // 1) Unregister & destroy currently-open guard + queued guard before clicking Discard.
-  {
-    auto g_open = std::make_unique<MockDirtyDraftGuard>();
-    g_open->scope = DraftGuardScope::AppWide;
-    g_open->dirty = true;
-    g_open->name = "Open Draft";
-
-    auto g_queued = std::make_unique<MockDirtyDraftGuard>();
-    g_queued->scope = DraftGuardScope::AppWide;
-    g_queued->dirty = true;
-    g_queued->name = "Queued Draft";
-
-    auto g_last = std::make_unique<MockDirtyDraftGuard>();
-    g_last->scope = DraftGuardScope::AppWide;
-    g_last->dirty = true;
-    g_last->name = "Last Draft";
-
-    flow.registerDirtyDraftGuard(g_open.get());
-    flow.registerDirtyDraftGuard(g_queued.get());
-    flow.registerDirtyDraftGuard(g_last.get());
-
-    flow.requestExit();
-    const auto m_open = feedback.frontModal();
-    require(m_open != nullptr &&
-                m_open->message.find("Open Draft") != std::string::npos,
-            "First draft prompt must be Open Draft");
-
-    // Unregister and free both the active and queued guards while the modal is open!
-    flow.unregisterDirtyDraftGuard(g_queued.get());
-    g_queued.reset();
-    flow.unregisterDirtyDraftGuard(g_open.get());
-    g_open.reset();
-
-    // Selecting Discard on the stale modal must skip safely and advance to Last Draft.
-    require(feedback.resolveFrontChoice(1u, m_open->id),
-            "Discard on unregistered guard modal failed");
-    const auto m_last = feedback.frontModal();
-    require(m_last != nullptr &&
-                m_last->message.find("Last Draft") != std::string::npos,
-            "Flow must skip destroyed queued guard and advance directly to Last Draft");
-    require(feedback.resolveFrontChoice(0u, m_last->id),
-            "Save on Last Draft failed");
-    flow.processDeferredCommit();
-    require(quits == 1 && g_last->save_calls == 1,
-            "Flow must commit cleanly after skipping unregistered guards");
-
-    flow.unregisterDirtyDraftGuard(g_last.get());
-  }
-
-  // 2) Unregister & destroy currently-open guard before clicking Save.
-  {
-    auto g_open = std::make_unique<MockDirtyDraftGuard>();
-    g_open->scope = DraftGuardScope::AppWide;
-    g_open->dirty = true;
-    g_open->name = "Ephemeral Save Draft";
-
-    auto g_next = std::make_unique<MockDirtyDraftGuard>();
-    g_next->scope = DraftGuardScope::AppWide;
-    g_next->dirty = true;
-    g_next->name = "Surviving Draft";
-
-    flow.registerDirtyDraftGuard(g_open.get());
-    flow.registerDirtyDraftGuard(g_next.get());
-
-    flow.requestExit();
-    const auto m_open = feedback.frontModal();
-    require(m_open != nullptr &&
-                m_open->message.find("Ephemeral Save Draft") != std::string::npos,
-            "Prompt must open for Ephemeral Save Draft");
-
-    flow.unregisterDirtyDraftGuard(g_open.get());
-    g_open.reset();
-
-    // Selecting Save on the unregistered guard must not dereference it and must advance.
-    require(feedback.resolveFrontChoice(0u, m_open->id),
-            "Save on unregistered guard modal failed");
-    const auto m_next = feedback.frontModal();
-    require(m_next != nullptr &&
-                m_next->message.find("Surviving Draft") != std::string::npos,
-            "Save on unregistered guard must advance to Surviving Draft");
-    require(feedback.resolveFrontChoice(1u, m_next->id),
-            "Discard on Surviving Draft failed");
-    flow.processDeferredCommit();
-    require(quits == 2 && g_next->discard_calls == 1,
-            "Flow must commit cleanly after Save callback skipped unregistered guard");
-
-    flow.unregisterDirtyDraftGuard(g_next.get());
-  }
-
-  std::cout << "[PASS] Unregistering draft guard while prompt queued/open is UAF-safe\n";
-}
-
-void testClientSwitchDefersConfigCloseAndGuardsDirtyConfig() {
+void testClientSwitchDefersConfigCloseAndClearLoadedContext() {
   TestSupport::IsolatedStorageEnv iso("tme_client_switch_defer");
   auto &tmp = iso.tmp;
   {
@@ -672,7 +448,9 @@ void testClientSwitchDefersConfigCloseAndGuardsDirtyConfig() {
 
   Presentation::ClientConfigurationController cc_ctrl;
   cc_ctrl.init(&registry, nullptr, nullptr);
-  cc_ctrl.open(1u, nullptr);
+  cc_ctrl.open(1u, &cv);
+  require(cc_ctrl.status().active_loaded_index == 1u,
+          "Opened ClientConfigurationController must track active_loaded_index");
 
   MapTabManager tabs;
   AppStateManager state_mgr;
@@ -704,9 +482,8 @@ void testClientSwitchDefersConfigCloseAndGuardsDirtyConfig() {
                   },
           },
   });
-  flow.registerDirtyDraftGuard(&cc_ctrl);
 
-  // 1) Clean ClientConfigurationDialog + dirty map: cancelling dirty map MUST keep
+  // 1) Cancelling dirty map during requestClientSwitch MUST keep
   // ClientConfigurationDialog open and NOT invoke close_client_config_dialog().
   flow.requestClientSwitch(1u);
   require(flow.state() == CloseFlowCoordinator::State::PromptingMaps &&
@@ -721,34 +498,9 @@ void testClientSwitchDefersConfigCloseAndGuardsDirtyConfig() {
               cc_ctrl.status().is_open,
           "Cancelling dirty map during requestClientSwitch must keep ClientConfigurationDialog open");
 
-  // 2) Dirty ClientConfigurationDialog + dirty map: client switch must guard the
-  // unsaved Client Configuration draft before prompting maps or closing the dialog.
-  (void)cc_ctrl.addClient();
-  require(cc_ctrl.inspectDirtyDraft(std::nullopt).has_value(),
-          "ClientConfigurationController draft must be dirty after addClient");
+  // 2) Confirming client switch (Discard dirty map) commits once and closes
+  // ClientConfigurationDialog strictly during processDeferredCommit().
   flow.requestClientSwitch(1u);
-  require(flow.state() == CloseFlowCoordinator::State::CheckingDrafts &&
-              config_close_calls == 0 && cc_ctrl.status().is_open,
-          "Client switch must guard dirty ClientConfigurationDialog draft");
-  const auto draft_modal = feedback.frontModal();
-  require(draft_modal != nullptr &&
-              draft_modal->message.find("Client Configuration") !=
-                  std::string::npos,
-          "Client switch must prompt Client Configuration dirty draft");
-  require(feedback.resolveFrontChoice(2u, draft_modal->id),
-          "Cancel dirty Client Configuration prompt failed");
-  flow.processDeferredCommit();
-  require(config_close_calls == 0 && workspace_closes == 0 &&
-              cc_ctrl.status().is_open && cc_ctrl.status().has_dirty,
-          "Cancelling dirty draft during client switch must keep dialog open and dirty");
-
-  // 3) Confirming client switch (Discard draft + Discard dirty map) commits once and
-  // closes ClientConfigurationDialog strictly during processDeferredCommit().
-  flow.requestClientSwitch(1u);
-  const auto draft_modal2 = feedback.frontModal();
-  require(draft_modal2 != nullptr &&
-              feedback.resolveFrontChoice(1u, draft_modal2->id),
-          "Discard dirty Client Configuration failed");
   const auto map_modal2 = feedback.frontModal();
   require(map_modal2 != nullptr && config_close_calls == 0 &&
               feedback.resolveFrontChoice(1u, map_modal2->id),
@@ -761,188 +513,14 @@ void testClientSwitchDefersConfigCloseAndGuardsDirtyConfig() {
               committed_target == 1u && !cc_ctrl.status().is_open,
           "Committed client switch must close ClientConfigurationDialog and commit target");
 
-  std::cout << "[PASS] Client switch defers ClientConfigurationDialog close & guards dirty config\n";
-}
-
-void testCheckingDraftsFreezeAndGuardCancelNoDeadlock() {
-  MapTabManager tabs;
-  AppStateManager state_mgr;
-  state_mgr.transition(AppStateManager::State::Editor);
-  FeedbackService feedback;
-
-  auto map = makeTestMap("deadlock_check");
-  const Domain::Position pos_a{5, 5, 7};
-  const Domain::Position pos_b{6, 6, 7};
-  auto *tile_a = map->getOrCreateTile(pos_a);
-  auto item_a = std::make_unique<Domain::Item>(2376);
-  item_a->setUniqueId(1000u);
-  tile_a->addItem(std::move(item_a));
-  auto *tile_b = map->getOrCreateTile(pos_b);
-  tile_b->addItem(std::make_unique<Domain::Item>(2376));
-  const uint64_t item_b_id = tile_b->getItem(0)->getInstanceId();
-
-  tabs.openMap(std::move(map), Utils::toUtf8Path("deadlock_check.otbm"));
-  auto *sess = tabs.getSession(0);
-  sess->getUniquenessIndex().rebuild(*sess->getMap());
-  const auto sid = sess->getID();
-
-  int quits = 0;
-  CloseFlowCoordinator flow({
-      .tab_manager = &tabs,
-      .state_manager = &state_mgr,
-      .feedback_sink = &feedback,
-      .hooks =
-          CloseFlowCoordinator::ActionHooks{
-              .quit_application = [&]() { ++quits; },
-          },
-  });
-
-  // 1) ReplaceModalCoordinator::reset() must invoke pending on_done(false)
-  // so CloseFlowCoordinator never deadlocks in State::CheckingDrafts.
-  UI::Dialogs::RuleNameDialog rule_name_dlg;
-  ReplaceModalCoordinator replace_modals;
-  replace_modals.bind({.rule_name_dialog = &rule_name_dlg,
-                       .feedback_sink = &feedback});
-
-  class AsyncReplaceSaveGuard final : public IDirtyDraftGuard {
-  public:
-    ReplaceModalCoordinator *modals = nullptr;
-    uint64_t sid = 0u;
-    bool dirty = true;
-
-    DraftGuardScope guardScope() const noexcept override {
-      return DraftGuardScope::SessionScoped;
-    }
-    std::optional<DirtyDraftInfo>
-    inspectDirtyDraft(std::optional<uint64_t>) const override {
-      if (!dirty) return std::nullopt;
-      return DirtyDraftInfo{.display_name = "Replace Rules",
-                            .detail_line = "Unnamed dirty rules",
-                            .save_label = "Save"};
-    }
-    void saveDirtyDraft(std::optional<uint64_t> /*session_id_filter*/,
-                        std::function<void(bool saved)> on_done) override {
-      modals->openSaveAsForCallback(sid, std::move(on_done));
-    }
-    void discardDirtyDraft(std::optional<uint64_t> /*session_id_filter*/) override {
-      dirty = false;
-    }
-  };
-
-  AsyncReplaceSaveGuard rep_guard;
-  rep_guard.modals = &replace_modals;
-  rep_guard.sid = sid;
-  flow.registerDirtyDraftGuard(&rep_guard);
-
-  flow.requestExit();
-  require(flow.state() == CloseFlowCoordinator::State::CheckingDrafts &&
-              flow.isTabMutationFrozen(),
-          "CheckingDrafts must freeze tab mutations");
-  const auto rep_choice = feedback.frontModal();
-  require(rep_choice != nullptr &&
-              feedback.resolveFrontChoice(0u, rep_choice->id),
-          "Selecting Save on Replace draft guard failed");
-  require(flow.state() == CloseFlowCoordinator::State::CheckingDrafts &&
-              flow.isTabMutationFrozen(),
-          "Coordinator must stay in CheckingDrafts with frozen tabs while Save As is pending");
-
-  // External reset() during pending Save As MUST invoke on_done(false) -> Idle!
-  replace_modals.reset();
-  require(flow.state() == CloseFlowCoordinator::State::Idle &&
-              !flow.isTabMutationFrozen(),
-          "ReplaceModalCoordinator::reset() must resolve pending callback(false) and unblock CloseFlowCoordinator");
-  flow.unregisterDirtyDraftGuard(&rep_guard);
-
-  // 2) EntityPropertiesController::cancel() while ValidationWarningQueue modal
-  // is pending must invoke pending_draft_save_cb_(false) -> no deadlock!
-  UI::EntityPropertiesWindow ep_window;
-  Presentation::EntityPropertiesController ep_ctrl;
-  ep_ctrl.setFeedbackSink(&feedback);
-  const Services::Properties::PropertyTarget target_b{
-      Services::Properties::PropertyTargetKind::Item, pos_b, item_b_id};
-  require(ep_ctrl.openForTarget(
-              target_b,
-              Presentation::EntityPropertiesController::OpenContext{
-                  .window = &ep_window,
-                  .map = sess->getMap(),
-                  .uniqueness_index = &sess->getUniquenessIndex(),
-                  .session_id = sid,
-                  .map_mutation_epoch = sess->getMapMutationEpoch(),
-                  .show_notifications = false,
-                  .document = sess,
-                  .history = sess,
-                  .feedback = &feedback,
-              }),
-          "Failed to open EntityPropertiesController on item B");
-  ep_ctrl.getItemEditMutable().unique_id = 1000; // duplicates item A -> warning modal
-
-  flow.registerDirtyDraftGuard(&ep_ctrl);
-  flow.requestExit();
-  require(flow.state() == CloseFlowCoordinator::State::CheckingDrafts &&
-              flow.isTabMutationFrozen(),
-          "EntityProperties dirty guard must enter CheckingDrafts with frozen tabs");
-  const auto ep_choice = feedback.frontModal();
-  require(ep_choice != nullptr &&
-              feedback.resolveFrontChoice(0u, ep_choice->id),
-          "Selecting Apply on EntityProperties draft guard failed");
-  require(ep_ctrl.hasPendingWarning() &&
-              flow.state() == CloseFlowCoordinator::State::CheckingDrafts,
-          "Duplicate Unique ID warning must hold coordinator in CheckingDrafts");
-
-  // External cancel() MUST fire pending_draft_save_cb_(false) -> Idle!
-  ep_ctrl.cancel(&ep_window, nullptr);
-  require(flow.state() == CloseFlowCoordinator::State::Idle &&
-              !flow.isTabMutationFrozen(),
-          "EntityPropertiesController::cancel() must resolve pending callback(false) and unblock CloseFlowCoordinator");
-  feedback.cancelAllPendingModals();
-  flow.unregisterDirtyDraftGuard(&ep_ctrl);
-
-  // Subsequent Exit request succeeds immediately (proving zero deadlock).
-  flow.requestExit();
-  flow.processDeferredCommit();
-  require(quits == 1, "Subsequent requestExit() must succeed after abort");
-
-  std::cout << "[PASS] CheckingDrafts freezes tabs & guard reset/cancel never deadlocks\n";
-}
-
-void testClientConfigSaveDirtyDraftValidationAlertAndClearLoadedContext() {
-  TestSupport::IsolatedStorageEnv iso("tme_cf_cc_save_alert");
-  Services::ClientVersionRegistry registry(iso.storage_paths);
-  FeedbackService feedback;
-  Domain::ClientVersion loaded_cv(1u, 1098u, "Loaded 10.98", 57u);
-
-  Presentation::ClientConfigurationController cc_ctrl;
-  cc_ctrl.init(&registry, nullptr, nullptr);
-  cc_ctrl.setFeedbackSink(&feedback);
-  cc_ctrl.open(1u, &loaded_cv);
-  require(cc_ctrl.status().active_loaded_index == 1u,
-          "Opened ClientConfigurationController must track active_loaded_index");
-
-  // clearLoadedClientContext clears active loaded index & reload_required cleanly.
+  // 3) clearLoadedClientContext resets active_loaded_index & reload_required.
+  cc_ctrl.open(1u, &cv);
   cc_ctrl.clearLoadedClientContext();
   require(cc_ctrl.status().active_loaded_index == 0u &&
               !cc_ctrl.status().reload_required,
           "clearLoadedClientContext must reset active_loaded_index and reload_required");
 
-  // Add an invalid draft (empty name) -> saveDirtyDraft must fail AND post Error alert!
-  const uint32_t bad_idx = cc_ctrl.addClient();
-  cc_ctrl.selectClient(bad_idx);
-  cc_ctrl.setTextField(Services::ClientConfig::ClientConfigTextField::Name, "");
-
-  bool callback_invoked = false;
-  bool callback_saved = true;
-  cc_ctrl.saveDirtyDraft(std::nullopt, [&](bool saved) {
-    callback_invoked = true;
-    callback_saved = saved;
-  });
-  require(callback_invoked && !callback_saved,
-          "Invalid ClientConfiguration draft must invoke saveDirtyDraft callback(false)");
-  const auto alert = feedback.frontModal();
-  require(alert != nullptr && alert->kind == ModalKind::Alert &&
-              alert->severity == Severity::Error && !alert->message.empty(),
-          "Failed ClientConfigurationController::saveDirtyDraft must surface validation AlertRequest");
-
-  std::cout << "[PASS] ClientConfigurationController saveDirtyDraft validation alert & clearLoadedClientContext\n";
+  std::cout << "[PASS] Client switch defers ClientConfigurationDialog close & clearLoadedClientContext\n";
 }
 
 void testCloseTabPreservesSiblingDirtyEntityPropertiesAndSaveTokenCancelUnblocks() {
@@ -987,7 +565,7 @@ void testCloseTabPreservesSiblingDirtyEntityPropertiesAndSaveTokenCancelUnblocks
                 }),
             "Failed to open EntityProperties on tab A");
     ep_ctrl.getItemEditMutable().action_id = 4242;
-    require(ep_ctrl.isOpen() && ep_ctrl.inspectDirtyDraft(sid_a).has_value(),
+    require(ep_ctrl.isOpen() && ep_ctrl.hasUnsavedChanges(),
             "Tab A EntityProperties must be open and dirty");
 
     CloseFlowCoordinator flow({
@@ -996,7 +574,6 @@ void testCloseTabPreservesSiblingDirtyEntityPropertiesAndSaveTokenCancelUnblocks
         .state_manager = &state_mgr,
         .feedback_sink = &feedback,
     });
-    flow.registerDirtyDraftGuard(&ep_ctrl);
 
     flow.requestCloseTab(sid_b);
     require(flow.state() == CloseFlowCoordinator::State::ReadyToCommit,
@@ -1007,7 +584,7 @@ void testCloseTabPreservesSiblingDirtyEntityPropertiesAndSaveTokenCancelUnblocks
     Rendering::RenderingManager dummy_rm;
     lifecycle.destroyPendingSessions(dummy_rm);
     require(tabs.getTabCount() == 1 && tabs.getSession(0)->getID() == sid_a &&
-                ep_ctrl.isOpen() && ep_ctrl.inspectDirtyDraft(sid_a).has_value(),
+                ep_ctrl.isOpen() && ep_ctrl.hasUnsavedChanges(),
             "Closing sibling tab B must NOT close or discard dirty EntityProperties on tab A");
   }
 
@@ -1081,13 +658,9 @@ int main() {
     testThreeDirtyTabsSequentialPriorityFrontAndFocus();
     testAbortOnSaveFailureLeavesZeroTabsClosed();
     testEditorCloseActionModes();
-    testStartupExitWithRealClientConfigDirtyDraftGuard();
     testClientSwitchPreflightAndCompatPopupGuard();
     testWindowTitleSyncFormatting();
-    testUnregisterDraftGuardWhilePromptQueuedOrOpen();
-    testClientSwitchDefersConfigCloseAndGuardsDirtyConfig();
-    testCheckingDraftsFreezeAndGuardCancelNoDeadlock();
-    testClientConfigSaveDirtyDraftValidationAlertAndClearLoadedContext();
+    testClientSwitchDefersConfigCloseAndClearLoadedContext();
     testCloseTabPreservesSiblingDirtyEntityPropertiesAndSaveTokenCancelUnblocks();
     std::cout << "ALL CloseFlowCoordinatorTests PASSED\n";
     return 0;

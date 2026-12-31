@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Core/ScopedOwnerToken.h"
 #include "Domain/MenuBarDefinition.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/MenuBarActionRegistrar.h"
@@ -191,7 +190,6 @@ private:
     UI::PaletteWindowManager* palette_window_manager_ = nullptr;
     const Domain::Palette::PaletteRegistry* palette_registry_ = nullptr;
     Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
-    Core::ScopedOwner feedback_owner_;
     ThemeType* current_theme_ = nullptr;
 
     Domain::MenuBarDefinition definition_;

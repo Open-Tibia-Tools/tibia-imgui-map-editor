@@ -1,9 +1,8 @@
 #pragma once
 
-#include "Core/Feedback/IDirtyDraftGuard.h"
+#include "Core/ScopedOwnerToken.h"
 #include "Domain/FluidColorMap.h"
 #include "Domain/MapFormatProfile.h"
-#include "Presentation/Dialogs/DirtyDialogGuardHelper.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -47,13 +46,9 @@ namespace Presentation {
  * performs zero tile/chunk scans on open or edit, and commits via
  * MapPropertyService + optional undoable fluid subtype remapping.
  */
-class MapPropertiesController final
-    : public Core::UserFeedback::IDirtyDraftGuard {
+class MapPropertiesController final {
 public:
-  ~MapPropertiesController() override = default;
-
   using SessionID = uint64_t;
-  using FocusSessionCallback = std::function<void(SessionID)>;
   using FormatProfileChangedCallback = std::function<void(SessionID)>;
   using SaveConvertedCopyCallback = std::function<void(
       const Domain::MapFormatProfile &, uint32_t items_major,
@@ -92,7 +87,6 @@ public:
     SessionID active_session_id = 0;
     bool show_notifications = true;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
-    bool suppress_tab_switch_prompt = false;
   };
 
   void setSaveConvertedCopyCallback(
@@ -136,22 +130,8 @@ public:
     zone_codecs_ = zone_codecs;
   }
   void setFeedbackSink(Core::UserFeedback::IFeedbackSink *feedback) noexcept {
-    dirty_guard_.setFeedbackSink(feedback);
+    feedback_sink_ = feedback;
   }
-  void setFocusSessionCallback(FocusSessionCallback callback) {
-    dirty_guard_.setFocusSessionCallback(std::move(callback));
-  }
-
-  // === Core::UserFeedback::IDirtyDraftGuard ===
-  [[nodiscard]] Core::UserFeedback::DraftGuardScope
-  guardScope() const noexcept override {
-    return Core::UserFeedback::DraftGuardScope::SessionScoped;
-  }
-  [[nodiscard]] std::optional<Core::UserFeedback::DirtyDraftInfo>
-  inspectDirtyDraft(std::optional<uint64_t> session_id_filter) const override;
-  void saveDirtyDraft(std::optional<uint64_t> session_id_filter,
-                      std::function<void(bool saved)> on_done) override;
-  void discardDirtyDraft(std::optional<uint64_t> session_id_filter) override;
 
   [[nodiscard]] bool open(const OpenContext &ctx);
 
@@ -166,17 +146,16 @@ public:
   [[nodiscard]] SessionID activeSessionId() const noexcept {
     return session_id_;
   }
-  [[nodiscard]] bool hasPendingDirtyChoice() const noexcept {
-    return dirty_guard_.isChoicePending();
-  }
 
 private:
-  enum class DirtyPromptReason : uint8_t {
-    DialogClose,
-    TabSwitch,
-  };
-
-  [[nodiscard]] bool hasDirtyDraft() const noexcept;
+  [[nodiscard]] Core::UserFeedback::IFeedbackSink *effectiveFeedback(
+      Core::UserFeedback::IFeedbackSink *frame_feedback = nullptr)
+      const noexcept {
+    if (frame_feedback) {
+      return frame_feedback;
+    }
+    return last_feedback_ ? last_feedback_ : feedback_sink_;
+  }
   [[nodiscard]] const Domain::ClientVersion *resolveClientVersion(
       const Domain::ChunkedMap &map,
       const Domain::ClientVersion *transient_client_version = nullptr)
@@ -199,24 +178,19 @@ private:
                                 bool show_notifications,
                                 Core::UserFeedback::IFeedbackSink *feedback,
                                 bool close_after_commit);
-  void triggerSaveConvertedCopy(
-      UI::MapPropertiesDialog &dialog, Core::IMapDocumentView *document,
-      bool show_notifications, Core::UserFeedback::IFeedbackSink *feedback,
-      std::function<void(bool accepted)> on_finished = nullptr);
-  void requestDirtyChoice(DirtyPromptReason reason,
-                          SessionID mismatched_session_id,
-                          Core::UserFeedback::IFeedbackSink &sink);
+  void triggerSaveConvertedCopy(UI::MapPropertiesDialog &dialog,
+                                Core::IMapDocumentView *document,
+                                bool show_notifications,
+                                Core::UserFeedback::IFeedbackSink *feedback);
 
   bool open_ = false;
   bool converted_copy_dialog_pending_ = false;
-  bool last_show_notifications_ = true;
   SessionID session_id_ = 0;
   UI::MapPropertiesDialog *active_dialog_ = nullptr;
   const Services::ClientVersionRegistry *versions_ = nullptr;
-  Core::IMapDocumentView *bound_document_ = nullptr;
-  Core::ISessionHistoryView *bound_history_ = nullptr;
-  DirtyDialogGuardHelper dirty_guard_{};
-  std::function<void(bool saved)> pending_draft_save_cb_;
+  Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
+  Core::UserFeedback::IFeedbackSink *last_feedback_ = nullptr;
+  Core::ScopedOwner feedback_owner_{};
 
   SaveConvertedCopyForSessionCallback on_save_converted_copy_;
   FormatProfileChangedCallback on_format_profile_changed_;

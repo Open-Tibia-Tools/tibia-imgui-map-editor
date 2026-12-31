@@ -25,7 +25,6 @@ public:
     Applied,
     Confirmed,
     SaveConvertedCopy,
-    CloseRequested,
     Cancelled
   };
 

@@ -15,7 +15,6 @@
 namespace MapEditor {
 
 namespace Core::UserFeedback {
-class IDirtyDraftGuard;
 class IFeedbackSink;
 }
 
@@ -112,11 +111,6 @@ public:
 
   void setFeedbackSink(Core::UserFeedback::IFeedbackSink *feedback) noexcept {
     hotkeys_tab_.setFeedbackSink(feedback);
-  }
-
-  [[nodiscard]] Core::UserFeedback::IDirtyDraftGuard *
-  getHotkeyDirtyDraftGuard() noexcept {
-    return hotkeys_tab_.getDirtyDraftGuard();
   }
 
   using ApplySettingsCallback = std::function<void()>;

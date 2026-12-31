@@ -1,9 +1,7 @@
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 
-#include <format>
 #include <utility>
 
-#include "Core/Feedback/IFeedbackSink.h"
 #include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/StoragePaths.h"
 
@@ -342,53 +340,6 @@ bool ClientConfigurationController::importProfile(const std::filesystem::path& p
     validation_error_.clear();
     selectClient(*new_index);
     return true;
-}
-
-// === Core::UserFeedback::IDirtyDraftGuard ===
-
-std::optional<Core::UserFeedback::DirtyDraftInfo>
-ClientConfigurationController::inspectDirtyDraft(
-    std::optional<uint64_t> /*session_id_filter*/) const {
-    if (!is_open_ || !draft_store_.hasDirty()) {
-        return std::nullopt;
-    }
-    const size_t dirty_count = draft_store_.dirtyDraftCount();
-    return Core::UserFeedback::DirtyDraftInfo{
-        .display_name = "Client Configuration",
-        .detail_line = dirty_count > 0u
-            ? std::format("{} unsaved client profile change(s).", dirty_count)
-            : std::string("Unsaved client configuration changes."),
-        .save_label = "Save",
-    };
-}
-
-void ClientConfigurationController::saveDirtyDraft(
-    std::optional<uint64_t> /*session_id_filter*/,
-    std::function<void(bool saved)> on_done) {
-    const bool ok = saveAll();
-    if (ok) {
-        close();
-    } else if (feedback_sink_) {
-        const std::string err = validation_error_.empty()
-            ? std::string("Failed to save Client Configuration due to validation errors.")
-            : validation_error_;
-        feedback_sink_->postAlert({
-            .severity = Core::UserFeedback::Severity::Error,
-            .priority = Core::UserFeedback::ModalPriority::Front,
-            .title = "Client Configuration Validation Error",
-            .summary = err,
-            .source = "ClientConfig",
-        });
-    }
-    if (on_done) {
-        on_done(ok);
-    }
-}
-
-void ClientConfigurationController::discardDirtyDraft(
-    std::optional<uint64_t> /*session_id_filter*/) {
-    discardChanges();
-    close();
 }
 
 // === Private Helpers ===

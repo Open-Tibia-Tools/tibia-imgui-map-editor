@@ -149,21 +149,6 @@ void CallbackMediator::wireAll(const AppWiringContext &ctx) {
                   }
                 },
         });
-    if (ctx.dialogs) {
-      ctx.close_flow->registerDirtyDraftGuard(
-          &ctx.dialogs->client_config_controller);
-      ctx.close_flow->registerDirtyDraftGuard(
-          &ctx.dialogs->map_properties_controller);
-      ctx.close_flow->registerDirtyDraftGuard(
-          &ctx.dialogs->entity_properties_controller);
-      if (auto *hotkey_guard =
-              ctx.dialogs->preferences.getHotkeyDirtyDraftGuard()) {
-        ctx.close_flow->registerDirtyDraftGuard(hotkey_guard);
-      }
-    }
-    if (ctx.replace_mediator) {
-      ctx.close_flow->registerDirtyDraftGuard(ctx.replace_mediator);
-    }
   }
   if (ctx.ui && ctx.ui->main_window) {
     ctx.ui->main_window->setFeedbackService(ctx.feedback_service);

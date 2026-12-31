@@ -3,7 +3,6 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/WaypointBrush.h"
 #include "Core/BrushId.h"
-#include "Core/Feedback/FeedbackHelpers.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -70,7 +69,6 @@ void WaypointPaletteView::onMapSessionChanged() {
   nameModalOpen_ = false;
   shouldOpenNameModal_ = false;
   name_modal_escape_guard_.reset();
-  feedbackOwner_.cancelPending();
   if (lastBrushController_) {
     if (auto *wb = lastBrushController_->getWaypointBrush()) {
       wb->setWaypointName("");
@@ -102,37 +100,6 @@ void WaypointPaletteView::selectWaypoint(const HardcodedPaletteContext &ctx,
           Core::BrushActivationReason::UserPick);
     }
   }
-}
-
-void WaypointPaletteView::requestDeleteWaypoint(
-    const HardcodedPaletteContext &ctx, const std::string &name) {
-  if (!ctx.map || !ctx.feedbackSink) return;
-  const auto *wp = ctx.map->getWaypointByName(name);
-  if (!wp) return;
-  feedbackOwner_.cancelPending();
-  const std::string delName = wp->name;
-  std::string msg = std::format("Delete waypoint '{}'?", delName);
-  if (isPlaced(wp->position)) {
-    msg += std::format("\nPosition: [{}, {}, {}]", wp->position.x,
-                       wp->position.y, wp->position.z);
-  }
-
-  Core::UserFeedback::requestConfirmChoice(
-      *ctx.feedbackSink,
-      Core::UserFeedback::ConfirmChoiceSpec{
-          .severity = Core::UserFeedback::Severity::Warning,
-          .title = "Delete Waypoint",
-          .message = std::move(msg),
-          .source = "WaypointPalette",
-          .owner_token = feedbackOwner_.token(),
-          .confirm_label = "Delete",
-          .confirm_icon = ICON_FA_TRASH,
-          .confirm_emphasis =
-              Core::UserFeedback::ButtonEmphasis::DestructiveAccent,
-          .on_confirm =
-              [this, ctx, delName]() { executeDeleteWaypoint(ctx, delName); },
-          .cancel_icon = ICON_FA_XMARK,
-      });
 }
 
 void WaypointPaletteView::executeDeleteWaypoint(
@@ -263,9 +230,9 @@ void WaypointPaletteView::renderBody(const HardcodedPaletteContext &ctx,
               MapEditor::Utils::copyTruncate(nameBuf_, wp->name);
               shouldOpenNameModal_ = true;
             }
-            if (ImGui::MenuItem("Delete...")) {
+            if (ImGui::MenuItem("Delete")) {
               selectedName_ = wp->name;
-              requestDeleteWaypoint(ctx, wp->name);
+              executeDeleteWaypoint(ctx, wp->name);
             }
             ImGui::EndPopup();
           }
@@ -361,7 +328,7 @@ void WaypointPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
   ImGui::SameLine();
   ImGui::BeginDisabled(!hasSel);
   if (ImGui::Button(ICON_FA_CIRCLE_MINUS " Remove", ImVec2(btnW, 0))) {
-    requestDeleteWaypoint(ctx, selectedName_);
+    executeDeleteWaypoint(ctx, selectedName_);
   }
   ImGui::EndDisabled();
   Utils::SetTooltipOnHover(

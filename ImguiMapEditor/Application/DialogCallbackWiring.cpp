@@ -145,7 +145,6 @@ void wireCoreDialogsAndServices(const AppWiringContext &ctx) {
         PersistenceManager::savePreferences(*sr, bs, vm);
       });
 
-  dialogs.client_config_controller.setFeedbackSink(ctx.feedback_service);
   if (ctx.settings_registry) {
     dialogs.client_config_controller.init(
         &ctx.settings_registry->getVersionRegistry(),
@@ -248,17 +247,6 @@ void wireMapPropertiesDialog(const AppWiringContext &ctx) {
   auto *map_operations = ctx.ui ? ctx.ui->map_operations.get() : nullptr;
 
   ctrl.setFeedbackSink(ctx.feedback_service);
-  ctrl.setFocusSessionCallback(
-      [tabs = ctx.tab_manager](
-          Presentation::MapPropertiesController::SessionID sid) {
-        if (!tabs) {
-          return;
-        }
-        int tab_idx = -1;
-        if (tabs->findSessionById(sid, &tab_idx) != nullptr && tab_idx >= 0) {
-          tabs->setActiveTab(tab_idx);
-        }
-      });
   ctrl.setCatalogProvider(
       [vm = ctx.version_manager, tabs = ctx.tab_manager]()
           -> Presentation::MapPropertiesController::CatalogSnapshot {

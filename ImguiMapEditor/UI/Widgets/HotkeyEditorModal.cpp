@@ -144,8 +144,6 @@ ImVec4 selectedPulseColor(double time_sec) {
 } // namespace
 
 void HotkeyEditorModal::open(const Services::HotkeyRegistry &registry) {
-  feedback_owner_.cancelPending();
-  dirty_choice_pending_ = false;
   escape_guard_.reset();
   syncFromRegistry(registry);
   should_open_ = true;
@@ -178,119 +176,6 @@ bool HotkeyEditorModal::canApplyPendingFor(
   return registry != nullptr && draft_.selected_index >= 0 &&
          static_cast<size_t>(draft_.selected_index) < draft_.bindings.size() &&
          (draft_.pending_is_mouse || draft_.pending_key != Core::KeyCode::None);
-}
-
-void HotkeyEditorModal::closeDeferred() noexcept {
-  feedback_owner_.cancelPending();
-  dirty_choice_pending_ = false;
-  should_open_ = false;
-  is_open_ = false;
-  escape_guard_.reset();
-}
-
-std::optional<Core::UserFeedback::DirtyDraftInfo>
-HotkeyEditorModal::inspectDirtyDraft(
-    std::optional<uint64_t> /*session_id_filter*/) const {
-  if (!(is_open_ || should_open_) || !isDraftDirty()) return std::nullopt;
-  const std::string &action_id =
-      draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id;
-  return Core::UserFeedback::DirtyDraftInfo{
-      .display_name = "Hotkeys Editor",
-      .detail_line = std::format("Unsaved shortcut change for '{}'.", action_id),
-      .save_label = "Apply",
-      .can_save = canApplyPendingFor(active_registry_),
-  };
-}
-
-void HotkeyEditorModal::saveDirtyDraft(
-    std::optional<uint64_t> /*session_id_filter*/,
-    std::function<void(bool saved)> on_done) {
-  if (!(is_open_ || should_open_) || !isDraftDirty()) {
-    if (on_done) on_done(true);
-    return;
-  }
-  if (!canApplyPendingFor(active_registry_)) {
-    if (feedback_sink_) {
-      Core::UserFeedback::postStatusOrLog(
-          feedback_sink_, Core::UserFeedback::Severity::Warning, "Hotkeys",
-          "Select a key or mouse button before applying the hotkey draft.");
-    }
-    if (on_done) on_done(false);
-    return;
-  }
-  const bool ok = applyPending(*active_registry_, feedback_sink_);
-  if (ok) {
-    closeDeferred();
-  }
-  if (on_done) on_done(ok);
-}
-
-void HotkeyEditorModal::discardDirtyDraft(
-    std::optional<uint64_t> /*session_id_filter*/) {
-  if (draft_.selected_index >= 0 &&
-      static_cast<size_t>(draft_.selected_index) < draft_.bindings.size()) {
-    selectIndex(draft_.selected_index);
-  } else {
-    clearPending();
-  }
-  closeDeferred();
-}
-
-void HotkeyEditorModal::requestDirtyChoice(
-    PendingGuardAction action, int target_index,
-    Services::HotkeyRegistry *registry,
-    Core::UserFeedback::IFeedbackSink &sink) {
-  if (dirty_choice_pending_ || !isDraftDirty()) return;
-  dirty_choice_pending_ = true;
-  const std::string &action_id =
-      draft_.bindings[static_cast<size_t>(draft_.selected_index)].action_id;
-  Services::HotkeyRegistry *effective_reg =
-      registry ? registry : active_registry_;
-  Core::UserFeedback::IFeedbackSink *sink_ptr = &sink;
-
-  Core::UserFeedback::requestUnsavedDraftChoice(
-      sink,
-      Core::UserFeedback::UnsavedDraftChoiceSpec{
-          .title = "Unsaved Changes",
-          .message =
-              (action == PendingGuardAction::SwitchAction)
-                  ? std::format("Action '{}' has an unsaved shortcut "
-                                "change.\n\nApply before switching actions?",
-                                action_id)
-                  : std::format("Action '{}' has an unsaved shortcut "
-                                "change.\n\nApply before closing?",
-                                action_id),
-          .source = "Hotkeys",
-          .owner_token = feedback_owner_.token(),
-          .include_save = canApplyPendingFor(effective_reg),
-          .save_label = "Apply",
-          .save_icon = ICON_FA_FLOPPY_DISK,
-          .on_save =
-              [this, action, target_index, effective_reg, sink_ptr]() {
-                dirty_choice_pending_ = false;
-                if (!effective_reg || !applyPending(*effective_reg, sink_ptr)) {
-                  return;
-                }
-                if (action == PendingGuardAction::Close) {
-                  closeDeferred();
-                } else {
-                  selectIndex(target_index);
-                }
-              },
-          .discard_label = "Discard",
-          .discard_icon = ICON_FA_TRASH,
-          .on_discard =
-              [this, action, target_index]() {
-                dirty_choice_pending_ = false;
-                if (action == PendingGuardAction::Close) {
-                  discardDirtyDraft(std::nullopt);
-                } else {
-                  selectIndex(target_index);
-                }
-              },
-          .cancel_icon = ICON_FA_XMARK,
-          .on_cancel = [this]() { dirty_choice_pending_ = false; },
-      });
 }
 
 void HotkeyEditorModal::syncFromRegistry(
@@ -413,8 +298,7 @@ bool HotkeyEditorModal::applyPending(
 }
 
 void HotkeyEditorModal::capturePhysicalKeyInput() {
-  if (dirty_choice_pending_ ||
-      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) ||
+  if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) ||
       !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
     return;
   }
@@ -470,9 +354,7 @@ void HotkeyEditorModal::capturePhysicalKeyInput() {
   }
 }
 
-void HotkeyEditorModal::renderActionList(
-    float height, Services::HotkeyRegistry *registry,
-    Core::UserFeedback::IFeedbackSink *sink) {
+void HotkeyEditorModal::renderActionList(float height) {
   ImGui::BeginChild("##HotkeyList", ImVec2(list_width_, height), true);
   for (size_t i = 0; i < draft_.bindings.size(); ++i) {
     const auto &b = draft_.bindings[i];
@@ -482,12 +364,7 @@ void HotkeyEditorModal::renderActionList(
                           0, ImVec2(0.0f, 34.0f))) {
       const int next_idx = static_cast<int>(i);
       if (next_idx != draft_.selected_index) {
-        if (isDraftDirty() && sink != nullptr) {
-          requestDirtyChoice(PendingGuardAction::SwitchAction, next_idx,
-                             registry, *sink);
-        } else {
-          selectIndex(next_idx);
-        }
+        selectIndex(next_idx);
       }
     }
     ImGui::SameLine(6.0f);
@@ -606,9 +483,6 @@ void HotkeyEditorModal::renderKeyboardPanel(
 HotkeyEditorModal::EditResult
 HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
                           Core::UserFeedback::IFeedbackSink *feedback) {
-  if (registry) {
-    active_registry_ = registry;
-  }
   if (!is_open_ && !should_open_) {
     return EditResult::None;
   }
@@ -641,8 +515,7 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
       }};
       const bool clicked_close =
           Utils::renderPatternAFooter(close_only, nullptr, 96.0f) == 0;
-      const bool esc_close =
-          escape_guard_.consumeEscapeIfSafe(dirty_choice_pending_);
+      const bool esc_close = escape_guard_.consumeEscapeIfSafe();
       if (clicked_close || esc_close) {
         request_close = true;
       }
@@ -652,7 +525,7 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
           ImGui::GetFrameHeightWithSpacing() + style.ItemSpacing.y * 2.0f;
       const float body_h =
           std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
-      renderActionList(body_h, registry, sink);
+      renderActionList(body_h);
       ImGui::SameLine();
       ImGui::Button("##HotkeySplitter", ImVec2(6.0f, body_h));
       if (ImGui::IsItemActive()) {
@@ -715,8 +588,7 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
       }};
       const int clicked =
           Utils::renderPatternAFooter(footer_buttons, nullptr, 96.0f);
-      const bool escape_close =
-          escape_guard_.consumeEscapeIfSafe(dirty_choice_pending_);
+      const bool escape_close = escape_guard_.consumeEscapeIfSafe();
 
       if (clicked == 0) {
         if (registry && applyPending(*registry, sink)) {
@@ -735,15 +607,10 @@ HotkeyEditorModal::render(Services::HotkeyRegistry *registry,
   const bool titlebar_close =
       !keep_open && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
   if (is_open_ && (request_close || titlebar_close)) {
-    if (isDraftDirty() && sink != nullptr) {
-      requestDirtyChoice(PendingGuardAction::Close, -1, registry, *sink);
-    } else {
-      feedback_owner_.cancelPending();
-      dirty_choice_pending_ = false;
-      is_open_ = false;
-      escape_guard_.reset();
-      result = EditResult::Closed;
-    }
+    is_open_ = false;
+    should_open_ = false;
+    escape_guard_.reset();
+    result = EditResult::Closed;
   }
 
   return result;
