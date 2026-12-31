@@ -24,7 +24,9 @@
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/MockFileDialogService.h"
+#include "Tests/SyntheticClientFixtures.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
 
@@ -55,71 +57,16 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
+using LocalPlatformPaths = MapEditor::TestSupport::TempPlatformPaths;
+using MapEditor::TestSupport::drainCoordinator;
+
 void writeFile(const fs::path &p, std::string_view content) {
-  std::error_code ec;
-  fs::create_directories(p.parent_path(), ec);
-  std::ofstream out(p, std::ios::binary | std::ios::trunc);
-  require(out.is_open(), "Failed to create file: " + Utils::fromUtf8Path(p));
-  out.write(content.data(), static_cast<std::streamsize>(content.size()));
-  require(out.good(), "Failed to write file: " + Utils::fromUtf8Path(p));
+  MapEditor::TestSupport::writeTestFile(p, content);
 }
 
 void writeMinimalDatAndSpr(const fs::path &client_dir) {
-  auto appendU16 = [](std::vector<uint8_t> &b, uint16_t v) {
-    b.push_back(static_cast<uint8_t>(v & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-  };
-  auto appendU32 = [](std::vector<uint8_t> &b, uint32_t v) {
-    b.push_back(static_cast<uint8_t>(v & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
-  };
-
-  std::vector<uint8_t> dat;
-  appendU32(dat, 0x12345678u);
-  appendU16(dat, 102u);
-  appendU16(dat, 0u);
-  appendU16(dat, 0u);
-  appendU16(dat, 0u);
-  for (uint16_t id = 100u; id <= 102u; ++id) {
-    if (id == 100u) {
-      dat.push_back(0x00u); // GROUND
-      appendU16(dat, 100u);
-    }
-    dat.push_back(0xFFu);
-    dat.push_back(1u);
-    dat.push_back(1u);
-    dat.push_back(1u);
-    dat.push_back(1u);
-    dat.push_back(1u);
-    dat.push_back(1u);
-    dat.push_back(1u);
-    appendU32(dat, static_cast<uint32_t>(id - 99u));
-  }
-  writeFile(client_dir / "Tibia.dat",
-            std::string_view(reinterpret_cast<const char *>(dat.data()),
-                             dat.size()));
-
-  std::vector<uint8_t> spr;
-  appendU32(spr, 0x87654321u);
-  appendU32(spr, 3u);
-  appendU32(spr, 0u);
-  appendU32(spr, 0u);
-  appendU32(spr, 0u);
-  writeFile(client_dir / "Tibia.spr",
-            std::string_view(reinterpret_cast<const char *>(spr.data()),
-                             spr.size()));
+  MapEditor::TestSupport::writeMinimalDatAndSpr(client_dir, 102u, false);
 }
-
-struct LocalPlatformPaths final : Core::IPlatformPaths {
-  fs::path base_dir;
-  fs::path pref_dir;
-  LocalPlatformPaths(fs::path base, fs::path pref)
-      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
-  fs::path getBaseDir() const override { return base_dir; }
-  fs::path getPrefDir() const override { return pref_dir; }
-};
 
 struct ScopedClientUnbindGuard {
   Brushes::BrushRegistry &brushes;
@@ -187,14 +134,6 @@ void writeMinimalSrvClient(const fs::path &client_dir) {
             "TypeID = 102\n"
             "Name = \"stone\"\n"
             "Flags = {Unmove}\n");
-}
-
-void drainCoordinator(AppLogic::OperationCoordinator &coord) {
-  for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
-    coord.tick();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  require(!coord.isRunning(), "OperationCoordinator failed to finish");
 }
 
 void testAsyncSecTwoStageLoad() {

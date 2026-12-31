@@ -14,7 +14,7 @@
 #include "IO/Compression/GzipCodec.h"
 #include "IO/Otbm/OtbmFastMetaParser.h"
 #include "IO/Otbm/OtbmFastReader.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 
 namespace MapEditor::IO {
 
@@ -53,7 +53,7 @@ bool readFilePrefix(const std::filesystem::path &path, size_t max_bytes,
 #endif
   ScopedFile file(raw_file);
   if (!file) {
-    error = "Failed to open file: " + fromUtf8Path(path);
+    error = "Failed to open file: " + Utils::fromUtf8Path(path);
     return false;
   }
 

@@ -273,7 +273,8 @@ inline void testCustomFlagZoneCodecRoundTripAndIdConverter(
   // Also verify OtbmIdConverter forwards custom flag-codec trailing bytes cleanly
   const fs::path convPath = dir / "custom_flag_zone_conv.otbm";
   const auto conv = OtbmIdConverter::convert(
-      otbmPath, convPath, ConversionDirection::ServerToClient, &store, &codecs);
+      otbmPath, convPath, ConversionDirection::ServerToClient, &store,
+      {.zone_codecs = &codecs});
   require(conv.success && conv.items_converted == 2u,
           "OtbmIdConverter failed on custom flag-zone tile: " + conv.error);
   const auto rConv = OtbmReader::read(convPath, rOpts);

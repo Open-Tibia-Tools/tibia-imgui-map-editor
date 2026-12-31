@@ -590,7 +590,7 @@ inline void testW2AEdgeCasesFluidsWaypointsTownsCustomAndConverter(const fs::pat
     strictCustomRules.custom_native_attrs = kCustomRules;
     const auto convCustom = OtbmIdConverter::convert(
         rawCustomIn, rawCustomOut, ConversionDirection::ServerToClient, &store,
-        nullptr, strictCustomRules);
+        {.rules = strictCustomRules});
     require(convCustom.success && convCustom.items_converted == 2u,
             "C-072: OtbmIdConverter failed on custom_native_attrs: " + convCustom.error);
     ItemDefinitionStore canStore;

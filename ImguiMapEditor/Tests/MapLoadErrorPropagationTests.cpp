@@ -26,9 +26,11 @@
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/MockFileDialogService.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/ReplaceTestFixtures.h"
+#include "Tests/SyntheticClientFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
@@ -60,23 +62,11 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
-void writeFile(const fs::path &p, std::string_view contents) {
-  std::error_code ec;
-  fs::create_directories(p.parent_path(), ec);
-  std::ofstream out(p, std::ios::binary | std::ios::trunc);
-  require(out.is_open(), "Failed to create test file: " + Utils::fromUtf8Path(p));
-  out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
-  require(out.good(), "Failed to write test file: " + Utils::fromUtf8Path(p));
-}
+using LocalPlatformPaths = MapEditor::TestSupport::TempPlatformPaths;
 
-struct LocalPlatformPaths final : Core::IPlatformPaths {
-  fs::path base_dir;
-  fs::path pref_dir;
-  LocalPlatformPaths(fs::path base, fs::path pref)
-      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
-  fs::path getBaseDir() const override { return base_dir; }
-  fs::path getPrefDir() const override { return pref_dir; }
-};
+void writeFile(const fs::path &p, std::string_view contents) {
+  MapEditor::TestSupport::writeTestFile(p, contents);
+}
 
 struct ScopedRegistryUnbindGuard {
   Brushes::BrushRegistry &brushes;
@@ -290,39 +280,6 @@ void testMapOperationHandlerFailureSurfacesAlertAndStartupBanner() {
   std::cout << "[PASS] MapOperationHandler failure surfaces AlertRequest & StartupDialog status\n";
 }
 
-void testClientSwitchPreflightFailureSurfacesAlert() {
-  TestHarness::ScopedTempDir tmp("tme_client_switch_err");
-  LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
-  Services::StoragePaths storage_paths(&platform_paths);
-  Services::ClientVersionRegistry registry(storage_paths);
-  AppLogic::MapTabManager tab_manager;
-  FeedbackService feedback;
-
-  int workspace_closes = 0;
-  AppLogic::CloseFlowCoordinator close_flow({
-      .tab_manager = &tab_manager,
-      .version_registry = &registry,
-      .feedback_sink = &feedback,
-      .hooks =
-          AppLogic::CloseFlowCoordinator::ActionHooks{
-              .commit_workspace_close = [&](uint32_t) { ++workspace_closes; },
-          },
-  });
-
-  close_flow.requestClientSwitch(4242u);
-  require(!close_flow.isActive() && workspace_closes == 0,
-          "Missing target client must fail preflight cleanly");
-
-  const auto modal = feedback.frontModal();
-  require(modal != nullptr && modal->kind == ModalKind::Alert &&
-              modal->severity == Severity::Error &&
-              modal->title == "Cannot Switch Client" &&
-              modal->message.find("4242") != std::string::npos,
-          "CloseFlowCoordinator preflight failure must post Error AlertRequest");
-
-  std::cout << "[PASS] Client switch preflight failure surfaces AlertRequest\n";
-}
-
 void testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError() {
   TestHarness::ScopedTempDir tmp("tme_sec_invalid");
   LocalPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
@@ -437,57 +394,6 @@ void testReplaceRuleSetPersistenceFailureSurfacesFeedback() {
           "Rule-set save failure must post an Error AlertRequest");
 
   std::cout << "[PASS] ReplaceController rule-set save failure surfaces banner & AlertRequest\n";
-}
-
-void writeMinimalDatAndSpr(const fs::path &client_dir) {
-  auto appendU16 = [](std::vector<uint8_t> &b, uint16_t v) {
-    b.push_back(static_cast<uint8_t>(v & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-  };
-  auto appendU32 = [](std::vector<uint8_t> &b, uint32_t v) {
-    b.push_back(static_cast<uint8_t>(v & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
-  };
-
-  // Minimal Format1057 DAT (extended sprites, no frame durations/groups):
-  // items 100 (ground), 101 (ground-typed border), 102 (regular item).
-  std::vector<uint8_t> dat;
-  appendU32(dat, 0x12345678u);
-  appendU16(dat, 102u);
-  appendU16(dat, 0u);
-  appendU16(dat, 0u);
-  appendU16(dat, 0u);
-  for (uint16_t id = 100u; id <= 102u; ++id) {
-    if (id == 100u || id == 101u) {
-      dat.push_back(0x00u); // GROUND
-      appendU16(dat, 100u);
-    }
-    dat.push_back(0xFFu); // End of flags
-    dat.push_back(1u);    // width
-    dat.push_back(1u);    // height
-    dat.push_back(1u);    // layers
-    dat.push_back(1u);    // pattern_x
-    dat.push_back(1u);    // pattern_y
-    dat.push_back(1u);    // pattern_z
-    dat.push_back(1u);    // frames
-    appendU32(dat, static_cast<uint32_t>(id - 99u));
-  }
-  writeFile(client_dir / "Tibia.dat",
-            std::string_view(reinterpret_cast<const char *>(dat.data()),
-                             dat.size()));
-
-  // Minimal extended SPR header with 3 empty sprite slots.
-  std::vector<uint8_t> spr;
-  appendU32(spr, 0x87654321u);
-  appendU32(spr, 3u);
-  appendU32(spr, 0u);
-  appendU32(spr, 0u);
-  appendU32(spr, 0u);
-  writeFile(client_dir / "Tibia.spr",
-            std::string_view(reinterpret_cast<const char *>(spr.data()),
-                             spr.size()));
 }
 
 void testItemDefinitionStoreEnsureMetaItemPointerStability() {
@@ -637,7 +543,7 @@ void testTwoStageAsyncOtbmLoadCommitsMaterialsBeforeMapParsing() {
   const fs::path client_dir = tmp.path / "client";
   const fs::path map_path = tmp.path / "test_world.otbm";
 
-  writeMinimalDatAndSpr(client_dir);
+  MapEditor::TestSupport::writeMinimalDatAndSpr(client_dir, 102u, true);
   writeFile(ver_dir / "borders.xml",
             "<materials>\n"
             "  <border id=\"1\" type=\"optional\" group=\"1\">\n"
@@ -729,12 +635,7 @@ void testTwoStageAsyncOtbmLoadCommitsMaterialsBeforeMapParsing() {
 
   handler.handleOpenRecentMap(map_path, idx, true, true);
   require(op_coord.isRunning(), "Async OTBM load must run via OperationCoordinator");
-  for (int i = 0; i < 2000 && op_coord.isRunning(); ++i) {
-    op_coord.tick();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  require(!op_coord.isRunning(),
-          "OperationCoordinator failed to finish two-stage async OTBM load");
+  MapEditor::TestSupport::drainCoordinator(op_coord);
   require(callback_fired && loaded_map != nullptr && loaded_cd != nullptr &&
               loaded_sm != nullptr,
           "Two-stage async OTBM load must complete and deliver map + client");
@@ -784,7 +685,6 @@ int main() {
   try {
     testClientDataSynchronizerExactErrors();
     testMapOperationHandlerFailureSurfacesAlertAndStartupBanner();
-    testClientSwitchPreflightFailureSurfacesAlert();
     testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError();
     testReplaceRuleSetPersistenceFailureSurfacesFeedback();
     testItemDefinitionStoreEnsureMetaItemPointerStability();

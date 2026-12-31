@@ -27,20 +27,6 @@ OtbmConvertResult OtbmIdConverter::convert(
     const std::filesystem::path &input_path,
     const std::filesystem::path &output_path, ConversionDirection direction,
     const Domain::ItemDefinitionStore *client_data,
-    const ZoneCodecRegistry *zone_codecs,
-    const std::optional<Domain::EffectiveFormatRules> &rules,
-    const std::optional<OtbmConvertTarget> &target) {
-  OtbmConvertOptions options;
-  options.zone_codecs = zone_codecs;
-  options.rules = rules;
-  options.target = target;
-  return convert(input_path, output_path, direction, client_data, options);
-}
-
-OtbmConvertResult OtbmIdConverter::convert(
-    const std::filesystem::path &input_path,
-    const std::filesystem::path &output_path, ConversionDirection direction,
-    const Domain::ItemDefinitionStore *client_data,
     const OtbmConvertOptions &options) {
   OtbmConvertResult result;
   if (!client_data) {

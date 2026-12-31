@@ -202,10 +202,7 @@ private:
   [[nodiscard]] Core::UserFeedback::IFeedbackSink *effectiveFeedback(
       Core::UserFeedback::IFeedbackSink *frame_feedback = nullptr)
       const noexcept {
-    if (frame_feedback) {
-      return frame_feedback;
-    }
-    return last_feedback_ ? last_feedback_ : feedback_sink_;
+    return frame_feedback ? frame_feedback : feedback_sink_;
   }
   void bindSessionFromProcess(const ProcessContext &ctx);
   [[nodiscard]] EntityPropertyEditModel::Context
@@ -247,7 +244,6 @@ private:
 
   BoundSessionRefs bound_{};
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
-  Core::UserFeedback::IFeedbackSink *last_feedback_ = nullptr;
   Core::ScopedOwner feedback_owner_{};
 
   EntityPropertyEditModel model_{};

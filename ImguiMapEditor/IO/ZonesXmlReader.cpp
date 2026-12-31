@@ -1,5 +1,5 @@
 #include "ZonesXmlReader.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/AsciiStringUtils.h"
 #include "XmlUtils.h"
 #include <format>
@@ -26,7 +26,7 @@ ZonesXmlReader::Result ZonesXmlReader::read(const std::filesystem::path &path,
     seen_names.insert(existing_name);
   }
 
-  const std::string path_utf8 = fromUtf8Path(path);
+  const std::string path_utf8 = Utils::fromUtf8Path(path);
   auto pushWarn = [&](std::string msg) {
     spdlog::warn("{}", msg);
     result.warnings.push_back(std::move(msg));

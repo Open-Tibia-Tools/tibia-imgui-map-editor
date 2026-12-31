@@ -660,55 +660,18 @@ ReplaceApplyService::applyPlannedOpsToTile(
 
 ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
                                               const ReplacePlan &plan) {
-  ReplaceApplyResult result;
-  if (!validateApplyPreconditions(ctx, plan, result)) {
-    return result;
-  }
-  if (plan.tile_ops.empty()) {
-    result.status = ReplaceApplyStatus::EmptyPlan;
-    return result;
-  }
-
-  if (ctx.history != nullptr) {
-    ctx.history->beginOperation("Replace Items",
-                                Domain::History::ActionType::Other,
-                                ctx.selection);
-    ctx.history->reserveTiles(plan.tile_ops.size());
-  }
-
+  auto result = std::make_shared<ReplaceApplyResult>();
   std::optional<Services::Selection::SelectionService::BatchScope> sel_batch;
   if (ctx.selection != nullptr) {
     sel_batch.emplace(*ctx.selection);
   }
-
-  result.mutated_positions.reserve(plan.tile_ops.size());
-  for (const PlannedTileOps &entry : plan.tile_ops) {
-    if (entry.ops.empty()) {
-      continue;
-    }
-    if (Tile *tile = ctx.map->getTile(entry.pos)) {
-      applyTileOps(ctx, entry, *tile, result);
-    }
-  }
-
-  if (result.mutated_positions.empty()) {
-    sel_batch.reset();
-    if (ctx.history != nullptr) {
-      ctx.history->cancelOperation();
-    }
-    result.status = ReplaceApplyStatus::EmptyPlan;
-    return result;
-  }
-
-  applyOptionalPostBorderize(ctx, result);
-
-  sel_batch.reset();
-  ctx.map->markChanged();
-  if (ctx.history != nullptr) {
-    ctx.history->endOperation(ctx.map, ctx.selection);
-  }
-  result.status = ReplaceApplyStatus::Ok;
-  return result;
+  auto task = createApplyTask({
+      .context = ctx,
+      .plan = plan,
+      .result = result,
+  });
+  (void)Core::Jobs::runTaskSynchronously(*task);
+  return *result;
 }
 
 std::unique_ptr<Core::Jobs::ITimeSlicedTask>

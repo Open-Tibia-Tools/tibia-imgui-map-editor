@@ -1,6 +1,7 @@
 #include "MapFormatDetector.h"
 #include "Domain/FormatRules.h"
 #include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/AsciiStringUtils.h"
 #include <format>
 #include <pugixml.hpp>
@@ -45,7 +46,7 @@ std::string readXmlRootName(const std::filesystem::path &path) {
   }
   for (const char *suffix : {"-npc.xml", "-npcs.xml", "-spawn-npc.xml",
                              "-monster.xml", "-monsters.xml"}) {
-    if (isRegularFile(dir / toUtf8Path(stem + suffix))) {
+    if (isRegularFile(dir / Utils::toUtf8Path(stem + suffix))) {
       return true;
     }
   }
@@ -84,7 +85,7 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
 
   const auto dir = input.otbm_path.parent_path();
   const std::string stem =
-      input.stem.empty() ? fromUtf8Path(input.otbm_path.stem()) : input.stem;
+      input.stem.empty() ? Utils::fromUtf8Path(input.otbm_path.stem()) : input.stem;
   const bool is_v5 =
       input.otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5);
 
@@ -129,8 +130,8 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
   }
 
   if (!stem.empty() && !dir.empty()) {
-    if (isRegularFile(dir / toUtf8Path(stem + "-spawn.xml")) ||
-        isRegularFile(dir / toUtf8Path(stem + "-spawns.xml"))) {
+    if (isRegularFile(dir / Utils::toUtf8Path(stem + "-spawn.xml")) ||
+        isRegularFile(dir / Utils::toUtf8Path(stem + "-spawns.xml"))) {
       return Domain::SpawnStorageMode::Unified;
     }
   }
@@ -227,7 +228,7 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
       !header_zone.empty() && isSafeSidecarPath(header_zone);
 
   const auto dir = input.otbm_path.parent_path();
-  const std::string stem = fromUtf8Path(input.otbm_path.stem());
+  const std::string stem = Utils::fromUtf8Path(input.otbm_path.stem());
   std::string spawn_xml_root = Utils::toLowerAscii(input.detected_xml_root);
   if (spawn_xml_root.empty() && has_safe_spawn) {
     spawn_xml_root =
@@ -266,11 +267,11 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
       inferred.source != Domain::FormatDetectionSource::DetectedFromFile &&
       !stem.empty() && !dir.empty()) {
     const bool has_unified_disk =
-        isRegularFile(dir / toUtf8Path(stem + "-spawn.xml")) ||
-        isRegularFile(dir / toUtf8Path(stem + "-spawns.xml"));
+        isRegularFile(dir / Utils::toUtf8Path(stem + "-spawn.xml")) ||
+        isRegularFile(dir / Utils::toUtf8Path(stem + "-spawns.xml"));
     const bool has_canary_disk =
         hasCanarySplitSidecarOnDisk(dir, stem) ||
-        isRegularFile(dir / toUtf8Path(stem + "-zones.xml"));
+        isRegularFile(dir / Utils::toUtf8Path(stem + "-zones.xml"));
     if (!has_unified_disk && has_canary_disk) {
       inferred.server_family = Domain::ServerFamily::Canary;
       inferred.source = Domain::FormatDetectionSource::DetectedFromFile;

@@ -21,31 +21,6 @@ namespace Detail {
 } // namespace Detail
 
 /**
- * Convert a UTF-8 byte string into std::filesystem::path without using
- * the platform narrow code page (delegates to Utils/PathUtf8.h).
- */
-[[nodiscard]] inline std::filesystem::path toUtf8Path(std::string_view utf8) {
-    return Utils::toUtf8Path(utf8);
-}
-
-/**
- * Convert std::filesystem::path into a UTF-8 std::string (delegates to Utils/PathUtf8.h).
- */
-[[nodiscard]] inline std::string fromUtf8Path(const std::filesystem::path& path) {
-    return Utils::fromUtf8Path(path);
-}
-
-/**
- * Append a UTF-8 suffix directly to a path (delegates to Utils/PathUtf8.h).
- */
-[[nodiscard]] inline std::filesystem::path appendUtf8Suffix(
-    const std::filesystem::path& path,
-    std::string_view suffix
-) {
-    return Utils::appendUtf8Suffix(path, suffix);
-}
-
-/**
  * Validate that a sidecar reference is a safe relative path on both Windows and POSIX.
  * Rejects empty strings, embedded NULs, absolute paths, root-relative paths (/foo, \foo),
  * Windows drive-prefixed paths (C:\foo, C:/foo, C:foo), and any segment equal to "..".

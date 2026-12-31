@@ -1,5 +1,5 @@
 #include "ZonesXmlWriter.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <pugixml.hpp>
 #include <system_error>
@@ -31,7 +31,7 @@ bool ZonesXmlWriter::write(const std::filesystem::path &path,
     std::filesystem::create_directories(parent, ec);
     if (ec) {
       if (error_out) {
-        *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+        *error_out = "Failed to create directory '" + Utils::fromUtf8Path(parent) +
                      "': " + Utils::formatErrorCode(ec);
       }
       return false;
@@ -42,7 +42,7 @@ bool ZonesXmlWriter::write(const std::filesystem::path &path,
   pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
   if (!decl) {
     if (error_out) {
-      *error_out = "Failed to create XML declaration for '" + fromUtf8Path(path) + "'";
+      *error_out = "Failed to create XML declaration for '" + Utils::fromUtf8Path(path) + "'";
     }
     return false;
   }
@@ -52,7 +52,7 @@ bool ZonesXmlWriter::write(const std::filesystem::path &path,
   pugi::xml_node root = doc.append_child("zones");
   if (!root) {
     if (error_out) {
-      *error_out = "Failed to create <zones> root node for '" + fromUtf8Path(path) + "'";
+      *error_out = "Failed to create <zones> root node for '" + Utils::fromUtf8Path(path) + "'";
     }
     return false;
   }
@@ -89,7 +89,7 @@ bool ZonesXmlWriter::write(const std::filesystem::path &path,
   if (!doc.save_file(path.c_str(), "\t", pugi::format_default,
                      pugi::encoding_utf8)) {
     if (error_out) {
-      *error_out = "Failed to write zones XML to '" + fromUtf8Path(path) + "'";
+      *error_out = "Failed to write zones XML to '" + Utils::fromUtf8Path(path) + "'";
     }
     return false;
   }

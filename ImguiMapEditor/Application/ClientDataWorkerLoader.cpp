@@ -1,5 +1,6 @@
 #include "Application/ClientDataWorkerLoader.h"
 
+#include "IO/CreatureXmlReader.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -106,14 +107,8 @@ bool ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
     if (base_dir.empty()) {
       continue;
     }
-    for (const auto &rel :
-         {std::filesystem::path("creatures.xml"),
-          std::filesystem::path("creatures") / "creatures.xml",
-          std::filesystem::path("monsters.xml"),
-          std::filesystem::path("npcs.xml"),
-          std::filesystem::path("creatures") / "monsters.xml",
-          std::filesystem::path("creatures") / "npcs.xml"}) {
-      if (isFilePresent(base_dir / rel)) {
+    for (const std::string_view rel : IO::kCreatureXmlRelativePaths) {
+      if (isFilePresent(base_dir / Utils::toUtf8Path(rel))) {
         return true;
       }
     }
@@ -321,12 +316,9 @@ bool ClientDataWorkerLoader::tryLoadCreatures(
     if (base_dir.empty()) {
       return;
     }
-    tryFile(base_dir / "creatures.xml", source_label, standard);
-    tryFile(base_dir / "creatures" / "creatures.xml", source_label, standard);
-    tryFile(base_dir / "monsters.xml", source_label, standard);
-    tryFile(base_dir / "npcs.xml", source_label, standard);
-    tryFile(base_dir / "creatures" / "monsters.xml", source_label, standard);
-    tryFile(base_dir / "creatures" / "npcs.xml", source_label, standard);
+    for (const std::string_view rel : IO::kCreatureXmlRelativePaths) {
+      tryFile(base_dir / Utils::toUtf8Path(rel), source_label, standard);
+    }
   };
 
   // Precedence: bundled version data < client directory < map directory

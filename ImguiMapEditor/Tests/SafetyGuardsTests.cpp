@@ -41,7 +41,9 @@
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/MockFileDialogService.h"
+#include "Tests/MockOperationRunner.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
@@ -80,13 +82,8 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
-void drainCoordinator(AppLogic::OperationCoordinator &coord) {
-  for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
-    coord.tick();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  require(!coord.isRunning(), "OperationCoordinator failed to finish");
-}
+using MapEditor::TestSupport::drainCoordinator;
+using TempPlatformPaths = MapEditor::TestSupport::TempPlatformPaths;
 
 void writeTextFile(const fs::path &path, const std::string &content) {
   std::error_code ec;
@@ -97,15 +94,6 @@ void writeTextFile(const fs::path &path, const std::string &content) {
   out.close();
   require(out.good(), "Failed writing file: " + Utils::fromUtf8Path(path));
 }
-
-struct TempPlatformPaths final : Core::IPlatformPaths {
-  fs::path base_dir;
-  fs::path pref_dir;
-  TempPlatformPaths(fs::path base, fs::path pref)
-      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
-  fs::path getBaseDir() const override { return base_dir; }
-  fs::path getPrefDir() const override { return pref_dir; }
-};
 
 std::unique_ptr<Domain::ChunkedMap> makeSimpleMap(const fs::path &path,
                                                   uint16_t ground_id = 100u) {
@@ -360,7 +348,6 @@ void testCleanupControllerHistoryClearAndCopy() {
   FeedbackService feedback;
   Presentation::CleanupController cleanup;
   OperationCoordinator op_coord;
-  cleanup.setOperationRunner(&op_coord);
 
   auto map = makeSimpleMap(Utils::toUtf8Path("clean.otbm"), 9999u); // 9999 = invalid server ID
   tabs.openMap(std::move(map), Utils::toUtf8Path("clean.otbm"));
@@ -381,6 +368,7 @@ void testCleanupControllerHistoryClearAndCopy() {
       .client_data = &client_data,
       .rendering_manager = &rendering,
       .feedback = &feedback,
+      .operation_runner = &op_coord,
   };
 
   // Verify confirmation copy for all 4 non-undoable cleanups explicitly states
@@ -721,16 +709,7 @@ void testExportMinimapOverwriteScopeAndTabSwitchGuard() {
   auto map1 = makeSimpleMap(tmp.path / "map1.otbm", 100u);
   auto map2 = makeSimpleMap(tmp.path / "map2.otbm", 100u);
 
-  struct TrackingRunner final : IOperationRunner {
-    int async_starts = 0;
-    bool isRunning() const noexcept override { return false; }
-    bool startAsync(AsyncOperationSpec) override {
-      ++async_starts;
-      return true;
-    }
-    bool startTimeSlicedTask(TimeSlicedJobSpec) override { return false; }
-    void requestCancel() noexcept override {}
-  } runner;
+  TestSupport::TrackingOperationRunner runner;
 
   FeedbackService feedback;
   UI::ExportMinimapDialog dlg;
@@ -843,32 +822,9 @@ void testCleanupBorderizeCancelLeavesCleanMapClean() {
   auto *session = tabs.getSession(0);
   require(!session->isModified(), "Precondition: map starts clean");
 
-  struct NullReporter final : IProgressReporter {
-    void report(float, std::string_view, std::string_view) override {}
-    void setIndeterminate(std::string_view) override {}
-    bool isCancelled() const noexcept override { return cancelled; }
-    bool cancelled = false;
-  };
-  struct StepOnceCancelRunner final : IOperationRunner {
-    bool isRunning() const noexcept override { return false; }
-    bool startAsync(AsyncOperationSpec) override { return false; }
-    bool startTimeSlicedTask(TimeSlicedJobSpec spec) override {
-      NullReporter rep;
-      if (!spec.task || !spec.task->begin(rep)) return false;
-      (void)spec.task->step(std::chrono::nanoseconds(0), rep);
-      rep.cancelled = true;
-      spec.task->cancel();
-      if (spec.on_complete) {
-        spec.on_complete(JobState::Cancelled, {}, {});
-      }
-      return true;
-    }
-    void requestCancel() noexcept override {}
-  } cancel_runner;
-
+  TestSupport::StepOnceCancelOperationRunner cancel_runner;
   FeedbackService feedback;
   Presentation::CleanupController cleanup;
-  cleanup.setOperationRunner(&cancel_runner);
 
   const Presentation::CleanupController::Context cleanup_ctx{
       .tab_manager = &tabs,
@@ -876,6 +832,7 @@ void testCleanupBorderizeCancelLeavesCleanMapClean() {
       .rendering_manager = &rendering,
       .brush_system = &brush_system,
       .feedback = &feedback,
+      .operation_runner = &cancel_runner,
   };
 
   cleanup.requestCleanup(

@@ -1,5 +1,4 @@
 #include "IO/AtomicFile.h"
-#include "IO/SidecarPathUtils.h"
 #include "Utils/PathUtf8.h"
 
 #include <atomic>
@@ -39,42 +38,6 @@ void removeQuietly(const std::filesystem::path& path) {
     std::filesystem::remove(path, ec);
 }
 
-#ifdef _WIN32
-std::string formatWin32Error(DWORD code) {
-    wchar_t* buffer = nullptr;
-    const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER |
-                        FORMAT_MESSAGE_FROM_SYSTEM |
-                        FORMAT_MESSAGE_IGNORE_INSERTS;
-    const DWORD length = FormatMessageW(
-        flags, nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-        reinterpret_cast<LPWSTR>(&buffer), 0, nullptr);
-    std::string message;
-    if (length > 0 && buffer != nullptr) {
-        const int utf8_len = WideCharToMultiByte(
-            CP_UTF8, 0, buffer, static_cast<int>(length),
-            nullptr, 0, nullptr, nullptr);
-        if (utf8_len > 0) {
-            message.resize(static_cast<size_t>(utf8_len));
-            WideCharToMultiByte(
-                CP_UTF8, 0, buffer, static_cast<int>(length),
-                message.data(), utf8_len, nullptr, nullptr);
-            while (!message.empty() &&
-                   (message.back() == '\r' || message.back() == '\n' ||
-                    message.back() == ' ')) {
-                message.pop_back();
-            }
-        }
-    }
-    if (message.empty()) {
-        message = "Win32 error " + std::to_string(code);
-    }
-    if (buffer != nullptr) {
-        LocalFree(buffer);
-    }
-    return message;
-}
-#endif
-
 #ifndef _WIN32
 void syncPathBestEffort(const std::filesystem::path& path, bool is_dir) noexcept {
     if (path.empty()) {
@@ -99,7 +62,7 @@ bool ensureParentDirectory(const std::filesystem::path& path,
     std::filesystem::create_directories(parent, ec);
     if (ec) {
         if (error_out) {
-            *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+            *error_out = "Failed to create directory '" + Utils::fromUtf8Path(parent) +
                          "': " + Utils::formatErrorCode(ec);
         }
         return false;
@@ -143,8 +106,11 @@ bool moveFileReplace(const std::filesystem::path& src,
     }
 
     if (error_out) {
-        *error_out = "Failed to move '" + fromUtf8Path(src) + "' -> '" +
-                     fromUtf8Path(dst) + "': " + formatWin32Error(last_error);
+        *error_out = "Failed to move '" + Utils::fromUtf8Path(src) + "' -> '" +
+                     Utils::fromUtf8Path(dst) + "': " +
+                     Utils::formatErrorCode(
+                         std::error_code(static_cast<int>(last_error),
+                                         std::system_category()));
     }
     return false;
 #else
@@ -153,8 +119,8 @@ bool moveFileReplace(const std::filesystem::path& src,
     std::filesystem::rename(src, dst, ec);
     if (ec) {
         if (error_out) {
-            *error_out = "Failed to move '" + fromUtf8Path(src) + "' -> '" +
-                         fromUtf8Path(dst) + "': " + Utils::formatErrorCode(ec);
+            *error_out = "Failed to move '" + Utils::fromUtf8Path(src) + "' -> '" +
+                         Utils::fromUtf8Path(dst) + "': " + Utils::formatErrorCode(ec);
         }
         return false;
     }
@@ -175,14 +141,14 @@ AtomicWriteResult writeFileAtomically(const std::filesystem::path& path,
         return {false, std::move(dir_error)};
     }
 
-    const std::filesystem::path temp_path = appendUtf8Suffix(
+    const std::filesystem::path temp_path = Utils::appendUtf8Suffix(
         path, ".tmp." + std::to_string(currentProcessId()) + "." +
                   std::to_string(nextTempSequence()));
 
     {
         std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) {
-            return {false, "Failed to create temp file '" + fromUtf8Path(temp_path) + "'"};
+            return {false, "Failed to create temp file '" + Utils::fromUtf8Path(temp_path) + "'"};
         }
 
         if (!content.empty()) {
@@ -192,27 +158,27 @@ AtomicWriteResult writeFileAtomically(const std::filesystem::path& path,
         if (!out.good()) {
             out.close();
             removeQuietly(temp_path);
-            return {false, "Failed to write/flush temp file '" + fromUtf8Path(temp_path) + "'"};
+            return {false, "Failed to write/flush temp file '" + Utils::fromUtf8Path(temp_path) + "'"};
         }
 
         out.close();
         if (out.fail()) {
             removeQuietly(temp_path);
-            return {false, "Failed to close temp file '" + fromUtf8Path(temp_path) + "'"};
+            return {false, "Failed to close temp file '" + Utils::fromUtf8Path(temp_path) + "'"};
         }
     }
 
     if (create_backup) {
         std::error_code exists_ec;
         if (std::filesystem::exists(path, exists_ec) && !exists_ec) {
-            const std::filesystem::path bak_path = appendUtf8Suffix(path, ".bak");
+            const std::filesystem::path bak_path = Utils::appendUtf8Suffix(path, ".bak");
             std::error_code copy_ec;
             std::filesystem::copy_file(
                 path, bak_path,
                 std::filesystem::copy_options::overwrite_existing, copy_ec);
             if (copy_ec) {
                 spdlog::warn("[AtomicFile] Failed to create backup '{}': {}",
-                             fromUtf8Path(bak_path), Utils::formatErrorCode(copy_ec));
+                             Utils::fromUtf8Path(bak_path), Utils::formatErrorCode(copy_ec));
             }
         }
     }
@@ -274,7 +240,7 @@ std::filesystem::path AtomicFileTransaction::stagePath(
     if (!ensureParentDirectory(target, error_out)) {
         return {};
     }
-    return appendUtf8Suffix(
+    return Utils::appendUtf8Suffix(
         target, ".tmp." + std::to_string(currentProcessId()) + "." +
                     std::to_string(nextTempSequence()));
 }
@@ -321,7 +287,7 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
                                !ec && !std::filesystem::is_directory(entry.staged_tmp, ec);
         if (ec || !staged_ok) {
             const std::string err = "Staged file missing or invalid: '" +
-                                    fromUtf8Path(entry.staged_tmp) + "'";
+                                    Utils::fromUtf8Path(entry.staged_tmp) + "'";
             rollback();
             return {false, err};
         }
@@ -335,7 +301,7 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
         const bool exists = std::filesystem::exists(entry.target, exists_ec);
         if (exists_ec) {
             const std::string err = "Failed to inspect target '" +
-                                    fromUtf8Path(entry.target) + "': " +
+                                    Utils::fromUtf8Path(entry.target) + "': " +
                                     Utils::formatErrorCode(exists_ec);
             rollback();
             return {false, err};
@@ -344,12 +310,12 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
         const bool is_dir = exists && std::filesystem::is_directory(entry.target, dir_ec);
         if (dir_ec || is_dir) {
             const std::string err = "Target path is not a replaceable file: '" +
-                                    fromUtf8Path(entry.target) + "'";
+                                    Utils::fromUtf8Path(entry.target) + "'";
             rollback();
             return {false, err};
         }
         entry.had_existing = exists;
-        entry.backup_path = appendUtf8Suffix(entry.target, "~");
+        entry.backup_path = Utils::appendUtf8Suffix(entry.target, "~");
     }
 
     backed_up_paths_.clear();
@@ -408,8 +374,8 @@ bool AtomicFileTransaction::rollback(std::string* error_out) {
             std::string restore_err;
             if (!moveFileReplace(entry.backup_path, entry.target, &restore_err)) {
                 spdlog::error("[AtomicFile] Failed to restore backup '{}' -> '{}': {}",
-                              fromUtf8Path(entry.backup_path),
-                              fromUtf8Path(entry.target), restore_err);
+                              Utils::fromUtf8Path(entry.backup_path),
+                              Utils::fromUtf8Path(entry.target), restore_err);
                 failed_restores_.push_back(entry.backup_path);
                 if (!combined_errors.empty()) {
                     combined_errors += "; ";

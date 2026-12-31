@@ -29,6 +29,7 @@
 #include "Services/Map/MapCleanupService.h"
 #include "Services/Map/MapEditingService.h"
 #include "Services/MapMergeService.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/IPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
@@ -440,8 +441,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     putGround(srcMap, fx, {0, 0, 7})->setHouseId(5);
     putGround(srcMap, fx, {1, 0, 7})->addHouseExitId(5);
     EditorSession session(std::make_unique<MapInstance>(std::move(dstOwned)), 2);
-    MapMergeService merger;
-    const auto res = merger.merge(session, srcMap, {{20, 20, 0}, true});
+    const auto res = TestSupport::runMergeForTest(session, srcMap, {{20, 20, 0}, true});
     require(res.success && res.tiles_merged == 2 &&
                 dstMap->getTile({20, 20, 7})->getHouseId() == 0 &&
                 !dstMap->getTile({21, 20, 7})->isHouseExit() &&
@@ -639,13 +639,11 @@ void testMapMergeZeroTilesLeavesDocumentClean(const Fixtures &fx) {
   require(!session.isModified() && dstMap->getRevision() == dstRevBefore,
           "Fresh EditorSession must start unmodified");
 
-  MapMergeService merger;
-
   // 1. Empty source map (both merge and overwrite modes) must leave document clean.
   ChunkedMap emptySrc;
   emptySrc.createNew(16, 16, 1098, 2, 3, 57);
   for (bool overwrite : {false, true}) {
-    const auto res = merger.merge(session, emptySrc, {{0, 0, 0}, overwrite});
+    const auto res = TestSupport::runMergeForTest(session, emptySrc, {{0, 0, 0}, overwrite});
     require(res.success && res.tiles_merged == 0 && res.tiles_skipped == 0 &&
                 !session.isModified() && dstMap->getRevision() == dstRevBefore,
             "Zero-tile empty-source merge must not mark target modified");
@@ -657,18 +655,18 @@ void testMapMergeZeroTilesLeavesDocumentClean(const Fixtures &fx) {
   putGround(populatedSrc, fx, {1, 2, 7});
   putGround(populatedSrc, fx, {3, 4, 7});
 
-  const auto oobXy = merger.merge(session, populatedSrc, {{100, 100, 0}, true});
+  const auto oobXy = TestSupport::runMergeForTest(session, populatedSrc, {{100, 100, 0}, true});
   require(oobXy.success && oobXy.tiles_merged == 0 && oobXy.tiles_skipped == 2 &&
               !session.isModified() && dstMap->getRevision() == dstRevBefore,
           "Out-of-bounds XY merge skipping all tiles must not mark target modified");
 
-  const auto oobZ = merger.merge(session, populatedSrc, {{0, 0, 10}, false});
+  const auto oobZ = TestSupport::runMergeForTest(session, populatedSrc, {{0, 0, 10}, false});
   require(oobZ.success && oobZ.tiles_merged == 0 && oobZ.tiles_skipped == 2 &&
               !session.isModified() && dstMap->getRevision() == dstRevBefore,
           "Out-of-bounds Z merge skipping all tiles must not mark target modified");
 
   // 3. Positive control: an in-bounds merge DOES merge tiles and mark modified.
-  const auto inBounds = merger.merge(session, populatedSrc, {{20, 20, 0}, false});
+  const auto inBounds = TestSupport::runMergeForTest(session, populatedSrc, {{20, 20, 0}, false});
   require(inBounds.success && inBounds.tiles_merged == 2 &&
               inBounds.tiles_skipped == 0 && session.isModified() &&
               dstMap->getRevision() != dstRevBefore &&

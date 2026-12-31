@@ -55,6 +55,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/AppWiringTestRig.h"
 #include "Tests/GpuTestContext.h"
 #include "Tests/LocalAssetsFixture.h"
 #include "Tests/RenderCacheTestHelpers.h"
@@ -90,10 +91,10 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace MapEditor;
-using TestSupport::RenderCacheHelpers::countPixelDiffs;
-using TestSupport::RenderCacheHelpers::readTarget;
-using TestSupport::RenderCacheHelpers::renderCachedChunk;
-using TestSupport::RenderCacheHelpers::renderDynamicChunk;
+using ::TestSupport::RenderCacheHelpers::countPixelDiffs;
+using ::TestSupport::RenderCacheHelpers::readTarget;
+using ::TestSupport::RenderCacheHelpers::renderCachedChunk;
+using ::TestSupport::RenderCacheHelpers::renderDynamicChunk;
 
 void require(bool cond, const std::string &msg) {
   if (!cond) {
@@ -101,7 +102,7 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
-void testLargeSprite1525Gpu(TestSupport::GpuTestContext &ctx,
+void testLargeSprite1525Gpu(::TestSupport::GpuTestContext &ctx,
                             const fs::path &catalog_path) {
   std::string err;
   auto store = IO::ProtobufSpriteStore::createFromCatalogFile(catalog_path, err);
@@ -197,7 +198,7 @@ void testLargeSprite1525Gpu(TestSupport::GpuTestContext &ctx,
 }
 
 void testReal1525IdleAnimatedCreatureParity(
-    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    ::TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
     Rendering::GpuStagingRing &staging, const fs::path &client_dir) {
   Services::ClientDataService cd;
   Domain::ClientVersion cv;
@@ -321,15 +322,6 @@ fs::path findBundledDataDir() {
   return bundled;
 }
 
-struct LocalPlatformPaths final : Core::IPlatformPaths {
-  fs::path base_dir;
-  fs::path pref_dir;
-  LocalPlatformPaths(fs::path base, fs::path pref)
-      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
-  fs::path getBaseDir() const override { return base_dir; }
-  fs::path getPrefDir() const override { return pref_dir; }
-};
-
 struct ForceDynamicOverrideProvider final : Domain::ITileOverrideProvider {
   [[nodiscard]] bool hasOverridesInChunk(int32_t, int32_t,
                                          int16_t) const noexcept override {
@@ -338,166 +330,6 @@ struct ForceDynamicOverrideProvider final : Domain::ITileOverrideProvider {
   [[nodiscard]] const Domain::Tile *
   findOverrideTile(int32_t, int32_t, int16_t) const noexcept override {
     return nullptr;
-  }
-};
-
-struct RealGpuWorldRig {
-  TestHarness::ScopedTempDir tmp;
-  LocalPlatformPaths platform_paths;
-  Services::StoragePaths storage_paths;
-  Services::SettingsRegistry settings_registry;
-  Services::UserFeedback::FeedbackService feedback_service;
-  ClientVersionManager version_manager;
-  AppStateManager state_manager;
-  Rendering::RenderingManager rendering_manager;
-  AppLogic::MapTabManager tab_manager;
-  Brushes::BrushSystem brush_system;
-  AppLogic::CanvasModeCoordinator mode_coordinator;
-  UIComponentContainer ui;
-  DialogContainer dialogs;
-  SearchMediator search_mediator;
-  ReplaceMediator replace_mediator;
-  AppLogic::SessionLifecycleManager session_lifecycle;
-  std::unique_ptr<SessionWiringService> session_wiring;
-  std::unique_ptr<AppLogic::CloseFlowCoordinator> close_flow;
-  bool shutdown_done = false;
-  // MUST BE LAST: joins background worker threads before any collaborator unwinds.
-  AppLogic::OperationCoordinator op_coord;
-
-  RealGpuWorldRig(std::string_view prefix, const fs::path &shader_dir)
-      : tmp(prefix), platform_paths(tmp.path, tmp.path / "cfg"),
-        storage_paths(&platform_paths), settings_registry(storage_paths),
-        mode_coordinator(
-            brush_system.getController(),
-            AppLogic::CanvasModeCoordinator::makeTabSessionCallbacks(
-                tab_manager)) {
-    std::error_code ec;
-    fs::create_directories(platform_paths.pref_dir, ec);
-    require(settings_registry.load(), "SettingsRegistry::load failed");
-
-    rendering_manager.setShaderDirectory(shader_dir);
-    require(rendering_manager.initializeGpu(
-                nullptr, Rendering::GpuDevice::Options{.debug_mode = true}),
-            "RenderingManager::initializeGpu(headless) failed");
-    rendering_manager.setTechnicalItemRegistry(
-        &settings_registry.getTechnicalItems());
-    brush_system.setConfigService(&settings_registry.getConfig());
-
-    ui = UIFactory::create(UIFactoryContext{
-        .settings_registry = settings_registry,
-        .tab_manager = tab_manager,
-        .mode_coordinator = mode_coordinator,
-        .state_manager = state_manager,
-        .brush_system = brush_system,
-        .operation_coordinator = op_coord,
-        .rendering_manager = &rendering_manager,
-        .platform_manager = nullptr,
-        .feedback_sink = &feedback_service,
-        .storage_paths_override = storage_paths,
-        .enable_visual_disk_cache = false,
-    });
-
-    session_wiring =
-        std::make_unique<SessionWiringService>(SessionWiringService::Context{
-            .version_manager = &version_manager,
-            .rendering_manager = &rendering_manager,
-            .tab_manager = &tab_manager,
-            .view_settings = &settings_registry.getViewSettings(),
-            .settings_registry = &settings_registry,
-            .state_manager = &state_manager,
-            .brush_system = &brush_system,
-            .ui = &ui,
-            .dialogs = &dialogs,
-            .search_mediator = &search_mediator,
-            .replace_mediator = &replace_mediator,
-        });
-
-    close_flow = std::make_unique<AppLogic::CloseFlowCoordinator>(
-        AppLogic::CloseFlowCoordinator::Dependencies{
-            .tab_manager = &tab_manager,
-            .session_lifecycle = &session_lifecycle,
-            .state_manager = &state_manager,
-            .version_registry = &settings_registry.getVersionRegistry(),
-            .app_settings = &settings_registry.getAppSettings(),
-            .feedback_sink = &feedback_service,
-            .hooks =
-                AppLogic::CloseFlowCoordinator::ActionHooks{
-                    .is_operation_blocking =
-                        [this]() { return op_coord.isRunning(); },
-                },
-        });
-
-    CallbackMediator::wireAll(makeContext());
-  }
-
-  ~RealGpuWorldRig() { cleanShutdown(); }
-
-  RealGpuWorldRig(const RealGpuWorldRig &) = delete;
-  RealGpuWorldRig &operator=(const RealGpuWorldRig &) = delete;
-
-  [[nodiscard]] AppWiringContext makeContext() noexcept {
-    return AppWiringContext{
-        .state_manager = &state_manager,
-        .version_manager = &version_manager,
-        .tab_manager = &tab_manager,
-        .settings_registry = &settings_registry,
-        .brush_system = &brush_system,
-        .mode_coordinator = &mode_coordinator,
-        .rendering_manager = &rendering_manager,
-        .platform_manager = nullptr,
-        .feedback_service = &feedback_service,
-        .ui = &ui,
-        .dialogs = &dialogs,
-        .session_lifecycle = &session_lifecycle,
-        .session_wiring = session_wiring.get(),
-        .close_flow = close_flow.get(),
-        .operation_coordinator = &op_coord,
-        .search_mediator = &search_mediator,
-        .replace_mediator = &replace_mediator,
-    };
-  }
-
-  void cleanShutdown() noexcept {
-    if (shutdown_done) {
-      return;
-    }
-    shutdown_done = true;
-    op_coord.shutdown();
-    if (close_flow) {
-      close_flow->cancel();
-    }
-    dialogs.client_config_controller.close();
-    dialogs.export_minimap_controller.cancelPending();
-    dialogs.import_controller.cancelPending();
-    dialogs.import_monsters_controller.cancelPending();
-    dialogs.cleanup_controller.cancelPending();
-    dialogs.map_parity_validator_controller.stopScan();
-    dialogs.spawn_validator_dialog.resetSessionState();
-    feedback_service.cancelAllPendingModals();
-    ui.cancelPendingFileDialogs();
-
-    if (rendering_manager.isGpuInitialized()) {
-      if (auto *dev = rendering_manager.getGpuDevice(); dev && dev->isValid()) {
-        (void)dev->waitForIdle();
-      }
-    }
-
-    search_mediator.onClientUnloaded();
-    replace_mediator.onClientUnloaded();
-    if (ui.workspace_controller) {
-      ui.workspace_controller->unbindSession();
-    }
-    PropertiesWiring::cancelAll(&dialogs);
-    dialogs.set_outfit.close();
-    (void)tab_manager.extractAllSessions();
-    tab_manager.setClientData(nullptr);
-
-    ui.releaseGpuResources();
-    rendering_manager.release();
-    brush_system.getRegistry().setClientDataService(nullptr);
-    brush_system.getTilesetService().setClientDataService(nullptr);
-    version_manager.releaseAll();
-    rendering_manager.shutdownGpu();
   }
 };
 
@@ -530,7 +362,12 @@ bool testAsyncWorldOtbmLoadAndRender1525(const fs::path &client_dir,
               Utils::fromUtf8Path(data_root));
 
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
-  RealGpuWorldRig rig("tme_local_async_world_1525", shader_dir);
+  MapEditor::TestSupport::AppWiringTestRig rig(
+      "tme_local_async_world_1525",
+      {.shader_dir = shader_dir,
+       .init_gpu = true,
+       .gpu_debug = true,
+       .bind_mock_file_dialogs = false});
 
   Domain::ClientVersion cv;
   cv.setIndex(3u);
@@ -820,17 +657,17 @@ bool testAsyncWorldOtbmLoadAndRender1525(const fs::path &client_dir,
 int main() {
   try {
     const auto root_dir =
-        TestSupport::LocalAssets::requireLocalAssetsRootOrSkip(
+        ::TestSupport::LocalAssets::requireLocalAssetsRootOrSkip(
             "LocalAssetsGpuTests");
     if (!root_dir.has_value()) {
-      return TestSupport::LocalAssets::kSkipReturnCode;
+      return ::TestSupport::LocalAssets::kSkipReturnCode;
     }
 
     const fs::path client_dir = *root_dir / "tibia-client-15.25.0a00a0";
     const fs::path catalog_path = client_dir / "assets" / "catalog-content.json";
     std::error_code ec;
     if (!fs::exists(catalog_path, ec)) {
-      return TestSupport::LocalAssets::reportSkippedDataset(
+      return ::TestSupport::LocalAssets::reportSkippedDataset(
           "LocalAssetsGpuTests",
           "tibia-client-15.25.0a00a0/assets/catalog-content.json not found under " +
               MapEditor::Utils::fromUtf8Path(*root_dir));
@@ -838,7 +675,7 @@ int main() {
 
     const auto shader_dir = Services::StoragePaths{}.findBundledShadersDir();
     {
-      TestSupport::GpuTestContext ctx(true);
+      ::TestSupport::GpuTestContext ctx(true);
       Rendering::GpuPipelineCache pipelines;
       require(pipelines.initialize(ctx.device().handle(), shader_dir),
               "GpuPipelineCache::initialize failed");
@@ -856,66 +693,9 @@ int main() {
 
     bool ran_world = false;
     {
-      // Capture SDL_GPU / D3D12 validation messages without creating a second
-      // competing SDL_GPUDevice (which would trigger false D3D12 live-object
-      // warnings on the shared per-adapter ID3D12Device when rig shuts down).
-      struct ScopedGpuValidationCapture {
-        SDL_LogOutputFunction prev_fn = nullptr;
-        void *prev_userdata = nullptr;
-        SDL_LogPriority prev_prio = SDL_LOG_PRIORITY_INFO;
-        bool video_init = false;
-        std::mutex mu;
-        std::vector<std::string> errors;
-
-        ScopedGpuValidationCapture() {
-          video_init = SDL_InitSubSystem(SDL_INIT_VIDEO);
-          SDL_GetLogOutputFunction(&prev_fn, &prev_userdata);
-          prev_prio = SDL_GetLogPriority(SDL_LOG_CATEGORY_GPU);
-          SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_INFO);
-          SDL_SetLogOutputFunction(&logHook, this);
-        }
-        ~ScopedGpuValidationCapture() {
-          SDL_SetLogOutputFunction(prev_fn, prev_userdata);
-          SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, prev_prio);
-          if (video_init) {
-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
-          }
-        }
-        static void SDLCALL logHook(void *ud, int cat, SDL_LogPriority prio,
-                                    const char *msg) {
-          auto *self = static_cast<ScopedGpuValidationCapture *>(ud);
-          if (!self) return;
-          if (self->prev_fn) self->prev_fn(self->prev_userdata, cat, prio, msg);
-          if (cat != SDL_LOG_CATEGORY_GPU || !msg) return;
-          const std::string_view sv(msg);
-          if (sv.find("WinPixEventRuntime.dll") != std::string_view::npos) {
-            return;
-          }
-          if (prio >= SDL_LOG_PRIORITY_ERROR ||
-              (prio == SDL_LOG_PRIORITY_WARN &&
-               (sv.find("D3D12") != std::string_view::npos ||
-                sv.find("validation") != std::string_view::npos ||
-                sv.find("Validation") != std::string_view::npos ||
-                sv.find("VUID-") != std::string_view::npos ||
-                sv.find("ERROR") != std::string_view::npos ||
-                sv.find("WARNING") != std::string_view::npos ||
-                sv.find("SDL_GPU") != std::string_view::npos))) {
-            std::lock_guard<std::mutex> lock(self->mu);
-            self->errors.emplace_back(msg);
-          }
-        }
-        void assertZeroErrors() {
-          std::lock_guard<std::mutex> lock(mu);
-          if (errors.empty()) return;
-          std::string joined = "SDL_GPU validation errors detected (" +
-                               std::to_string(errors.size()) + "):\n";
-          for (const auto &e : errors) joined += "  " + e + "\n";
-          throw std::runtime_error(joined);
-        }
-      } validation_capture;
-
+      ::TestSupport::GpuValidationLogCapture validation_capture;
       ran_world = testAsyncWorldOtbmLoadAndRender1525(client_dir, shader_dir);
-      validation_capture.assertZeroErrors();
+      validation_capture.assertZeroValidationErrors();
     }
 
     std::cout << "LocalAssetsGpuTests PASSED (" << (ran_world ? 3 : 2)

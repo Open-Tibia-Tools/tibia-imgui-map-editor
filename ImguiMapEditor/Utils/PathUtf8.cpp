@@ -44,87 +44,6 @@ normalizeCanonicalPath(const std::filesystem::path &path) {
   return norm;
 }
 
-#ifndef _WIN32
-[[nodiscard]] char32_t foldLatinCodepoint(char32_t cp) noexcept {
-  if (cp >= U'A' && cp <= U'Z') {
-    return cp + (U'a' - U'A');
-  }
-  // Latin-1 Supplement uppercase: U+00C0..U+00DE excluding U+00D7 (multiplication sign)
-  if (cp >= 0x00C0u && cp <= 0x00DEu && cp != 0x00D7u) {
-    return cp + 0x20u;
-  }
-  // Latin Extended-A uppercase/lowercase pairs (even = upper for 0x0100..0x0136
-  // excluding U+0130 'İ', and 0x014A..0x0176; odd = upper for 0x0139..0x0147,
-  // 0x0179..0x017D; 0x0178 -> 0x00FF)
-  if (cp == 0x0178u) {
-    return 0x00FFu;
-  }
-  if ((cp >= 0x0100u && cp <= 0x0136u && cp != 0x0130u && (cp % 2u) == 0u) ||
-      (cp >= 0x014Au && cp <= 0x0176u && (cp % 2u) == 0u)) {
-    return cp + 1u;
-  }
-  if ((cp >= 0x0139u && cp <= 0x0147u && (cp % 2u) == 1u) ||
-      (cp >= 0x0179u && cp <= 0x017Du && (cp % 2u) == 1u)) {
-    return cp + 1u;
-  }
-  return cp;
-}
-
-[[nodiscard]] std::string foldUtf8PathForCompare(std::string_view utf8) {
-  std::string out;
-  out.reserve(utf8.size());
-  size_t i = 0;
-  const size_t n = utf8.size();
-  while (i < n) {
-    const uint8_t b0 = static_cast<uint8_t>(utf8[i]);
-    if (b0 < 0x80u) {
-      out.push_back(static_cast<char>(foldLatinCodepoint(b0)));
-      ++i;
-      continue;
-    }
-    if (b0 >= 0xC2u && b0 <= 0xDFu && i + 1u < n) {
-      const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1u]);
-      if ((b1 & 0xC0u) == 0x80u) {
-        const char32_t cp =
-            (static_cast<char32_t>(b0 & 0x1Fu) << 6u) |
-            static_cast<char32_t>(b1 & 0x3Fu);
-        detail::appendUtf8Codepoint(out, foldLatinCodepoint(cp));
-        i += 2u;
-        continue;
-      }
-    } else if (b0 >= 0xE0u && b0 <= 0xEFu && i + 2u < n) {
-      const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1u]);
-      const uint8_t b2 = static_cast<uint8_t>(utf8[i + 2u]);
-      const bool valid_b1 =
-          (b0 == 0xE0u) ? (b1 >= 0xA0u && b1 <= 0xBFu)
-                        : (b0 == 0xEDu ? (b1 >= 0x80u && b1 <= 0x9Fu)
-                                       : ((b1 & 0xC0u) == 0x80u));
-      if (valid_b1 && (b2 & 0xC0u) == 0x80u) {
-        out.append(utf8.substr(i, 3u));
-        i += 3u;
-        continue;
-      }
-    } else if (b0 >= 0xF0u && b0 <= 0xF4u && i + 3u < n) {
-      const uint8_t b1 = static_cast<uint8_t>(utf8[i + 1u]);
-      const uint8_t b2 = static_cast<uint8_t>(utf8[i + 2u]);
-      const uint8_t b3 = static_cast<uint8_t>(utf8[i + 3u]);
-      const bool valid_b1 =
-          (b0 == 0xF0u) ? (b1 >= 0x90u && b1 <= 0xBFu)
-                        : (b0 == 0xF4u ? (b1 >= 0x80u && b1 <= 0x8Fu)
-                                       : ((b1 & 0xC0u) == 0x80u));
-      if (valid_b1 && (b2 & 0xC0u) == 0x80u && (b3 & 0xC0u) == 0x80u) {
-        out.append(utf8.substr(i, 4u));
-        i += 4u;
-        continue;
-      }
-    }
-    out.push_back(utf8[i]);
-    ++i;
-  }
-  return out;
-}
-#endif
-
 } // namespace
 
 void appendUniqueStrings(std::vector<std::string> &dst,
@@ -223,8 +142,7 @@ bool equalsPathIgnoreCase(const std::filesystem::path &a,
   }
   return wa == wb;
 #else
-  return foldUtf8PathForCompare(toGenericUtf8Path(na)) ==
-         foldUtf8PathForCompare(toGenericUtf8Path(nb));
+  return toGenericUtf8Path(na) == toGenericUtf8Path(nb);
 #endif
 }
 

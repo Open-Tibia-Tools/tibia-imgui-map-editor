@@ -3,14 +3,17 @@
 #include "Domain/House.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "Domain/MapInstance.h"
 #include "Domain/OtbmVersion.h"
 #include "Domain/Spawn.h"
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "IO/ZonesXmlWriter.h"
+#include "Services/Map/MapBackupService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -310,6 +313,92 @@ void testCancelDuringZonesXmlWriteRollsBackAtomicTransaction() {
   std::cout << "[PASS] Mid-zones XML write cancel rolls back full transaction\n";
 }
 
+void testAlwaysMakeBackupInPlaceVsSaveAsAndCollisionDeduplication() {
+  TestHarness::ScopedTempDir tmp("tme_backup_archive");
+  const fs::path map_dir =
+      tmp.path / Utils::toUtf8Path(
+                     "pasta;backup_a\xC3\xA7\xC3\xA3o_\xC3\xA7\xC3\xA9\xC3\xB3\xC3\xAA");
+  fs::create_directories(map_dir);
+  const fs::path map_path =
+      map_dir / Utils::toUtf8Path("mapa;cora\xC3\xA7\xC3\xA3o~v1.otbm");
+
+  auto map = std::make_unique<Domain::ChunkedMap>();
+  map->createNew(64, 64, 1098,
+                 Domain::toRawOtbmVersion(Domain::OtbmVersion::V3), 3, 57,
+                 "Backup test map");
+  map->setFilename(Utils::fromUtf8Path(map_path));
+  map->getOrCreateTile(Domain::Position(10, 10, 7))
+      ->setGround(std::make_unique<Domain::Item>(100));
+  map->setHouseFile("mapa;cora\xC3\xA7\xC3\xA3o~v1-house.xml");
+  Domain::MapInstance instance(std::move(map));
+  instance.setFilePath(map_path);
+
+  Services::MapSavingService saver;
+
+  const auto init_res = saver.save(
+      map_path, *instance.getMap(),
+      Services::MapSaveOptions{
+          .emit_empty_sidecars = true,
+          .always_make_backup = true,
+          .is_save_as = false,
+      });
+  require(init_res.success && init_res.archived_backups.empty(),
+          "Initial save to new path must succeed with no prior backups to archive");
+
+  const auto inplace_res = saver.save(
+      map_path, *instance.getMap(),
+      Services::MapSaveOptions{
+          .emit_empty_sidecars = true,
+          .always_make_backup = true,
+          .is_save_as = false,
+      });
+  require(inplace_res.success, "In-place save failed: " + inplace_res.error);
+  require(inplace_res.archived_backups.size() >= 2u,
+          "always_make_backup=true on in-place save must archive timestamped OTBM + sidecar backups");
+  for (const auto &arch : inplace_res.archived_backups) {
+    require(fs::exists(arch),
+            "Archived backup must exist: " + Utils::fromUtf8Path(arch));
+    const std::string arch_name = Utils::fromUtf8Path(arch.filename());
+    require(!arch_name.ends_with("~"),
+            "Archived backup must not retain trailing '~': " + arch_name);
+  }
+  require(!fs::exists(Utils::appendUtf8Suffix(map_path, "~")),
+          "Temp '~' file must be renamed away after archiving");
+
+  const fs::path bak1 = map_dir / "same_sec.otbm~";
+  writeBytes(bak1, "GEN_1");
+  const auto arch1 = Services::MapBackupService::archiveTempBackups(
+      std::array<fs::path, 1>{bak1}, "2026-12-31-12-00-00");
+  require(arch1.success && arch1.archived_paths.size() == 1u &&
+              readBytes(arch1.archived_paths[0]) == "GEN_1",
+          "First same-second archive failed");
+
+  writeBytes(bak1, "GEN_2");
+  const auto arch2 = Services::MapBackupService::archiveTempBackups(
+      std::array<fs::path, 1>{bak1}, "2026-12-31-12-00-00");
+  require(arch2.success && arch2.archived_paths.size() == 1u &&
+              arch2.archived_paths[0] != arch1.archived_paths[0] &&
+              readBytes(arch1.archived_paths[0]) == "GEN_1" &&
+              readBytes(arch2.archived_paths[0]) == "GEN_2",
+          "Second same-second archive must deduplicate filename without overwriting first");
+
+  const fs::path save_as_path = map_dir / "copy_target.otbm";
+  writeBytes(save_as_path, "OLD_COPY");
+  const auto save_as_res = saver.save(
+      save_as_path, *instance.getMap(),
+      Services::MapSaveOptions{
+          .derive_fresh_sidecar_names = true,
+          .always_make_backup = true,
+          .is_save_as = true,
+      });
+  require(save_as_res.success && save_as_res.archived_backups.empty(),
+          "Save As must NOT archive timestamped backups even when always_make_backup is true");
+  require(!fs::exists(Utils::appendUtf8Suffix(save_as_path, "~")),
+          "Save As must remove temporary '~' backup");
+
+  std::cout << "[PASS] always_make_backup in-place archival, collision dedup & Save As exclusion\n";
+}
+
 } // namespace
 
 int main() {
@@ -318,6 +407,7 @@ int main() {
     testCancelDuringSidecarWriteRollsBackAtomicTransaction();
     testOtbmIdConverterCancelPreservesOutput();
     testCancelDuringZonesXmlWriteRollsBackAtomicTransaction();
+    testAlwaysMakeBackupInPlaceVsSaveAsAndCollisionDeduplication();
     std::cout << "ALL OtbmWriterCancelTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

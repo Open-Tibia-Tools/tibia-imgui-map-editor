@@ -1,5 +1,5 @@
 #include "WaypointXmlWriter.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include <pugixml.hpp>
 #include <system_error>
 
@@ -30,7 +30,7 @@ bool WaypointXmlWriter::write(
         std::filesystem::create_directories(parent, ec);
         if (ec) {
             if (error_out) {
-                *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+                *error_out = "Failed to create directory '" + Utils::fromUtf8Path(parent) +
                              "': " + Utils::formatErrorCode(ec);
             }
             return false;
@@ -41,7 +41,7 @@ bool WaypointXmlWriter::write(
     pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
     if (!decl) {
         if (error_out) {
-            *error_out = "Failed to create XML declaration for '" + fromUtf8Path(path) + "'";
+            *error_out = "Failed to create XML declaration for '" + Utils::fromUtf8Path(path) + "'";
         }
         return false;
     }
@@ -51,7 +51,7 @@ bool WaypointXmlWriter::write(
     pugi::xml_node root = doc.append_child("waypoints");
     if (!root) {
         if (error_out) {
-            *error_out = "Failed to create <waypoints> root node for '" + fromUtf8Path(path) + "'";
+            *error_out = "Failed to create <waypoints> root node for '" + Utils::fromUtf8Path(path) + "'";
         }
         return false;
     }
@@ -82,7 +82,7 @@ bool WaypointXmlWriter::write(
     }
     if (!doc.save_file(path.c_str(), "\t", pugi::format_default, pugi::encoding_utf8)) {
         if (error_out) {
-            *error_out = "Failed to write waypoints XML to '" + fromUtf8Path(path) + "'";
+            *error_out = "Failed to write waypoints XML to '" + Utils::fromUtf8Path(path) + "'";
         }
         return false;
     }

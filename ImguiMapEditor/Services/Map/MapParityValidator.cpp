@@ -465,38 +465,9 @@ const ParityScanReport &MapParityValidator::scan(
 const ParityScanReport &MapParityValidator::scanWithRules(
     const Domain::ChunkedMap &map, const Domain::EffectiveFormatRules &rules,
     const Domain::ItemDefinitionStore *catalog, uint64_t catalog_epoch) {
-  cancelScan();
-  const auto start_clock = std::chrono::steady_clock::now();
-
-  const Domain::MapFormatProfile &profile = map.getFormatProfile();
-  const bool catalog_available =
-      catalog != nullptr && !catalog->getItemTypes().empty();
-  const uint64_t rules_hash =
-      computeFormatRulesHash(profile, rules, catalog_available);
-  const uint64_t map_instance_id = map.getInstanceId();
-
-  const bool first_scan_for_map =
-      (cached_map_instance_id_ != map_instance_id) ||
-      (cached_format_rules_hash_ != rules_hash) ||
-      (cached_catalog_epoch_ != catalog_epoch);
-  if (first_scan_for_map) {
-    chunk_cache_.clear();
-    cached_map_instance_id_ = map_instance_id;
-    cached_format_rules_hash_ = rules_hash;
-    cached_catalog_epoch_ = catalog_epoch;
+  startScanWithRules(map, rules, catalog, catalog_epoch);
+  while (!step(std::chrono::hours(24))) {
   }
-
-  const uint64_t gen = ++scan_generation_;
-  ParityScanStats stats;
-
-  map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
-    if (!chunk || chunk->isEmpty()) return;
-    (void)scanOrReuseChunk(*chunk, z, profile, rules, catalog,
-                           catalog_available, rules_hash, catalog_epoch, gen,
-                           stats);
-  });
-
-  finalizeScanReport(map, profile, rules, gen, stats, start_clock);
   return last_report_;
 }
 
@@ -547,16 +518,7 @@ void MapParityValidator::startScanWithRules(
   active_scan_.cursor = 0u;
   active_scan_.stats = {};
   active_scan_.issues_found_so_far = 0u;
-  active_scan_.chunks.clear();
-
-  map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
-    if (!chunk || chunk->isEmpty()) return;
-    active_scan_.chunks.push_back(Domain::ChunkCoord{
-        Domain::floorDivChunk(chunk->world_x),
-        Domain::floorDivChunk(chunk->world_y),
-        z,
-    });
-  });
+  active_scan_.chunks = map.collectNonEmptyChunkCoords();
 }
 
 bool MapParityValidator::step(std::chrono::steady_clock::duration budget) {

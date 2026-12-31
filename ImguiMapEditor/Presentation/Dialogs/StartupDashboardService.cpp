@@ -47,10 +47,7 @@ bool pathsEqual(const std::filesystem::path &a,
 }
 
 std::string normalizeSidecarDisplayName(std::string_view raw) {
-  if (raw.empty() || Utils::isValidUtf8(raw)) {
-    return std::string(raw);
-  }
-  return Utils::win1252ToUtf8(raw);
+  return Utils::normalizeLegacyBytesToUtf8(raw);
 }
 
 bool isOtbmV5OrV6ProtobufItems(uint32_t otbm_version, uint32_t items_major,

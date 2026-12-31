@@ -23,7 +23,6 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientVersionRegistry.h"
-#include "Services/ClipboardService.h"
 #include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/RecentLocationsService.h"
@@ -212,9 +211,6 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.map_panel->setHighlightSettings(&app_settings.highlight);
   components.map_panel->setBrushController(&brush_controller);
   components.map_panel->setModeCoordinator(&ctx.mode_coordinator);
-
-  components.clipboard_service = std::make_unique<Services::ClipboardService>(
-      ctx.tab_manager.getCopyBuffer());
 }
 
 void createOperationsAndRibbon(const UIFactoryContext &ctx,
@@ -330,8 +326,7 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
   components.main_window = std::make_unique<Presentation::MainWindow>(
       settings.getViewSettings(), *components.map_panel,
       *components.ingame_box_window, *components.menu_bar, &ctx.tab_manager);
-  components.main_window->setClipboardService(
-      components.clipboard_service.get());
+  components.main_window->setClipboardService(&ctx.tab_manager.getClipboard());
   components.main_window->setBrushController(&brush_controller);
   components.main_window->setSelectionSettings(
       &settings.getSelectionSettings());

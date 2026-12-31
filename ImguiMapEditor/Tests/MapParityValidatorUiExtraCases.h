@@ -28,6 +28,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
@@ -66,14 +67,7 @@ inline void requireExtra(bool cond, const std::string &msg) {
   }
 }
 
-struct TempPlatformPaths final : Core::IPlatformPaths {
-  fs::path base_dir;
-  fs::path pref_dir;
-  TempPlatformPaths(fs::path base, fs::path pref)
-      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
-  fs::path getBaseDir() const override { return base_dir; }
-  fs::path getPrefDir() const override { return pref_dir; }
-};
+using TempPlatformPaths = MapEditor::TestSupport::TempPlatformPaths;
 
 inline void clickAt(auto &&step_frame, float x, float y) {
   ImGuiIO &io = ImGui::GetIO();

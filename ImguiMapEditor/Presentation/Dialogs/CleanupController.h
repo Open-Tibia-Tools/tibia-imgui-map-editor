@@ -37,17 +37,11 @@ public:
   struct Context {
     Core::ISessionTabProvider *tab_manager = nullptr;
     Services::ClientDataService *client_data = nullptr;
-    std::function<Services::ClientDataService *()> resolve_client_data;
     Rendering::RenderingManager *rendering_manager = nullptr;
     Brushes::BrushSystem *brush_system = nullptr;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
     Core::UserFeedback::IOperationRunner *operation_runner = nullptr;
   };
-
-  void setOperationRunner(
-      Core::UserFeedback::IOperationRunner *runner) noexcept {
-    operation_runner_ = runner;
-  }
 
   void cancelPending() noexcept { owner_.cancelPending(); }
 
@@ -61,7 +55,6 @@ private:
   void executeCleanup(CleanupType type, uint64_t session_id,
                       const Context &ctx);
 
-  Core::UserFeedback::IOperationRunner *operation_runner_ = nullptr;
   Core::ScopedOwner owner_;
 };
 

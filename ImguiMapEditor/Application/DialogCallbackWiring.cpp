@@ -113,14 +113,6 @@ void wireCoreDialogsAndServices(const AppWiringContext &ctx) {
   if (ctx.brush_system) {
     dialogs.preferences.setBrushSettings(
         &ctx.brush_system->getSettingsService());
-    dialogs.import_monsters_controller.setDefinitionImportServices(
-        &ctx.brush_system->getRegistry(),
-        &ctx.brush_system->getTilesetService(),
-        [pwm = ui ? ui->palette_window_manager.get() : nullptr]() {
-          if (pwm) {
-            pwm->refreshAfterCatalogMutation();
-          }
-        });
   }
 
   dialogs.preferences.setClientConfigCallback(

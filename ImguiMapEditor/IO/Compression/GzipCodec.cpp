@@ -1,5 +1,5 @@
 #include "GzipCodec.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <array>
@@ -58,18 +58,18 @@ bool inflateFileInternal(const std::filesystem::path& path,
     std::error_code ec;
     const uintmax_t file_size = std::filesystem::file_size(path, ec);
     if (ec) {
-        error = "Failed to stat GZIP file '" + fromUtf8Path(path) + "': " +
+        error = "Failed to stat GZIP file '" + Utils::fromUtf8Path(path) + "': " +
                 Utils::formatErrorCode(ec);
         return false;
     }
     if (file_size < kGzipMinFileSize) {
-        error = "File is too small to be a valid GZIP stream: " + fromUtf8Path(path);
+        error = "File is too small to be a valid GZIP stream: " + Utils::fromUtf8Path(path);
         return false;
     }
 
     std::ifstream in(path, std::ios::binary);
     if (!in.is_open()) {
-        error = "Failed to open GZIP file: " + fromUtf8Path(path);
+        error = "Failed to open GZIP file: " + Utils::fromUtf8Path(path);
         return false;
     }
 
@@ -109,13 +109,13 @@ bool inflateFileInternal(const std::filesystem::path& path,
             in.read(reinterpret_cast<char*>(in_buf.data()), static_cast<std::streamsize>(in_buf.size()));
             const std::streamsize got = in.gcount();
             if (in.bad()) {
-                error = "Read error while reading GZIP file: " + fromUtf8Path(path);
+                error = "Read error while reading GZIP file: " + Utils::fromUtf8Path(path);
                 out.clear();
                 return false;
             }
             if (got <= 0) {
                 if (!saw_stream_end) {
-                    error = "Truncated GZIP stream: " + fromUtf8Path(path);
+                    error = "Truncated GZIP stream: " + Utils::fromUtf8Path(path);
                     out.clear();
                     return false;
                 }

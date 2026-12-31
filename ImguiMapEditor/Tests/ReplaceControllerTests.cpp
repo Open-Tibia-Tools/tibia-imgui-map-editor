@@ -21,6 +21,7 @@
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/MapItemCollectorAndBrushScopeTests.h"
+#include "Tests/MockOperationRunner.h"
 #include "Tests/ReplaceControllerEdgeCaseTests.h"
 #include "Tests/ReplaceCrossClientRuleTests.h"
 #include "Tests/ReplaceTestFixtures.h"
@@ -678,12 +679,7 @@ void testTimeSlicedCancelLeavesCleanMapCleanAndBusyRunnerWarning() {
           "Expected pending confirmation for >2000 tile plan");
 
   // 1) Busy runner must preserve pending plan and post a Warning via IFeedbackSink
-  struct BusyRunner final : IOperationRunner {
-    bool isRunning() const noexcept override { return true; }
-    bool startAsync(AsyncOperationSpec) override { return false; }
-    bool startTimeSlicedTask(TimeSlicedJobSpec) override { return false; }
-    void requestCancel() noexcept override {}
-  } busy_runner;
+  TestSupport::BusyOperationRunner busy_runner;
   ctrl.setOperationRunner(&busy_runner);
   const auto busy_res = ctrl.confirmPendingExecute();
   require(busy_res.status == ReplaceApplyStatus::InvalidContext &&
@@ -694,28 +690,7 @@ void testTimeSlicedCancelLeavesCleanMapCleanAndBusyRunnerWarning() {
           "Busy runner rejection must post a Warning via IFeedbackSink");
 
   // 2) Step once (mutating tiles), then cancel -> rollback uses visual-only callback
-  struct NullReporter final : IProgressReporter {
-    void report(float, std::string_view, std::string_view) override {}
-    void setIndeterminate(std::string_view) override {}
-    bool isCancelled() const noexcept override { return cancelled; }
-    bool cancelled = false;
-  };
-  struct StepOnceCancelRunner final : IOperationRunner {
-    bool isRunning() const noexcept override { return false; }
-    bool startAsync(AsyncOperationSpec) override { return false; }
-    bool startTimeSlicedTask(TimeSlicedJobSpec spec) override {
-      NullReporter rep;
-      if (!spec.task || !spec.task->begin(rep)) return false;
-      (void)spec.task->step(std::chrono::nanoseconds(0), rep);
-      rep.cancelled = true;
-      spec.task->cancel();
-      if (spec.on_complete) {
-        spec.on_complete(JobState::Cancelled, {}, {});
-      }
-      return true;
-    }
-    void requestCancel() noexcept override {}
-  } cancel_runner;
+  TestSupport::StepOnceCancelOperationRunner cancel_runner;
   ctrl.setOperationRunner(&cancel_runner);
   feedback.clearStatus();
 

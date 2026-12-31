@@ -83,26 +83,6 @@ public:
     }
   };
 
-  /**
-   * Wire brush/tileset registries and palette-refresh callback for OT/RME
-   * creature definition import (optional; may also be supplied in Context).
-   */
-  void setDefinitionImportServices(
-      Brushes::BrushRegistry *brush_registry,
-      Services::TilesetService *tileset_service,
-      std::function<void()> on_catalog_mutated = {});
-
-  /**
-   * Execute spawns XML import into `map` inside a single HistoryManager
-   * undo/redo transaction according to `options.merge_mode`.
-   * Pure headless entry point (no ImGui / OpenGL required).
-   */
-  [[nodiscard]] static ImportResult
-  importSpawns(Domain::ChunkedMap &map,
-               Domain::History::HistoryManager &history,
-               const UI::ImportMonstersDialog::ImportOptions &options,
-               Services::ClientDataService *client_data = nullptr);
-
   [[nodiscard]] static ImportResult
   applyParsedSpawns(Domain::ChunkedMap &map,
                     Domain::History::HistoryManager &history,
@@ -156,9 +136,6 @@ private:
                          const UI::ImportMonstersDialog::ImportOptions &options,
                          const IO::ParsedSpawnFile &parsed);
 
-  Brushes::BrushRegistry *brush_registry_ = nullptr;
-  Services::TilesetService *tileset_service_ = nullptr;
-  std::function<void()> on_catalog_mutated_;
   Core::ScopedOwner async_owner_;
 };
 

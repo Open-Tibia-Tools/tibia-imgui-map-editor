@@ -22,22 +22,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-[[nodiscard]] std::vector<Domain::ChunkCoord>
-collectNonEmptyChunks(const Domain::ChunkedMap &map) {
-  std::vector<Domain::ChunkCoord> chunks;
-  map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
-    if (!chunk || chunk->isEmpty()) {
-      return;
-    }
-    chunks.push_back(Domain::ChunkCoord{
-        Domain::floorDivChunk(chunk->world_x),
-        Domain::floorDivChunk(chunk->world_y),
-        z,
-    });
-  });
-  return chunks;
-}
-
 class MapGroundBulkTask final : public Core::Jobs::ITimeSlicedTask {
 public:
   enum class Mode : uint8_t { Borderize, Randomize };
@@ -67,7 +51,7 @@ public:
       return false;
     }
 
-    chunks_ = collectNonEmptyChunks(*map_);
+    chunks_ = map_->collectNonEmptyChunkCoords();
     cursor_ = 0u;
     mutated_tiles_ = 0u;
     mutated_positions_.clear();

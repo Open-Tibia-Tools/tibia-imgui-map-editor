@@ -29,6 +29,7 @@
 #include "Services/Map/MapSavingService.h"
 #include "Services/Map/MapSidecarLoader.h"
 #include "Services/MapMergeService.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/LocalAssetsFixture.h"
 #include "Tests/TestTempDir.h"
 #include "UI/DTOs/SelectedMapInfo.h"
@@ -546,13 +547,12 @@ size_t testImportMapReal1525Fixture(const fs::path &root_dir) {
 
   MapEditor::AppLogic::EditorSession session(
       std::make_unique<MapInstance>(std::move(dst)), 99);
-  MapMergeService merger;
   MapMergeService::MergeOptions opts;
   opts.expand_to_fit = true;
   opts.overwrite_existing = true;
   opts.max_undo_tiles = 100'000u;
-  const auto mres =
-      merger.merge(session, *loaded.map, opts, &session.getHistoryManager());
+  const auto mres = MapEditor::TestSupport::runMergeForTest(
+      session, *loaded.map, opts, &session.getHistoryManager());
   require(mres.success && mres.expanded && mres.tiles_merged > 1000 &&
               mres.zones_merged > 0 && mres.spawns_merged > 0 &&
               mres.creatures_merged > 0,

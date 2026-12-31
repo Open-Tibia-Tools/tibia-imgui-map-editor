@@ -186,9 +186,8 @@ void mergeSingleSourceTile(MergeSessionState &st,
     auto new_tile = source_tile->clone();
     new_tile->setPosition(target_pos);
     MapMergeEntities::transformTileItemsForMerge(
-        *new_tile, st.options.offset, st.max_x, st.max_y,
-        st.options.translate_fluids, st.src_fluid, st.dst_fluid,
-        result.teleports_shifted, result.fluids_translated);
+        *new_tile, st.options.offset, st.max_x, st.max_y, st.src_fluid,
+        st.dst_fluid);
     MapMergeEntities::finalizeClonedTileSpawnsAndCreatures(
         *new_tile, target_pos, st.options.spawn_mode, result.spawns_merged,
         result.creatures_merged);
@@ -214,9 +213,8 @@ void mergeSingleSourceTile(MergeSessionState &st,
     if (!existing_tile->hasGround() && source_tile->hasGround()) {
       auto cloned_ground = source_tile->getGround()->clone();
       MapMergeEntities::transformItemTreeForMerge(
-          *cloned_ground, st.options.offset, st.max_x, st.max_y,
-          st.options.translate_fluids, st.src_fluid, st.dst_fluid,
-          result.teleports_shifted, result.fluids_translated);
+          *cloned_ground, st.options.offset, st.max_x, st.max_y, st.src_fluid,
+          st.dst_fluid);
       existing_tile->setGround(std::move(cloned_ground));
       if (existing_tile->getGroundBrushId() == Core::InvalidBrushId) {
         existing_tile->setGroundBrushId(source_tile->getGroundBrushId());
@@ -229,9 +227,8 @@ void mergeSingleSourceTile(MergeSessionState &st,
       }
       auto cloned = item->clone();
       MapMergeEntities::transformItemTreeForMerge(
-          *cloned, st.options.offset, st.max_x, st.max_y,
-          st.options.translate_fluids, st.src_fluid, st.dst_fluid,
-          result.teleports_shifted, result.fluids_translated);
+          *cloned, st.options.offset, st.max_x, st.max_y, st.src_fluid,
+          st.dst_fluid);
       existing_tile->addStackedItem(std::move(cloned));
     }
 
@@ -300,46 +297,10 @@ void finalizeMergeExitsAndZones(MergeSessionState &st,
                                          st.active_history);
   }
 
-  if (st.options.spawn_mode != SpawnImportBehavior::DontImport &&
-      st.target_map->getFormatProfile().usesSplitSpawns() &&
-      !st.merged_spawn_positions.empty()) {
-    std::vector<Domain::Position> mixed_centers;
-    for (const auto &pos : st.merged_spawn_positions) {
-      const Domain::Tile *tile = st.target_map->getTile(pos);
-      if (tile && tile->hasSpawn() &&
-          MixedSpawnExtractor::hasMixedOrOrphanNpcInSpawn(*st.target_map, pos,
-                                                          *tile->getSpawn())) {
-        mixed_centers.push_back(pos);
-      }
-    }
-    if (!mixed_centers.empty()) {
-      const auto plan =
-          MixedSpawnExtractor::planExtraction(*st.target_map, mixed_centers);
-      if (!plan.empty()) {
-        if (st.active_history) {
-          for (const auto &touched : plan.touched_tiles) {
-            st.active_history->recordTileBefore(
-                touched, st.target_map->getTile(touched));
-          }
-        }
-        std::vector<Domain::Position> applied_positions;
-        std::unordered_set<Domain::Position> applied_seen;
-        (void)MixedSpawnExtractor::applyPlan(*st.target_map, plan,
-                                             applied_positions, applied_seen);
-      }
-      if (plan.resolved_source_spawns > 0u || plan.extracted_npc_spawns > 0u) {
-        result.warnings.push_back(std::format(
-            "Auto-split {} mixed Monster/NPC spawn(s) for Canary split-spawn "
-            "format ({} dedicated NPC spawn(s) created).",
-            plan.resolved_source_spawns, plan.extracted_npc_spawns));
-      }
-      if (plan.unplaced_orphan_npcs > 0u) {
-        result.warnings.push_back(std::format(
-            "{} imported NPC(s) could not be given a free adjacent NPC spawn "
-            "center; place an NPC spawn manually.",
-            plan.unplaced_orphan_npcs));
-      }
-    }
+  if (st.options.spawn_mode != SpawnImportBehavior::DontImport) {
+    MixedSpawnExtractor::extractAndWarn(*st.target_map,
+                                        st.merged_spawn_positions,
+                                        st.active_history, result.warnings);
   }
 
   std::unique_ptr<Domain::IZoneClipboardPayload> zone_payload;
@@ -453,17 +414,7 @@ public:
 
     prepareMergeEntitiesAndZones(st_, bounds_, result_);
 
-    source_chunks_.clear();
-    req_.source->forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
-      if (!chunk || chunk->isEmpty()) {
-        return;
-      }
-      source_chunks_.push_back(Domain::ChunkCoord{
-          Domain::floorDivChunk(chunk->world_x),
-          Domain::floorDivChunk(chunk->world_y),
-          z,
-      });
-    });
+    source_chunks_ = req_.source->collectNonEmptyChunkCoords();
     cursor_ = 0u;
     finalized_ = false;
 
@@ -636,33 +587,6 @@ MapMergeService::BoundsAnalysis MapMergeService::analyzeBounds(
       out.oob_xy_expandable_tiles > 0u &&
       (out.required_width > cur_w || out.required_height > cur_h);
   return out;
-}
-
-MapMergeService::MergeResult MapMergeService::merge(
-    Core::IMapDocumentView &target,
-    const Domain::ChunkedMap &source,
-    const MergeOptions &options,
-    Domain::History::HistoryManager *history) {
-  auto result = std::make_shared<MergeResult>();
-  auto task = createMergeTask({
-      .target = &target,
-      .source = std::shared_ptr<const Domain::ChunkedMap>(
-          std::shared_ptr<void>{}, &source),
-      .options = options,
-      .history = history,
-      .result = result,
-  });
-  (void)Core::Jobs::runTaskSynchronously(*task);
-  if (result->success) {
-    spdlog::info(
-        "Map merge complete: {} tiles merged, {} skipped, {} towns, {} houses, "
-        "{} spawns, {} creatures, {} waypoints, {} zones (history_cleared={})",
-        result->tiles_merged, result->tiles_skipped, result->towns_merged,
-        result->houses_merged, result->spawns_merged, result->creatures_merged,
-        result->waypoints_merged, result->zones_merged,
-        result->history_cleared);
-  }
-  return *result;
 }
 
 std::unique_ptr<Core::Jobs::ITimeSlicedTask>

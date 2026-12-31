@@ -588,7 +588,6 @@ void ImportMapController::launchMergeTask(
   merge_opts.town_mode = options.town_mode;
   merge_opts.spawn_mode = options.spawn_mode;
   merge_opts.expand_to_fit = expand_to_fit;
-  merge_opts.translate_fluids = true;
   merge_opts.max_undo_tiles = ctx.max_undo_tiles;
 
   pending->pre_merge_format_profile = session->getMap()->getFormatProfile();

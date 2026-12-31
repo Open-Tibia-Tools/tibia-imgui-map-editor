@@ -13,6 +13,7 @@
 #include "Services/CreatureImportService.h"
 #include "Services/Feedback/FeedbackService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/ImportMonstersMergeCases.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
@@ -105,7 +106,7 @@ void testReplaceAllAndUndoRedo(const std::filesystem::path &dir) {
   </spawn>
 </spawns>)xml");
 
-  const auto res = Controller::importSpawns(
+  const auto res = importSpawnsForTest(
       map, history, {.source_path = xml_path, .merge_mode = MergeMode::ReplaceAll},
       &client_data);
   require(res.success && res.hasMutations() && res.spawns_removed == 2 &&
@@ -170,7 +171,7 @@ void testSkipDuplicatesAndUndoRedo(const std::filesystem::path &dir) {
 
   const ImportOptions opts{.source_path = xml_path,
                            .merge_mode = MergeMode::SkipDuplicates};
-  const auto res = Controller::importSpawns(map, history, opts);
+  const auto res = importSpawnsForTest(map, history, opts);
   require(res.success && res.hasMutations() && res.spawns_skipped == 1 &&
               res.spawns_imported == 1 && res.creatures_skipped == 3 &&
               res.creatures_imported == 1 && history.canUndo(),
@@ -186,7 +187,7 @@ void testSkipDuplicatesAndUndoRedo(const std::filesystem::path &dir) {
               map.getTile(creature_conflict)->getCreature()->alternatives.empty(),
           "SkipDuplicates post-import map state mismatch");
 
-  const auto repeat = Controller::importSpawns(map, history, opts);
+  const auto repeat = importSpawnsForTest(map, history, opts);
   require(repeat.success && !repeat.hasMutations() &&
               repeat.spawns_skipped == 2 && repeat.creatures_skipped == 4 &&
               history.canUndo() &&
@@ -222,7 +223,7 @@ void testSplitMonsterAndNpcXmlFormats(const std::filesystem::path &dir) {
       dir, "split-npc.xml",
       R"xml(<?xml version="1.0"?><npcs><npc centerx="120" centery="120" centerz="7" radius="4"><npc name="Eremo" x="1" y="0" z="7" spawntime="60"/></npc></npcs>)xml");
 
-  const auto r1 = Controller::importSpawns(
+  const auto r1 = importSpawnsForTest(
       map, history, {.source_path = monster_xml, .merge_mode = MergeMode::Merge});
   require(r1.success && r1.spawns_imported == 1 && r1.creatures_imported == 1 &&
               map.getTile(center)->getSpawn()->hasMonsters() &&
@@ -230,7 +231,7 @@ void testSplitMonsterAndNpcXmlFormats(const std::filesystem::path &dir) {
               map.getTile(center)->getCreature()->weight == 100u,
           "Split <monsters> import mismatch");
 
-  const auto r2 = Controller::importSpawns(
+  const auto r2 = importSpawnsForTest(
       map, history, {.source_path = npc_xml, .merge_mode = MergeMode::Merge});
   const auto *spawn = map.getTile(center)->getSpawn();
   require(r2.success && r2.spawns_merged == 1 && r2.creatures_imported == 1 &&
@@ -281,7 +282,7 @@ void testErrorHandlingAndEdgeCases(const std::filesystem::path &dir) {
   for (const auto &bad_path :
        {std::filesystem::path{}, dir / "nonexistent.xml", malformed_path,
         wrong_root_path}) {
-    const auto bad = Controller::importSpawns(
+    const auto bad = importSpawnsForTest(
         map, history,
         {.source_path = bad_path, .merge_mode = MergeMode::ReplaceAll});
     require(!bad.success && !bad.error.empty(),
@@ -291,13 +292,13 @@ void testErrorHandlingAndEdgeCases(const std::filesystem::path &dir) {
 
   const auto empty_xml =
       writeTempFile(dir, "empty.xml", "<?xml version=\"1.0\"?><spawns/>");
-  const auto empty_merge = Controller::importSpawns(
+  const auto empty_merge = importSpawnsForTest(
       map, history, {.source_path = empty_xml, .merge_mode = MergeMode::Merge});
   require(empty_merge.success && !empty_merge.hasMutations(),
           "Empty <spawns/> in Merge mode should be a no-op");
   assertUnchanged();
 
-  const auto empty_replace = Controller::importSpawns(
+  const auto empty_replace = importSpawnsForTest(
       map, history,
       {.source_path = empty_xml, .merge_mode = MergeMode::ReplaceAll});
   require(empty_replace.success && empty_replace.hasMutations() &&
@@ -317,7 +318,7 @@ void testErrorHandlingAndEdgeCases(const std::filesystem::path &dir) {
   const auto missing_tile_xml = writeTempFile(
       dir, "missing_tile.xml",
       R"xml(<?xml version="1.0"?><spawns><spawn centerx="300" centery="300" centerz="7" radius="3"><monster name="Rat" x="0" y="0" spawntime="60"/><monster name="Ghost" x="2" y="0" spawntime="60"/></spawn></spawns>)xml");
-  const auto void_res = Controller::importSpawns(
+  const auto void_res = importSpawnsForTest(
       map, history,
       {.source_path = missing_tile_xml, .merge_mode = MergeMode::Merge});
   require(void_res.success && void_res.spawns_imported == 1 &&
@@ -383,7 +384,7 @@ void testCaseInsensitiveTagsAndKindStrictAlternatives(
               !map.getTile(npc_pos)->hasCreature(),
           "parseFile failed on uppercase <SPAWNS> or mutated map");
 
-  const auto mon_res = Controller::importSpawns(
+  const auto mon_res = importSpawnsForTest(
       map, history,
       {.source_path = upper_monsters_xml, .merge_mode = MergeMode::Merge},
       &client_data);
@@ -409,7 +410,7 @@ void testCaseInsensitiveTagsAndKindStrictAlternatives(
               client_data.getCreatureType("UnknownAlt", true) == nullptr,
           "Kind-strict alternative outfit/type stamping mismatch");
 
-  const auto npc_res = Controller::importSpawns(
+  const auto npc_res = importSpawnsForTest(
       map, history,
       {.source_path = upper_npcs_xml, .merge_mode = MergeMode::Merge},
       &client_data);
@@ -464,7 +465,7 @@ void testPruneStaleSelectionPreservesGroundAndItems(
 
   const auto empty_xml =
       writeTempFile(dir, "empty_prune.xml", "<?xml version=\"1.0\"?><spawns/>");
-  const auto res = Controller::importSpawns(
+  const auto res = importSpawnsForTest(
       map, history,
       {.source_path = empty_xml, .merge_mode = MergeMode::ReplaceAll});
   require(res.success && res.hasMutations(), "ReplaceAll prune setup failed");
@@ -503,11 +504,7 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
   }
 
   auto drain = [](MapEditor::AppLogic::OperationCoordinator &coord) {
-    for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
-      coord.tick();
-      std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
-    require(!coord.isRunning(), "OperationCoordinator did not finish");
+    MapEditor::TestSupport::drainCoordinator(coord);
   };
 
   // P2-3: ImportMonstersController forwards warnings from both Definitions and Spawns
@@ -582,7 +579,54 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
             "ImportMonstersDialog precondition failed");
     dlg.setOptions(UI::ImportMonstersDialog::ImportOptions{});
     require(dlg.getOptions().source_path.empty() && dlg.getInlineError().empty(),
-            "P2-7: ImportMonstersDialog::setOptions with empty path must reset state");
+            "ImportMonstersDialog::setOptions with empty path must reset state");
+  }
+
+  // MIN_SPAWN_TIME=10 clamping on primary + alternatives and split-file ReplaceAll scoping
+  {
+    Domain::ChunkedMap map;
+    map.createNew(64, 64, 1525,
+                  Domain::toRawOtbmVersion(Domain::OtbmVersion::V5), 0, 0);
+    map.setFormatProfile(
+        Domain::resolveDefaultProfileForFamily(Domain::ServerFamily::Canary));
+    fx.putGround(map, {10, 10, 7});
+    fx.putGround(map, {20, 20, 7});
+    Domain::Tile *t_mon = map.getTile({10, 10, 7});
+    Domain::Tile *t_npc = map.getTile({20, 20, 7});
+    t_mon->setSpawn(std::make_unique<Domain::Spawn>(
+        Domain::Position{10, 10, 7}, 2, Domain::SpawnKind::Monster, 0));
+    t_mon->setMonster(
+        std::make_unique<Domain::Creature>("OldOrc", 60, 0, false));
+    t_npc->setSpawn(std::make_unique<Domain::Spawn>(
+        Domain::Position{20, 20, 7}, 0, Domain::SpawnKind::Npc, 2));
+    t_npc->setNpc(
+        std::make_unique<Domain::Creature>("ExistingSam", 60, 2, true));
+
+    const auto mon_xml = writeTempFile(
+        dir, "split_clamp-monster.xml",
+        "<monsters>\n"
+        "  <monster centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"2\">\n"
+        "    <monster name=\"Dragon\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"3\"/>\n"
+        "    <monster name=\"Dragon Lord\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"2\"/>\n"
+        "  </monster>\n"
+        "</monsters>\n");
+
+    Domain::History::HistoryManager history;
+    ImportOptions opts;
+    opts.source_path = mon_xml;
+    opts.import_mode = UI::ImportMonstersDialog::ImportMode::Spawns;
+    opts.merge_mode = MergeMode::ReplaceAll;
+    const auto res = importSpawnsForTest(map, history, opts, &client_data);
+    require(res.success && t_mon->hasMonster() &&
+                t_mon->getMonster()->name == "Dragon" &&
+                t_mon->getMonster()->spawn_time == Config::Spawn::MIN_SPAWN_TIME &&
+                t_mon->getMonster()->alternatives.size() == 1u &&
+                t_mon->getMonster()->alternatives[0].spawn_time ==
+                    Config::Spawn::MIN_SPAWN_TIME,
+            "ImportMonstersController must clamp spawn_time >= MIN_SPAWN_TIME (10s) on primary and alternatives");
+    require(t_npc->hasSpawn() && t_npc->getSpawn()->isNpcOnly() &&
+                t_npc->hasNpc() && t_npc->getNpc()->name == "ExistingSam",
+            "ReplaceAll with <monsters> split XML must preserve existing NPCs and NPC spawns");
   }
 }
 

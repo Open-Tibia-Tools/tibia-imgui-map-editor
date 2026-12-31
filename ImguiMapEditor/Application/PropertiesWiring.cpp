@@ -341,7 +341,7 @@ PropertiesWiring::buildContextMenuDispatchContext(
       .history = &active,
       .paste = &active,
       .session_id = active.getID(),
-      .clipboard = ui ? ui->clipboard_service.get() : nullptr,
+      .clipboard = ctx.tab_manager ? &ctx.tab_manager->getClipboard() : nullptr,
       .client_data = resolveClientData(ctx, &active),
       .view_settings = sr ? &sr->getViewSettings() : nullptr,
       .uniqueness_index = &active.getUniquenessIndex(),

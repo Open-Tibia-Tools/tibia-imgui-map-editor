@@ -6,6 +6,7 @@
 #include "MapEntityRegistry.h"
 #include "MapFormatProfile.h"
 #include "MapZoneFacade.h"
+#include "Spatial/ChunkTileMask.h"
 #include "SpawnOpaqueXml.h"
 #include "Tile.h"
 #include "Zones/IZoneStore.h"
@@ -204,7 +205,9 @@ public:
                         int32_t max_y, int16_t floor,
                         std::vector<Chunk *> &out_result) const;
 
+  Chunk *getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z);
   const Chunk *getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) const;
+  [[nodiscard]] std::vector<ChunkCoord> collectNonEmptyChunkCoords() const;
   [[nodiscard]] const FloorSpawnSummary &getFloorSpawnSummary(int16_t floor) const;
 
   void insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,

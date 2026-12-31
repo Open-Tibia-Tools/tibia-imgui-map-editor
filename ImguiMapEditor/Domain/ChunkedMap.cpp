@@ -88,10 +88,30 @@ void ChunkedMap::getVisibleChunks(int32_t min_x, int32_t min_y, int32_t max_x,
   floors_[floor].getChunksInRegion(min_x, min_y, max_x, max_y, out_result);
 }
 
+Chunk *ChunkedMap::getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) {
+  return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr
+                                          : floors_[z].getChunk(chunk_x, chunk_y);
+}
+
 const Chunk *ChunkedMap::getChunk(int32_t chunk_x, int32_t chunk_y,
                                   int16_t z) const {
   return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr
                                           : floors_[z].getChunk(chunk_x, chunk_y);
+}
+
+std::vector<ChunkCoord> ChunkedMap::collectNonEmptyChunkCoords() const {
+  std::vector<ChunkCoord> chunks;
+  forEachChunk([&](const Chunk *chunk, int16_t z) {
+    if (!chunk || chunk->isEmpty()) {
+      return;
+    }
+    chunks.push_back(ChunkCoord{
+        floorDivChunk(chunk->world_x),
+        floorDivChunk(chunk->world_y),
+        z,
+    });
+  });
+  return chunks;
 }
 
 const FloorSpawnSummary &ChunkedMap::getFloorSpawnSummary(int16_t floor) const {

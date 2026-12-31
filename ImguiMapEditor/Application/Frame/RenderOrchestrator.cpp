@@ -461,6 +461,16 @@ void RenderOrchestrator::renderDialogs(
          .client_data = client_data,
          .rendering_manager = ctx.rendering_manager,
          .dialog = &dialogs.import_monsters,
+         .brush_registry =
+             ctx.brush_system ? &ctx.brush_system->getRegistry() : nullptr,
+         .tileset_service =
+             ctx.brush_system ? &ctx.brush_system->getTilesetService() : nullptr,
+         .on_catalog_mutated =
+             [pwm = ui ? ui->palette_window_manager.get() : nullptr]() {
+               if (pwm) {
+                 pwm->refreshAfterCatalogMutation();
+               }
+             },
          .feedback = ctx.feedback_service,
          .operation_runner = ctx.operation_coordinator});
 

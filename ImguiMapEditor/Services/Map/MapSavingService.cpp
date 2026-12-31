@@ -30,8 +30,7 @@ std::string resolveSafeSidecarFilename(const std::string &configured,
                                        const char *label) {
   if (!configured.empty()) {
     const std::string utf8_configured =
-        Utils::isValidUtf8(configured) ? configured
-                                       : Utils::win1252ToUtf8(configured);
+        Utils::normalizeLegacyBytesToUtf8(configured);
     const std::string safe_rel =
         IO::serializeSafeRelativeSidecar(utf8_configured);
     if (!safe_rel.empty()) {
@@ -112,7 +111,7 @@ void planZoneSidecar(const std::filesystem::path &dir, const std::string &stem,
   const std::string cfg_zone = fresh ? std::string() : map.getZoneFile();
   plan.zone_file =
       resolveSafeSidecarFilename(cfg_zone, default_zf, plan.warnings, "zones");
-  plan.zone_path = dir / IO::toUtf8Path(plan.zone_file);
+  plan.zone_path = dir / Utils::toUtf8Path(plan.zone_file);
   plan.write_zones = true;
 }
 
@@ -298,7 +297,7 @@ PlannedSidecars MapSavingService::planSidecars(
     const IO::ZoneCodecRegistry *zone_codecs) {
   PlannedSidecars plan;
   const std::filesystem::path dir = logical_otbm_path.parent_path();
-  const std::string stem = IO::fromUtf8Path(logical_otbm_path.stem());
+  const std::string stem = Utils::fromUtf8Path(logical_otbm_path.stem());
   const Domain::MapFormatProfile &effective_profile =
       options.profile_override ? *options.profile_override
                                : map.getFormatProfile();
@@ -322,7 +321,7 @@ PlannedSidecars MapSavingService::planSidecars(
        !map.getHouses().empty())) {
     plan.house_file = resolveSafeSidecarFilename(
         configured_house, stem + "-house.xml", plan.warnings, "house");
-    plan.house_path = dir / IO::toUtf8Path(plan.house_file);
+    plan.house_path = dir / Utils::toUtf8Path(plan.house_file);
     plan.write_houses = true;
   }
 
@@ -338,14 +337,14 @@ PlannedSidecars MapSavingService::planSidecars(
             cfg_monster, stem + "-monster.xml", plan.warnings, "monster");
         plan.npc_file = resolveSafeSidecarFilename(
             cfg_npc, stem + "-npc.xml", plan.warnings, "NPC");
-        plan.monster_path = dir / IO::toUtf8Path(plan.monster_file);
-        plan.npc_path = dir / IO::toUtf8Path(plan.npc_file);
+        plan.monster_path = dir / Utils::toUtf8Path(plan.monster_file);
+        plan.npc_path = dir / Utils::toUtf8Path(plan.npc_file);
         plan.write_split_spawns = true;
       }
     } else if (options.emit_empty_sidecars || !cfg_spawn.empty() || has_spawns) {
       plan.spawn_file = resolveSafeSidecarFilename(
           cfg_spawn, stem + "-spawn.xml", plan.warnings, "spawn");
-      plan.spawn_path = dir / IO::toUtf8Path(plan.spawn_file);
+      plan.spawn_path = dir / Utils::toUtf8Path(plan.spawn_file);
       plan.write_unified_spawns = true;
     }
   }
@@ -358,7 +357,7 @@ PlannedSidecars MapSavingService::planSidecars(
     const std::string cfg_wp = fresh ? std::string() : map.getWaypointFile();
     const std::string wp_rel = resolveSafeSidecarFilename(
         cfg_wp, stem + "-waypoint.xml", plan.warnings, "waypoint");
-    const auto wp_path = dir / IO::toUtf8Path(wp_rel);
+    const auto wp_path = dir / Utils::toUtf8Path(wp_rel);
     std::error_code ec;
     const bool existing_wp =
         !fresh && !wp_path.empty() && std::filesystem::is_regular_file(wp_path, ec);
@@ -410,28 +409,6 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   };
   return saveImpl(path, map, rules, planned, &effective_codecs,
                   options.progress, overrides);
-}
-
-MapSaveResult MapSavingService::save(
-    const std::filesystem::path &path, Domain::ChunkedMap &map,
-    SaveProgressCallback progress, const Domain::ClientVersion *client_version,
-    bool derive_fresh_sidecar_names, bool emit_empty_sidecars) {
-  return save(path, map,
-              {.client_version = client_version,
-               .derive_fresh_sidecar_names = derive_fresh_sidecar_names,
-               .emit_empty_sidecars = emit_empty_sidecars,
-               .progress = std::move(progress)});
-}
-
-MapSaveResult MapSavingService::save(
-    const std::filesystem::path &path, const Domain::ChunkedMap &map,
-    SaveProgressCallback progress, const Domain::ClientVersion *client_version,
-    bool derive_fresh_sidecar_names, bool emit_empty_sidecars) {
-  return save(path, map,
-              {.client_version = client_version,
-               .derive_fresh_sidecar_names = derive_fresh_sidecar_names,
-               .emit_empty_sidecars = emit_empty_sidecars,
-               .progress = std::move(progress)});
 }
 
 IO::OtbmConversionMode

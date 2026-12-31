@@ -3,10 +3,13 @@
 #include "Core/Config.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/SpawnQueries.h"
 #include "Domain/Tile.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <array>
+#include <format>
 #include <memory>
 #include <optional>
 #include <spdlog/spdlog.h>
@@ -320,6 +323,63 @@ size_t MixedSpawnExtractor::applyPlan(
     ++applied;
   }
   return applied;
+}
+
+void MixedSpawnExtractor::extractAndWarn(
+    Domain::ChunkedMap &map,
+    std::span<const Domain::Position> candidate_centers,
+    Domain::History::HistoryManager *history,
+    std::vector<std::string> &out_warnings,
+    std::vector<Domain::Position> *out_affected,
+    std::unordered_set<Domain::Position> *affected_seen) {
+  if (!map.getFormatProfile().usesSplitSpawns() || candidate_centers.empty()) {
+    return;
+  }
+
+  std::vector<Domain::Position> mixed_centers;
+  std::unordered_set<Domain::Position> checked;
+  for (const auto &pos : candidate_centers) {
+    if (!checked.insert(pos).second) {
+      continue;
+    }
+    const Domain::Tile *tile = map.getTile(pos);
+    if (tile && tile->hasSpawn() &&
+        hasMixedOrOrphanNpcInSpawn(map, pos, *tile->getSpawn())) {
+      mixed_centers.push_back(pos);
+    }
+  }
+  if (mixed_centers.empty()) {
+    return;
+  }
+
+  const auto plan = planExtraction(map, mixed_centers);
+  if (!plan.empty()) {
+    if (history) {
+      for (const auto &touched : plan.touched_tiles) {
+        history->recordTileBefore(touched, map.getTile(touched));
+      }
+    }
+    std::vector<Domain::Position> local_affected;
+    std::unordered_set<Domain::Position> local_seen;
+    (void)applyPlan(map, plan, out_affected ? *out_affected : local_affected,
+                    affected_seen ? *affected_seen : local_seen);
+  }
+  if (plan.resolved_source_spawns > 0u || plan.extracted_npc_spawns > 0u) {
+    Utils::appendUniqueString(
+        out_warnings,
+        std::format(
+            "Auto-split {} mixed Monster/NPC spawn(s) for Canary split-spawn "
+            "format ({} dedicated NPC spawn(s) created).",
+            plan.resolved_source_spawns, plan.extracted_npc_spawns));
+  }
+  if (plan.unplaced_orphan_npcs > 0u) {
+    Utils::appendUniqueString(
+        out_warnings,
+        std::format(
+            "{} imported NPC(s) could not be given a free adjacent NPC spawn "
+            "center; place an NPC spawn manually.",
+            plan.unplaced_orphan_npcs));
+  }
 }
 
 } // namespace MapEditor::Services

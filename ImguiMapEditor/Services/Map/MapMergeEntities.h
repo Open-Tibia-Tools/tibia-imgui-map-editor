@@ -116,22 +116,16 @@ public:
       const Domain::Position &offset,
       int32_t max_x,
       int32_t max_y,
-      bool translate_fluids,
       Domain::FluidMapping src_fluid,
-      Domain::FluidMapping dst_fluid,
-      int &out_teleports_shifted,
-      int &out_fluids_translated);
+      Domain::FluidMapping dst_fluid);
 
   static void transformTileItemsForMerge(
       Domain::Tile &tile,
       const Domain::Position &offset,
       int32_t max_x,
       int32_t max_y,
-      bool translate_fluids,
       Domain::FluidMapping src_fluid,
-      Domain::FluidMapping dst_fluid,
-      int &out_teleports_shifted,
-      int &out_fluids_translated);
+      Domain::FluidMapping dst_fluid);
 
   static void mergeTileMetadataAndOpaque(
       const Domain::Tile &source_tile,

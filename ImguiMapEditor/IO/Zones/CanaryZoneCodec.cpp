@@ -87,7 +87,7 @@ ProbeConfidence CanaryZoneCodec::probe(const ZoneProbeContext &ctx,
   if (!ctx.stem.empty() && !dir.empty()) {
     const std::string candidate = ctx.stem + "-zones.xml";
     if (isSafeSidecarPath(candidate) &&
-        looksLikeCanaryZonesXml(dir / toUtf8Path(candidate))) {
+        looksLikeCanaryZonesXml(dir / Utils::toUtf8Path(candidate))) {
       if (out_sidecar_rel) {
         *out_sidecar_rel = candidate;
       }
@@ -154,16 +154,14 @@ bool CanaryZoneCodec::writeOtbmHeaderAttrs(
       const bool explicit_canary =
           map.getFormatProfile().zone_system_id == Domain::ZoneSystems::kCanary;
       if ((canary && !canary->empty()) || explicit_canary) {
-        zone_file = fromUtf8Path(otbm_path.stem()) + "-zones.xml";
+        zone_file = Utils::fromUtf8Path(otbm_path.stem()) + "-zones.xml";
       }
     }
   }
   if (zone_file.empty()) {
     return false;
   }
-  const std::string utf8_zone_file = Utils::isValidUtf8(zone_file)
-                                         ? zone_file
-                                         : Utils::win1252ToUtf8(zone_file);
+  const std::string utf8_zone_file = Utils::normalizeLegacyBytesToUtf8(zone_file);
   const std::string safe_rel = serializeSafeRelativeSidecar(utf8_zone_file);
   if (safe_rel.empty()) {
     warnings.push_back("Omitted unsafe zone file path '" + utf8_zone_file + "'");
@@ -248,7 +246,7 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
   if (resolved.empty()) {
     const std::string fb = stem + "-zones.xml";
     if (isSafeSidecarPath(fb)) {
-      const auto cand = map_dir / toUtf8Path(fb);
+      const auto cand = map_dir / Utils::toUtf8Path(fb);
       if (isRegularFile(cand)) {
         resolved = cand;
         rel_name = fb;
@@ -265,7 +263,7 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
     Utils::appendUniqueStrings(warnings, res.warnings);
     if (!res.success) {
       const std::string msg = std::format(
-          "Failed to load zones XML '{}': {}", fromUtf8Path(resolved), res.error);
+          "Failed to load zones XML '{}': {}", Utils::fromUtf8Path(resolved), res.error);
       spdlog::warn("{}", msg);
       warnings.push_back(msg);
     }

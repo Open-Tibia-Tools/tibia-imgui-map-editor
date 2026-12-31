@@ -54,7 +54,7 @@ namespace {
 
 } // namespace
 
-GpuTestContext::GpuTestContext(bool debug_mode, std::string driver_name) {
+GpuValidationLogCapture::GpuValidationLogCapture() {
   if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
     throw std::runtime_error(
         std::string("SDL_InitSubSystem(VIDEO) failed: ") + SDL_GetError());
@@ -64,30 +64,11 @@ GpuTestContext::GpuTestContext(bool debug_mode, std::string driver_name) {
   SDL_GetLogOutputFunction(&prev_log_fn_, &prev_log_userdata_);
   prev_gpu_priority_ = SDL_GetLogPriority(SDL_LOG_CATEGORY_GPU);
   SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_INFO);
-  SDL_SetLogOutputFunction(&GpuTestContext::logHook, this);
+  SDL_SetLogOutputFunction(&GpuValidationLogCapture::logHook, this);
   log_hook_installed_ = true;
-
-  MapEditor::Rendering::GpuDevice::Options opts;
-  opts.debug_mode = debug_mode;
-  opts.driver_name = std::move(driver_name);
-
-  if (!device_.initialize(opts)) {
-    const std::string err = SDL_GetError();
-    if (log_hook_installed_) {
-      SDL_SetLogOutputFunction(prev_log_fn_, prev_log_userdata_);
-      SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, prev_gpu_priority_);
-      log_hook_installed_ = false;
-    }
-    if (video_initialized_) {
-      SDL_QuitSubSystem(SDL_INIT_VIDEO);
-      video_initialized_ = false;
-    }
-    throw std::runtime_error("GpuDevice::initialize failed: " + err);
-  }
 }
 
-GpuTestContext::~GpuTestContext() {
-  device_.shutdown();
+GpuValidationLogCapture::~GpuValidationLogCapture() {
   if (log_hook_installed_) {
     SDL_SetLogOutputFunction(prev_log_fn_, prev_log_userdata_);
     SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, prev_gpu_priority_);
@@ -99,30 +80,27 @@ GpuTestContext::~GpuTestContext() {
   }
 }
 
-void SDLCALL GpuTestContext::logHook(void *userdata, int category,
-                                     SDL_LogPriority priority,
-                                     const char *message) {
-  auto *self = static_cast<GpuTestContext *>(userdata);
+void SDLCALL GpuValidationLogCapture::logHook(void *userdata, int category,
+                                              SDL_LogPriority priority,
+                                              const char *message) {
+  auto *self = static_cast<GpuValidationLogCapture *>(userdata);
   if (self != nullptr) {
     self->onLog(category, priority, message);
   }
 }
 
-void GpuTestContext::onLog(int category, SDL_LogPriority priority,
-                           const char *message) noexcept {
+void GpuValidationLogCapture::onLog(int category, SDL_LogPriority priority,
+                                    const char *message) noexcept {
   if (prev_log_fn_ != nullptr) {
     prev_log_fn_(prev_log_userdata_, category, priority, message);
   }
-
   if (category != SDL_LOG_CATEGORY_GPU || message == nullptr) {
     return;
   }
-
   const std::string_view msg_view(message);
   if (!isValidationIssue(priority, msg_view)) {
     return;
   }
-
   try {
     std::lock_guard<std::mutex> lock(mutex_);
     validation_messages_.push_back(std::string("[") + priorityName(priority) +
@@ -131,22 +109,22 @@ void GpuTestContext::onLog(int category, SDL_LogPriority priority,
   }
 }
 
-std::vector<std::string> GpuTestContext::validationMessages() const {
+std::vector<std::string> GpuValidationLogCapture::validationMessages() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return validation_messages_;
 }
 
-size_t GpuTestContext::validationErrorCount() const {
+size_t GpuValidationLogCapture::validationErrorCount() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return validation_messages_.size();
 }
 
-void GpuTestContext::clearValidationMessages() {
+void GpuValidationLogCapture::clearValidationMessages() {
   std::lock_guard<std::mutex> lock(mutex_);
   validation_messages_.clear();
 }
 
-void GpuTestContext::assertNoValidationErrors() const {
+void GpuValidationLogCapture::assertNoValidationErrors() const {
   std::lock_guard<std::mutex> lock(mutex_);
   if (validation_messages_.empty()) {
     return;
@@ -158,6 +136,19 @@ void GpuTestContext::assertNoValidationErrors() const {
   }
   throw std::runtime_error(joined);
 }
+
+GpuTestContext::GpuTestContext(bool debug_mode, std::string driver_name) {
+  MapEditor::Rendering::GpuDevice::Options opts;
+  opts.debug_mode = debug_mode;
+  opts.driver_name = std::move(driver_name);
+
+  if (!device_.initialize(opts)) {
+    throw std::runtime_error("GpuDevice::initialize failed: " +
+                             std::string(SDL_GetError()));
+  }
+}
+
+GpuTestContext::~GpuTestContext() { device_.shutdown(); }
 
 SDL_GPUCommandBuffer *GpuTestContext::acquireCommandBuffer() const {
   SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device_.handle());

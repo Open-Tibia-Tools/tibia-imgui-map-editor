@@ -176,8 +176,7 @@ void CleanupController::executeCleanup(CleanupType type, uint64_t session_id,
     return;
   }
 
-  Services::ClientDataService *client_data =
-      ctx.resolve_client_data ? ctx.resolve_client_data() : ctx.client_data;
+  Services::ClientDataService *client_data = ctx.client_data;
 
   const bool is_borderize_or_randomize =
       (type == CleanupType::BorderizeMap || type == CleanupType::RandomizeMap);
@@ -276,7 +275,7 @@ void CleanupController::executeCleanup(CleanupType type, uint64_t session_id,
     return;
   }
 
-  auto *runner = ctx.operation_runner ? ctx.operation_runner : operation_runner_;
+  auto *runner = ctx.operation_runner;
   if (!runner) {
     Core::UserFeedback::postAlertOrLog(
         ctx.feedback, Severity::Error, "Cleanup", "Cleanup Failed",

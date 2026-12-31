@@ -54,7 +54,6 @@ public:
     ImportBehavior town_mode = ImportBehavior::SmartMerge;
     SpawnImportBehavior spawn_mode = SpawnImportBehavior::Merge;
     bool expand_to_fit = false;
-    bool translate_fluids = true;
     size_t max_undo_tiles = 100'000u;
   };
 
@@ -80,8 +79,6 @@ public:
     int creatures_merged = 0;
     int waypoints_merged = 0;
     int zones_merged = 0;
-    int teleports_shifted = 0;
-    int fluids_translated = 0;
     bool expanded = false;
     uint16_t expanded_width = 0;
     uint16_t expanded_height = 0;
@@ -118,22 +115,6 @@ public:
       const Domain::ChunkedMap &target_map,
       const Domain::ChunkedMap &source,
       const Domain::Position &offset);
-
-  /**
-   * Merge `source` map into `target` document at `options.offset`.
-   *
-   * When `history` is non-null:
-   *  - If touched tiles <= `options.max_undo_tiles`, all tile, entity, zone,
-   *    and map-size mutations are recorded inside a single undoable operation.
-   *  - If touched tiles > `options.max_undo_tiles`, the merge executes directly
-   *    and calls `history->clear()` (`result.history_cleared = true`) so stale
-   *    undo entries never corrupt the map.
-   */
-  MergeResult merge(
-      Core::IMapDocumentView &target,
-      const Domain::ChunkedMap &source,
-      const MergeOptions &options,
-      Domain::History::HistoryManager *history = nullptr);
 
   /**
    * Chunk-sliced Track B task executing map merge across bounded frame slices.

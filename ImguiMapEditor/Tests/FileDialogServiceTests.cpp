@@ -16,6 +16,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/MockFileDialogService.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
@@ -30,17 +31,6 @@
 #include <thread>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shobjidl.h>
-#endif
 
 namespace {
 
@@ -68,15 +58,6 @@ void require(bool cond, const std::string& msg) {
         throw std::runtime_error(msg);
     }
 }
-
-struct TempPlatformPaths final : MapEditor::Core::IPlatformPaths {
-    fs::path base_dir;
-    fs::path pref_dir;
-    TempPlatformPaths(fs::path base, fs::path pref)
-        : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
-    fs::path getBaseDir() const override { return base_dir; }
-    fs::path getPrefDir() const override { return pref_dir; }
-};
 
 void testFilterNormalization() {
     require(SdlFileDialogService::normalizeFilterPattern("otbm,map") == "otbm;map",
@@ -258,7 +239,8 @@ void testSystemLauncherUri() {
 
 void testSequentialSaveAllModifiedAsync() {
     TestHarness::ScopedTempDir tmp("tme_file_dialog_save_all");
-    TempPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
+    MapEditor::TestSupport::TempPlatformPaths platform_paths{tmp.path,
+                                                             tmp.path / "cfg"};
     MapEditor::Services::StoragePaths storage_paths(&platform_paths);
     ConfigService config;
     config.setConfigPath(tmp.path / "config.toml");
@@ -281,13 +263,7 @@ void testSequentialSaveAllModifiedAsync() {
     bool closed_save_ok = true;
     bool closed_save_called = false;
 
-    auto drainOps = [&]() {
-        for (int i = 0; i < 3000 && op_coord.isRunning(); ++i) {
-            op_coord.tick();
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
-        }
-        require(!op_coord.isRunning(), "OperationCoordinator failed to finish");
-    };
+    auto drainOps = [&]() { MapEditor::TestSupport::drainCoordinator(op_coord); };
 
     auto makeTestMap = [](const std::string& name, const fs::path& file_path) {
         auto m = std::make_unique<ChunkedMap>();
@@ -492,27 +468,6 @@ void testPolishUtf8DiacriticsRoundTripAndQueueSafety() {
             "Live owner must receive lossless Polish UTF-8 path on drain");
 }
 
-#ifdef _WIN32
-struct ComReleaser {
-    void operator()(IUnknown* ptr) const noexcept {
-        if (ptr != nullptr) {
-            ptr->Release();
-        }
-    }
-};
-
-struct CoTaskMemDeleter {
-    void operator()(PWSTR ptr) const noexcept {
-        if (ptr != nullptr) {
-            CoTaskMemFree(ptr);
-        }
-    }
-};
-
-template <typename T>
-using ComPtr = std::unique_ptr<T, ComReleaser>;
-#endif
-
 void testNonExistentDirWalkupAndSemicolonFilenameSanitization() {
     TestHarness::ScopedTempDir tmp("tme_dialog_walkup_ptbr");
     const std::string pt_dir_utf8 =
@@ -571,58 +526,6 @@ void testNonExistentDirWalkupAndSemicolonFilenameSanitization() {
     require(MapEditor::Utils::equalsPathIgnoreCase(
                 MapEditor::Utils::toUtf8Path(save_loc), expected_save),
             "formatDefaultSaveLocation must walk up dir and sanitize only OS-illegal chars");
-
-#ifdef _WIN32
-    // 6. Headless empirical Windows Shell COM probe (no UI shown; matches SDL 3.4.14 API path):
-    //    verifies SHCreateItemFromParsingName + IFileSaveDialog::SetFolder + SetFileName
-    //    with ';' + Portuguese diacritics and confirms non-existent dir failure.
-    struct CoInitGuard {
-        bool active = false;
-        CoInitGuard() {
-            const HRESULT hr = CoInitializeEx(
-                nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            active = SUCCEEDED(hr);
-        }
-        ~CoInitGuard() {
-            if (active) {
-                CoUninitialize();
-            }
-        }
-    } co_guard;
-
-    IShellItem* raw_existing = nullptr;
-    const HRESULT hr_existing = SHCreateItemFromParsingName(
-        existing_dir.c_str(), nullptr, IID_PPV_ARGS(&raw_existing));
-    ComPtr<IShellItem> existing_item(raw_existing);
-    require(SUCCEEDED(hr_existing) && existing_item != nullptr,
-            "SHCreateItemFromParsingName must succeed for existing ';' + UTF-8 dir");
-
-    IShellItem* raw_missing = nullptr;
-    const HRESULT hr_missing = SHCreateItemFromParsingName(
-        nested_missing.c_str(), nullptr, IID_PPV_ARGS(&raw_missing));
-    ComPtr<IShellItem> missing_item(raw_missing);
-    require(FAILED(hr_missing),
-            "SHCreateItemFromParsingName fails on non-existent dir (requires parent walk-up)");
-
-    IFileSaveDialog* raw_dialog = nullptr;
-    const HRESULT hr_dlg = CoCreateInstance(
-        CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&raw_dialog));
-    ComPtr<IFileSaveDialog> save_dialog(raw_dialog);
-    require(SUCCEEDED(hr_dlg) && save_dialog != nullptr,
-            "CoCreateInstance(CLSID_FileSaveDialog) must succeed on Windows desktop");
-
-    const HRESULT hr_folder = save_dialog->SetFolder(existing_item.get());
-    const fs::path wide_name = MapEditor::Utils::toUtf8Path(pt_file_utf8);
-    const HRESULT hr_set = save_dialog->SetFileName(wide_name.c_str());
-    PWSTR raw_retrieved = nullptr;
-    const HRESULT hr_get = save_dialog->GetFileName(&raw_retrieved);
-    std::unique_ptr<wchar_t, CoTaskMemDeleter> retrieved(raw_retrieved);
-    require(SUCCEEDED(hr_folder), "IFileSaveDialog::SetFolder failed for ';' + UTF-8 dir");
-    require(SUCCEEDED(hr_set), "IFileSaveDialog::SetFileName failed for ';' + UTF-8 name");
-    require(SUCCEEDED(hr_get) && retrieved != nullptr &&
-                std::wstring(retrieved.get()) == wide_name.native(),
-            "IFileSaveDialog::GetFileName did not preserve ';' + UTF-8 filename");
-#endif
 }
 
 void testRelativeDirAbsoluteDotFilenameAndSystemLauncherFileGuard() {

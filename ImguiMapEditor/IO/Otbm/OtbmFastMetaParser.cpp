@@ -4,6 +4,7 @@
 #include "IO/Compression/GzipCodec.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <cstdint>
@@ -60,7 +61,7 @@ bool readFileToVector(const std::filesystem::path &path,
 #endif
   ScopedFile file(raw_file);
   if (!file) {
-    error = "Failed to open file: " + fromUtf8Path(path);
+    error = "Failed to open file: " + Utils::fromUtf8Path(path);
     return false;
   }
 

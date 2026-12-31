@@ -324,8 +324,7 @@ void wireCleanupCallbacks(const AppWiringContext &ctx) {
           type,
           Presentation::CleanupController::Context{
               .tab_manager = tabs,
-              .resolve_client_data =
-                  [vm]() { return vm ? vm->getClientData() : nullptr; },
+              .client_data = vm ? vm->getClientData() : nullptr,
               .rendering_manager = rm,
               .brush_system = bs,
               .feedback = fb,

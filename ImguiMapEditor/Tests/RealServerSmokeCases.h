@@ -563,7 +563,8 @@ inline void verifySingleRealServer(const fs::path &root_dir,
 
   const auto t_save0 = std::chrono::steady_clock::now();
   const ChunkedMap &const_orig = *orig.map;
-  const MapSaveResult save_res = saver.save(saved_otbm, const_orig, nullptr, &cv);
+  const MapSaveResult save_res =
+      saver.save(saved_otbm, const_orig, {.client_version = &cv});
   const auto t_save1 = std::chrono::steady_clock::now();
   const double save_ms =
       std::chrono::duration<double, std::milli>(t_save1 - t_save0).count();

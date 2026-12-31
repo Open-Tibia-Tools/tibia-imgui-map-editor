@@ -76,9 +76,6 @@ public:
   [[nodiscard]] const std::string &lastSyncedWindowTitle() const noexcept {
     return last_window_title_;
   }
-  [[nodiscard]] uint64_t windowTitleSyncCount() const noexcept {
-    return title_sync_count_;
-  }
 
   /// Save window state to config
   void saveWindowState(Services::ConfigService &config) const;
@@ -122,7 +119,6 @@ private:
   bool last_title_modified_ = false;
   std::filesystem::path last_title_file_path_;
   std::string last_window_title_;
-  uint64_t title_sync_count_ = 0u;
 };
 
 } // namespace MapEditor

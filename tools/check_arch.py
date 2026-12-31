@@ -131,17 +131,7 @@ FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
     "Presentation": {"Application"},
 }
 
-FORBIDDEN_FWD_LAYER_EDGES: dict[str, set[str]] = {
-    "Core": set(ALL_OUTER_LAYERS),
-    "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
-    "IO": {"Services", "Rendering", "UI", "Presentation", "Controllers", "Application"},
-    "Platform": {"UI", "Presentation", "Controllers", "Application", "Services", "Brushes"},
-    "Brushes": {"UI", "Presentation", "Controllers", "Application", "Rendering", "Platform"},
-    "Services": {"UI", "Rendering", "Presentation", "Controllers", "Application"},
-    "Rendering": {"UI", "Presentation", "Controllers", "Application"},
-    "UI": {"Application", "Presentation"},
-    "Presentation": {"Application"},
-}
+FORBIDDEN_FWD_LAYER_EDGES: dict[str, set[str]] = FORBIDDEN_LAYER_EDGES
 
 # Frozen pre-branch ratchet for legacy Core/ dependency-inversion headers that
 # forward-declare outer-layer types (never #include, `using namespace`, or alias).

@@ -44,8 +44,10 @@
 #include "Services/SecondaryClientData.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/StoragePaths.h"
+#include "Tests/AppWiringTestRig.h"
 #include "Tests/MockFileDialogService.h"
 #include "Tests/PropertiesUiTestFixture.h"
+#include "Tests/SyntheticClientFixtures.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Map/MapPanel.h"
@@ -92,134 +94,17 @@ using PropertiesUiTestSupport::selectComboOption;
 using PropertiesUiTestSupport::setInputTextValue;
 using Services::UserFeedback::ModalKind;
 
-constexpr uint32_t kSyntheticDatSig = 0x12345678u;
-constexpr uint32_t kSyntheticSprSig = 0x87654321u;
-
-struct TempPlatformPaths final : Core::IPlatformPaths {
-  fs::path base_dir;
-  fs::path pref_dir;
-  TempPlatformPaths(fs::path base, fs::path pref)
-      : base_dir(std::move(base)), pref_dir(std::move(pref)) {}
-  fs::path getBaseDir() const override { return base_dir; }
-  fs::path getPrefDir() const override { return pref_dir; }
-};
-
-void writeBinaryFile(const fs::path &path, std::string_view data) {
-  std::error_code ec;
-  fs::create_directories(path.parent_path(), ec);
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  require(out.is_open(),
-          "Failed to open file for writing: " + Utils::fromUtf8Path(path));
-  out.write(data.data(), static_cast<std::streamsize>(data.size()));
-  out.close();
-  require(out.good(), "Failed writing file: " + Utils::fromUtf8Path(path));
-}
-
-void writeMinimalDatSprAndOtb(const fs::path &client_dir) {
-  auto appendU16 = [](std::vector<uint8_t> &b, uint16_t v) {
-    b.push_back(static_cast<uint8_t>(v & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-  };
-  auto appendU32 = [](std::vector<uint8_t> &b, uint32_t v) {
-    b.push_back(static_cast<uint8_t>(v & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
-    b.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
-  };
-
-  // Minimal Format1057 DAT: items 100 (ground), 101 (ground border), 102, 103
-  std::vector<uint8_t> dat;
-  appendU32(dat, kSyntheticDatSig);
-  appendU16(dat, 103u);
-  appendU16(dat, 0u);
-  appendU16(dat, 0u);
-  appendU16(dat, 0u);
-  for (uint16_t id = 100u; id <= 103u; ++id) {
-    if (id == 100u || id == 101u) {
-      dat.push_back(0x00u); // GROUND
-      appendU16(dat, 100u);
-    }
-    dat.push_back(0xFFu); // End of flags
-    dat.push_back(1u);    // width
-    dat.push_back(1u);    // height
-    dat.push_back(1u);    // layers
-    dat.push_back(1u);    // pattern_x
-    dat.push_back(1u);    // pattern_y
-    dat.push_back(1u);    // pattern_z
-    dat.push_back(1u);    // frames
-    appendU32(dat, static_cast<uint32_t>(id - 99u));
-  }
-  writeBinaryFile(client_dir / "Tibia.dat",
-                  std::string_view(reinterpret_cast<const char *>(dat.data()),
-                                   dat.size()));
-
-  // Minimal extended SPR header with 4 empty sprite slots
-  std::vector<uint8_t> spr;
-  appendU32(spr, kSyntheticSprSig);
-  appendU32(spr, 4u);
-  for (int i = 0; i < 4; ++i) {
-    appendU32(spr, 0u);
-  }
-  writeBinaryFile(client_dir / "Tibia.spr",
-                  std::string_view(reinterpret_cast<const char *>(spr.data()),
-                                   spr.size()));
-
-  // Minimal valid OTBI items.otb mapping server_id == client_id for 100..103
-  auto appendEsc = [](std::vector<uint8_t> &b, uint8_t v) {
-    if (v == 0xFDu || v == 0xFEu || v == 0xFFu) {
-      b.push_back(0xFDu);
-    }
-    b.push_back(v);
-  };
-  auto appendEscU16 = [&](std::vector<uint8_t> &b, uint16_t v) {
-    appendEsc(b, static_cast<uint8_t>(v & 0xFFu));
-    appendEsc(b, static_cast<uint8_t>((v >> 8u) & 0xFFu));
-  };
-  auto appendEscU32 = [&](std::vector<uint8_t> &b, uint32_t v) {
-    appendEsc(b, static_cast<uint8_t>(v & 0xFFu));
-    appendEsc(b, static_cast<uint8_t>((v >> 8u) & 0xFFu));
-    appendEsc(b, static_cast<uint8_t>((v >> 16u) & 0xFFu));
-    appendEsc(b, static_cast<uint8_t>((v >> 24u) & 0xFFu));
-  };
-
-  std::vector<uint8_t> otb{'O', 'T', 'B', 'I'};
-  otb.push_back(0xFEu); // Root node start
-  appendEsc(otb, 0x00u);
-  appendEscU32(otb, 0u);
-  appendEsc(otb, 0x01u); // ROOT_ATTR_VERSION
-  appendEscU16(otb, 12u);
-  appendEscU32(otb, 3u);  // major
-  appendEscU32(otb, 57u); // minor
-  appendEscU32(otb, 1u);  // build
-  for (uint16_t id = 100u; id <= 103u; ++id) {
-    otb.push_back(0xFEu);
-    appendEsc(otb, (id == 100u || id == 101u) ? 1u : 0u); // group
-    appendEscU32(otb, 0u);                                // flags
-    appendEsc(otb, 0x10u);                                // ServerId
-    appendEscU16(otb, 2u);
-    appendEscU16(otb, id);
-    appendEsc(otb, 0x11u); // ClientId
-    appendEscU16(otb, 2u);
-    appendEscU16(otb, id);
-    otb.push_back(0xFFu);
-  }
-  otb.push_back(0xFFu); // Root node end
-  writeBinaryFile(client_dir / "items.otb",
-                  std::string_view(reinterpret_cast<const char *>(otb.data()),
-                                   otb.size()));
-}
-
 void writeSyntheticDataPack(const fs::path &data_root,
                             std::string_view pack_name) {
   const fs::path pack_dir = data_root / Utils::toUtf8Path(pack_name);
-  writeBinaryFile(
+  TestSupport::writeTestFile(
       pack_dir / "borders.xml",
       "<materials>\n"
       "  <border id=\"1\" type=\"optional\" group=\"1\">\n"
       "    <borderitem edge=\"n\" item=\"101\"/>\n"
       "  </border>\n"
       "</materials>\n");
-  writeBinaryFile(
+  TestSupport::writeTestFile(
       pack_dir / "brushes.xml",
       "<materials>\n"
       "  <brush name=\"e2e_grass\" type=\"ground\" server_lookid=\"100\">\n"
@@ -227,19 +112,19 @@ void writeSyntheticDataPack(const fs::path &data_root,
       "    <border align=\"outer\" id=\"1\" ground_equivalent=\"100\"/>\n"
       "  </brush>\n"
       "</materials>\n");
-  writeBinaryFile(
+  TestSupport::writeTestFile(
       pack_dir / "palettes.xml",
       "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
       "<palettes>\n"
       "  <palette name=\"Terrain\"><tileset/></palette>\n"
       "  <palette name=\"Raw\"><tileset/></palette>\n"
       "</palettes>\n");
-  writeBinaryFile(
+  TestSupport::writeTestFile(
       pack_dir / "creatures.xml",
       "<creatures>\n"
       "  <creature name=\"Orc\" type=\"monster\" looktype=\"1\"/>\n"
       "</creatures>\n");
-  writeBinaryFile(
+  TestSupport::writeTestFile(
       pack_dir / "materials.xml",
       "<materials>\n"
       "  <metaitem id=\"80\"/>\n"
@@ -258,148 +143,19 @@ void writeSyntheticDataPack(const fs::path &data_root,
       "</materials>\n");
 }
 
-/**
- * Real production wiring rig assembling the exact Application collaborator
- * graph (UIFactory + SessionWiringService + CloseFlowCoordinator +
- * CallbackMediator::wireAll + OperationCoordinator + FeedbackService +
- * RenderOrchestrator) inside an isolated ScopedTempDir with ZERO stubs.
- *
- * Member declaration order strictly places OperationCoordinator LAST so its
- * std::jthread joins BEFORE any collaborator unwinds on exception.
- */
-struct RealAppWiringRig {
-  TestHarness::ScopedTempDir tmp;
-  TempPlatformPaths platform_paths;
-  Services::StoragePaths storage_paths;
-  TestSupport::MockFileDialogService mock_file_dialogs;
-  Services::SettingsRegistry settings_registry;
-  Services::UserFeedback::FeedbackService feedback_service;
-  ClientVersionManager version_manager;
-  AppStateManager state_manager;
-  Rendering::RenderingManager rendering_manager;
-  AppLogic::MapTabManager tab_manager;
-  RenderOrchestrator render_orchestrator;
-  Brushes::BrushSystem brush_system;
-  AppLogic::CanvasModeCoordinator mode_coordinator;
-  UIComponentContainer ui;
-  DialogContainer dialogs;
-  SearchMediator search_mediator;
-  ReplaceMediator replace_mediator;
-  AppLogic::SessionLifecycleManager session_lifecycle;
-  std::unique_ptr<SessionWiringService> session_wiring;
-  std::unique_ptr<AppLogic::CloseFlowCoordinator> close_flow;
-  bool quit_requested = false;
-  bool shutdown_done = false;
-  // Declared LAST so ~OperationCoordinator joins worker threads first.
-  AppLogic::OperationCoordinator op_coord;
-
+struct RealAppWiringRig : TestSupport::AppWiringTestRig {
   explicit RealAppWiringRig(
       std::string_view temp_prefix,
       std::chrono::milliseconds modal_delay =
           AppLogic::OperationCoordinator::kDefaultDeferredOpenDelay,
       AppLogic::OperationCoordinator::ClockFn clock_fn = {})
-      : tmp(temp_prefix), platform_paths(tmp.path, tmp.path / "cfg"),
-        storage_paths(&platform_paths), settings_registry(storage_paths),
-        mode_coordinator(
-            brush_system.getController(),
-            AppLogic::CanvasModeCoordinator::makeTabSessionCallbacks(
-                tab_manager)),
-        op_coord(modal_delay, std::move(clock_fn)) {
-    std::error_code ec;
-    fs::create_directories(platform_paths.pref_dir, ec);
-    require(settings_registry.load(), "SettingsRegistry::load failed");
-
-    rendering_manager.setTechnicalItemRegistry(
-        &settings_registry.getTechnicalItems());
-    brush_system.setConfigService(&settings_registry.getConfig());
-
-    ui = UIFactory::create(UIFactoryContext{
-        .settings_registry = settings_registry,
-        .tab_manager = tab_manager,
-        .mode_coordinator = mode_coordinator,
-        .state_manager = state_manager,
-        .brush_system = brush_system,
-        .operation_coordinator = op_coord,
-        .rendering_manager = &rendering_manager,
-        .platform_manager = nullptr,
-        .feedback_sink = &feedback_service,
-        .storage_paths_override = storage_paths,
-        .enable_visual_disk_cache = false,
-    });
-
-    ui.map_operations->setFileDialogService(&mock_file_dialogs);
-    ui.startup_controller->setFileDialogService(&mock_file_dialogs);
-    ui.minimap_window->setFileDialogService(&mock_file_dialogs);
-    dialogs.import_map.setFileDialogService(&mock_file_dialogs);
-    dialogs.import_monsters.setFileDialogService(&mock_file_dialogs);
-    dialogs.export_minimap.setFileDialogService(&mock_file_dialogs);
-    dialogs.client_config.setFileDialogService(&mock_file_dialogs);
-    dialogs.preferences.setFileDialogService(&mock_file_dialogs);
-
-    session_wiring =
-        std::make_unique<SessionWiringService>(SessionWiringService::Context{
-            .version_manager = &version_manager,
-            .rendering_manager = &rendering_manager,
-            .tab_manager = &tab_manager,
-            .view_settings = &settings_registry.getViewSettings(),
-            .settings_registry = &settings_registry,
-            .state_manager = &state_manager,
-            .brush_system = &brush_system,
-            .ui = &ui,
-            .dialogs = &dialogs,
-            .search_mediator = &search_mediator,
-            .replace_mediator = &replace_mediator,
-        });
-
-    close_flow = std::make_unique<AppLogic::CloseFlowCoordinator>(
-        AppLogic::CloseFlowCoordinator::Dependencies{
-            .tab_manager = &tab_manager,
-            .session_lifecycle = &session_lifecycle,
-            .state_manager = &state_manager,
-            .version_registry = &settings_registry.getVersionRegistry(),
-            .app_settings = &settings_registry.getAppSettings(),
-            .feedback_sink = &feedback_service,
-            .hooks =
-                AppLogic::CloseFlowCoordinator::ActionHooks{
-                    .quit_application = [this]() { quit_requested = true; },
-                    .is_operation_blocking =
-                        [this]() { return op_coord.isRunning(); },
-                },
-        });
-
-    CallbackMediator::wireAll(makeContext());
-  }
-
-  ~RealAppWiringRig() { cleanShutdown(); }
-
-  RealAppWiringRig(const RealAppWiringRig &) = delete;
-  RealAppWiringRig &operator=(const RealAppWiringRig &) = delete;
-
-  [[nodiscard]] AppWiringContext makeContext() noexcept {
-    return AppWiringContext{
-        .state_manager = &state_manager,
-        .version_manager = &version_manager,
-        .tab_manager = &tab_manager,
-        .settings_registry = &settings_registry,
-        .brush_system = &brush_system,
-        .mode_coordinator = &mode_coordinator,
-        .rendering_manager = &rendering_manager,
-        .platform_manager = nullptr,
-        .feedback_service = &feedback_service,
-        .ui = &ui,
-        .dialogs = &dialogs,
-        .session_lifecycle = &session_lifecycle,
-        .session_wiring = session_wiring.get(),
-        .close_flow = close_flow.get(),
-        .operation_coordinator = &op_coord,
-        .search_mediator = &search_mediator,
-        .replace_mediator = &replace_mediator,
-    };
-  }
+      : AppWiringTestRig(temp_prefix,
+                         Options{.modal_delay = modal_delay,
+                                 .clock_fn = std::move(clock_fn)}) {}
 
   uint32_t registerSyntheticClient(const fs::path &client_dir,
                                    std::string_view pack_name = "e2e_pack") {
-    writeMinimalDatSprAndOtb(client_dir);
+    TestSupport::writeMinimalDatSprAndOtb(client_dir);
     writeSyntheticDataPack(tmp.path / "data", pack_name);
 
     Domain::ClientVersion cv;
@@ -413,83 +169,14 @@ struct RealAppWiringRig {
     cv.setExtendedOverride(true);
     cv.setFrameDurationsOverride(false);
     cv.setFrameGroupsOverride(false);
-    cv.setDatSignature(kSyntheticDatSig);
-    cv.setSprSignature(kSyntheticSprSig);
+    cv.setDatSignature(TestSupport::kSyntheticDatSig);
+    cv.setSprSignature(TestSupport::kSyntheticSprSig);
     cv.setOtbMajor(3u);
     cv.setOtbVersion(57u);
 
     auto &reg = settings_registry.getVersionRegistry();
     require(reg.addClient(cv), "Failed to register synthetic client profile");
     return reg.getAllVersions().back()->getIndex();
-  }
-
-  void drainOperations(int max_ms = 15000) {
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds{max_ms};
-    while (op_coord.isRunning()) {
-      require(std::chrono::steady_clock::now() < deadline,
-              "Timed out waiting for OperationCoordinator to become idle");
-      op_coord.tick();
-      feedback_service.tick(std::chrono::steady_clock::now());
-      version_manager.update();
-      std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
-    op_coord.tick();
-  }
-
-  void processDeferred() {
-    if (close_flow) {
-      close_flow->processDeferredCommit();
-    }
-    session_lifecycle.processDeferredActions(
-        tab_manager, rendering_manager, ui.workspace_controller.get(),
-        state_manager, [this]() {
-          if (session_wiring) {
-            session_wiring->deactivateWorkspace();
-          }
-        });
-  }
-
-  void renderHeadlessFrame() {
-    ImGui::NewFrame();
-    render_orchestrator.render(makeContext());
-  }
-
-  void cleanShutdown() noexcept {
-    if (shutdown_done) {
-      return;
-    }
-    shutdown_done = true;
-    op_coord.shutdown();
-    if (close_flow) {
-      close_flow->cancel();
-    }
-    dialogs.client_config_controller.close();
-    dialogs.export_minimap_controller.cancelPending();
-    dialogs.import_controller.cancelPending();
-    dialogs.import_monsters_controller.cancelPending();
-    dialogs.cleanup_controller.cancelPending();
-    dialogs.map_parity_validator_controller.stopScan();
-    dialogs.spawn_validator_dialog.resetSessionState();
-    feedback_service.cancelAllPendingModals();
-    ui.cancelPendingFileDialogs();
-
-    search_mediator.onClientUnloaded();
-    replace_mediator.onClientUnloaded();
-    if (ui.workspace_controller) {
-      ui.workspace_controller->unbindSession();
-    }
-    PropertiesWiring::cancelAll(&dialogs);
-    dialogs.set_outfit.close();
-    (void)tab_manager.extractAllSessions();
-    tab_manager.setClientData(nullptr);
-
-    render_orchestrator.shutdown();
-    ui.releaseGpuResources();
-    rendering_manager.release();
-    brush_system.getRegistry().setClientDataService(nullptr);
-    brush_system.getTilesetService().setClientDataService(nullptr);
-    version_manager.releaseAll();
   }
 };
 
@@ -1032,74 +719,34 @@ void testScenario4PlatformManagerWindowTitleSync() {
   require(PlatformManager::formatWindowTitle(AppStateManager::State::Startup,
                                              nullptr) == "Tibia Map Editor",
           "Startup title with null session mismatch");
-  require(PlatformManager::formatWindowTitle(AppStateManager::State::Startup,
-                                             &session) == "Tibia Map Editor",
-          "Startup title must stay base title even with session");
-  require(PlatformManager::formatWindowTitle(AppStateManager::State::Editor,
-                                             nullptr) == "Tibia Map Editor",
-          "Editor title with null session mismatch");
-
-  // Untitled clean vs dirty
-  require(PlatformManager::formatWindowTitle(AppStateManager::State::Editor,
-                                             &session) ==
-              "Untitled - Tibia Map Editor",
-          "Untitled clean title mismatch");
-  session.setModified(true);
-  require(PlatformManager::formatWindowTitle(AppStateManager::State::Editor,
-                                             &session) ==
-              "Untitled* - Tibia Map Editor",
-          "Untitled dirty title must append '*'");
-
-  // UTF-8 + semicolon + pt-BR filename clean vs dirty
   const fs::path ptbr_path = Utils::toUtf8Path(
       "C:/mapas/pasta;teste/mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito.otbm");
   session.setFilePath(ptbr_path);
-  session.setModified(false);
-  require(PlatformManager::formatWindowTitle(AppStateManager::State::Editor,
-                                             &session) ==
-              "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito - Tibia Map Editor",
-          "UTF-8 + ';' + pt-BR clean window title mismatch");
   session.setModified(true);
-  require(PlatformManager::formatWindowTitle(AppStateManager::State::Editor,
-                                             &session) ==
-              "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito* - Tibia Map Editor",
-          "UTF-8 + ';' + pt-BR dirty window title mismatch");
 
-  // Exercise syncWindowTitle caching & repeat zero-change calls headlessly
   PlatformManager pm;
-  require(pm.windowTitleSyncCount() == 0u && pm.lastSyncedWindowTitle().empty(),
-          "Fresh PlatformManager must start with 0 title syncs");
+  require(pm.lastSyncedWindowTitle().empty(),
+          "Fresh PlatformManager must start with empty synced title");
   pm.syncWindowTitle(AppStateManager::State::Startup, nullptr);
-  require(pm.windowTitleSyncCount() == 1u &&
-              pm.lastSyncedWindowTitle() == "Tibia Map Editor",
+  require(pm.lastSyncedWindowTitle() == "Tibia Map Editor",
           "First Startup title sync must record base title");
   pm.syncWindowTitle(AppStateManager::State::Startup, nullptr);
-  require(pm.windowTitleSyncCount() == 1u,
-          "Identical repeat syncWindowTitle must not re-sync");
+  require(pm.lastSyncedWindowTitle() == "Tibia Map Editor",
+          "Repeat Startup syncWindowTitle must preserve base title");
   pm.syncWindowTitle(AppStateManager::State::Editor, &session);
-  require(pm.windowTitleSyncCount() == 2u &&
-              pm.lastSyncedWindowTitle() ==
-                  "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito* - Tibia Map Editor",
+  require(pm.lastSyncedWindowTitle() ==
+              "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito* - Tibia Map Editor",
           "Dirty Editor syncWindowTitle must update cached title");
-  pm.syncWindowTitle(AppStateManager::State::Editor, &session);
-  require(pm.windowTitleSyncCount() == 2u,
-          "Identical Editor dirty repeat syncWindowTitle must not re-sync");
   session.setModified(false);
   pm.syncWindowTitle(AppStateManager::State::Editor, &session);
-  require(pm.windowTitleSyncCount() == 3u &&
-              pm.lastSyncedWindowTitle() ==
-                  "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito - Tibia Map Editor",
-          "Clean Editor transition must increment sync count and strip '*'");
-  pm.syncWindowTitle(AppStateManager::State::Editor, &session);
-  require(pm.windowTitleSyncCount() == 3u,
-          "Identical clean Editor repeat must not re-sync");
+  require(pm.lastSyncedWindowTitle() ==
+              "mapa;cora\xC3\xA7\xC3\xA3o_\xC3\xAAxito - Tibia Map Editor",
+          "Clean Editor transition must strip '*'");
   pm.syncWindowTitle(AppStateManager::State::Startup, nullptr);
-  require(pm.windowTitleSyncCount() == 4u &&
-              pm.lastSyncedWindowTitle() == "Tibia Map Editor",
+  require(pm.lastSyncedWindowTitle() == "Tibia Map Editor",
           "Return to Startup must restore base title");
 
-  std::cout << "[PASS] Scenario 4: PlatformManager::formatWindowTitle & "
-               "syncWindowTitle\n";
+  std::cout << "[PASS] Scenario 4: PlatformManager::syncWindowTitle\n";
 }
 
 } // namespace

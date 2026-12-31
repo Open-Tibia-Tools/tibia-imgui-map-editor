@@ -74,10 +74,6 @@ void CallbackMediator::wireAll(const AppWiringContext &ctx) {
           }
         });
   }
-  if (ctx.dialogs) {
-    ctx.dialogs->cleanup_controller.setOperationRunner(
-        ctx.operation_coordinator);
-  }
   if (ctx.ui && ctx.ui->replace_controller) {
     ctx.ui->replace_controller->setOperationRunner(ctx.operation_coordinator);
   }

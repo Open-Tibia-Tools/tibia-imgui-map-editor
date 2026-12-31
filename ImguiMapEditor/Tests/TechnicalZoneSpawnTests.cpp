@@ -29,6 +29,7 @@
 #include "Services/Map/MapEditingService.h"
 #include "Services/Map/SpawnValidatorService.h"
 #include "Services/MapMergeService.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Services/Preview/SpawnPreviewProvider.h"
 #include "UI/Helpers/BuiltinToolDescriptors.h"
 #include "Services/Preview/ZoneBrushPreviewProvider.h"
@@ -294,8 +295,8 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
     auto tgt = makeZonedMap(40, 40, OtbmVersion::V5, SpawnStorageMode::SplitMonsterNpc, ZoneSystems::kCanary);
     tgt->getCanaryZoneStore()->addZone(1, "Arena");
     EditorSession sess(std::make_unique<MapInstance>(std::move(tgt)), 1);
-    MapMergeService merger;
-    require(merger.merge(sess, *srcMap, {{5, 5, 0}, true}).success, "Canary merge failed");
+    require(TestSupport::runMergeForTest(sess, *srcMap, {{5, 5, 0}, true}).success,
+            "Canary merge failed");
     const auto *mcz = sess.getMap()->getCanaryZoneStore();
     const uint16_t mergedBoss = mcz->findZoneIdByName("Boss");
     require(mergedBoss != 0 && mcz->hasZoneId({15, 15, 7}, 1) &&
@@ -304,8 +305,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   {
     auto tgt = makeZonedMap(40, 40, OtbmVersion::V2, SpawnStorageMode::Unified, ZoneSystems::kTfs);
     EditorSession sess(std::make_unique<MapInstance>(std::move(tgt)), 2);
-    MapMergeService merger;
-    require(merger.merge(sess, *tfsMap, {{2, 3, 0}, true}).success &&
+    require(TestSupport::runMergeForTest(sess, *tfsMap, {{2, 3, 0}, true}).success &&
                 sess.getMap()->getTfsZoneStore()->hasZoneId({9, 9, 7}, 12), "TFS merge failed");
   }
 

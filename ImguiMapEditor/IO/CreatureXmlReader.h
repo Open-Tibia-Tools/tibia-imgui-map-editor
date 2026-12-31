@@ -1,15 +1,26 @@
 #pragma once
 #include "Domain/CreatureType.h"
+#include <array>
 #include <filesystem>
-#include <vector>
-#include <string>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace pugi {
     class xml_node;
 }
 
 namespace MapEditor::IO {
+
+inline constexpr std::array<std::string_view, 6> kCreatureXmlRelativePaths = {
+    "creatures.xml",
+    "creatures/creatures.xml",
+    "monsters.xml",
+    "npcs.xml",
+    "creatures/monsters.xml",
+    "creatures/npcs.xml",
+};
 
 /**
  * Result of loading creatures.xml

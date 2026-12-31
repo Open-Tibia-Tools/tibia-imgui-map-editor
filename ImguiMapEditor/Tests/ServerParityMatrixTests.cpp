@@ -163,13 +163,13 @@ void testTfsPre800AndCrossFamilyClientGuard(const fs::path &root,
 
   MapSavingService saver(nullptr, &codecs);
   const fs::path p_mut = root / "tfs792_mut.otbm";
-  const auto r_mut = saver.save(p_mut, map, nullptr, &cv792);
+  const auto r_mut = saver.save(p_mut, map, {.client_version = &cv792});
   require(r_mut.success && r_mut.diagnostics.omitted_incompatible_item_attrs >= 3u,
           "TFS 7.92 mutable save must omit u16 Charges (500), Podium (40), and Tier (41)");
 
   const fs::path p_const = root / "tfs792_const.otbm";
   const ChunkedMap &const_map = map;
-  const auto r_const = saver.save(p_const, const_map, nullptr, &cv792);
+  const auto r_const = saver.save(p_const, const_map, {.client_version = &cv792});
   require(r_const.success &&
               r_const.diagnostics.omitted_incompatible_item_attrs >= 3u,
           "TFS 7.92 const save must thread ClientVersion identically");
@@ -198,7 +198,7 @@ void testTfsPre800AndCrossFamilyClientGuard(const fs::path &root,
   t86->addItemDirect(std::move(p86));
 
   const fs::path p_guard = root / "tfs860_cross_guard.otbm";
-  const auto r_guard = saver.save(p_guard, tfs860, nullptr, &cvCanary);
+  const auto r_guard = saver.save(p_guard, tfs860, {.client_version = &cvCanary});
   require(r_guard.success &&
               r_guard.diagnostics.omitted_incompatible_item_attrs >= 2u,
           "Cross-family Canary ClientVersion must NOT unlock 40/41 on TFS 8.60 save()");
@@ -240,7 +240,7 @@ void testTfsFamilyMatrixEndToEnd(const fs::path &root,
     t->setCreature(std::make_unique<Creature>("Orc", 4, 0, false));
 
     const fs::path out = root / "matrix_tfs860.otbm";
-    const auto sres = saver.save(out, m, nullptr, &cv860);
+    const auto sres = saver.save(out, m, {.client_version = &cv860});
     require(sres.success && sres.omitted_zero_tile_houses == 1u &&
                 sres.diagnostics.omitted_incompatible_item_attrs >= 2u,
             "TFS 8.60 matrix save failed: " + sres.error);
@@ -283,7 +283,7 @@ void testTfsFamilyMatrixEndToEnd(const fs::path &root,
     t->addItemDirect(std::move(p));
 
     const fs::path out = root / "matrix_tfs1098.otbm";
-    const auto sres = saver.save(out, m, nullptr, &cv1098);
+    const auto sres = saver.save(out, m, {.client_version = &cv1098});
     require(sres.success && sres.diagnostics.emitted_empty_waypoints == 1u,
             "TFS 10.98 save failed: " + sres.error);
     const auto rd = OtbmReader::read(out, &store);
@@ -309,7 +309,7 @@ void testTfsFamilyMatrixEndToEnd(const fs::path &root,
     putGround(m, store, {14, 14, 7});
 
     const fs::path out = root / "matrix_tfs_zones.otbm";
-    const auto sres = saver.save(out, m, nullptr, &cv1098);
+    const auto sres = saver.save(out, m, {.client_version = &cv1098});
     require(sres.success && !fs::exists(root / "matrix_tfs_zones-zones.xml"),
             "TFS-ZONES save failed or unexpectedly wrote -zones.xml");
     const auto rd = OtbmReader::read(out, &store);
@@ -374,7 +374,7 @@ void testCanaryAndGzipEndToEnd(const fs::path &root,
     const std::string stem =
         "matrix_canary_v" + std::to_string(toDisplayOtbmVersion(ver));
     const fs::path out = root / (stem + ".otbm");
-    const auto sres = saver.save(out, m, nullptr, &cvCanary);
+    const auto sres = saver.save(out, m, {.client_version = &cvCanary});
     require(sres.success && !hasGzipMagic(out) &&
                 sres.diagnostics.omitted_incompatible_item_attrs >= 3u,
             "Canary save failed or did not enforce strict 9-attr allowlist: " + sres.error);
@@ -443,7 +443,7 @@ void testCanaryAndGzipEndToEnd(const fs::path &root,
     t->setCreature(std::make_unique<Creature>("Orc", 1, 0, false));
 
     const fs::path out = root / "matrix_canary_gzip.otbm";
-    const auto sres = saver.save(out, m, nullptr, &cvCrystal);
+    const auto sres = saver.save(out, m, {.client_version = &cvCrystal});
     require(sres.success && hasGzipMagic(out) &&
                 sres.diagnostics.omitted_incompatible_item_attrs >= 3u,
             "Canary GZIP save failed or did not enforce strict 9-attr allowlist");
@@ -515,7 +515,7 @@ void testSrvV1EndToEnd(const fs::path &root, const ItemDefinitionStore &store) {
 
   MapSavingService saver(nullptr, &codecs);
   const fs::path out = root / "matrix_srv_v1.otbm";
-  const auto sres = saver.save(out, m, nullptr, &cvSrv);
+  const auto sres = saver.save(out, m, {.client_version = &cvSrv});
   require(sres.success && sres.diagnostics.warnings_v1_inline_count == 0u &&
               sres.diagnostics.omitted_incompatible_item_attrs >= 1u,
           "SRV V1 save failed or warned on V1 inline count");

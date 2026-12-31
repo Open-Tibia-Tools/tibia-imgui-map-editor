@@ -18,7 +18,7 @@
 #include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include "IO/WaypointXmlReader.h"
 #include "IO/WaypointXmlWriter.h"
 #include "OtbmParityRegressionHelpers.h"
@@ -209,7 +209,7 @@ inline void testUtf8SubdirMixedSpawnAndRollback(const fs::path &dir,
   const std::string utf8Stem = "\x6d\xc4\x83\x70";
   const fs::path utf8Dir = dir / "utf8_sidecar";
   fs::create_directories(utf8Dir);
-  const fs::path utf8Otbm = utf8Dir / toUtf8Path(utf8Stem + ".otbm");
+  const fs::path utf8Otbm = utf8Dir / MapEditor::Utils::toUtf8Path(utf8Stem + ".otbm");
   ChunkedMap umap;
   umap.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V3), 3, 57);
   auto uh = std::make_unique<House>(5);
@@ -219,7 +219,7 @@ inline void testUtf8SubdirMixedSpawnAndRollback(const fs::path &dir,
   MapSavingService saver(nullptr, nullptr);
   require(saver.save(utf8Otbm, umap).success, "UTF-8 sidecar save failed");
   require(umap.getHouseFile() == utf8Stem + "-house.xml" &&
-              fs::exists(utf8Dir / toUtf8Path(utf8Stem + "-house.xml")),
+              fs::exists(utf8Dir / MapEditor::Utils::toUtf8Path(utf8Stem + "-house.xml")),
           "UTF-8 EXT_HOUSE_FILE auto-population/write failed");
 
   // Safe subdir preservation ("sub/world-house.xml" in header AND disk)

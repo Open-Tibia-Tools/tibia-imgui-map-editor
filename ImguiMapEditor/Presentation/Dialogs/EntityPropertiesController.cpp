@@ -55,7 +55,7 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
       .show_notifications = ctx.show_notifications,
   };
   if (ctx.feedback) {
-    last_feedback_ = ctx.feedback;
+    feedback_sink_ = ctx.feedback;
   }
   teleport_pick_.reset();
   ctx.window->open();
@@ -66,7 +66,6 @@ void EntityPropertiesController::cancel(
     UI::EntityPropertiesWindow *window,
     UI::Dialogs::FindItemDialog *find_item_dialog) {
   feedback_owner_.cancelPending();
-  last_feedback_ = nullptr;
   UI::EntityPropertiesWindow *target_win = window ? window : bound_.window;
   UI::Dialogs::FindItemDialog *target_find =
       find_item_dialog ? find_item_dialog : bound_.find_item_dialog;
@@ -115,7 +114,7 @@ void EntityPropertiesController::bindSessionFromProcess(
                            : prev_warn_door,
       .show_notifications = ctx.show_notifications,
   };
-  if (ctx.feedback) last_feedback_ = ctx.feedback;
+  if (ctx.feedback) feedback_sink_ = ctx.feedback;
 }
 
 EntityPropertyEditModel::Context

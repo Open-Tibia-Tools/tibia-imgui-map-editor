@@ -101,7 +101,7 @@ bool MapPropertiesController::open(const OpenContext &ctx) {
 
   feedback_owner_.cancelPending();
   if (ctx.feedback) {
-    last_feedback_ = ctx.feedback;
+    feedback_sink_ = ctx.feedback;
   }
   converted_copy_dialog_pending_ = false;
   session_id_ = ctx.session_id;
@@ -116,7 +116,6 @@ bool MapPropertiesController::open(const OpenContext &ctx) {
 
 void MapPropertiesController::cancel(UI::MapPropertiesDialog *dialog) noexcept {
   feedback_owner_.cancelPending();
-  last_feedback_ = nullptr;
   converted_copy_dialog_pending_ = false;
   UI::MapPropertiesDialog *target = dialog ? dialog : active_dialog_;
   if (target) {
@@ -268,7 +267,7 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
   if (open_) {
     active_dialog_ = ctx.dialog;
     if (ctx.feedback) {
-      last_feedback_ = ctx.feedback;
+      feedback_sink_ = ctx.feedback;
     }
   }
 

@@ -235,9 +235,9 @@ void testWave2RunesSaveAsAndTilelessZones(const fs::path &root) {
   emptyMap.setHouseFile("source-house.xml");
   emptyMap.setSpawnFile("source-spawn.xml");
   const fs::path saveAsPath = root / "copied_map.otbm";
-  const auto saveRes = saver.save(saveAsPath, emptyMap, nullptr, nullptr,
-                                  /*derive_fresh_sidecar_names=*/true,
-                                  /*emit_empty_sidecars=*/true);
+  const auto saveRes = saver.save(saveAsPath, emptyMap,
+                                  {.derive_fresh_sidecar_names = true,
+                                   .emit_empty_sidecars = true});
   require(saveRes.success, "P0-08/P1-03: Save As failed: " + saveRes.error);
   require(emptyMap.getHouseFile() == "copied_map-house.xml" &&
               emptyMap.getSpawnFile() == "copied_map-spawn.xml",
@@ -259,7 +259,7 @@ void testWave2RunesSaveAsAndTilelessZones(const fs::path &root) {
   zoneMap.setZoneStore(std::move(zstore));
 
   const fs::path zonePath = root / "tileless_zone.otbm";
-  const auto zsave = saver.save(zonePath, zoneMap, nullptr, &cvCanary);
+  const auto zsave = saver.save(zonePath, zoneMap, {.client_version = &cvCanary});
   require(zsave.success, "P1-02: zone map save failed: " + zsave.error);
   OtbmReadOptions ropts;
   ropts.client_data = &store;
@@ -528,8 +528,8 @@ void testTenServerAuditRegressions(const fs::path &root) {
     convTarget.items_major = 4u;
     convTarget.items_minor = 4u;
     const auto cres = OtbmIdConverter::convert(
-        inP, outP, ConversionDirection::ServerToClient, &convStore, nullptr,
-        canaryRules, convTarget);
+        inP, outP, ConversionDirection::ServerToClient, &convStore,
+        {.rules = canaryRules, .target = convTarget});
     require(cres.success && cres.items_converted == 4u,
             "P0-02: OtbmIdConverter with target_rules failed: " + cres.error);
 
@@ -555,7 +555,7 @@ void testTenServerAuditRegressions(const fs::path &root) {
     fs::copy_file(inP, inPlaceP, fs::copy_options::overwrite_existing);
     const auto inPlaceRes = OtbmIdConverter::convert(
         inPlaceP, inPlaceP, ConversionDirection::ServerToClient, &convStore,
-        nullptr, canaryRules, convTarget);
+        {.rules = canaryRules, .target = convTarget});
     require(inPlaceRes.success && inPlaceRes.items_converted == 4u,
             "In-place OtbmIdConverter must succeed without truncating source: " +
                 inPlaceRes.error);

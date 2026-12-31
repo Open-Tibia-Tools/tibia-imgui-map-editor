@@ -299,37 +299,6 @@ void finalizeInvalidHouses(Domain::ChunkedMap& map,
     return "Cleaning tiles...";
 }
 
-template <typename Fn>
-void visitChunkTilesMutable(Domain::ChunkedMap& map,
-                            const Domain::ChunkCoord& coord,
-                            std::vector<Domain::Chunk*>& chunk_scratch,
-                            std::vector<Domain::Position>& pos_scratch,
-                            Fn&& fn) {
-    const int32_t wx = coord.x * Domain::Chunk::SIZE;
-    const int32_t wy = coord.y * Domain::Chunk::SIZE;
-    chunk_scratch.clear();
-    map.getVisibleChunks(wx, wy, wx, wy, coord.z, chunk_scratch);
-    for (Domain::Chunk* chunk : chunk_scratch) {
-        if (chunk && chunk->world_x == wx && chunk->world_y == wy) {
-            chunk->forEachTileMutable([&](Domain::Tile* tile) {
-                if (tile) fn(*tile);
-            });
-            return;
-        }
-    }
-    if (const Domain::Chunk* ro = map.getChunk(coord.x, coord.y, coord.z)) {
-        pos_scratch.clear();
-        ro->forEachTile([&](const Domain::Tile* t) {
-            if (t) pos_scratch.push_back(t->getPosition());
-        });
-        for (const Domain::Position& pos : pos_scratch) {
-            if (Domain::Tile* tile = map.getTile(pos)) {
-                fn(*tile);
-            }
-        }
-    }
-}
-
 class MapCleanupTask final : public Core::Jobs::ITimeSlicedTask {
 public:
     explicit MapCleanupTask(MapCleanupTaskRequest request)
@@ -360,15 +329,7 @@ public:
         house_policy_ = request_.house_policy_override.value_or(
             Domain::resolveFormatRules(request_.map->getFormatProfile()).house_policy);
         house_scratch_ = {};
-        chunks_.clear();
-        request_.map->forEachChunk([&](const Domain::Chunk* chunk, int16_t z) {
-            if (!chunk || chunk->isEmpty()) return;
-            chunks_.push_back(Domain::ChunkCoord{
-                Domain::floorDivChunk(chunk->world_x),
-                Domain::floorDivChunk(chunk->world_y),
-                z,
-            });
-        });
+        chunks_ = request_.map->collectNonEmptyChunkCoords();
         cursor_ = 0u;
         finalized_ = false;
         reporter.report(0.0f, cleanupTaskStage(request_.kind),
@@ -381,15 +342,16 @@ public:
          Core::UserFeedback::IProgressReporter& reporter) override {
         const auto deadline = Clock::now() + budget;
         const char* stage = cleanupTaskStage(request_.kind);
-        std::vector<Domain::Chunk*> chunk_scratch;
-        std::vector<Domain::Position> pos_scratch;
 
         while (cursor_ < chunks_.size()) {
             const Domain::ChunkCoord coord = chunks_[cursor_++];
-            visitChunkTilesMutable(*request_.map, coord, chunk_scratch,
-                                   pos_scratch, [&](Domain::Tile& tile) {
-                processTile(tile);
-            });
+            if (Domain::Chunk* chunk =
+                    request_.map->getChunk(coord.x, coord.y, coord.z);
+                chunk && !chunk->isEmpty()) {
+                chunk->forEachTileMutable([&](Domain::Tile* tile) {
+                    if (tile) processTile(*tile);
+                });
+            }
 
             const float frac = static_cast<float>(cursor_) /
                                static_cast<float>(chunks_.size());

@@ -4,11 +4,15 @@
 #include "Domain/Spawn.h"
 #include <cstddef>
 #include <span>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+namespace History {
+class HistoryManager;
+}
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
@@ -50,6 +54,14 @@ public:
                           const MixedSpawnExtractionPlan &plan,
                           std::vector<Domain::Position> &out_affected,
                           std::unordered_set<Domain::Position> &affected_seen);
+
+  static void extractAndWarn(
+      Domain::ChunkedMap &map,
+      std::span<const Domain::Position> candidate_centers,
+      Domain::History::HistoryManager *history,
+      std::vector<std::string> &out_warnings,
+      std::vector<Domain::Position> *out_affected = nullptr,
+      std::unordered_set<Domain::Position> *affected_seen = nullptr);
 };
 
 } // namespace MapEditor::Services

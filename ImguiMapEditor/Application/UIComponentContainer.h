@@ -17,9 +17,6 @@ class MapInputController;
 class ReplaceController;
 class SearchController;
 }
-namespace Services {
-class ClipboardService;
-}
 namespace UI {
 class StartupDialog;
 class MapPanel;
@@ -68,7 +65,6 @@ struct UIComponentContainer {
   std::unique_ptr<IO::ZoneCodecRegistry> zone_codecs;
   std::unique_ptr<Domain::ZoneToolRegistry> zone_tools;
   std::unique_ptr<UI::ZonePanelRegistry> zone_panels;
-  std::unique_ptr<Services::ClipboardService> clipboard_service;
 
   // Dockable tool windows, dialogs & panels (outlive controllers referencing them)
   std::unique_ptr<UI::StartupDialog> startup_dialog;

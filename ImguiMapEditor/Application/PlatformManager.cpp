@@ -120,7 +120,6 @@ void PlatformManager::shutdownWindow() {
     last_title_modified_ = false;
     last_title_file_path_.clear();
     last_window_title_.clear();
-    title_sync_count_ = 0u;
   }
 }
 
@@ -182,7 +181,6 @@ void PlatformManager::syncWindowTitle(
   const std::string desired = formatWindowTitle(state, active_session);
   if (desired != last_window_title_) {
     last_window_title_ = desired;
-    ++title_sync_count_;
     window_controller_.getWindow().setTitle(last_window_title_);
   }
 }

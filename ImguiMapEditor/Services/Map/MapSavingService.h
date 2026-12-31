@@ -146,7 +146,7 @@ public:
    */
   MapSaveResult save(const std::filesystem::path &path,
                      Domain::ChunkedMap &map,
-                     const MapSaveOptions &options);
+                     const MapSaveOptions &options = {});
 
   /**
    * Const overload using designated-initializer options (zero mutation of @p map;
@@ -154,27 +154,7 @@ public:
    */
   MapSaveResult save(const std::filesystem::path &path,
                      const Domain::ChunkedMap &map,
-                     const MapSaveOptions &options);
-
-  /**
-   * Legacy positional overload delegating to MapSaveOptions.
-   */
-  MapSaveResult save(const std::filesystem::path &path,
-                     Domain::ChunkedMap &map,
-                     SaveProgressCallback progress = nullptr,
-                     const Domain::ClientVersion *client_version = nullptr,
-                     bool derive_fresh_sidecar_names = false,
-                     bool emit_empty_sidecars = false);
-
-  /**
-   * Legacy positional const overload delegating to MapSaveOptions.
-   */
-  MapSaveResult save(const std::filesystem::path &path,
-                     const Domain::ChunkedMap &map,
-                     SaveProgressCallback progress = nullptr,
-                     const Domain::ClientVersion *client_version = nullptr,
-                     bool derive_fresh_sidecar_names = false,
-                     bool emit_empty_sidecars = false);
+                     const MapSaveOptions &options = {});
 
   /**
    * Save a non-destructive converted copy targeting a new MapFormatProfile and

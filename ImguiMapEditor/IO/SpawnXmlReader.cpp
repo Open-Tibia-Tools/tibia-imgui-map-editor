@@ -105,30 +105,12 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path &path,
   return read(path, map, options);
 }
 
-SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path &path,
-                                            Domain::ChunkedMap &map,
-                                            const SpawnReadOptions &options) {
-  return read(path, map, options, {});
-}
-
 SpawnXmlReader::Result
 SpawnXmlReader::read(const std::filesystem::path &path, Domain::ChunkedMap &map,
-                     const SpawnReadOptions &options,
-                     const std::function<bool()> &is_cancelled) {
+                     const SpawnReadOptions &options) {
   Result result;
-  SpawnReadOptions effective_options = options;
-  if (is_cancelled) {
-    if (effective_options.is_cancelled) {
-      auto prev = std::move(effective_options.is_cancelled);
-      effective_options.is_cancelled = [prev = std::move(prev), is_cancelled]() {
-        return prev() || is_cancelled();
-      };
-    } else {
-      effective_options.is_cancelled = is_cancelled;
-    }
-  }
   auto cancelled = [&]() {
-    return effective_options.is_cancelled && effective_options.is_cancelled();
+    return options.is_cancelled && options.is_cancelled();
   };
   if (cancelled()) {
     result.error = "Spawn XML loading cancelled";
@@ -150,7 +132,7 @@ SpawnXmlReader::read(const std::filesystem::path &path, Domain::ChunkedMap &map,
     return result;
   }
   const SpawnReadResult codec_res =
-      codec->readRoot(root, path, map, effective_options);
+      codec->readRoot(root, path, map, options);
   result.success = codec_res.success;
   result.error = codec_res.error;
   result.warnings = codec_res.warnings;

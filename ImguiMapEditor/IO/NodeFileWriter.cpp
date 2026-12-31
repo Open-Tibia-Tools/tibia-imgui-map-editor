@@ -1,5 +1,5 @@
 #include "NodeFileWriter.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -47,7 +47,7 @@ NodeFileWriteHandle::NodeFileWriteHandle(
 #ifdef _WIN32
     const errno_t open_err = _wfopen_s(&raw_file, path.c_str(), L"wb");
     if (open_err != 0 || !raw_file) {
-        setError("Failed to open '" + fromUtf8Path(path) + "' for writing: " +
+        setError("Failed to open '" + Utils::fromUtf8Path(path) + "' for writing: " +
                  formatErrno(open_err));
         return;
     }
@@ -55,7 +55,7 @@ NodeFileWriteHandle::NodeFileWriteHandle(
     raw_file = std::fopen(path.c_str(), "wb");
     if (!raw_file) {
         const int err = errno;
-        setError("Failed to open '" + fromUtf8Path(path) + "' for writing: " +
+        setError("Failed to open '" + Utils::fromUtf8Path(path) + "' for writing: " +
                  formatErrno(err));
         return;
     }
@@ -92,7 +92,7 @@ NodeFileWriteHandle::NodeFileWriteHandle(
         }
     } else if (std::fwrite(id.data(), 1, id.size(), file_.get()) != id.size()) {
         const int err = errno;
-        setError("Failed to write header to '" + fromUtf8Path(path) + "': " +
+        setError("Failed to write header to '" + Utils::fromUtf8Path(path) + "': " +
                  formatErrno(err));
         file_.reset();
         return;

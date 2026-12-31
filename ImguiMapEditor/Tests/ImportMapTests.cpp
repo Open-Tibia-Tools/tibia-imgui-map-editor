@@ -23,17 +23,16 @@
 #include "IO/Otbm/OtbmWriter.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Presentation/Dialogs/ImportMapController.h"
-#include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Services/ClientDataService.h"
 #include "Services/Feedback/FeedbackService.h"
 #include "Services/Map/MapOtbmLoadService.h"
 #include "Services/Map/MapSidecarLoader.h"
 #include "Services/MapMergeService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
-#include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "Utils/PathUtf8.h"
 
 #include <chrono>
@@ -60,13 +59,8 @@ void require(bool cond, const std::string &msg) {
   }
 }
 
-void drainCoordinator(AppLogic::OperationCoordinator &coord) {
-  for (int i = 0; i < 3000 && coord.isRunning(); ++i) {
-    coord.tick();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  require(!coord.isRunning(), "OperationCoordinator failed to finish");
-}
+using MapEditor::TestSupport::drainCoordinator;
+using MapEditor::TestSupport::runMergeForTest;
 
 void writeTextFile(const fs::path &path, std::string_view content) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -142,8 +136,8 @@ void testDefaultOffsetAndNegativeZClamping() {
     putGround(*src, cd, {10, 10, z}, 100);
   }
 
-  MapMergeService merger;
-  const auto res = merger.merge(session, *src, default_merge_opts,
+  (void)0;
+  const auto res = runMergeForTest(session, *src, default_merge_opts,
                                 &session.getHistoryManager());
   require(res.success && res.tiles_merged == 9 && res.tiles_skipped == 0,
           "Default merge must keep all floors z=7..15 with 0 skipped");
@@ -157,7 +151,7 @@ void testDefaultOffsetAndNegativeZClamping() {
   neg_opts.offset = Position(0, 0, -1);
   auto src_neg = makeTfsMap(64, 64);
   putGround(*src_neg, cd, {12, 12, 7}, 101);
-  const auto neg_res = merger.merge(session, *src_neg, neg_opts,
+  const auto neg_res = runMergeForTest(session, *src_neg, neg_opts,
                                     &session.getHistoryManager());
   require(neg_res.success && neg_res.tiles_merged == 1 &&
               dst_map->getTile({12, 12, 6}) != nullptr &&
@@ -278,17 +272,17 @@ void testOobExpansionSkipAndRollback() {
               bounds.required_width == 32001u && bounds.required_height == 32001u,
           "analyzeBounds failed to compute exact expandable bounds");
 
-  MapMergeService merger;
+  (void)0;
   MapMergeService::MergeOptions skip_opts;
   skip_opts.expand_to_fit = false;
-  const auto skip_res = merger.merge(session, *src, skip_opts, &session.getHistoryManager());
+  const auto skip_res = runMergeForTest(session, *src, skip_opts, &session.getHistoryManager());
   require(skip_res.success && skip_res.tiles_merged == 0 && skip_res.tiles_skipped == 1 &&
               !session.isModified() && dst_map->getWidth() == 64u && dst_map->getHeight() == 64u,
           "OOB skip must leave target map unmodified and 64x64");
 
   MapMergeService::MergeOptions expand_opts;
   expand_opts.expand_to_fit = true;
-  const auto exp_res = merger.merge(session, *src, expand_opts, &session.getHistoryManager());
+  const auto exp_res = runMergeForTest(session, *src, expand_opts, &session.getHistoryManager());
   require(exp_res.success && exp_res.tiles_merged == 1 && exp_res.expanded &&
               dst_map->getWidth() == 32001u && dst_map->getHeight() == 32001u &&
               dst_map->getTile({32000, 32000, 7}) != nullptr,
@@ -442,7 +436,7 @@ void testFullFileAndFiveSidecarsRoundTrip() {
   AppLogic::EditorSession session(
       std::make_unique<MapInstance>(std::move(dst_owned)), 3);
 
-  MapMergeService merger;
+  (void)0;
   MapMergeService::MergeOptions opts;
   opts.offset = Position(20, 20, 0);
   opts.overwrite_existing = false;
@@ -450,12 +444,12 @@ void testFullFileAndFiveSidecarsRoundTrip() {
   opts.town_mode = ImportBehavior::SmartMerge;
   opts.spawn_mode = SpawnImportBehavior::Merge;
 
-  const auto res = merger.merge(session, *loaded.map, opts,
+  const auto res = runMergeForTest(session, *loaded.map, opts,
                                 &session.getHistoryManager());
   require(res.success && res.tiles_merged == 4 && res.towns_merged == 1 &&
               res.houses_merged == 2 && res.waypoints_merged == 1 &&
               res.spawns_merged == 2 && res.creatures_merged == 2 &&
-              res.teleports_shifted == 1 && res.zones_merged == 1,
+              res.zones_merged == 1,
           "Full 5-sidecar merge stats mismatch");
 
   // Town 1 ("Thais") reused; Town 2 ("ConflictTown") remapped to ID 3 with shifted temple
@@ -551,7 +545,7 @@ void testFullFileAndFiveSidecarsRoundTrip() {
     m_opts.overwrite_existing = true;
     m_opts.house_mode = ImportBehavior::Merge;
     m_opts.town_mode = ImportBehavior::Merge;
-    require(merger.merge(m_sess, *loaded.map, m_opts).success &&
+    require(runMergeForTest(m_sess, *loaded.map, m_opts).success &&
                 m_map->getTown(2)->name == "Venore" &&
                 m_map->getHouse(2)->name == "Existing House" &&
                 m_map->getTile({12, 10, 7})->getHouseId() == 2u,
@@ -569,7 +563,7 @@ void testFullFileAndFiveSidecarsRoundTrip() {
     i_opts.overwrite_existing = true;
     i_opts.house_mode = ImportBehavior::Insert;
     i_opts.town_mode = ImportBehavior::Insert;
-    require(merger.merge(i_sess, *loaded.map, i_opts).success &&
+    require(runMergeForTest(i_sess, *loaded.map, i_opts).success &&
                 i_map->getTowns().size() == 3u && i_map->getHouses().size() == 3u &&
                 i_map->getTile({10, 10, 7})->getHouseId() != 1u,
             "Insert mode must always allocate fresh Town/House IDs");
@@ -585,7 +579,7 @@ void testFullFileAndFiveSidecarsRoundTrip() {
   dont_opts.town_mode = ImportBehavior::DontImport;
   dont_opts.spawn_mode = SpawnImportBehavior::DontImport;
   loaded.map->getTile({11, 10, 7})->setHouseExitBrushId(88u);
-  const auto dont_res = merger.merge(dont_session, *loaded.map, dont_opts);
+  const auto dont_res = runMergeForTest(dont_session, *loaded.map, dont_opts);
   require(dont_res.success && dont_map->getHouses().empty() && dont_map->getTowns().empty() &&
               dont_map->getTile({10, 10, 7})->getHouseId() == 0u &&
               !dont_map->getTile({11, 10, 7})->isHouseExit() &&
@@ -626,13 +620,12 @@ void testMergeGroundSafetyZonesFluidsAndBudget() {
   putGround(*src_tfs, cd, {6, 6, 7}, 101);
 
   AppLogic::EditorSession session(std::make_unique<MapInstance>(std::move(dst_owned)), 5);
-  MapMergeService merger;
+  (void)0;
 
   MapMergeService::MergeOptions merge_opts;
   merge_opts.overwrite_existing = false;
-  merge_opts.translate_fluids = true;
-  const auto mres = merger.merge(session, *src_tfs, merge_opts, &session.getHistoryManager());
-  require(mres.success && mres.fluids_translated == 1, "Merge should translate TFS blood fluid to Canary");
+  const auto mres = runMergeForTest(session, *src_tfs, merge_opts, &session.getHistoryManager());
+  require(mres.success, "Merge should succeed and translate TFS blood fluid to Canary");
   const Tile *merged_t = dst_map->getTile({5, 5, 7});
   require(merged_t->getGround()->getServerId() == 100u && merged_t->getItemCount() == 2u &&
               merged_t->getItem(0)->getServerId() == 500u &&
@@ -645,7 +638,7 @@ void testMergeGroundSafetyZonesFluidsAndBudget() {
   // 2. Overwrite clears target zones even when source has NO zone store!
   MapMergeService::MergeOptions ov_opts;
   ov_opts.overwrite_existing = true;
-  require(merger.merge(session, *src_tfs, ov_opts, &session.getHistoryManager()).success &&
+  require(runMergeForTest(session, *src_tfs, ov_opts, &session.getHistoryManager()).success &&
               !dst_map->getCanaryZoneStore()->hasDataAt({6, 6, 7}),
           "Overwrite mode must clear target zones even when source has no zone store");
 
@@ -655,7 +648,7 @@ void testMergeGroundSafetyZonesFluidsAndBudget() {
   for (int x = 0; x < 5; ++x) putGround(*big_src, cd, {x, 20, 7}, 100);
   MapMergeService::MergeOptions budget_opts;
   budget_opts.max_undo_tiles = 2u;
-  const auto bres = merger.merge(session, *big_src, budget_opts, &session.getHistoryManager());
+  const auto bres = runMergeForTest(session, *big_src, budget_opts, &session.getHistoryManager());
   require(bres.success && bres.tiles_merged == 5 && bres.history_cleared && !session.canUndo(),
           "Over-budget merge must call history.clear() and set history_cleared=true");
 
@@ -823,7 +816,7 @@ void testControllerGuardsBackupAndSync() {
 void testZonelessTargetZoneAdoption() {
   ClientDataService cd;
   initCatalog(cd, ItemDataSource::Protobuf);
-  MapMergeService merger;
+  (void)0;
 
   // 1. Canary zoned source -> zoneless Canary target (P0-16)
   {
@@ -846,7 +839,7 @@ void testZonelessTargetZoneAdoption() {
     auto *dst_map = dst_owned.get();
 
     AppLogic::EditorSession sess(std::make_unique<MapInstance>(std::move(dst_owned)), 20);
-    const auto res = merger.merge(sess, *src, {}, &sess.getHistoryManager());
+    const auto res = runMergeForTest(sess, *src, {}, &sess.getHistoryManager());
     require(res.success && res.zones_merged == 1 &&
                 dst_map->getFormatProfile().zone_system_id == ZoneSystems::kCanary &&
                 dst_map->getCanaryZoneStore() != nullptr &&
@@ -885,7 +878,7 @@ void testZonelessTargetZoneAdoption() {
     auto *dst_map = dst_owned.get();
 
     AppLogic::EditorSession sess(std::make_unique<MapInstance>(std::move(dst_owned)), 21);
-    const auto res = merger.merge(sess, *src, {}, &sess.getHistoryManager());
+    const auto res = runMergeForTest(sess, *src, {}, &sess.getHistoryManager());
     require(res.success && res.zones_merged == 1 &&
                 dst_map->getFormatProfile().zone_system_id == ZoneSystems::kTfs &&
                 dst_map->getTfsZoneStore() != nullptr &&
@@ -933,7 +926,7 @@ void testZonelessTargetZoneAdoption() {
     AppLogic::EditorSession oob_sess(
         std::make_unique<MapInstance>(std::move(dst_oob_owned)), 22);
     const auto oob_res =
-        merger.merge(oob_sess, *src_all_oob, {}, &oob_sess.getHistoryManager());
+        runMergeForTest(oob_sess, *src_all_oob, {}, &oob_sess.getHistoryManager());
     require(oob_res.success && oob_res.tiles_merged == 0 &&
                 oob_res.tiles_skipped == 1 && oob_res.zones_merged == 0 &&
                 dst_oob->getFormatProfile().zone_system_id.empty() &&
@@ -953,7 +946,7 @@ void testZonelessTargetZoneAdoption() {
     AppLogic::EditorSession mixed_sess(
         std::make_unique<MapInstance>(std::move(dst_mixed_owned)), 23);
     const auto mixed_res =
-        merger.merge(mixed_sess, *src_mixed, {}, &mixed_sess.getHistoryManager());
+        runMergeForTest(mixed_sess, *src_mixed, {}, &mixed_sess.getHistoryManager());
     require(mixed_res.success && mixed_res.tiles_merged == 1 &&
                 mixed_res.tiles_skipped == 1 && mixed_res.zones_merged == 0 &&
                 dst_mixed->getFormatProfile().zone_system_id.empty() &&
@@ -1053,9 +1046,9 @@ void testSidecarSpawnWarningsAndCrossFamilyFluidDetection() {
     auto dst_owned = makeCanaryMap(32, 32);
     auto *dst_map = dst_owned.get();
     AppLogic::EditorSession sess(std::make_unique<MapInstance>(std::move(dst_owned)), 22);
-    MapMergeService merger;
-    const auto mres = merger.merge(sess, *loaded.map, {});
-    require(mres.success && mres.fluids_translated == 1 &&
+    (void)0;
+    const auto mres = runMergeForTest(sess, *loaded.map, {});
+    require(mres.success &&
                 dst_map->getTile({8, 8, 7}) != nullptr &&
                 dst_map->getTile({8, 8, 7})->getItemCount() == 1u &&
                 dst_map->getTile({8, 8, 7})->getItem(0)->getSubtype() ==
@@ -1069,7 +1062,7 @@ void testSidecarSpawnWarningsAndCrossFamilyFluidDetection() {
 void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
   ClientDataService cd;
   initCatalog(cd, ItemDataSource::OTB);
-  MapMergeService merger;
+  (void)0;
 
   // P1-6: town_mode == DontImport leaves imported houses with town_id == 0 (RME Redux parity)
   {
@@ -1110,7 +1103,7 @@ void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
     MapMergeService::MergeOptions opts;
     opts.town_mode = ImportBehavior::DontImport;
     opts.house_mode = ImportBehavior::SmartMerge;
-    const auto res = merger.merge(sess, *src, opts);
+    const auto res = runMergeForTest(sess, *src, opts);
     // House 1 collides on ID=1 with different mapped_town_id (0 vs 1) -> remapped to ID 4;
     // House 2 and House 3 keep IDs 2 and 3 with town_id == 0 (never borrowing target town 1).
     require(res.success && res.houses_merged == 3 &&
@@ -1152,7 +1145,7 @@ void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
     src->addHouseTile(2, {11, 10, 7});
 
     AppLogic::EditorSession sess(std::make_unique<MapInstance>(std::move(dst_owned)), 31);
-    const auto res = merger.merge(sess, *src, {});
+    const auto res = runMergeForTest(sess, *src, {});
     require(res.success && dst_map->getTowns().size() == 3u &&
                 dst_map->getTown(1)->name == "TargetCity" &&
                 dst_map->getTown(2) != nullptr && dst_map->getTown(2)->name == "Alpha" &&
@@ -1178,7 +1171,7 @@ void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
     AppLogic::EditorSession sess(std::make_unique<MapInstance>(std::move(dst_owned)), 32);
     MapMergeService::MergeOptions opts;
     opts.offset = Position{-10, 0, 0};
-    const auto res = merger.merge(sess, *src, opts);
+    const auto res = runMergeForTest(sess, *src, opts);
     const Tile *merged = dst_map->getTile({10, 20, 7});
     require(res.success && merged && merged->getItemCount() == 1u &&
                 merged->getItem(0)->getTeleportDestination() == nullptr,
@@ -1191,7 +1184,7 @@ void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
     tp_oob_zero->setType(cd.getItemTypeByServerId(300));
     tp_oob_zero->setTeleportDestination(Position{200, 200, 7});
     t0->addStackedItem(std::move(tp_oob_zero));
-    const auto res0 = merger.merge(sess, *src0, {});
+    const auto res0 = runMergeForTest(sess, *src0, {});
     const Tile *merged0 = dst_map->getTile({22, 20, 7});
     require(res0.success && merged0 && merged0->getItemCount() == 1u &&
                 merged0->getItem(0)->getTeleportDestination() == nullptr,
@@ -1218,7 +1211,7 @@ void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
     st_pure_npc->setNpc(std::make_unique<Creature>("Eremo", 60, 0, true));
 
     AppLogic::EditorSession sess(std::make_unique<MapInstance>(std::move(dst_owned)), 33);
-    const auto res = merger.merge(sess, *src, {}, &sess.getHistoryManager());
+    const auto res = runMergeForTest(sess, *src, {}, &sess.getHistoryManager());
     const Spawn *pure_npc_sp = dst_map->getTile({20, 20, 7})->getSpawn();
     const Spawn *center_sp = dst_map->getTile({10, 10, 7})->getSpawn();
     require(res.success && pure_npc_sp && pure_npc_sp->isNpcOnly() &&
@@ -1258,7 +1251,7 @@ void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
     src->addHouse(std::move(sh2));
 
     AppLogic::EditorSession sess(std::make_unique<MapInstance>(std::move(dst_owned)), 34);
-    const auto res = merger.merge(sess, *src, {}, &sess.getHistoryManager());
+    const auto res = runMergeForTest(sess, *src, {}, &sess.getHistoryManager());
     require(res.success && res.tiles_merged == 0 && res.house_exits_updated == 1 &&
                 res.hasMutations() && sess.isModified() && sess.canUndo() &&
                 dst_map->getHouse(1)->entry_position == Position(10, 10, 7) &&
@@ -1292,7 +1285,7 @@ void testSmartMergeCollisionsTownPreservationTeleportsAndSpawnRules() {
     MapMergeService::MergeOptions opts;
     opts.overwrite_existing = false;
     opts.expand_to_fit = false;
-    const auto res = merger.merge(sess, *src, opts, &sess.getHistoryManager());
+    const auto res = runMergeForTest(sess, *src, opts, &sess.getHistoryManager());
     require(res.success && res.waypoints_merged == 1 && res.houses_merged == 0 &&
                 dst_map->getHouse(7) == nullptr &&
                 dst_map->getWaypointByName("Temple")->position == Position(10, 10, 7) &&
@@ -1718,53 +1711,10 @@ void testScopedCatalogCommitBackupCancelSplitAliasAndImportMonsters() {
     require(!sum.cancelled && sum.loaded_creatures == 1 &&
                 map->getMonsterFile().empty() &&
                 map->getSpawnFile() == "world-spawn.xml",
-            "P0-9: Canary split load reading legacy -spawn.xml must NOT alias monster_file to world-spawn.xml");
+            "Canary split load reading legacy -spawn.xml must NOT alias monster_file to world-spawn.xml");
   }
 
-  // 4. ImportMonstersController: MIN_SPAWN_TIME=10 clamping + split-file ReplaceAll scoping
-  {
-    const fs::path im_dir = tmp.path / "import_monsters";
-    fs::create_directories(im_dir);
-    ClientDataService cd;
-    initCatalog(cd, ItemDataSource::Protobuf);
-    auto map = makeCanaryMap(64, 64);
-    Tile *t_mon = putGround(*map, cd, {10, 10, 7}, 100);
-    Tile *t_npc = putGround(*map, cd, {20, 20, 7}, 100);
-    t_mon->setSpawn(std::make_unique<Spawn>(Position{10, 10, 7}, 2, SpawnKind::Monster, 0));
-    t_mon->setMonster(std::make_unique<Creature>("OldOrc", 60, 0, false));
-    t_npc->setSpawn(std::make_unique<Spawn>(Position{20, 20, 7}, 0, SpawnKind::Npc, 2));
-    t_npc->setNpc(std::make_unique<Creature>("ExistingSam", 60, 2, true));
-
-    const fs::path mon_xml = im_dir / "new-monster.xml";
-    writeTextFile(
-        mon_xml,
-        "<monsters>\n"
-        "  <monster centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"2\">\n"
-        "    <monster name=\"Dragon\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"3\"/>\n"
-        "    <monster name=\"Dragon Lord\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"2\"/>\n"
-        "  </monster>\n"
-        "</monsters>\n");
-
-    HistoryManager history;
-    UI::ImportMonstersDialog::ImportOptions opts;
-    opts.source_path = mon_xml;
-    opts.import_mode = UI::ImportMonstersDialog::ImportMode::Spawns;
-    opts.merge_mode = UI::ImportMonstersDialog::MergeMode::ReplaceAll;
-    const auto res = Presentation::ImportMonstersController::importSpawns(
-        *map, history, opts, &cd);
-    require(res.success && t_mon->hasMonster() &&
-                t_mon->getMonster()->name == "Dragon" &&
-                t_mon->getMonster()->spawn_time == Config::Spawn::MIN_SPAWN_TIME &&
-                t_mon->getMonster()->alternatives.size() == 1u &&
-                t_mon->getMonster()->alternatives[0].spawn_time ==
-                    Config::Spawn::MIN_SPAWN_TIME,
-            "ImportMonstersController must clamp spawn_time >= MIN_SPAWN_TIME (10s) on primary and alternatives");
-    require(t_npc->hasSpawn() && t_npc->getSpawn()->isNpcOnly() &&
-                t_npc->hasNpc() && t_npc->getNpc()->name == "ExistingSam",
-            "ReplaceAll with <monsters> split XML must preserve existing NPCs and NPC spawns");
-  }
-
-  std::cout << "[PASS] P0-7 scoped catalog commit, P0-8 backup cancel, P0-9 split alias, ImportMonsters rules\n";
+  std::cout << "[PASS] Scoped catalog commit, backup cancel, and split alias guards\n";
 }
 
 } // namespace

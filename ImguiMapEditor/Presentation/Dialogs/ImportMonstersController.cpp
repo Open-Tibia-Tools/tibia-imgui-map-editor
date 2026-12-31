@@ -367,22 +367,6 @@ void applyParsedSpawn(const IO::ParsedSpawnEntry &spawn_entry,
 
 } // namespace
 
-ImportMonstersController::ImportResult ImportMonstersController::importSpawns(
-    Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
-    const UI::ImportMonstersDialog::ImportOptions &options,
-    Services::ClientDataService *client_data) {
-  ImportResult result;
-
-  if (options.source_path.empty()) {
-    result.error = "Source spawn XML path is empty";
-    return result;
-  }
-
-  const auto parsed = IO::SpawnXmlReader::parseFile(
-      options.source_path, makeTargetSpawnReadOptions(map));
-  return applyParsedSpawns(map, history, parsed, options, client_data);
-}
-
 ImportMonstersController::ImportResult
 ImportMonstersController::applyParsedSpawns(
     Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
@@ -428,47 +412,15 @@ ImportMonstersController::applyParsedSpawns(
     applyParsedSpawn(spawn_entry, state);
   }
 
-  if (map.getFormatProfile().usesSplitSpawns()) {
-    std::vector<Domain::Position> mixed_centers;
-    PositionSet checked_centers;
+  if (map.getFormatProfile().usesSplitSpawns() && !parsed.spawns.empty()) {
+    std::vector<Domain::Position> candidate_centers;
+    candidate_centers.reserve(parsed.spawns.size());
     for (const auto &spawn_entry : parsed.spawns) {
-      if (!checked_centers.insert(spawn_entry.center).second) {
-        continue;
-      }
-      const Domain::Tile *tile = map.getTile(spawn_entry.center);
-      if (tile && tile->hasSpawn() &&
-          Services::MixedSpawnExtractor::hasMixedOrOrphanNpcInSpawn(
-              map, spawn_entry.center, *tile->getSpawn())) {
-        mixed_centers.push_back(spawn_entry.center);
-      }
+      candidate_centers.push_back(spawn_entry.center);
     }
-    if (!mixed_centers.empty()) {
-      const auto plan = Services::MixedSpawnExtractor::planExtraction(
-          map, mixed_centers);
-      if (!plan.empty()) {
-        for (const auto &touched : plan.touched_tiles) {
-          history.recordTileBefore(touched, map.getTile(touched));
-        }
-        (void)Services::MixedSpawnExtractor::applyPlan(
-            map, plan, result.affected_positions, state.affected_set);
-      }
-      if (plan.resolved_source_spawns > 0u || plan.extracted_npc_spawns > 0u) {
-        Utils::appendUniqueString(
-            result.warnings,
-            std::format(
-                "Auto-split {} mixed Monster/NPC spawn(s) for Canary "
-                "split-spawn format ({} dedicated NPC spawn(s) created).",
-                plan.resolved_source_spawns, plan.extracted_npc_spawns));
-      }
-      if (plan.unplaced_orphan_npcs > 0u) {
-        Utils::appendUniqueString(
-            result.warnings,
-            std::format(
-                "{} imported NPC(s) could not be given a free adjacent NPC "
-                "spawn center; place an NPC spawn manually.",
-                plan.unplaced_orphan_npcs));
-      }
-    }
+    Services::MixedSpawnExtractor::extractAndWarn(
+        map, candidate_centers, &history, result.warnings,
+        &result.affected_positions, &state.affected_set);
   }
 
   if (result.hasMutations()) {
@@ -589,15 +541,6 @@ std::string ImportMonstersController::formatSummaryMessage(
   return summary;
 }
 
-void ImportMonstersController::setDefinitionImportServices(
-    Brushes::BrushRegistry *brush_registry,
-    Services::TilesetService *tileset_service,
-    std::function<void()> on_catalog_mutated) {
-  brush_registry_ = brush_registry;
-  tileset_service_ = tileset_service;
-  on_catalog_mutated_ = std::move(on_catalog_mutated);
-}
-
 std::string ImportMonstersController::formatDefinitionSummaryMessage(
     const Services::CreatureImportResult &result) {
   if (!result.success) {
@@ -702,18 +645,12 @@ void ImportMonstersController::commitDefinitionImport(
     }
   }
 
-  auto *brush_reg = ctx.brush_registry ? ctx.brush_registry : brush_registry_;
-  auto *tileset_svc =
-      ctx.tileset_service ? ctx.tileset_service : tileset_service_;
-  const auto &on_mutated =
-      ctx.on_catalog_mutated ? ctx.on_catalog_mutated : on_catalog_mutated_;
-
   const auto result = Services::CreatureImportService::applyParsedDefinitions(
       std::move(parsed), options.source_path,
       {
           .client_data = ctx.client_data,
-          .brush_registry = brush_reg,
-          .tileset_service = tileset_svc,
+          .brush_registry = ctx.brush_registry,
+          .tileset_service = ctx.tileset_service,
           .open_maps = open_maps,
       });
 
@@ -727,8 +664,8 @@ void ImportMonstersController::commitDefinitionImport(
 
   if (result.definitions_imported > 0 || result.tileset_entries_added > 0 ||
       result.placeholders_resolved > 0 || result.map_creatures_updated > 0) {
-    if (on_mutated) {
-      on_mutated();
+    if (ctx.on_catalog_mutated) {
+      ctx.on_catalog_mutated();
     }
     if (ctx.rendering_manager &&
         (result.definitions_imported > 0 || result.map_creatures_updated > 0)) {
@@ -849,17 +786,12 @@ void ImportMonstersController::commitSpawnImport(
     pruneStaleSelection(session->getSelectionService(), *session->getMap(),
                         result.affected_positions, options.merge_mode);
     session->notifyTilesMutated(result.affected_positions);
-    auto *brush_reg = ctx.brush_registry ? ctx.brush_registry : brush_registry_;
-    auto *tileset_svc =
-        ctx.tileset_service ? ctx.tileset_service : tileset_service_;
-    const auto &on_mutated =
-        ctx.on_catalog_mutated ? ctx.on_catalog_mutated : on_catalog_mutated_;
     if (ctx.client_data &&
         Services::CreatureImportService::syncCreatureBrushesAndTilesets(
-            *ctx.client_data, brush_reg, tileset_svc,
+            *ctx.client_data, ctx.brush_registry, ctx.tileset_service,
             /*ensure_imported_tileset=*/false) > 0 &&
-        on_mutated) {
-      on_mutated();
+        ctx.on_catalog_mutated) {
+      ctx.on_catalog_mutated();
     }
   }
   if (ctx.feedback && !result.warnings.empty()) {

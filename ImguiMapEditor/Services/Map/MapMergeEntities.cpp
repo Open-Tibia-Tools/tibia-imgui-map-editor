@@ -126,6 +126,64 @@ void stripTileHouseMetadata(Domain::Tile &tile) {
   }
 }
 
+struct EntityIdPlan {
+  uint32_t target_id = 0u;
+  bool skip_insert = false;
+  bool reuse_existing = false;
+  bool needs_fresh_id = false;
+};
+
+[[nodiscard]] EntityIdPlan
+planImportedEntityId(uint32_t src_id, ImportBehavior mode, bool has_pre,
+                     bool smart_matches_pre,
+                     std::unordered_set<uint32_t> &reserved_ids) {
+  EntityIdPlan plan;
+  switch (mode) {
+  case ImportBehavior::Merge:
+    plan.target_id = src_id;
+    if (has_pre) {
+      plan.reuse_existing = true;
+      plan.skip_insert = true;
+    } else {
+      plan.skip_insert = !reserved_ids.insert(src_id).second;
+    }
+    break;
+  case ImportBehavior::SmartMerge:
+    if (has_pre) {
+      if (smart_matches_pre) {
+        plan.target_id = src_id;
+        plan.reuse_existing = true;
+        plan.skip_insert = true;
+      } else {
+        plan.needs_fresh_id = true;
+      }
+    } else if (reserved_ids.insert(src_id).second) {
+      plan.target_id = src_id;
+    } else {
+      plan.needs_fresh_id = true;
+    }
+    break;
+  case ImportBehavior::Insert:
+    plan.needs_fresh_id = true;
+    break;
+  case ImportBehavior::DontImport:
+    plan.skip_insert = true;
+    break;
+  }
+  return plan;
+}
+
+[[nodiscard]] uint32_t
+allocateFreshEntityId(uint32_t &next_id,
+                      std::unordered_set<uint32_t> &reserved_ids) {
+  while (next_id == 0u || reserved_ids.contains(next_id)) {
+    ++next_id;
+  }
+  const uint32_t allocated = next_id++;
+  reserved_ids.insert(allocated);
+  return allocated;
+}
+
 } // namespace
 
 void MapMergeEntities::mergeTowns(
@@ -141,8 +199,6 @@ void MapMergeEntities::mergeTowns(
   std::sort(sorted_towns.begin(), sorted_towns.end(),
             [](const auto &a, const auto &b) { return a.id < b.id; });
 
-  // Snapshot pre-existing target towns before inserting any imported entities
-  // so SmartMerge never collides with or merges into newly allocated IDs.
   std::unordered_map<uint32_t, std::string> pre_existing_towns;
   std::unordered_set<uint32_t> reserved_ids;
   uint32_t next_fresh_town_id = 1u;
@@ -159,9 +215,7 @@ void MapMergeEntities::mergeTowns(
   struct PlannedTown {
     const Domain::ChunkedMap::Town *src = nullptr;
     Domain::Position shifted_temple{};
-    uint32_t target_id = 0u;
-    bool skip_insert = false;
-    bool needs_fresh_id = false;
+    EntityIdPlan id_plan{};
   };
 
   std::vector<PlannedTown> plans;
@@ -171,65 +225,32 @@ void MapMergeEntities::mergeTowns(
     if (src_town.id == 0u) {
       continue;
     }
-    PlannedTown plan;
-    plan.src = &src_town;
-    plan.shifted_temple = shiftPositivePositionOrReset(
-        src_town.temple_position, offset, max_x, max_y);
-
     const auto pre_it = pre_existing_towns.find(src_town.id);
     const bool has_pre = (pre_it != pre_existing_towns.end());
-
-    switch (mode) {
-    case ImportBehavior::Merge:
-      plan.target_id = src_town.id;
-      plan.skip_insert = has_pre || !reserved_ids.insert(src_town.id).second;
-      break;
-    case ImportBehavior::SmartMerge:
-      if (has_pre) {
-        if (pre_it->second == src_town.name) {
-          plan.target_id = src_town.id;
-          plan.skip_insert = true;
-        } else {
-          plan.needs_fresh_id = true;
-        }
-      } else if (reserved_ids.insert(src_town.id).second) {
-        plan.target_id = src_town.id;
-      } else {
-        plan.needs_fresh_id = true;
-      }
-      break;
-    case ImportBehavior::Insert:
-      plan.needs_fresh_id = true;
-      break;
-    case ImportBehavior::DontImport:
-      plan.skip_insert = true;
-      break;
-    }
-    plans.push_back(plan);
+    const bool smart_match = has_pre && pre_it->second == src_town.name;
+    plans.push_back(PlannedTown{
+        .src = &src_town,
+        .shifted_temple = shiftPositivePositionOrReset(
+            src_town.temple_position, offset, max_x, max_y),
+        .id_plan = planImportedEntityId(src_town.id, mode, has_pre, smart_match,
+                                        reserved_ids),
+    });
   }
 
-  auto allocateFreshTownId = [&]() -> uint32_t {
-    while (next_fresh_town_id == 0u ||
-           reserved_ids.contains(next_fresh_town_id)) {
-      ++next_fresh_town_id;
-    }
-    const uint32_t allocated = next_fresh_town_id++;
-    reserved_ids.insert(allocated);
-    return allocated;
-  };
-
   for (auto &plan : plans) {
-    if (plan.needs_fresh_id) {
-      plan.target_id = allocateFreshTownId();
+    if (plan.id_plan.needs_fresh_id) {
+      plan.id_plan.target_id =
+          allocateFreshEntityId(next_fresh_town_id, reserved_ids);
     }
-    town_id_map[plan.src->id] = plan.target_id;
-    if (plan.skip_insert) {
+    town_id_map[plan.src->id] = plan.id_plan.target_id;
+    if (plan.id_plan.skip_insert) {
       continue;
     }
     if (history) {
-      history->recordTownBefore(&target_map, plan.target_id);
+      history->recordTownBefore(&target_map, plan.id_plan.target_id);
     }
-    target_map.addTown(plan.target_id, plan.src->name, plan.shifted_temple);
+    target_map.addTown(plan.id_plan.target_id, plan.src->name,
+                       plan.shifted_temple);
     ++out_merged;
   }
 }
@@ -255,9 +276,6 @@ void MapMergeEntities::mergeHouses(
   std::sort(sorted_houses.begin(), sorted_houses.end(),
             [](const auto *a, const auto *b) { return a->id < b->id; });
 
-  // Snapshot pre-existing target houses before inserting any imported entities
-  // so SmartMerge compares strictly against pre-import target metadata and
-  // freshly allocated IDs never collide with pending non-conflicting source IDs.
   struct ExistingHouseSnapshot {
     std::string name;
     uint32_t town_id = 0u;
@@ -276,83 +294,41 @@ void MapMergeEntities::mergeHouses(
     const Domain::House *src = nullptr;
     uint32_t mapped_town_id = 0u;
     Domain::Position shifted_entry{};
-    uint32_t target_id = 0u;
-    bool skip_insert = false;
-    bool reuse_existing = false;
-    bool needs_fresh_id = false;
+    EntityIdPlan id_plan{};
   };
 
   std::vector<PlannedHouse> plans;
   plans.reserve(sorted_houses.size());
 
   for (const Domain::House *src_house : sorted_houses) {
-    PlannedHouse plan;
-    plan.src = src_house;
+    uint32_t mapped_town_id = 0u;
     if (const auto it = town_id_map.find(src_house->town_id);
         it != town_id_map.end()) {
-      plan.mapped_town_id = it->second;
+      mapped_town_id = it->second;
     }
-
-    plan.shifted_entry = shiftPositivePositionOrReset(
-        src_house->entry_position, offset, max_x, max_y);
-
     const auto pre_it = pre_existing_houses.find(src_house->id);
     const bool has_pre = (pre_it != pre_existing_houses.end());
-
-    switch (mode) {
-    case ImportBehavior::Merge:
-      plan.target_id = src_house->id;
-      if (has_pre) {
-        plan.reuse_existing = true;
-        plan.skip_insert = true;
-      } else {
-        plan.skip_insert = !reserved_ids.insert(src_house->id).second;
-      }
-      break;
-    case ImportBehavior::SmartMerge:
-      if (has_pre) {
-        if (pre_it->second.name == src_house->name &&
-            pre_it->second.town_id == plan.mapped_town_id) {
-          plan.target_id = src_house->id;
-          plan.reuse_existing = true;
-          plan.skip_insert = true;
-        } else {
-          plan.needs_fresh_id = true;
-        }
-      } else if (reserved_ids.insert(src_house->id).second) {
-        plan.target_id = src_house->id;
-      } else {
-        plan.needs_fresh_id = true;
-      }
-      break;
-    case ImportBehavior::Insert:
-      plan.needs_fresh_id = true;
-      break;
-    case ImportBehavior::DontImport:
-      plan.skip_insert = true;
-      break;
-    }
-    plans.push_back(plan);
+    const bool smart_match = has_pre && pre_it->second.name == src_house->name &&
+                             pre_it->second.town_id == mapped_town_id;
+    plans.push_back(PlannedHouse{
+        .src = src_house,
+        .mapped_town_id = mapped_town_id,
+        .shifted_entry = shiftPositivePositionOrReset(
+            src_house->entry_position, offset, max_x, max_y),
+        .id_plan = planImportedEntityId(src_house->id, mode, has_pre,
+                                        smart_match, reserved_ids),
+    });
   }
 
   uint32_t next_fresh_house_id = 1u;
-  auto allocateFreshHouseId = [&]() -> uint32_t {
-    while (next_fresh_house_id == 0u ||
-           reserved_ids.contains(next_fresh_house_id)) {
-      ++next_fresh_house_id;
-    }
-    const uint32_t allocated = next_fresh_house_id++;
-    reserved_ids.insert(allocated);
-    return allocated;
-  };
-
   for (auto &plan : plans) {
-    if (plan.needs_fresh_id) {
-      plan.target_id = allocateFreshHouseId();
+    if (plan.id_plan.needs_fresh_id) {
+      plan.id_plan.target_id =
+          allocateFreshEntityId(next_fresh_house_id, reserved_ids);
     }
-    house_id_map[plan.src->id] = plan.target_id;
-    if (plan.reuse_existing) {
-      if (Domain::House *existing = target_map.getHouse(plan.target_id);
+    house_id_map[plan.src->id] = plan.id_plan.target_id;
+    if (plan.id_plan.reuse_existing) {
+      if (Domain::House *existing = target_map.getHouse(plan.id_plan.target_id);
           existing != nullptr && !existing->entry_position.isPositive() &&
           plan.shifted_entry.isPositive() &&
           updateHouseEntryAndDetachOld(target_map, *existing,
@@ -360,11 +336,11 @@ void MapMergeEntities::mergeHouses(
         ++out_exits_updated;
       }
     }
-    if (plan.skip_insert) {
+    if (plan.id_plan.skip_insert) {
       continue;
     }
 
-    auto created = std::make_unique<Domain::House>(plan.target_id);
+    auto created = std::make_unique<Domain::House>(plan.id_plan.target_id);
     created->name = plan.src->name;
     created->entry_position = plan.shifted_entry;
     created->rent = plan.src->rent;
@@ -374,11 +350,11 @@ void MapMergeEntities::mergeHouses(
     created->beds = plan.src->beds;
 
     if (history) {
-      history->recordHouseBefore(&target_map, plan.target_id);
+      history->recordHouseBefore(&target_map, plan.id_plan.target_id);
     }
     target_map.addHouse(std::move(created));
     if (out_inserted_house_ids) {
-      out_inserted_house_ids->push_back(plan.target_id);
+      out_inserted_house_ids->push_back(plan.id_plan.target_id);
     }
     ++out_merged;
   }
@@ -663,9 +639,8 @@ void MapMergeEntities::mergeSpawnsAndCreaturesIntoExistingTile(
 
 void MapMergeEntities::transformItemTreeForMerge(
     Domain::Item &item, const Domain::Position &offset, int32_t max_x,
-    int32_t max_y, bool translate_fluids, Domain::FluidMapping src_fluid,
-    Domain::FluidMapping dst_fluid, int &out_teleports_shifted,
-    int &out_fluids_translated) {
+    int32_t max_y, Domain::FluidMapping src_fluid,
+    Domain::FluidMapping dst_fluid) {
   if (const Domain::Position *dest = item.getTeleportDestination();
       dest && dest->isPositive()) {
     const int64_t nx = static_cast<int64_t>(dest->x) + offset.x;
@@ -679,14 +654,13 @@ void MapMergeEntities::transformItemTreeForMerge(
                                      static_cast<int16_t>(nz)};
       if (shifted != *dest) {
         item.setTeleportDestination(shifted);
-        ++out_teleports_shifted;
       }
     } else {
       item.clearTeleportDestination();
     }
   }
 
-  if (translate_fluids && src_fluid != dst_fluid) {
+  if (src_fluid != dst_fluid) {
     if (const Domain::ItemType *type = item.getType();
         type && (type->isFluidContainer() || type->isSplash())) {
       const uint16_t old_sub = item.getSubtype();
@@ -694,7 +668,6 @@ void MapMergeEntities::transformItemTreeForMerge(
           Domain::translateFluidId(old_sub, src_fluid, dst_fluid);
       if (new_sub != old_sub) {
         item.setSubtype(new_sub);
-        ++out_fluids_translated;
       }
     }
   }
@@ -703,8 +676,7 @@ void MapMergeEntities::transformItemTreeForMerge(
     for (auto &child : item.mutableContainerItems()) {
       if (child) {
         transformItemTreeForMerge(*child, offset, max_x, max_y,
-                                  translate_fluids, src_fluid, dst_fluid,
-                                  out_teleports_shifted, out_fluids_translated);
+                                  src_fluid, dst_fluid);
       }
     }
   }
@@ -712,20 +684,17 @@ void MapMergeEntities::transformItemTreeForMerge(
 
 void MapMergeEntities::transformTileItemsForMerge(
     Domain::Tile &tile, const Domain::Position &offset, int32_t max_x,
-    int32_t max_y, bool translate_fluids, Domain::FluidMapping src_fluid,
-    Domain::FluidMapping dst_fluid, int &out_teleports_shifted,
-    int &out_fluids_translated) {
+    int32_t max_y, Domain::FluidMapping src_fluid,
+    Domain::FluidMapping dst_fluid) {
   if (Domain::Item *ground = tile.getGround()) {
-    transformItemTreeForMerge(*ground, offset, max_x, max_y, translate_fluids,
-                              src_fluid, dst_fluid, out_teleports_shifted,
-                              out_fluids_translated);
+    transformItemTreeForMerge(*ground, offset, max_x, max_y, src_fluid,
+                              dst_fluid);
   }
   const size_t count = tile.getItemCount();
   for (size_t i = 0; i < count; ++i) {
     if (Domain::Item *item = tile.getItem(i)) {
-      transformItemTreeForMerge(*item, offset, max_x, max_y, translate_fluids,
-                                src_fluid, dst_fluid, out_teleports_shifted,
-                                out_fluids_translated);
+      transformItemTreeForMerge(*item, offset, max_x, max_y, src_fluid,
+                                dst_fluid);
     }
   }
 }

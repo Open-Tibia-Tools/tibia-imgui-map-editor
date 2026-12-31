@@ -131,10 +131,7 @@ private:
   [[nodiscard]] Core::UserFeedback::IFeedbackSink *effectiveFeedback(
       Core::UserFeedback::IFeedbackSink *frame_feedback = nullptr)
       const noexcept {
-    if (frame_feedback) {
-      return frame_feedback;
-    }
-    return last_feedback_ ? last_feedback_ : feedback_sink_;
+    return frame_feedback ? frame_feedback : feedback_sink_;
   }
   [[nodiscard]] const Domain::ClientVersion *resolveClientVersion(
       const Domain::ChunkedMap &map,
@@ -169,7 +166,6 @@ private:
   UI::MapPropertiesDialog *active_dialog_ = nullptr;
   const Services::ClientVersionRegistry *versions_ = nullptr;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
-  Core::UserFeedback::IFeedbackSink *last_feedback_ = nullptr;
   Core::ScopedOwner feedback_owner_{};
 
   SaveConvertedCopyForSessionCallback on_save_converted_copy_;

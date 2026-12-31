@@ -112,12 +112,14 @@ void normalizeLegacyUtf8SidecarName(const std::filesystem::path &dir,
 
 [[nodiscard]] IO::SpawnReadOptions
 makeSpawnReadOptions(const Domain::ChunkedMap &map,
-                     IO::SpawnKindFilter filter) noexcept {
+                     IO::SpawnKindFilter filter,
+                     const std::function<bool()> &is_cancelled = {}) {
   IO::SpawnReadOptions opts;
   opts.filter = filter;
   opts.rules = Domain::resolveFormatRules(map.getFormatProfile(), nullptr,
                                           map.getVersion().items_major_version,
                                           map.getVersion().items_minor_version);
+  opts.is_cancelled = is_cancelled;
   return opts;
 }
 
@@ -128,17 +130,10 @@ void scanMapLocalCreatureXmls(const std::filesystem::path &map_dir,
   if (map_dir.empty()) {
     return;
   }
-  const std::array<std::filesystem::path, 6> candidates{{
-      map_dir / "creatures.xml",
-      map_dir / "creatures" / "creatures.xml",
-      map_dir / "monsters.xml",
-      map_dir / "npcs.xml",
-      map_dir / "creatures" / "monsters.xml",
-      map_dir / "creatures" / "npcs.xml",
-  }};
 
   std::unordered_set<std::string> seen_paths;
-  for (const auto &cand : candidates) {
+  for (const std::string_view rel : IO::kCreatureXmlRelativePaths) {
+    const std::filesystem::path cand = map_dir / Utils::toUtf8Path(rel);
     if (is_cancelled && is_cancelled()) {
       return;
     }
@@ -287,7 +282,7 @@ int loadSplitSpawnSidecars(const std::filesystem::path &dir,
     }
     const auto res = IO::SpawnXmlReader::read(
         npc_res.path, map,
-        makeSpawnReadOptions(map, IO::SpawnKindFilter::NpcsOnly), is_cancelled);
+        makeSpawnReadOptions(map, IO::SpawnKindFilter::NpcsOnly, is_cancelled));
     Utils::appendUniqueStrings(warnings, res.warnings);
     if (is_cancelled && is_cancelled()) {
       return;
@@ -314,7 +309,7 @@ int loadSplitSpawnSidecars(const std::filesystem::path &dir,
       map.setSpawnFile(spawn_res.relative_name);
     }
     const auto res = IO::SpawnXmlReader::read(
-        spawn_res.path, map, makeSpawnReadOptions(map, filter), is_cancelled);
+        spawn_res.path, map, makeSpawnReadOptions(map, filter, is_cancelled));
     Utils::appendUniqueStrings(warnings, res.warnings);
     if (is_cancelled && is_cancelled()) {
       return;
@@ -379,8 +374,8 @@ int loadSpawnSidecars(const std::filesystem::path &dir,
     map.setSpawnFile(spawn_res.relative_name);
   }
   const auto res = IO::SpawnXmlReader::read(
-      spawn_res.path, map, makeSpawnReadOptions(map, IO::SpawnKindFilter::All),
-      is_cancelled);
+      spawn_res.path, map,
+      makeSpawnReadOptions(map, IO::SpawnKindFilter::All, is_cancelled));
   Utils::appendUniqueStrings(warnings, res.warnings);
   if (is_cancelled && is_cancelled()) {
     return 0;

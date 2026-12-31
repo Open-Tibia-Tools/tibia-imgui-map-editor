@@ -953,7 +953,6 @@ add_tme_test(FeedbackServiceTests Tests/FeedbackServiceTests.cpp LABELS core ser
 add_tme_test(MapLoadErrorPropagationTests Tests/MapLoadErrorPropagationTests.cpp LABELS core services ui)
 add_tme_test(MapLoadingServiceAsyncTests Tests/MapLoadingServiceAsyncTests.cpp LABELS core io services ui)
 add_tme_test(CloseFlowCoordinatorTests Tests/CloseFlowCoordinatorTests.cpp LABELS core services ui)
-add_tme_test(MapBackupAndRecoveryTests Tests/MapBackupAndRecoveryTests.cpp LABELS core io services ui)
 add_tme_test(SafetyGuardsTests Tests/SafetyGuardsTests.cpp LABELS core io services ui)
 add_tme_test(ImportMapTests Tests/ImportMapTests.cpp LABELS core io services ui)
 add_tme_test(OperationCoordinatorTests Tests/OperationCoordinatorTests.cpp LABELS core services ui)

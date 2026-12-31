@@ -11,6 +11,7 @@
 #include "Domain/Position.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Domain/FormatRules.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/Spawns/SpawnXmlModelUtils.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
@@ -35,6 +36,25 @@ inline void require(bool cond, const char *msg) {
   if (!cond) {
     throw std::runtime_error(msg);
   }
+}
+
+[[nodiscard]] inline Controller::ImportResult
+importSpawnsForTest(Domain::ChunkedMap &map,
+                    Domain::History::HistoryManager &history,
+                    const ImportOptions &options,
+                    Services::ClientDataService *client_data = nullptr) {
+  if (options.source_path.empty()) {
+    Controller::ImportResult result;
+    result.error = "Source spawn XML path is empty";
+    return result;
+  }
+  IO::SpawnReadOptions read_opts;
+  read_opts.filter = IO::SpawnKindFilter::All;
+  read_opts.rules = Domain::resolveFormatRules(
+      map.getFormatProfile(), nullptr, map.getVersion().items_major_version,
+      map.getVersion().items_minor_version);
+  const auto parsed = IO::SpawnXmlReader::parseFile(options.source_path, read_opts);
+  return Controller::applyParsedSpawns(map, history, parsed, options, client_data);
 }
 
 inline std::filesystem::path writeTempFile(const std::filesystem::path &dir,
@@ -152,7 +172,7 @@ inline void testMergeModeAndUndoRedo(const std::filesystem::path &dir) {
   </spawn>
 </spawns>)xml");
 
-  const auto res = Controller::importSpawns(
+  const auto res = importSpawnsForTest(
       map, history, {.source_path = xml_path, .merge_mode = MergeMode::Merge});
   // P0-09 2-slot Tile: Orc (Monster) coexists with Guide (NPC) on merge_npc_conflict.
   require(res.success && res.hasMutations() && res.spawns_imported == 1 &&
@@ -228,7 +248,7 @@ inline void testMergeIdempotencyAndAlternativeDeduplication(
 
   const ImportOptions opts{.source_path = xml_path,
                            .merge_mode = MergeMode::Merge};
-  const auto first = Controller::importSpawns(map, history, opts);
+  const auto first = importSpawnsForTest(map, history, opts);
   require(first.success && first.hasMutations() &&
               first.creatures_imported == 4 && first.creatures_skipped == 1 &&
               history.canUndo(),
@@ -245,7 +265,7 @@ inline void testMergeIdempotencyAndAlternativeDeduplication(
           "Initial Merge primary/alternatives mismatch");
 
   const uint32_t rev_before_repeat = map.getRevision();
-  const auto repeat = Controller::importSpawns(map, history, opts);
+  const auto repeat = importSpawnsForTest(map, history, opts);
   require(repeat.success && !repeat.hasMutations() &&
               repeat.creatures_imported == 0 && repeat.creatures_skipped == 5 &&
               repeat.spawns_skipped == 1 &&
@@ -259,8 +279,8 @@ inline void testMergeIdempotencyAndAlternativeDeduplication(
       R"xml(<?xml version="1.0"?><spawns><spawn centerx="150" centery="150" centerz="7" radius="2"><monster name="Rat" x="0" y="0" spawntime="50" direction="1" weight="60"/><monster name="Rat" x="0" y="0" spawntime="50" direction="1" weight="90"/></spawn></spawns>)xml");
   const ImportOptions extra_opts{.source_path = extra_xml,
                                  .merge_mode = MergeMode::Merge};
-  const auto third = Controller::importSpawns(map, history, extra_opts);
-  const auto fourth = Controller::importSpawns(map, history, extra_opts);
+  const auto third = importSpawnsForTest(map, history, extra_opts);
+  const auto fourth = importSpawnsForTest(map, history, extra_opts);
   require(third.success && third.hasMutations() &&
               third.creatures_imported == 1 && third.creatures_skipped == 1 &&
               fourth.success && !fourth.hasMutations() &&
@@ -457,7 +477,7 @@ inline void testSpawnXmlReaderAlternativeDeduplication(
   Domain::ChunkedMap import_map;
   Domain::History::HistoryManager history;
   fx.putGround(import_map, pos);
-  const auto import_res = Controller::importSpawns(
+  const auto import_res = importSpawnsForTest(
       import_map, history,
       {.source_path = xml_path, .merge_mode = MergeMode::ReplaceAll});
   const auto *ic = import_map.getTile(pos)->getCreature();

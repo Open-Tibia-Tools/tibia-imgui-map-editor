@@ -68,16 +68,7 @@ public:
       const std::filesystem::path &output_path,
       ConversionDirection direction,
       const Domain::ItemDefinitionStore *client_data,
-      const OtbmConvertOptions &options);
-
-  static OtbmConvertResult convert(
-      const std::filesystem::path &input_path,
-      const std::filesystem::path &output_path,
-      ConversionDirection direction,
-      const Domain::ItemDefinitionStore *client_data,
-      const ZoneCodecRegistry *zone_codecs = nullptr,
-      const std::optional<Domain::EffectiveFormatRules> &rules = std::nullopt,
-      const std::optional<OtbmConvertTarget> &target = std::nullopt);
+      const OtbmConvertOptions &options = {});
 };
 
 } // namespace IO

@@ -2,7 +2,7 @@
 #include "Domain/Chunk.h"
 #include "Domain/HouseMetrics.h"
 #include "Domain/Tile.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <format>
 #include <pugixml.hpp>
@@ -32,7 +32,7 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
     std::error_code ec;
     std::filesystem::create_directories(parent, ec);
     if (ec) {
-      result.error = "Failed to create directory '" + fromUtf8Path(parent) +
+      result.error = "Failed to create directory '" + Utils::fromUtf8Path(parent) +
                      "': " + Utils::formatErrorCode(ec);
       return result;
     }
@@ -42,7 +42,7 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
   pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
   if (!decl) {
     result.error =
-        "Failed to create XML declaration for '" + fromUtf8Path(path) + "'";
+        "Failed to create XML declaration for '" + Utils::fromUtf8Path(path) + "'";
     return result;
   }
   decl.append_attribute("version") = "1.0";
@@ -51,7 +51,7 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
   pugi::xml_node root = doc.append_child("houses");
   if (!root) {
     result.error =
-        "Failed to create <houses> root node for '" + fromUtf8Path(path) + "'";
+        "Failed to create <houses> root node for '" + Utils::fromUtf8Path(path) + "'";
     return result;
   }
 
@@ -153,7 +153,7 @@ HouseWriteResult HouseXmlWriter::write(const std::filesystem::path &path,
 
   if (!doc.save_file(path.c_str(), "\t", pugi::format_default,
                      pugi::encoding_utf8)) {
-    result.error = "Failed to write house XML to '" + fromUtf8Path(path) + "'";
+    result.error = "Failed to write house XML to '" + Utils::fromUtf8Path(path) + "'";
     return result;
   }
 

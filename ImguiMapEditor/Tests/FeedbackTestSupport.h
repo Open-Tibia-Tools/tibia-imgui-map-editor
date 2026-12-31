@@ -2,11 +2,13 @@
 
 #include "Application/Coordination/OperationCoordinator.h"
 #include "Core/IPlatformPaths.h"
+#include "Services/MapMergeService.h"
 #include "Services/StoragePaths.h"
 #include "Tests/TestTempDir.h"
 
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -52,6 +54,23 @@ inline void drainCoordinator(AppLogic::OperationCoordinator &coord,
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
   coord.tick();
+}
+
+inline Services::MapMergeService::MergeResult runMergeForTest(
+    Core::IMapDocumentView &target, const Domain::ChunkedMap &source,
+    const Services::MapMergeService::MergeOptions &options = {},
+    Domain::History::HistoryManager *history = nullptr) {
+  auto result = std::make_shared<Services::MapMergeService::MergeResult>();
+  auto task = Services::MapMergeService::createMergeTask({
+      .target = &target,
+      .source = std::shared_ptr<const Domain::ChunkedMap>(
+          std::shared_ptr<void>{}, &source),
+      .options = options,
+      .history = history,
+      .result = result,
+  });
+  (void)Core::Jobs::runTaskSynchronously(*task);
+  return *result;
 }
 
 } // namespace MapEditor::TestSupport
