@@ -296,7 +296,6 @@ inline void testDirectSaveBeforeCloseAndSaveAllWithoutModal() {
   AppLogic::OperationCoordinator op_coord;
   AppLogic::MapOperationHandler ops(config, versions, recent,
                                     tabs, brushes, tilesets, op_coord);
-  ops.setStoragePaths(storage_paths);
   DialogContainer dialogs;
 
   auto makeCanaryErrorMap = [&](const std::string &name, const fs::path &path) {

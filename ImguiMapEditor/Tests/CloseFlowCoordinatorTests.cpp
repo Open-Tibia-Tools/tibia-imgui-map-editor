@@ -604,7 +604,6 @@ void testCloseTabPreservesSiblingDirtyEntityPropertiesAndSaveTokenCancelUnblocks
         TestSupport::MockFileDialogService::DispatchMode::ManualResolve);
     save_coord.setFileDialogService(&mock_dialogs);
     save_coord.setFeedbackSink(&feedback);
-    save_coord.setStoragePaths(iso.storage_paths);
 
     // Open an untitled modified tab (Save prompts async Save As dialog)
     tabs.openMap(makeTestMap("untitled_cancel"), {});

@@ -18,7 +18,9 @@
 #include "Tests/AllBrushesPaletteTests.h"
 #include "Tests/AllItemsPaletteTests.h"
 #include "Tests/PaletteModalDrainTests.h"
+#include "Tests/PropertiesUiTestFixture.h"
 #include "UI/Windows/PaletteWindowManager.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
 #include "UI/Windows/Palettes/HousePaletteView.h"
 #include "UI/Windows/Palettes/TownPaletteView.h"
@@ -277,6 +279,104 @@ void testPaletteSwitchClearsForeignBrushAndTownTempleReturn() {
   std::cout << "[PASS] Palette onActivated brush clearing & TownTemple return target\n";
 }
 
+void testWaypointDirectDeleteBrushClearAndRmbSafeDeferred() {
+  Domain::ChunkedMap map;
+  map.createNew(64, 64, 1098);
+  require(map.upsertWaypoint("wp1", Domain::Position{10, 10, 7}), "upsert wp1");
+  require(map.upsertWaypoint("wp2", Domain::Position{11, 10, 7}), "upsert wp2");
+  require(map.upsertWaypoint("wp3", Domain::Position{12, 10, 7}), "upsert wp3");
+
+  Domain::History::HistoryManager hist;
+  Services::BrushSettingsService settings;
+  Brushes::BrushController bc;
+  bc.setBrushSettingsService(&settings);
+  bc.initialize(&map, &hist, nullptr);
+  AppLogic::CanvasModeCoordinator mode(bc);
+
+  UI::WaypointPaletteView wpView;
+  UI::HardcodedPaletteContext ctx;
+  ctx.map = &map;
+  ctx.history = &hist;
+  ctx.brushController = &bc;
+  ctx.modeCoordinator = &mode;
+
+  // Select wp1 and activate WaypointBrush("wp1")
+  Domain::MapBrushSessionState wpState;
+  wpState.waypoint_name = "wp1";
+  wpView.restoreMapSessionState(wpState, &map);
+  wpView.onActivated(ctx);
+  require(bc.isCurrentBrush(bc.getWaypointBrush()) &&
+              bc.getWaypointBrush()->getWaypointName() == "wp1",
+          "Precondition: WaypointBrush active with wp1");
+
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
+  auto step = [&]() {
+    TestHarness::runImGuiFrame([&]() {
+      ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+      ImGui::SetNextWindowSize(ImVec2(320.0f, 360.0f), ImGuiCond_Always);
+      if (ImGui::Begin("##WpTestHost")) {
+        const float body_h =
+            std::max(120.0f, ImGui::GetContentRegionAvail().y -
+                                 wpView.footerHeight(ctx) - 8.0f);
+        if (ImGui::BeginChild("##WpBodyWrap", ImVec2(0.0f, body_h))) {
+          wpView.renderBody(ctx, false);
+        }
+        ImGui::EndChild();
+        wpView.renderFooter(ctx);
+      }
+      ImGui::End();
+    });
+  };
+  step();
+  step();
+
+  // 1) Footer Remove must delete wp1, clear selectedName_, AND clear active WaypointBrush
+  //    (regression guard against const std::string& aliasing selectedName_).
+  ImGuiWindow *host = PropertiesUiTestSupport::findWindowContaining("##WpTestHost");
+  require(host != nullptr, "##WpTestHost must exist");
+  PropertiesUiTestSupport::activateItem(
+      host, host->GetID(ICON_FA_CIRCLE_MINUS " Remove"), step);
+  require(map.getWaypointByName("wp1") == nullptr &&
+              map.getWaypoints().size() == 2u,
+          "Footer Remove must delete selected waypoint immediately");
+  require(bc.getWaypointBrush()->getWaypointName().empty() && !bc.hasBrush(),
+          "Footer Remove must clear active WaypointBrush without selectedName_ aliasing");
+  require(!hist.undo(&map).empty() && map.getWaypointByName("wp1") != nullptr &&
+              map.getWaypoints().size() == 3u,
+          "Footer Remove must be 1-step Ctrl+Z undoable");
+  require(!hist.redo(&map).empty() && map.getWaypointByName("wp1") == nullptr &&
+              map.getWaypoints().size() == 2u,
+          "Footer Remove must redo cleanly");
+  require(!hist.undo(&map).empty() && map.getWaypointByName("wp1") != nullptr &&
+              map.getWaypoints().size() == 3u,
+          "Footer Remove undo must restore all 3 waypoints before RMB Delete test");
+
+  // 2) RMB context menu Delete on first card in a 3-waypoint list must defer
+  //    deletion until after ImGuiListClipper exits (no UAF/invalidation).
+  step();
+  const std::string first_wp = map.getWaypoints().front().name;
+  ImGuiWindow *list_win = PropertiesUiTestSupport::findWindowByLeaf("##WaypointList");
+  require(list_win != nullptr, "##WaypointList child must exist");
+  const float card_x = (list_win->InnerRect.Min.x + list_win->InnerRect.Max.x) * 0.5f;
+  const float card0_y = list_win->InnerRect.Min.y + 18.0f;
+  ImGuiWindow *popup =
+      PropertiesUiTestSupport::openContextPopupAt(step, card_x, card0_y);
+  require(popup != nullptr, "RMB on waypoint card 0 must open context menu");
+  PropertiesUiTestSupport::activateItem(popup, popup->GetID("Delete"), step);
+  step();
+  require(map.getWaypoints().size() == 2u &&
+              map.getWaypointByName(first_wp) == nullptr,
+          "RMB Delete must delete first waypoint safely without invalidating clipper");
+  require(!hist.undo(&map).empty() && map.getWaypoints().size() == 3u &&
+              map.getWaypointByName(first_wp) != nullptr,
+          "RMB Delete must be 1-step Ctrl+Z undoable");
+  require(!hist.redo(&map).empty() && map.getWaypoints().size() == 2u &&
+              map.getWaypointByName(first_wp) == nullptr,
+          "RMB Delete must redo cleanly");
+
+  std::cout << "[PASS] WaypointPaletteView direct Remove brush-clear & deferred RMB Delete\n";
+}
+
 } // namespace
 
 int main() {
@@ -293,6 +393,7 @@ int main() {
     PaletteHardcodedTestUtil::testTabSwitchEndToEnd();
     PaletteHardcodedTestUtil::testZonePaletteOnActivated();
     testPaletteSwitchClearsForeignBrushAndTownTempleReturn();
+    testWaypointDirectDeleteBrushClearAndRmbSafeDeferred();
     PaletteModalDrainTestUtil::testConfirmationAndEditHouseModalDrain();
     PaletteModalDrainTestUtil::testTwoWindowZonePaletteIsolatedModalsAndDrain();
     PaletteModalDrainTestUtil::testTownEditDialogPickResetNoReopenOnMapB();

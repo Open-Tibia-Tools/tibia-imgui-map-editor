@@ -44,8 +44,8 @@ namespace Presentation {
 
 /**
  * Coordinates ImportMapDialog -> MapOtbmLoadService -> ID-space & OOB guards ->
- * optional backup snapshot -> main-thread sidecar creature commit ->
- * MapMergeService -> full session & visual synchronization.
+ * main-thread sidecar creature commit -> MapMergeService -> full session &
+ * visual synchronization.
  */
 class ImportMapController {
 public:

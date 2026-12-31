@@ -530,8 +530,8 @@ void ImportMapController::continueAfterBoundsDecision(
           ? (bounds.in_bounds_tiles + bounds.oob_xy_expandable_tiles)
           : bounds.in_bounds_tiles;
 
-  // All source tiles are out of bounds: skip snapshot, undo prompt, and catalog
-  // commit cleanly.
+  // All source tiles are out of bounds: skip undo prompt and catalog commit
+  // cleanly.
   if (bounds.total_tiles > 0u && planned_tiles == 0u) {
     Services::MapMergeService::MergeResult noop_result;
     noop_result.success = true;

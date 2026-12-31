@@ -275,7 +275,6 @@ void testSequentialSaveAllModifiedAsync() {
     MapEditor::TestSupport::MockFileDialogService mock_dialogs(
         MapEditor::TestSupport::MockFileDialogService::DispatchMode::ManualResolve);
     ops.setFileDialogService(&mock_dialogs);
-    ops.setStoragePaths(storage_paths);
 
     bool got_result = false;
     bool all_saved = true;

@@ -48,7 +48,7 @@ private:
   void selectWaypoint(const HardcodedPaletteContext &ctx,
                       const std::string &name, bool activateBrush);
   void executeDeleteWaypoint(const HardcodedPaletteContext &ctx,
-                             const std::string &delName);
+                             std::string delName);
   void renderNameModal(const HardcodedPaletteContext &ctx);
 
   std::array<char, 128> filterBuffer_{};

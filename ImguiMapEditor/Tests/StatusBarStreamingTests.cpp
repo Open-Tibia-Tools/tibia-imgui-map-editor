@@ -17,7 +17,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <iostream>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>

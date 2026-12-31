@@ -20,8 +20,10 @@
 #include <algorithm>
 #include <format>
 #include <imgui.h>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::UI {
@@ -103,7 +105,7 @@ void WaypointPaletteView::selectWaypoint(const HardcodedPaletteContext &ctx,
 }
 
 void WaypointPaletteView::executeDeleteWaypoint(
-    const HardcodedPaletteContext &ctx, const std::string &delName) {
+    const HardcodedPaletteContext &ctx, std::string delName) {
   if (!ctx.map || delName.empty()) return;
   const auto *wp = ctx.map->getWaypointByName(delName);
   if (!wp) return;
@@ -180,6 +182,7 @@ void WaypointPaletteView::renderBody(const HardcodedPaletteContext &ctx,
 
   const PaletteSlotColors colors = resolvePaletteSlotColors();
   const float cardH = paletteEntityCardHeight();
+  std::optional<std::string> pending_delete_name;
 
   if (ImGui::BeginChild("##WaypointList", ImVec2(0, 0),
                         ImGuiChildFlags_Borders)) {
@@ -232,7 +235,7 @@ void WaypointPaletteView::renderBody(const HardcodedPaletteContext &ctx,
             }
             if (ImGui::MenuItem("Delete")) {
               selectedName_ = wp->name;
-              executeDeleteWaypoint(ctx, wp->name);
+              pending_delete_name = wp->name;
             }
             ImGui::EndPopup();
           }
@@ -263,6 +266,10 @@ void WaypointPaletteView::renderBody(const HardcodedPaletteContext &ctx,
     }
   }
   ImGui::EndChild();
+
+  if (pending_delete_name.has_value()) {
+    executeDeleteWaypoint(ctx, std::move(*pending_delete_name));
+  }
 }
 
 float WaypointPaletteView::footerHeight(

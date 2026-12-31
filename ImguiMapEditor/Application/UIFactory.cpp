@@ -257,7 +257,6 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
   components.map_operations->setFileDialogService(file_dialog_service);
   components.map_operations->setFeedbackSink(ctx.feedback_sink);
   components.map_operations->setAppSettings(&app_settings);
-  components.map_operations->setStoragePaths(storage_paths);
 
   components.startup_controller = std::make_unique<AppLogic::StartupController>(
       *components.startup_dialog, *components.map_operations, config,

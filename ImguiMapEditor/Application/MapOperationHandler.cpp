@@ -59,8 +59,6 @@ MapOperationHandler::MapOperationHandler(
           tab_manager, *loading_service_, operation_runner)),
       compatibility_(std::make_unique<MapCompatibilityCoordinator>(
           versions_, *loading_service_)) {
-  save_coordinator_->setStoragePaths(versions_.getStoragePaths());
-  conversion_handler_->setStoragePaths(versions_.getStoragePaths());
   conversion_handler_->setSaveSessionAsyncCallback(
       [this](SessionID sid, std::function<void(bool)> cb) {
         saveSessionAsync(sid, std::move(cb));
@@ -111,12 +109,6 @@ void MapOperationHandler::setFeedbackSink(
 void MapOperationHandler::setAppSettings(
     const Services::AppSettings *app_settings) noexcept {
   if (save_coordinator_) save_coordinator_->setAppSettings(app_settings);
-}
-
-void MapOperationHandler::setStoragePaths(
-    Services::StoragePaths storage_paths) noexcept {
-  if (save_coordinator_) save_coordinator_->setStoragePaths(storage_paths);
-  if (conversion_handler_) conversion_handler_->setStoragePaths(storage_paths);
 }
 
 void MapOperationHandler::setIsTabMutationFrozenCallback(

@@ -771,7 +771,6 @@ void testCommitThenCancelRacePreservesCommittedSave() {
     CancelAt100Runner runner;
     AppLogic::MapSaveCoordinator saver(tabs, loader, runner);
     saver.setFeedbackSink(&feedback);
-    saver.setStoragePaths(storage);
     bool cb_called = false;
     bool cb_ok = false;
 
@@ -800,7 +799,6 @@ void testCommitThenCancelRacePreservesCommittedSave() {
     AppLogic::MapConversionHandler converter(tabs, nullptr, runner);
     converter.setFeedbackSink(&feedback);
     converter.setFileDialogService(&dialogs);
-    converter.setStoragePaths(storage);
 
     Domain::MapFormatProfile target_prof =
         Domain::resolveDefaultProfileForFamily(Domain::ServerFamily::Tfs);
@@ -843,7 +841,6 @@ void testBusyRunnerRejectionReportsWarningAndFailsCallback() {
   AppLogic::OperationCoordinator op_coord;
   AppLogic::MapSaveCoordinator saver(tabs, loader, op_coord);
   saver.setFeedbackSink(&feedback);
-  saver.setStoragePaths(storage);
 
   std::atomic<bool> release_blocker{false};
   bool save_cb_called = false;

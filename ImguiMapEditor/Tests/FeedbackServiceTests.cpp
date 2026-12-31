@@ -50,8 +50,6 @@ using namespace std::chrono_literals;
 
 constexpr std::string_view kPtDirUtf8 =
     "pasta;teste_a\xC3\xA7\xC3\xA3o_\xC3\xA7\xC3\xA9";
-constexpr std::string_view kPtLogFileUtf8 =
-    "load;warnings_cora\xC3\xA7\xC3\xA3o.log";
 
 static_assert(std::is_same_v<Core::FileDialogOwnerToken, Core::ScopedOwnerToken>,
               "FileDialogOwnerToken must alias ScopedOwnerToken");
@@ -258,7 +256,7 @@ void testStatusPreemptionTtlAndRingCap() {
           "clearLog empties buffer, unread count, and bumps logVersion");
 }
 
-void testModalPriorityChainingOwnershipAndCancellation(const fs::path &root) {
+void testModalPriorityChainingOwnershipAndCancellation() {
   FeedbackService svc;
 
   // 1. Priority ordering & ModalPriority::Front FIFO preservation (P1-12)
@@ -403,9 +401,7 @@ void testModalPriorityChainingOwnershipAndCancellation(const fs::path &root) {
   require(!svc.hasPendingModals() && svc.frontModal() == nullptr && !cancelled_fired,
           "cancelAllPendingModals drops all modals without firing callbacks");
 
-  // 5. postWarnings suppression + write-failure fallback to modal
-  const fs::path utf8_dir = root / Utils::toUtf8Path(kPtDirUtf8);
-  const fs::path log_file = utf8_dir / Utils::toUtf8Path("svc;a\xC3\xA7\xC3\xA3o.log");
+  // 5. postWarnings suppression to session log
   bool show_pref = true;
   int setter_calls = 0;
   svc.setCallbacks({
@@ -803,7 +799,7 @@ int main() {
     TestHarness::ScopedTempDir tmp("tme_feedback_service");
     testScopedOwnerTokenAndSettings(tmp.path);
     testStatusPreemptionTtlAndRingCap();
-    testModalPriorityChainingOwnershipAndCancellation(tmp.path);
+    testModalPriorityChainingOwnershipAndCancellation();
     testHeadlessImGuiComponents(tmp.path);
     std::cout << "FeedbackServiceTests: ALL PASSED\n";
     return 0;

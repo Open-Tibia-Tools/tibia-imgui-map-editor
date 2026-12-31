@@ -4,7 +4,6 @@
 #include "Core/Feedback/IFeedbackSink.h"
 #include "Core/Feedback/IOperationRunner.h"
 #include "Core/IFileDialogService.h"
-#include "Services/StoragePaths.h"
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -76,9 +75,6 @@ public:
   void setAppSettings(const Services::AppSettings *app_settings) noexcept {
     app_settings_ = app_settings;
   }
-  void setStoragePaths(Services::StoragePaths storage_paths) noexcept {
-    storage_paths_ = storage_paths;
-  }
   void setIsCloseFlowActiveCallback(std::function<bool()> cb) {
     is_close_flow_active_ = std::move(cb);
   }
@@ -130,7 +126,6 @@ private:
   Services::ClientDataService *client_data_ = nullptr;
   ClientVersionManager *version_manager_ = nullptr;
   const Services::AppSettings *app_settings_ = nullptr;
-  Services::StoragePaths storage_paths_;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   std::function<bool()> is_close_flow_active_;

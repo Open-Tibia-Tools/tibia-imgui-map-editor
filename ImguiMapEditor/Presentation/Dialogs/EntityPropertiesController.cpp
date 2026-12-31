@@ -188,6 +188,7 @@ bool EntityPropertiesController::syncWithMapEpoch(const ProcessContext &ctx) {
     } else if (pending_external_conflict_) {
       return true;
     } else if (auto *sink = effectiveFeedback(ctx.feedback)) {
+      feedback_owner_.cancelPending();
       warning_queue_.clear();
       pending_switch_after_commit_.reset();
       switch_choice_pending_ = false;

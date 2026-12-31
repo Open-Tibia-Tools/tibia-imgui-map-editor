@@ -198,7 +198,6 @@ void testExternalDiskMtimeGuard() {
   MapSaveCoordinator saver(tabs, loader, op_coord);
   saver.setFeedbackSink(&feedback);
   saver.setFileDialogService(&file_dialogs);
-  saver.setStoragePaths(storage_paths);
 
   tabs.openMap(makeSimpleMap(map_path, 100u), map_path);
   auto *session = tabs.getSession(0);
@@ -571,8 +570,6 @@ void testMapConversionHandlerDirtyGuard() {
   const fs::path map_path = tmp.path / "conv.otbm";
   writeTextFile(map_path, "stub");
 
-  TempPlatformPaths platform_paths{tmp.path, tmp.path / "cfg"};
-  Services::StoragePaths storage_paths(&platform_paths);
   MapTabManager tabs;
   Services::ClientDataService client_data; // Default dataSource is OTB (non-Protobuf)
   FeedbackService feedback;
@@ -587,7 +584,6 @@ void testMapConversionHandlerDirtyGuard() {
   MapConversionHandler converter(tabs, &client_data, op_coord);
   converter.setFeedbackSink(&feedback);
   converter.setFileDialogService(&file_dialogs);
-  converter.setStoragePaths(storage_paths);
 
   int save_calls = 0;
   converter.setSaveSessionAsyncCallback(
@@ -678,7 +674,6 @@ void testFindSessionByPathOsCaseSensitivityAndSaveAsOpenTabDedup() {
   MapSaveCoordinator saver(tabs, loader, op_coord);
   saver.setFeedbackSink(&feedback);
   saver.setFileDialogService(&file_dialogs);
-  saver.setStoragePaths(storage_paths);
 
   file_dialogs.next_save_result = {
       .outcome = Core::FileDialogOutcome::Selected,
@@ -737,7 +732,6 @@ void testMapSaveWarningsSurviveSaveAndClose() {
   OperationCoordinator op_coord;
   MapSaveCoordinator saver(tabs, loader, op_coord);
   saver.setFeedbackSink(&feedback);
-  saver.setStoragePaths(storage_paths);
 
   auto map = makeSimpleMap(map_path);
   // Trigger a guaranteed MapSavingService warning (unrecognized OTBM version > max)
@@ -1123,7 +1117,6 @@ void testMapPropertiesTabAConvertedCopyTargetsTabAAndPreservesDraftOnCancel() {
   ops.setExistingResources(&fx.cd, nullptr);
   ops.setFeedbackSink(&feedback);
   ops.setFileDialogService(&file_dialogs);
-  ops.setStoragePaths(storage_paths);
 
   auto map_a = makeSimpleMap(path_a, 100u);
   map_a->setName("TabA_Canary");

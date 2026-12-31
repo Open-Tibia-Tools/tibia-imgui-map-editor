@@ -5,7 +5,6 @@
 #include "Core/IFileDialogService.h"
 #include "Domain/MapFormatProfile.h"
 #include "IO/Otbm/OtbmIdConverter.h"
-#include "Services/StoragePaths.h"
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -76,10 +75,6 @@ public:
         feedback_sink_ = sink;
     }
 
-    void setStoragePaths(Services::StoragePaths storage_paths) noexcept {
-        storage_paths_ = storage_paths;
-    }
-
     using SaveSessionAsyncCallback =
         std::function<void(EditorSession::SessionID, std::function<void(bool)>)>;
     void setSaveSessionAsyncCallback(SaveSessionAsyncCallback cb) {
@@ -105,7 +100,6 @@ private:
     MapTabManager& tab_manager_;
     Services::ClientDataService* client_data_;
     Core::UserFeedback::IOperationRunner& operation_runner_;
-    Services::StoragePaths storage_paths_;
     Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
     Core::IFileDialogService* file_dialog_service_ = nullptr;
     SaveSessionAsyncCallback save_session_async_;

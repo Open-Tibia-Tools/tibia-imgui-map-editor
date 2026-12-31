@@ -105,10 +105,9 @@ std::unique_ptr<Domain::ChunkedMap> makePopulatedMap() {
   return map;
 }
 
-void testCancelDuringOtbmWritePreservesDiskAndCleansMarker() {
+void testCancelDuringOtbmWritePreservesDisk() {
   TestHarness::ScopedTempDir tmp("tme_cancel_otbm");
   const fs::path map_path = tmp.path / "world.otbm";
-  const fs::path marker_path = tmp.path / "saving_marker.json";
 
   auto map = makePopulatedMap();
   Services::MapSavingService saver;
@@ -154,7 +153,7 @@ void testCancelDuringOtbmWritePreservesDiskAndCleansMarker() {
               map->getSpawnFile() == orig_spawn_name,
           "ChunkedMap sidecar metadata must stay untouched on cancelled save");
 
-  std::cout << "[PASS] Mid-OTBM write cancel rollback & marker cleanup\n";
+  std::cout << "[PASS] Mid-OTBM write cancel rollback\n";
 }
 
 void testCancelDuringSidecarWriteRollsBackAtomicTransaction() {
@@ -315,7 +314,7 @@ void testCancelDuringZonesXmlWriteRollsBackAtomicTransaction() {
 
 int main() {
   try {
-    testCancelDuringOtbmWritePreservesDiskAndCleansMarker();
+    testCancelDuringOtbmWritePreservesDisk();
     testCancelDuringSidecarWriteRollsBackAtomicTransaction();
     testOtbmIdConverterCancelPreservesOutput();
     testCancelDuringZonesXmlWriteRollsBackAtomicTransaction();

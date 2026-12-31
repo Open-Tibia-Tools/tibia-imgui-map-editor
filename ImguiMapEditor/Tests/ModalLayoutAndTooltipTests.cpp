@@ -387,7 +387,7 @@ void testNewMapDialogSecTabDisablesCreateCta() {
   std::cout << "[PASS] NewMapDialog SEC tab disables Create Map CTA with tooltip\n";
 }
 
-void testMenuBarDisabledReasonsAndClearRecentConfirm() {
+void testMenuBarDisabledReasonsAndClearRecent() {
   Services::ViewSettings vs;
   Domain::SelectionSettings sel;
   AppLogic::MapTabManager tabs;
@@ -1377,7 +1377,7 @@ int main() {
     testMapCompatibilityPopupDynamicWidthAt15And20Pt();
     testClientConfigurationImportErrorTitle();
     testNewMapDialogSecTabDisablesCreateCta();
-    testMenuBarDisabledReasonsAndClearRecentConfirm();
+    testMenuBarDisabledReasonsAndClearRecent();
     testFilePanelTooltipsAndCloseShortcut();
     testResetAllHotkeysConfirmation();
     testModalStackingOverWorkDialogsAndPreferencesEscape();

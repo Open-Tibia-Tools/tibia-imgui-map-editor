@@ -907,10 +907,10 @@ void testScenario2RenderOrchestratorReadFreezeAndModalArbitration() {
 }
 
 // ============================================================================
-// Scenario 3: ReplaceMediator Unnamed SaveAs Guard + PreferencesEditorTab +
+// Scenario 3: Replace Clean Tab Close + PreferencesEditorTab +
 //             PreferencesSecondaryClientTab Async Load on OperationCoordinator
 // ============================================================================
-void testScenario3ReplaceSaveAsGuardAndPreferencesWiring() {
+void testScenario3ReplaceCloseAndPreferencesWiring() {
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(1440.0f, 900.0f));
   ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
@@ -1058,14 +1058,14 @@ void testScenario3ReplaceSaveAsGuardAndPreferencesWiring() {
           "Secondary client must load asynchronously and attach to "
           "ClientVersionManager");
 
-  std::cout << "[PASS] Scenario 3: Replace unnamed SaveAs guard, "
+  std::cout << "[PASS] Scenario 3: Replace clean close, "
                "PreferencesEditorTab sync & SecondaryClient async load\n";
 }
 
 // ============================================================================
 // Scenario 4: PlatformManager::formatWindowTitle & syncWindowTitle
 // ============================================================================
-void testScenario5PlatformManagerWindowTitleSync() {
+void testScenario4PlatformManagerWindowTitleSync() {
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->createNew(32, 32, 1098);
   auto doc = std::make_unique<Domain::MapInstance>(std::move(map));
@@ -1141,7 +1141,7 @@ void testScenario5PlatformManagerWindowTitleSync() {
               pm.lastSyncedWindowTitle() == "Tibia Map Editor",
           "Return to Startup must restore base title");
 
-  std::cout << "[PASS] Scenario 5: PlatformManager::formatWindowTitle & "
+  std::cout << "[PASS] Scenario 4: PlatformManager::formatWindowTitle & "
                "syncWindowTitle\n";
 }
 
@@ -1151,8 +1151,8 @@ int main() {
   try {
     testScenario1FullProductionLifecycle();
     testScenario2RenderOrchestratorReadFreezeAndModalArbitration();
-    testScenario3ReplaceSaveAsGuardAndPreferencesWiring();
-    testScenario5PlatformManagerWindowTitleSync();
+    testScenario3ReplaceCloseAndPreferencesWiring();
+    testScenario4PlatformManagerWindowTitleSync();
     std::cout << "ALL RealAppWiringE2ETests PASSED (4 scenarios)\n";
     return 0;
   } catch (const std::exception &e) {

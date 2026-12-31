@@ -1375,7 +1375,7 @@ void testDeferredCatalogCommitCancelBudgetAndDialogReset() {
             "P1-2: SpawnImportBehavior::DontImport must not mutate ClientDataService");
   }
 
-  // P1-2b: All-OOB skip does not write backup snapshot or mutate catalog
+  // P1-2b: All-OOB skip does not prompt or mutate catalog
   {
     const fs::path oob_dir = tmp.path / "oob_noop";
     const fs::path otbm = makeSourceWithLocalCreature(
@@ -1506,7 +1506,7 @@ void testDeferredCatalogCommitCancelBudgetAndDialogReset() {
             "P1-2: Zero-budget mid-merge cancel after chunk 0 mutation must roll back 100%");
   }
 
-  // P1-3: Over undo-budget prompt ([Backup & Import] / [Import Without Undo] / [Cancel])
+  // P1-3: Over undo-budget prompt ([Import Without Undo] / [Cancel])
   {
     const fs::path bud_dir = tmp.path / "over_budget";
     const fs::path otbm = makeSourceWithLocalCreature(

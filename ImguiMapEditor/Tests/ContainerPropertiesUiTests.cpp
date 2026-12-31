@@ -652,6 +652,34 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
   ctrl.handleWindowAction({.commit_requested = true}, epProc());
   require(!ctrl.isOpen() && t_a->getItem(0)->getActionId() == 999u,
           "OK after Keep & Overwrite commits user edit");
+
+  // External container mutation while an intra-window target-switch prompt is
+  // queued MUST cancel the stale switch prompt so it never resurfaces behind
+  // External Container Changes.
+  require(epOpen(), "reopen container for stale switch cancellation check");
+  ctrl.getItemEditMutable().action_id = 1234;
+  const PropertyTarget other_tgt{PropertyTargetKind::Item, pos_b,
+                                 t_b->getItem(0)->getInstanceId()};
+  ctrl.handleWindowAction({.open_entity_properties = other_tgt}, epProc());
+  step();
+  require(isModalOpenWithTitle("Unsaved Changes") &&
+              ctrl.hasPendingSwitchConfirmation(),
+          "Precondition: intra-window switch prompt must be open");
+
+  t_a->getItem(0)->setActionId(777);
+  doc.bumpEpoch();
+  step();
+  require(isModalOpenWithTitle("External Container Changes") &&
+              !ctrl.hasPendingSwitchConfirmation() &&
+              feedback.pendingModalCount() == 1u,
+          "External Container Changes must cancel queued target-switch modal");
+  tapPopupButton(step, 0); // Reload External
+  require(ctrl.isOpen() && !modal_host.isModalOpen() &&
+              !feedback.hasPendingModals() &&
+              ctrl.getItemEdit().action_id == 777,
+          "Resolving External Container Changes must not resurface stale switch modal");
+  ctrl.cancel(&win, &find_dlg);
+  step();
 }
 
 } // namespace

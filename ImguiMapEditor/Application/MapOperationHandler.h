@@ -27,7 +27,6 @@ namespace Services {
 struct AppSettings;
 class ClientDataService;
 class SpriteManager;
-class StoragePaths;
 class TilesetService;
 } // namespace Services
 namespace Brushes {
@@ -131,7 +130,6 @@ public:
   }
   void setFeedbackSink(Core::UserFeedback::IFeedbackSink *sink) noexcept;
   void setAppSettings(const Services::AppSettings *app_settings) noexcept;
-  void setStoragePaths(Services::StoragePaths storage_paths) noexcept;
   void setIsTabMutationFrozenCallback(std::function<bool()> cb);
   void cancelPendingDialogs() noexcept;
   [[nodiscard]] static std::string

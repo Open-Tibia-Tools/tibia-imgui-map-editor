@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -92,7 +91,7 @@ public:
   FeedbackService(const FeedbackService &) = delete;
   FeedbackService &operator=(const FeedbackService &) = delete;
 
-  // Configuration (dependency injection for settings & log path resolution)
+  // Configuration (dependency injection for settings)
   void setCallbacks(FeedbackServiceCallbacks callbacks);
   void setShowLoadWarningsDialogPreference(bool show) noexcept;
   [[nodiscard]] bool showLoadWarningsDialog() const noexcept;

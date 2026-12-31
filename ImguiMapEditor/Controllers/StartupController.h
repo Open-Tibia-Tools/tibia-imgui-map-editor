@@ -96,7 +96,6 @@ public:
   }
   void cancelPendingDialogs() noexcept {
     file_dialog_owner_.cancelPending();
-    feedback_owner_.cancelPending();
   }
   void reportLoadError(std::string_view message);
 
@@ -147,7 +146,6 @@ private:
   Core::ISystemLauncher *system_launcher_ = nullptr;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
   Core::ScopedFileDialogOwner file_dialog_owner_;
-  Core::UserFeedback::ScopedFeedbackOwner feedback_owner_;
 
   // === State ===
   std::filesystem::path selected_map_path_;
