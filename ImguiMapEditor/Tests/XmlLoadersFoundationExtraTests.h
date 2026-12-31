@@ -4,6 +4,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/RawBrush.h"
+#include "Brushes/Xml/MaterialsXmlReader.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Palette/Palette.h"
@@ -323,6 +324,7 @@ inline void runAll(const fs::path &tmp) {
     writeExtraFile(mapDir / "materials.xml",
                    "<materials>"
                    "  <creatures>"
+                   "    <include folder=\"creatures/\" subfolders=\"true\"/>"
                    "    <include file=\"packs/extra_humans.xml\"/>"
                    "    <include file=\"../outside_secret_creature.xml\"/>"
                    "  </creatures>"
@@ -361,10 +363,14 @@ inline void runAll(const fs::path &tmp) {
     requireExtra(!hasFilename("world-monster.xml") && !hasFilename("world-npc.xml"),
                  "collectCandidatePaths must exclude root spawn sidecar XML files");
 
-    // Verify ClientDataWorkerLoader picks up all modular creature catalogs.
+    // Verify ClientDataWorkerLoader treats map_dir as overlay (not authoritative
+    // replacement), while client_path replaces bundled creatures.
     requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
+                     {}, mapDir),
+                 "hasAuthoritativeCreatureXml must detect modular creatures/*.xml in client_path");
+    requireExtra(!MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
                      mapDir, {}),
-                 "hasAuthoritativeCreatureXml must detect modular creatures/*.xml files");
+                 "hasAuthoritativeCreatureXml must treat map_dir as overlay, not replacement");
     MapEditor::Services::ClientDataService cd;
     requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::tryLoadCreatures(
                      cd, mapDir, {}, {}),
@@ -399,9 +405,157 @@ inline void runAll(const fs::path &tmp) {
     const fs::path humansOnlyDir = tmp / "humans_only_map";
     writeExtraFile(humansOnlyDir / "creatures" / "humans.xml",
                    "<creatures><npc name=\"OnlyHuman\" looktype=\"128\"/></creatures>");
+    writeExtraFile(humansOnlyDir / "creatures" / "sub" / "nested_human.xml",
+                   "<creatures><npc name=\"NestedHuman\" looktype=\"129\"/></creatures>");
+    requireExtra(MapEditor::IO::CreatureXmlReader::collectCandidatePaths(
+                     humansOnlyDir).size() == 2u,
+                 "collectCandidatePaths without materials.xml must discover creatures/ recursively");
     requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
-                     humansOnlyDir, {}),
-                 "hasAuthoritativeCreatureXml must recognize creatures/humans.xml alone");
+                     {}, humansOnlyDir),
+                 "hasAuthoritativeCreatureXml must recognize creatures/humans.xml alone in client_path");
+  }
+
+  // Wave 1 regressions: modular items/*.xml, subfolders="false", folder=".",
+  // spawn/OT-index rejection, section-scoped MaterialsXmlReader dedup,
+  // pathComparisonKey tileset lookup, and PaletteXmlReader merging.
+  {
+    // 1) Modular items/*.xml (items/items.xml + items/weapons.xml and no items.xml)
+    const fs::path itemsPack = tmp / "modular_items_pack";
+    const fs::path bundledDecoy = tmp / "modular_items_decoy";
+    writeExtraFile(itemsPack / "materials.xml",
+                   "<materials><items><include folder=\"items/\"/></items></materials>");
+    writeExtraFile(itemsPack / "items" / "base.xml",
+                   "<items><item id=\"100\" name=\"BaseTile\"/></items>");
+    writeExtraFile(itemsPack / "items" / "weapons.xml",
+                   "<items><item id=\"101\" name=\"ModSword\"/></items>");
+    writeExtraFile(bundledDecoy / "items.xml",
+                   "<items><item id=\"100\" name=\"WRONG_DECOY\"/></items>");
+
+    const fs::path synthClientDir = tmp / "modular_items_client";
+    MapEditor::Domain::ClientVersion synthVer;
+    fs::path synthOtbPath;
+    TestHarness::writeSyntheticClientDataFiles(
+        synthClientDir,
+        {
+            {.server_id = 100, .client_id = 100, .group = 1},
+            {.server_id = 101, .client_id = 101, .group = 0},
+        },
+        {
+            {.minimap_color = 10},
+            {.minimap_color = 11},
+        },
+        synthVer, synthOtbPath);
+    MapEditor::Services::ClientDataService cd;
+    const auto synthLoad = cd.load(synthClientDir, synthOtbPath, synthVer,
+                                   ItemDataSource::OTB, nullptr, true);
+    requireExtra(synthLoad.success,
+                 "Synthetic ClientDataService::load failed: " + synthLoad.error);
+    requireExtra(MapEditor::AppLogic::ClientDataWorkerLoader::tryLoadItems(
+                     cd, {}, {}, itemsPack, bundledDecoy),
+                 "tryLoadItems must load modular <items> folder pack");
+    requireExtra(cd.getItemTypeByServerId(100) &&
+                     cd.getItemTypeByServerId(100)->name == "BaseTile" &&
+                     cd.getItemTypeByServerId(101) &&
+                     cd.getItemTypeByServerId(101)->name == "ModSword",
+                 "tryLoadItems must load ALL modular items/*.xml files and not fall back to decoy");
+
+    // 2) Manifest subfolders="false" honored & folder="." / spawn / OT-index rejected
+    const fs::path strictPack = tmp / "strict_creatures_pack";
+    writeExtraFile(strictPack / "materials.xml",
+                   "<materials><creatures>"
+                   "  <include folder=\"creatures/\" subfolders=\"false\"/>"
+                   "  <include folder=\".\"/>"
+                   "</creatures></materials>");
+    writeExtraFile(strictPack / "creatures" / "active.xml",
+                   "<creatures><monster name=\"ActiveMon\" looktype=\"21\"/></creatures>");
+    writeExtraFile(strictPack / "creatures" / "disabled" / "old.xml",
+                   "<creatures><monster name=\"DisabledMon\" looktype=\"22\"/></creatures>");
+    writeExtraFile(strictPack / "world-monster.xml",
+                   "<monsters><monster centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"1\">"
+                   "  <monster name=\"StraySpawn\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+                   "</monster></monsters>");
+    const auto strictCands =
+        MapEditor::IO::CreatureXmlReader::collectCandidatePaths(strictPack);
+    requireExtra(strictCands.size() == 1u &&
+                     MapEditor::Utils::fromUtf8Path(strictCands[0].filename()) ==
+                         "active.xml",
+                 "collectCandidatePaths must honor subfolders='false' and reject folder='.'");
+
+    const fs::path poisonDir = tmp / "poison_creatures_dir";
+    writeExtraFile(poisonDir / "monsters.xml",
+                   "<monsters><monster name=\"Demon\" file=\"bosses/demon.xml\"/></monsters>");
+    writeExtraFile(poisonDir / "npcs.xml",
+                   "<npcs><npc centerx=\"5\" centery=\"5\" centerz=\"7\" radius=\"1\">"
+                   "  <npc name=\"Sam\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+                   "</npc></npcs>");
+    requireExtra(MapEditor::IO::CreatureXmlReader::collectCandidatePaths(poisonDir).empty(),
+                 "collectCandidatePaths must reject OT index and spawn XML named monsters.xml/npcs.xml");
+    requireExtra(!MapEditor::IO::CreatureXmlReader::read(poisonDir / "npcs.xml").success,
+                 "CreatureXmlReader::read must fail on spawn placement XML");
+
+    // 3) Tab 1 vs Tab 2 parity: map_dir/creatures/humans.xml overlays onto client/version data
+    const fs::path verDir = tmp / "tab1_ver_data";
+    const fs::path tabMapDir = tmp / "tab1_map_dir";
+    writeExtraFile(verDir / "creatures" / "base.xml",
+                   "<creatures><monster name=\"BaseRat\" looktype=\"21\"/></creatures>");
+    writeExtraFile(tabMapDir / "creatures" / "humans.xml",
+                   "<creatures><npc name=\"MapHuman\" looktype=\"128\"/></creatures>");
+    requireExtra(!MapEditor::AppLogic::ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
+                     tabMapDir, {}),
+                 "map_dir alone must not replace bundled version_data_path creatures");
+
+    // 4) MaterialsXmlReader section-scoped dedup & deferred <tilesets>/<palettes>
+    const fs::path matPack = tmp / "section_dedup_pack";
+    writeExtraFile(matPack / "materials.xml",
+                   "<materials>"
+                   "  <tilesets><include file=\"tilesets/items/Tools.xml\"/><include file=\"tilesets/raw/Tools.xml\"/></tilesets>"
+                   "  <palettes><include folder=\"palettes/\"/></palettes>"
+                   "  <borders><include file=\"shared.xml\"/></borders>"
+                   "  <brushes><include file=\"shared.xml\"/></brushes>"
+                   "</materials>");
+    writeExtraFile(matPack / "shared.xml",
+                   "<materials>"
+                   "  <border id=\"55\"><borderitem edge=\"n\" item=\"100\"/></border>"
+                   "  <brush name=\"shared_ground\" type=\"ground\" server_lookid=\"100\"/>"
+                   "</materials>");
+    writeExtraFile(matPack / "tilesets" / "items" / "Tools.xml",
+                   "<tileset name=\"Tools\"><brush name=\"shared_ground\"/></tileset>");
+    writeExtraFile(matPack / "tilesets" / "raw" / "Tools.xml",
+                   "<tileset name=\"Tools\"><item id=\"100\"/></tileset>");
+    writeExtraFile(matPack / "palettes" / "a.xml",
+                   "<palettes><palette name=\"Mixed\"><tileset><include file=\"tilesets/items/./Tools.xml\"/></tileset></palette></palettes>");
+    writeExtraFile(matPack / "palettes" / "b.xml",
+                   "<palettes><palette name=\"mixed\"><tileset><include file=\"tilesets/raw/Tools.xml\"/></tileset></palette>"
+                   "<palette name=\"RawOnly\"><tileset><include file=\"tilesets/raw/Tools.xml\"/></tileset></palette></palettes>");
+
+    BrushRegistry matBrushes;
+    Tileset::TilesetRegistry matTilesets;
+    Palette::PaletteRegistry matPalettes;
+    ItemDefinitionStore matItems;
+    matItems.setItems({ItemDefinition{.server_id = 100, .client_id = 100, .group = ItemGroup::Ground}});
+    MapEditor::Brushes::Xml::MaterialsXmlReader matReader(
+        matBrushes, matTilesets, matPalettes, {.item_definitions = &matItems});
+    const auto matRep = matReader.load(matPack / "materials.xml");
+    requireExtra(matRep.ok && matRep.loaded_tilesets && matRep.loaded_palettes,
+                 "MaterialsXmlReader must load deferred tilesets/palettes cleanly");
+    requireExtra(matBrushes.getBorderTemplate(55) != nullptr &&
+                     matBrushes.getBrush("shared_ground") != nullptr,
+                 "MaterialsXmlReader must allow same XML file across <borders> and <brushes>");
+    auto *rawToolsTs = matTilesets.getTilesetBySourceFile(
+        matPack / "tilesets" / "raw" / "." / "Tools.xml");
+    auto *itemsToolsTs = matTilesets.getTilesetBySourceFile(
+        matPack / "tilesets" / "items" / "Tools.xml");
+    requireExtra(rawToolsTs != nullptr && itemsToolsTs != nullptr &&
+                     rawToolsTs != itemsToolsTs,
+                 "TilesetRegistry::getTilesetBySourceFile must normalize ./ segments");
+    auto *mixedPal = matPalettes.getPalette("Mixed");
+    auto *rawOnlyPal = matPalettes.getPalette("RawOnly");
+    requireExtra(mixedPal != nullptr && mixedPal->getTilesetCount() == 1u &&
+                     mixedPal->getTilesetAt(0)->size() == 2u,
+                 "PaletteXmlReader must merge split palettes and same-named tilesets");
+    requireExtra(rawOnlyPal != nullptr && rawOnlyPal->getTilesetCount() == 1u &&
+                     rawOnlyPal->getTilesetAt(0)->size() == 1u,
+                 "Merging tilesets inside one palette must not leak entries into another palette");
   }
 }
 

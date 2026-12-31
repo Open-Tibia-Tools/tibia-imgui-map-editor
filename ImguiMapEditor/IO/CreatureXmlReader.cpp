@@ -1,7 +1,7 @@
 #include "CreatureXmlReader.h"
 
+#include "IO/MaterialIncludeResolver.h"
 #include "IO/OutfitXmlParser.h"
-#include "IO/SidecarPathUtils.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -20,6 +20,14 @@ CreatureXmlReader::collectCandidatePaths(const std::filesystem::path &base_dir) 
     return {};
   }
 
+  // (a) When materials.xml defines a <creatures> section, treat it as
+  //     authoritative (honoring subfolders="false" and unsafe-path checks).
+  if (auto manifest_creatures =
+          collectManifestSectionPaths(base_dir, "creatures");
+      manifest_creatures.has_value()) {
+    return *manifest_creatures;
+  }
+
   std::vector<std::filesystem::path> out;
   std::unordered_set<std::string> seen;
   auto tryAdd = [&](const std::filesystem::path &cand) {
@@ -27,50 +35,19 @@ CreatureXmlReader::collectCandidatePaths(const std::filesystem::path &base_dir) 
     if (cand.empty() || !std::filesystem::is_regular_file(cand, ec) || ec) {
       return;
     }
+    const XmlRootPeek peek = XmlUtils::peekRootElement(cand);
+    const bool is_catalog_root =
+        (peek.root_name_lower == "creatures" ||
+         peek.root_name_lower == "monsters" ||
+         peek.root_name_lower == "npcs");
+    if (!is_catalog_root || peek.has_spawn_coords || peek.has_ot_file_include) {
+      return;
+    }
     const std::string key = Utils::pathComparisonKey(cand);
     if (seen.insert(key).second) {
       out.push_back(cand);
     }
   };
-
-  // (a) Modular <materials><creatures><include .../></creatures></materials>
-  const std::filesystem::path manifest_path = base_dir / "materials.xml";
-  std::error_code ec;
-  if (std::filesystem::is_regular_file(manifest_path, ec) && !ec) {
-    pugi::xml_document doc;
-    std::string err;
-    if (const pugi::xml_node root =
-            XmlUtils::loadXmlFile(manifest_path, "materials", doc, err)) {
-      for (const pugi::xml_node child : root.children()) {
-        if (child.type() != pugi::node_element ||
-            !Utils::equalsIgnoreCaseAscii(child.name(), "creatures")) {
-          continue;
-        }
-        for (const pugi::xml_node inc : child.children()) {
-          if (inc.type() != pugi::node_element ||
-              !Utils::equalsIgnoreCaseAscii(inc.name(), "include")) {
-            continue;
-          }
-          const std::string_view file_sv = inc.attribute("file").as_string();
-          if (!file_sv.empty()) {
-            if (isSafeSidecarPath(file_sv)) {
-              tryAdd(base_dir / Utils::toUtf8Path(file_sv));
-            }
-            continue;
-          }
-          const std::string_view folder_sv =
-              inc.attribute("folder").as_string();
-          if (!folder_sv.empty() && isSafeSidecarPath(folder_sv)) {
-            const bool recursive = inc.attribute("subfolders").as_bool(false);
-            for (const auto &xml_file : XmlUtils::collectXmlFiles(
-                     base_dir / Utils::toUtf8Path(folder_sv), recursive)) {
-              tryAdd(xml_file);
-            }
-          }
-        }
-      }
-    }
-  }
 
   // (b) Standalone root creature catalog files (never wildcard-scan root *.xml
   //     to avoid spawn/house/zone sidecars such as world-monster.xml).
@@ -104,6 +81,20 @@ CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
 
   const bool rootDefaultNpc =
       Utils::equalsIgnoreCaseAscii(rootNode.name(), "npcs");
+  if (rootDefaultNpc ||
+      Utils::equalsIgnoreCaseAscii(rootNode.name(), "monsters")) {
+    for (const pugi::xml_node child : rootNode.children()) {
+      if (child.type() != pugi::node_element) {
+        continue;
+      }
+      if (Detail::findOutfitAttrIgnoreCase(child, "centerx") ||
+          Detail::findOutfitAttrIgnoreCase(child, "centery")) {
+        result.error =
+            "File is a spawn placement XML, not a creature definition catalog";
+        return result;
+      }
+    }
+  }
 
   for (pugi::xml_node child : rootNode.children()) {
     if (child.type() != pugi::node_element) {

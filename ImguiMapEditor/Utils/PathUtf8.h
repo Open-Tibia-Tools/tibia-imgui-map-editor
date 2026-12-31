@@ -303,4 +303,12 @@ inline void appendUniqueString(std::vector<std::string> &dst,
  */
 [[nodiscard]] std::string pathComparisonKey(const std::filesystem::path &path);
 
+/**
+ * Find a file in `dir` matching `filename` (exact O(1) check first, then ASCII
+ * case-insensitive directory scan sorted deterministically on ties).
+ */
+[[nodiscard]] std::filesystem::path
+findFileInDirIgnoreCase(const std::filesystem::path &dir,
+                        std::string_view filename);
+
 } // namespace MapEditor::Utils

@@ -169,12 +169,13 @@ public:
   void setDefault(bool is_default) { is_default_ = is_default; }
 
   // Data directory and description
-  // setDataDirectory normalizes paths like "data/1098" or absolute paths ending
-  // in "/data/<version>" to just the final segment (e.g., "1098").
+  // setDataDirectory normalizes relative paths like "data/1098" to "1098" while
+  // preserving explicit absolute external paths (e.g. "D:/MyServer/data/1098").
   const std::string &getDataDirectory() const { return data_directory_; }
   void setDataDirectory(const std::string &dir) {
     const std::filesystem::path p = Utils::toUtf8Path(dir);
-    if (p.has_parent_path() && p.parent_path().filename() == "data") {
+    if (!p.is_absolute() && p.has_parent_path() &&
+        p.parent_path().filename() == "data") {
       data_directory_ = Utils::fromUtf8Path(p.filename());
     } else {
       data_directory_ = dir;

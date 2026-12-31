@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <functional>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace pugi {
@@ -123,7 +122,6 @@ private:
   Domain::Tileset::TilesetRegistry &tilesetRegistry_;
   Domain::Palette::PaletteRegistry &paletteRegistry_;
   DataHooks hooks_;
-  std::unordered_set<std::string> loadedFiles_; // Prevent circular includes
   std::vector<TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
 };
 

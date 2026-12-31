@@ -3,6 +3,7 @@
 #include "Domain/OtbmVersion.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientSignatureDetector.h"
 #include "Services/ClientVersionRegistry.h"
@@ -50,11 +51,15 @@ std::string normalizeSidecarDisplayName(std::string_view raw) {
   return Utils::normalizeLegacyBytesToUtf8(raw);
 }
 
-bool isOtbmV5OrV6ProtobufItems(uint32_t otbm_version, uint32_t items_major,
-                               uint32_t items_minor) noexcept {
-  return otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5) &&
-         ((items_major == 0u && items_minor == 0u) ||
-          (items_major == 4u && items_minor == 4u));
+bool isClientValidForStartup(const Domain::ClientVersion &cv,
+                             const std::filesystem::path &data_root) {
+  if (!cv.isConfigured()) {
+    return false;
+  }
+  if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
+    return IO::CatalogContentCodec::validateClientProtobufFiles(cv);
+  }
+  return cv.validateFiles(data_root);
 }
 
 const Domain::ClientVersion *
@@ -84,7 +89,7 @@ findBestProtobufClient(const Services::ClientVersionRegistry &registry,
     if (isBetter(cv, best_any)) {
       best_any = cv;
     }
-    if (cv->isConfigured() && cv->validateFiles(data_root) &&
+    if (isClientValidForStartup(*cv, data_root) &&
         isBetter(cv, best_valid)) {
       best_valid = cv;
     }
@@ -240,8 +245,8 @@ UI::SelectedMapInfo StartupDashboardService::buildSelectedMapInfo(
   const auto data_root = registry.getStoragePaths().getBundledDataDir();
   const bool is_proto_map =
       IO::MapFormatDetector::isHeaderProtobufMap(path, otbm_result) ||
-      isOtbmV5OrV6ProtobufItems(ver.otbm_version, ver.client_version_major,
-                                ver.client_version_minor);
+      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+          ver.otbm_version, ver.client_version_major, ver.client_version_minor);
   const Domain::ClientVersion *matched_client = nullptr;
   if (is_proto_map) {
     matched_client = findBestProtobufClient(registry, data_root);
@@ -301,7 +306,7 @@ UI::SelectedMapInfo StartupDashboardService::peekSelectedMapInfo(
     return info;
   }
   if (std::filesystem::is_directory(path, ec)) {
-    return makeSecMapInfo(path);
+    return probeSecMapFolder(path).map_info;
   }
   return buildSelectedMapInfo(path, IO::OtbmReader::readHeader(path), registry);
 }
@@ -316,11 +321,10 @@ const Domain::ClientVersion *StartupDashboardService::autoMatchClient(
 
   const bool is_proto_map =
       map_info.valid && !is_sec &&
-      (isOtbmV5OrV6ProtobufItems(map_info.otbm_version,
-                                 map_info.items_major_version,
-                                 map_info.items_minor_version) ||
-       map_info.is_compressed || !map_info.npc_file.empty() ||
-       !map_info.zone_file.empty() ||
+      (IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+           map_info.otbm_version, map_info.items_major_version,
+           map_info.items_minor_version) ||
+       !map_info.npc_file.empty() || !map_info.zone_file.empty() ||
        map_info.spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc);
 
   if (is_proto_map) {
@@ -411,8 +415,7 @@ StartupClientCompatibility StartupDashboardService::evaluateCompatibility(
   const auto resolved_root =
       data_root.empty() ? Services::StoragePaths{}.getBundledDataDir()
                         : data_root;
-  const bool configured =
-      client->isConfigured() && client->validateFiles(resolved_root);
+  const bool configured = isClientValidForStartup(*client, resolved_root);
   result.client_not_configured = !configured;
 
   if (!map_info.valid) {
@@ -445,18 +448,13 @@ StartupClientCompatibility StartupDashboardService::evaluateCompatibility(
     result.client_info.otbm_version = map_info.otbm_version;
   }
 
-  const bool is_otbm_v5_or_v6 =
-      (map_info.otbm_version >=
-       Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
-  const bool protobuf_v5_compat =
-      is_otbm_v5_or_v6 &&
+  const bool protobuf_compat =
       client->getDataSource() == Domain::ItemDataSource::Protobuf &&
-      ((map_info.items_major_version == 0u &&
-        map_info.items_minor_version == 0u) ||
-       (map_info.items_major_version == 4u &&
-        map_info.items_minor_version == 4u));
+      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+          map_info.otbm_version, map_info.items_major_version,
+          map_info.items_minor_version);
   const bool items_compatible =
-      protobuf_v5_compat ||
+      protobuf_compat ||
       ((result.client_info.items_major_version ==
         map_info.items_major_version) &&
        (result.client_info.items_minor_version ==

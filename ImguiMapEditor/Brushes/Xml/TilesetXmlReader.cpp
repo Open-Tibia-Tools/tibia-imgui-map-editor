@@ -180,14 +180,13 @@ bool TilesetXmlReader::loadTilesetFile(const fs::path &path) {
     return false;
   }
 
-  const std::string absPath =
-      Utils::toGenericUtf8Path(Utils::safeAbsolutePath(path));
-  if (loaded_files_.contains(absPath)) {
+  const std::string key = Utils::pathComparisonKey(path);
+  if (loaded_files_.contains(key)) {
     spdlog::debug("[TilesetXmlReader] Already loaded: {}",
                   Utils::toGenericUtf8Path(path));
     return true;
   }
-  loaded_files_.insert(absPath);
+  loaded_files_.insert(key);
 
   pugi::xml_document doc;
   std::string error;
@@ -195,6 +194,13 @@ bool TilesetXmlReader::loadTilesetFile(const fs::path &path) {
   pugi::xml_node root = IO::XmlUtils::loadXmlFile(path, "tileset", doc, error);
   if (!root) {
     spdlog::error("[TilesetXmlReader] {}", error);
+    return false;
+  }
+
+  std::string name = root.attribute("name").as_string();
+  if (name.empty()) {
+    spdlog::warn("[TilesetXmlReader] Skipping tileset with empty name in {}",
+                 Utils::toGenericUtf8Path(path));
     return false;
   }
 

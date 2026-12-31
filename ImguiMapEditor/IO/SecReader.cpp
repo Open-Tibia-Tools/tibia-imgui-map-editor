@@ -174,7 +174,7 @@ bool SecReader::parseFilename(const std::string& filename, int& out_x, int& out_
     // Check extension
     if (filename.size() < 5) return false;
     std::string ext = filename.substr(filename.size() - 4);
-    if (ext != ".sec" && ext != ".SEC") return false;
+    if (!Utils::equalsIgnoreCaseAscii(ext, ".sec")) return false;
     
     std::string base = filename.substr(0, filename.length() - 4);
     

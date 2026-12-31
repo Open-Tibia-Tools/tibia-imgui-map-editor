@@ -145,20 +145,37 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath) {
 }
 
 bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
-  std::filesystem::path palettesPath = dataPath / "palettes.xml";
-
   std::error_code ec;
-  if (!std::filesystem::exists(palettesPath, ec) || ec) {
-    spdlog::warn("[TilesetService] palettes.xml not found at: {}",
-                 Utils::toGenericUtf8Path(palettesPath));
+  std::vector<std::filesystem::path> paletteFiles;
+  const std::filesystem::path palettesPath = dataPath / "palettes.xml";
+  if (std::filesystem::is_regular_file(palettesPath, ec) && !ec) {
+    paletteFiles.push_back(palettesPath);
+  }
+  const std::filesystem::path palettesDir = dataPath / "palettes";
+  ec.clear();
+  if (std::filesystem::is_directory(palettesDir, ec) && !ec) {
+    for (auto &file : IO::XmlUtils::collectXmlFiles(palettesDir, false)) {
+      paletteFiles.push_back(std::move(file));
+    }
+  }
+  if (paletteFiles.empty()) {
+    spdlog::warn("[TilesetService] No palettes.xml or palettes/ directory found at: {}",
+                 Utils::toGenericUtf8Path(dataPath));
     return false;
   }
 
-  // Pass owned registries to reader
   ::MapEditor::Brushes::Xml::PaletteXmlReader reader(
       tilesetRegistry_, paletteRegistry_, &brushRegistry_);
-  if (!reader.load(palettesPath)) {
-    spdlog::error("[TilesetService] Failed to load palettes.xml");
+  bool loadedAny = false;
+  for (const auto &file : paletteFiles) {
+    if (reader.load(file, dataPath)) {
+      loadedAny = true;
+    } else {
+      spdlog::error("[TilesetService] Failed to load palette file: {}",
+                    Utils::toGenericUtf8Path(file));
+    }
+  }
+  if (!loadedAny) {
     return false;
   }
 
@@ -257,10 +274,8 @@ size_t TilesetService::resolveAllPlaceholders() {
       if (!palette) {
         continue;
       }
-      for (const auto *candidate : palette->getTilesets()) {
-        if (candidate == &tileset) {
-          return true;
-        }
+      if (palette->containsSourceTileset(&tileset)) {
+        return true;
       }
     }
     return false;
@@ -271,6 +286,11 @@ size_t TilesetService::resolveAllPlaceholders() {
           pendingPlaceholders_, tilesetRegistry_, brushRegistry_,
           isInCollectionPalette);
   if (resolved > 0) {
+    for (auto *palette : paletteRegistry_.getAllPalettes()) {
+      if (palette) {
+        palette->syncMergedTilesets();
+      }
+    }
     ++catalogRevision_;
     spdlog::info(
         "[TilesetService] Resolved {} deferred tileset placeholder(s)",

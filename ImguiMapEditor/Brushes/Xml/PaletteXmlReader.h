@@ -49,10 +49,13 @@ public:
 
   /**
    * Load palettes from the given XML file.
-   * @param path Path to palettes.xml
+   * @param path Path to palettes.xml (or a split file under palettes/)
+   * @param fallbackBasePath Optional data-pack root used when a relative
+   *   include inside a split palettes/*.xml file is not found under path's parent
    * @return true if loading succeeded
    */
-  bool load(const std::filesystem::path &path);
+  bool load(const std::filesystem::path &path,
+            const std::filesystem::path &fallbackBasePath = {});
 
 private:
   /**
@@ -60,6 +63,7 @@ private:
    */
   void parsePaletteNode(const pugi::xml_node &node,
                         const std::filesystem::path &basePath,
+                        const std::filesystem::path &fallbackBasePath,
                         const std::filesystem::path &sourceFile);
 
   /**
@@ -68,7 +72,8 @@ private:
    */
   std::vector<Domain::Tileset::Tileset *>
   processTilesetIncludes(const pugi::xml_node &tilesetNode,
-                         const std::filesystem::path &basePath);
+                         const std::filesystem::path &basePath,
+                         const std::filesystem::path &fallbackBasePath);
 
   /**
    * Extract tileset name from an XML file.

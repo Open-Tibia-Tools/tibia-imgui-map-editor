@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tileset.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <filesystem>
 #include <memory>
@@ -57,20 +58,15 @@ public:
     if (path.empty()) {
       return nullptr;
     }
-    std::error_code ec;
-    const auto resolved = std::filesystem::absolute(path, ec);
-    const auto &absolutePath = ec ? path : resolved;
+    const std::string target_key = Utils::pathComparisonKey(path);
     auto it = std::find_if(
         tilesets_.begin(), tilesets_.end(),
-        [&absolutePath](const auto &tileset) {
+        [&target_key](const auto &tileset) {
           if (tileset->getSourceFile().empty()) {
             return false;
           }
-          std::error_code entryEc;
-          const auto entryAbs =
-              std::filesystem::absolute(tileset->getSourceFile(), entryEc);
-          return (entryEc ? tileset->getSourceFile() : entryAbs) ==
-                 absolutePath;
+          return Utils::pathComparisonKey(tileset->getSourceFile()) ==
+                 target_key;
         });
     return it != tilesets_.end() ? it->get() : nullptr;
   }

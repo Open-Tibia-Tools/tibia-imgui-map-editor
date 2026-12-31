@@ -8,6 +8,7 @@
 #include "Brushes/Xml/BrushXmlReader.h"
 #include "Brushes/Xml/PaletteXmlReader.h"
 #include "Brushes/Xml/TilesetXmlReader.h"
+#include "IO/MaterialIncludeResolver.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -19,6 +20,7 @@
 #include <spdlog/spdlog.h>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 
 namespace MapEditor::Brushes::Xml {
 
@@ -75,44 +77,52 @@ MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
   }
 
   const fs::path basePath = path.parent_path();
-  loadedFiles_.clear();
-  loadedFiles_.insert(Utils::toGenericUtf8Path(Utils::safeAbsolutePath(path)));
 
   spdlog::info("[MaterialsXmlReader] Loading materials from: {}",
                Utils::toGenericUtf8Path(path));
 
-  bool beforeTilesetsInvoked = false;
+  std::vector<pugi::xml_node> tilesetNodes;
+  std::vector<pugi::xml_node> paletteNodes;
   for (pugi::xml_node child : root.children()) {
+    if (child.type() != pugi::node_element) {
+      continue;
+    }
     const std::string_view nodeName = child.name();
 
-    if (nodeName == "borders") {
+    if (Utils::equalsIgnoreCaseAscii(nodeName, "borders")) {
       processBordersNode(child, basePath);
-    } else if (nodeName == "brushes") {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "brushes")) {
       processBrushesNode(child, basePath);
-    } else if (nodeName == "creatures") {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "creatures")) {
       if (processCreaturesNode(child, basePath)) {
         report.loaded_creatures = true;
       }
-    } else if (nodeName == "items") {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "items")) {
       if (processItemsNode(child, basePath)) {
         report.loaded_items = true;
       }
-    } else if (nodeName == "metaitem") {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "metaitem")) {
       processMetaItemNode(child, hooks_);
-    } else if (nodeName == "tilesets") {
-      if (!beforeTilesetsInvoked) {
-        beforeTilesetsInvoked = true;
-        if (hooks_.before_tilesets) {
-          hooks_.before_tilesets(report);
-        }
-      }
-      if (processTilesetsNode(child, basePath)) {
-        report.loaded_tilesets = true;
-      }
-    } else if (nodeName == "palettes") {
-      if (processPalettesNode(child, basePath)) {
-        report.loaded_palettes = true;
-      }
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "tilesets")) {
+      tilesetNodes.push_back(child);
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "palettes")) {
+      paletteNodes.push_back(child);
+    }
+  }
+
+  // Defer tilesets and palettes until all metaitems, borders, brushes,
+  // creatures, and items have finished loading regardless of XML section order.
+  if (!tilesetNodes.empty() && hooks_.before_tilesets) {
+    hooks_.before_tilesets(report);
+  }
+  for (const pugi::xml_node tilesetNode : tilesetNodes) {
+    if (processTilesetsNode(tilesetNode, basePath)) {
+      report.loaded_tilesets = true;
+    }
+  }
+  for (const pugi::xml_node paletteNode : paletteNodes) {
+    if (processPalettesNode(paletteNode, basePath)) {
+      report.loaded_palettes = true;
     }
   }
 
@@ -147,7 +157,11 @@ void MaterialsXmlReader::processBordersNode(const pugi::xml_node &node,
     }
 
     const std::string fileLabel = Utils::toGenericUtf8Path(file.filename());
-    for (const auto borderNode : root.children("border")) {
+    for (const auto borderNode : root.children()) {
+      if (borderNode.type() != pugi::node_element ||
+          !Utils::equalsIgnoreCaseAscii(borderNode.name(), "border")) {
+        continue;
+      }
       const auto idAttr = borderNode.attribute("id");
       const auto parsedBorderId =
           idAttr ? parseInteger<int64_t>(idAttr.value()) : std::nullopt;
@@ -277,10 +291,11 @@ bool MaterialsXmlReader::processPalettesNode(const pugi::xml_node &node,
   PaletteXmlReader reader(tilesetRegistry_, paletteRegistry_, &brushRegistry_);
   bool loadedAny = false;
 
-  processIncludes(node, basePath, [&reader, &loadedAny](const fs::path &file) {
+  processIncludes(node, basePath,
+                  [&reader, &basePath, &loadedAny](const fs::path &file) {
     spdlog::debug("[MaterialsXmlReader] Loading palette file: {}",
                   Utils::toGenericUtf8Path(file));
-    if (reader.load(file)) {
+    if (reader.load(file, basePath)) {
       loadedAny = true;
     }
   });
@@ -290,20 +305,31 @@ bool MaterialsXmlReader::processPalettesNode(const pugi::xml_node &node,
 void MaterialsXmlReader::processIncludes(
     const pugi::xml_node &node, const fs::path &basePath,
     std::function<void(const fs::path &)> fileProcessor) {
+  std::unordered_set<std::string> sectionLoadedFiles;
+  const std::string baseKey = Utils::pathComparisonKey(basePath);
 
-  for (pugi::xml_node include : node.children("include")) {
+  for (pugi::xml_node include : node.children()) {
+    if (include.type() != pugi::node_element ||
+        !Utils::equalsIgnoreCaseAscii(include.name(), "include")) {
+      continue;
+    }
+
     // Check for file include
     std::string file = include.attribute("file").as_string();
     if (!file.empty()) {
+      if (!IO::isSafeMaterialIncludePath(file)) {
+        spdlog::warn("[MaterialsXmlReader] Ignored unsafe include file: {}",
+                     file);
+        continue;
+      }
       const fs::path filePath = basePath / Utils::toUtf8Path(file);
       std::error_code ec;
-      if (fs::exists(filePath, ec) && !ec) {
-        const std::string absPath =
-            Utils::toGenericUtf8Path(Utils::safeAbsolutePath(filePath));
-        if (loadedFiles_.insert(absPath).second) {
+      if (fs::is_regular_file(filePath, ec) && !ec) {
+        const std::string key = Utils::pathComparisonKey(filePath);
+        if (sectionLoadedFiles.insert(key).second) {
           fileProcessor(filePath);
         } else {
-          spdlog::warn("[MaterialsXmlReader] Skipping already loaded: {}",
+          spdlog::warn("[MaterialsXmlReader] Skipping already loaded in section: {}",
                        file);
         }
       } else {
@@ -316,7 +342,18 @@ void MaterialsXmlReader::processIncludes(
     // Check for folder include
     std::string folder = include.attribute("folder").as_string();
     if (!folder.empty()) {
+      if (!IO::isSafeMaterialIncludePath(folder)) {
+        spdlog::warn("[MaterialsXmlReader] Ignored unsafe include folder: {}",
+                     folder);
+        continue;
+      }
       const fs::path folderPath = basePath / Utils::toUtf8Path(folder);
+      if (Utils::pathComparisonKey(folderPath) == baseKey) {
+        spdlog::warn(
+            "[MaterialsXmlReader] Ignored include folder collapsing to manifest root: {}",
+            folder);
+        continue;
+      }
       const bool recursive = include.attribute("subfolders").as_bool(false);
 
       std::error_code ec;
@@ -327,9 +364,8 @@ void MaterialsXmlReader::processIncludes(
                       files.size(), Utils::toGenericUtf8Path(folderPath));
 
         for (const auto &xmlFile : files) {
-          const std::string absPath =
-              Utils::toGenericUtf8Path(Utils::safeAbsolutePath(xmlFile));
-          if (loadedFiles_.insert(absPath).second) {
+          const std::string key = Utils::pathComparisonKey(xmlFile);
+          if (sectionLoadedFiles.insert(key).second) {
             fileProcessor(xmlFile);
           }
         }

@@ -9,6 +9,9 @@
 #include "Domain/ClientVersionTypes.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include "IO/OtfiReader.h"
+#include "IO/Protobuf/CatalogContentCodec.h"
+#include "Application/ClientDataWorkerLoader.h"
+#include "Services/ClientDataService.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Services/AsyncClientDetector.h"
 #include "Services/ClientAssetDetector.h"
@@ -24,6 +27,8 @@
 #include "UI/Dialogs/Startup/AvailableClientsPanel.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -562,6 +567,83 @@ void testStartupUiHelpers() {
             "SEC maps must not highlight OTBM/items version mismatch");
 }
 
+void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
+    // 1) Absolute external .../data/1098 must NOT be stripped to "1098"
+    const fs::path extDataDir = tmp / "MyServer" / "data" / "1098";
+    fs::create_directories(extDataDir);
+    ClientVersion extCv;
+    extCv.setDataSource(ItemDataSource::Protobuf);
+    extCv.setDataDirectory(MapEditor::Utils::fromUtf8Path(extDataDir));
+    require(MapEditor::Utils::toUtf8Path(extCv.getDataDirectory()) == extDataDir,
+            "ClientVersion::setDataDirectory must preserve absolute external .../data/<ver> path");
+    require(extCv.resolveDataPath(tmp / "bundled") == extDataDir,
+            "resolveDataPath must return existing absolute external data dir");
+
+    // Missing absolute external Protobuf data dir must NOT fall back to bundled 1525-CrystalServer
+    const fs::path bundled = tmp / "bundled_proto";
+    fs::create_directories(bundled / "1525-CrystalServer");
+    const fs::path missingExt = tmp / "DeletedServer" / "data" / "custom";
+    extCv.setDataDirectory(MapEditor::Utils::fromUtf8Path(missingExt));
+    require(extCv.resolveDataPath(bundled).empty(),
+            "Missing absolute external dataDirectory must fail closed without bundled fallback");
+
+    // 2) Missing explicit custom.dat / custom_items_db / custom_items_xml fail closed
+    const fs::path clientDir = tmp / "explicit_client";
+    fs::create_directories(clientDir);
+    writeTextFile(clientDir / "tibia.dat", "d");
+    writeTextFile(clientDir / "Tibia.spr", "s");
+    writeTextFile(bundled / "items.otb", "o");
+    ClientVersion cv;
+    cv.setDataSource(ItemDataSource::OTB);
+    cv.setClientPath(clientDir);
+    cv.setMetadataFile("Tibia.dat");
+    cv.setSpritesFile("Tibia.spr");
+    require(cv.getResolvedDatPath().filename() == "tibia.dat" ||
+                MapEditor::Utils::equalsIgnoreCaseAscii(
+                    MapEditor::Utils::fromUtf8Path(cv.getResolvedDatPath().filename()), "tibia.dat"),
+            "Configured Tibia.dat must match tibia.dat case-insensitively");
+    cv.setMetadataFile("custom_missing.dat");
+    require(cv.getResolvedDatPath().empty() && !cv.validateFiles(bundled),
+            "Missing explicit custom_missing.dat must fail closed instead of loading tibia.dat");
+    cv.setMetadataFile("Tibia.dat");
+    cv.setCustomItemsDbPath("missing_custom.otb");
+    require(!cv.validateFiles(bundled),
+            "Missing explicit custom_items_db_path must fail closed instead of using bundled items.otb");
+    cv.setCustomItemsDbPath({});
+    cv.setCustomItemsXmlPath("missing_custom_items.xml");
+    require(!cv.validateFiles(bundled),
+            "Missing explicit custom_items_xml_path must fail closed");
+
+    // 3) CatalogContentCodec rejects ../ sheet traversal and accepts custom appearances file
+    MapEditor::IO::CatalogContentDocument badDoc;
+    badDoc.entries.push_back(MapEditor::IO::CatalogRawEntry{
+        .kind = MapEditor::IO::CatalogEntryKind::Sprite,
+        .typeString = "sprite",
+        .file = "../../outside.bmp.lzma",
+        .sprite = MapEditor::IO::CatalogSpriteSheetEntry{
+            .file = "../../outside.bmp.lzma",
+            .spriteType = 0u,
+            .firstSpriteId = 1u,
+            .lastSpriteId = 1u,
+        },
+    });
+    std::vector<std::string> warnings;
+    std::string err;
+    require(!badDoc.validate(warnings, err),
+            "CatalogContentDocument::validate must reject '../' sprite sheet traversal");
+
+    const fs::path protoDir = tmp / "custom_proto_client" / "assets";
+    fs::create_directories(protoDir);
+    writeTextFile(protoDir / "catalog-content.json",
+                  R"([{"type":"appearances","file":"my_objects.dat"}])");
+    writeTextFile(protoDir / "my_objects.dat", "a");
+    ClientVersion protoCv;
+    protoCv.setDataSource(ItemDataSource::Protobuf);
+    protoCv.setClientPath(protoDir.parent_path());
+    require(MapEditor::IO::CatalogContentCodec::validateClientProtobufFiles(protoCv, &err),
+            "CatalogContentCodec::validateClientProtobufFiles must accept custom appearances filename");
+}
+
 } // namespace
 
 int main() {
@@ -580,6 +662,7 @@ int main() {
         testInlineAddAndCompanionOrigins(tmp.path);
         testStartupV5ZeroAutoMatchAndCachedRows(tmp.path);
         testStartupUiHelpers();
+        testExternalDataDirAndExplicitFailClosed(tmp.path);
         std::cout << "ClientConfigRemediationTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

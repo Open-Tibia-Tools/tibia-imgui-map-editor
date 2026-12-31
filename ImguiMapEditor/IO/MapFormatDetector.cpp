@@ -1,6 +1,7 @@
 #include "MapFormatDetector.h"
 #include "Domain/FormatRules.h"
 #include "IO/SidecarPathUtils.h"
+#include "IO/XmlUtils.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/AsciiStringUtils.h"
 #include <format>
@@ -16,19 +17,7 @@ bool isRegularFile(const std::filesystem::path &p) {
 }
 
 std::string readXmlRootName(const std::filesystem::path &path) {
-  if (!isRegularFile(path)) {
-    return {};
-  }
-  pugi::xml_document doc;
-  if (!doc.load_file(path.c_str())) {
-    return {};
-  }
-  for (pugi::xml_node n = doc.first_child(); n; n = n.next_sibling()) {
-    if (n.type() == pugi::node_element) {
-      return Utils::toLowerAscii(n.name());
-    }
-  }
-  return {};
+  return XmlUtils::peekRootElement(path).root_name_lower;
 }
 
 [[nodiscard]] bool isSplitSpawnFilename(std::string_view name) noexcept {
@@ -340,6 +329,26 @@ bool MapFormatDetector::isHeaderProtobufMap(
   const auto codecs = ZoneCodecRegistry::createDefault();
   const FormatDetectionResult detected = detect(input, codecs);
   return Domain::isProtobufServerFamily(detected.server_family);
+}
+
+bool MapFormatDetector::isProtobufCompatibleOtbmHeader(
+    uint32_t raw_otbm_version, uint32_t items_major, uint32_t items_minor,
+    const Domain::MapFormatProfile *profile) noexcept {
+  if (profile && Domain::isProtobufServerFamily(profile->server_family)) {
+    return true;
+  }
+  const uint32_t v3 = Domain::toRawOtbmVersion(Domain::OtbmVersion::V3);
+  const uint32_t v4 = Domain::toRawOtbmVersion(Domain::OtbmVersion::V4);
+  const uint32_t v5 = Domain::toRawOtbmVersion(Domain::OtbmVersion::V5);
+  if (raw_otbm_version == v3 && items_major == 3u && items_minor == 62u) {
+    return true;
+  }
+  if (raw_otbm_version == v4 && items_major == 4u && items_minor == 4u) {
+    return true;
+  }
+  return raw_otbm_version >= v5 &&
+         ((items_major == 0u && items_minor == 0u) ||
+          (items_major == 4u && items_minor == 4u));
 }
 
 } // namespace MapEditor::IO

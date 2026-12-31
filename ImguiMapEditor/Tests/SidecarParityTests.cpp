@@ -15,6 +15,8 @@
 #include "IO/HouseXmlWriter.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "IO/Otbm/OtbmWriter.h"
+#include "IO/SecReader.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
 #include "IO/Spawns/SpawnCodecRegistry.h"
@@ -22,7 +24,9 @@
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "IO/ZonesXmlReader.h"
 #include "Services/Map/MapSavingService.h"
+#include "Services/Map/MapSidecarLoader.h"
 #include "Services/Map/SpawnValidatorService.h"
+#include "Presentation/Dialogs/ImportMapController.h"
 #include "Tests/TestTempDir.h"
 
 #include <algorithm>
@@ -728,6 +732,128 @@ void testMapSavingServiceAndSpawnValidator(const fs::path &root,
   }
 }
 
+void testWave3SidecarAndFormatRegressions(const fs::path &root,
+                                           const ItemDefinitionStore &store) {
+  const auto codecs = ZoneCodecRegistry::createDefault();
+
+  // 1) Custom ExtSpawnFile on Canary preserved across load + save & <monsters> stays MonstersOnly with 0 NPCs
+  {
+    const fs::path dir = root / "canary_custom_mobs";
+    fs::create_directories(dir);
+    ChunkedMap src;
+    src.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+    src.setSpawnFile("custom_mobs.xml");
+    src.setNpcFile("world-npc.xml");
+    src.setHouseFile("missing-houses.xml");
+    putGround(src, store, {10, 10, 7});
+    putGround(src, store, {12, 10, 7});
+    const fs::path otbm = dir / "world.otbm";
+    require(OtbmWriter::write(otbm, src, OtbmVersion::V5, &store).success,
+            "Failed writing custom_mobs world.otbm");
+    writeFile(dir / "custom_mobs.xml",
+              "<monsters>"
+              "  <monster centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"1\">"
+              "    <monster name=\"Orc\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+              "    <npc name=\"StrayNpc\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+              "  </monster>"
+              "</monsters>");
+    writeFile(dir / "world-npc.xml", "<npcs/>");
+
+    ChunkedMap loaded;
+    loaded.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+    loaded.setSpawnFile("custom_mobs.xml");
+    loaded.setNpcFile("world-npc.xml");
+    loaded.setHouseFile("missing-houses.xml");
+    loaded.setFormatProfile(resolveDefaultProfileForFamily(ServerFamily::Canary));
+    putGround(loaded, store, {10, 10, 7});
+
+    std::vector<std::string> warnings;
+    const auto sum = MapSidecarLoader::loadAll(
+        otbm, loaded, SidecarLoadOptions{.zone_codecs = &codecs}, warnings);
+    require(!sum.cancelled && loaded.getMonsterFile() == "custom_mobs.xml",
+            "Split-spawn loader must propagate custom ExtSpawnFile into monster_file");
+    require(loaded.getTile({10, 10, 7})->hasMonster() &&
+                !loaded.getTile({10, 10, 7})->hasNpc(),
+            "<monsters> root must enforce MonstersOnly even when world-npc.xml has 0 NPCs");
+    const bool warned_house = std::ranges::any_of(warnings, [](const std::string &w) {
+      return w.find("missing-houses.xml") != std::string::npos;
+    });
+    require(warned_house,
+            "Missing header-declared house sidecar must emit an explicit warning");
+
+    MapSavingService saver(nullptr, &codecs);
+    const auto save_res = saver.save(otbm, loaded);
+    require(save_res.success &&
+                save_res.planned_sidecars.monster_file == "custom_mobs.xml" &&
+                !fs::exists(dir / "world-monster.xml"),
+            "MapSavingService must preserve custom_mobs.xml instead of creating world-monster.xml");
+  }
+
+  // 2) OTBM V2 waypoints save to *-waypoint.xml; V3+ with existing waypoint_file updates both
+  {
+    const fs::path dir = root / "wp_targets";
+    fs::create_directories(dir);
+    ChunkedMap v2;
+    v2.createNew(64, 64, 800, toRawOtbmVersion(OtbmVersion::V2), 1, 3);
+    v2.addWaypoint("Start", {10, 10, 7});
+    const fs::path v2_path = dir / "old_map.otbm";
+    MapSavingService saver(nullptr, &codecs);
+    const auto v2_res = saver.save(v2_path, v2);
+    require(v2_res.success && v2_res.planned_sidecars.write_waypoints &&
+                fs::exists(dir / "old_map-waypoint.xml"),
+            "OTBM V2 save with waypoints must write *-waypoint.xml");
+
+    ChunkedMap v3;
+    v3.createNew(64, 64, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);
+    v3.setWaypointFile("modern-waypoint.xml");
+    v3.addWaypoint("Temple", {12, 12, 7});
+    const fs::path v3_path = dir / "modern.otbm";
+    const auto v3_res = saver.save(v3_path, v3);
+    require(v3_res.success && v3_res.planned_sidecars.write_waypoints &&
+                fs::exists(dir / "modern-waypoint.xml"),
+            "OTBM V3+ save with existing waypoint_file must keep companion XML in sync");
+  }
+
+  // 3) SecReader::read mixed-case .Sec, CanaryZoneCodec <Zones>,
+  //    and ImportMapController allowing uncompressed Canary V3 (3.62) into Canary
+  {
+    const fs::path sec_dir = root / "mixed_case_sec";
+    writeFile(sec_dir / "1000-1000-07.Sec", "# empty sector\n");
+    ChunkedMap sec_map;
+    const auto sec_res = SecReader::read(sec_dir, sec_map, &store);
+    require(sec_res.success && sec_res.sector_count == 1u &&
+                sec_res.sector_x_min == 1000 && sec_res.sector_y_min == 1000 &&
+                sec_res.sector_z_min == 7,
+            "SecReader::read must parse mixed-case .Sec sector filename");
+
+    const fs::path zdir = root / "mixed_case_zones";
+    writeFile(zdir / "world-zones.xml", "<Zones><zone id=\"1\" name=\"Arena\"/></Zones>");
+    FormatDetectionInput zin;
+    zin.otbm_path = zdir / "world.otbm";
+    zin.header.success = true;
+    zin.header.version.otbm_version = toRawOtbmVersion(OtbmVersion::V5);
+    zin.header.version.client_version_major = 4u;
+    zin.header.version.client_version_minor = 4u;
+    const auto zdet = MapFormatDetector::detect(zin, codecs);
+    require(zdet.zone_system_id == ZoneSystems::kCanary,
+            "CanaryZoneCodec must detect <Zones> root case-insensitively");
+
+    ChunkedMap target_canary;
+    target_canary.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+    target_canary.setFormatProfile(resolveDefaultProfileForFamily(ServerFamily::Canary));
+    OtbmResult src_v3_hdr;
+    src_v3_hdr.success = true;
+    src_v3_hdr.is_compressed = false;
+    src_v3_hdr.version.otbm_version = toRawOtbmVersion(OtbmVersion::V3);
+    src_v3_hdr.version.client_version_major = 3u;
+    src_v3_hdr.version.client_version_minor = 62u;
+    const auto mismatch = Presentation::ImportMapController::detectIdSpaceMismatch(
+        target_canary, nullptr, root / "canary_v3.otbm", src_v3_hdr, &codecs);
+    require(!mismatch.mismatch,
+            "ImportMapController must not block uncompressed Canary V3 (3.62) into Canary map");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -740,6 +866,7 @@ int main() {
     testZonesAndWaypointsParity(tmp.path);
     testThreeTierMapFormatDetector(tmp.path);
     testMapSavingServiceAndSpawnValidator(tmp.path, store);
+    testWave3SidecarAndFormatRegressions(tmp.path, store);
     std::cout << "SidecarParityTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &e) {

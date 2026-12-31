@@ -94,6 +94,7 @@ public:
   static void loadMountDataIfPresent(
       Services::ClientDataService &client_data,
       const std::filesystem::path &map_dir,
+      const std::filesystem::path &client_path,
       const std::filesystem::path &version_data_path,
       const std::filesystem::path &data_root);
 };

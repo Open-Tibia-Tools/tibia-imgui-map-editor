@@ -66,6 +66,12 @@ parseInteger(std::string_view text) noexcept {
   return defaultValue;
 }
 
+struct XmlRootPeek {
+    std::string root_name_lower;
+    bool has_spawn_coords = false;    // child element has centerx/centery
+    bool has_ot_file_include = false; // child monster/npc/creature has file="..."
+};
+
 class XmlUtils {
 public:
     /**
@@ -85,6 +91,14 @@ public:
         std::initializer_list<const char*> rootNodeNames,
         pugi::xml_document& doc,
         std::string& errorOut);
+
+    /**
+     * Streaming peek of an XML file's root element tag and child markers
+     * (centerx/centery spawn coords, OT file="..." includes) reading at most
+     * the first 64 KiB instead of building a full DOM.
+     */
+    [[nodiscard]] static XmlRootPeek peekRootElement(
+        const std::filesystem::path& path);
 
     /**
      * Collect all XML files (case-insensitive .xml extension) in a directory,

@@ -10,6 +10,7 @@
 #include "IO/SidecarPathUtils.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/WaypointXmlReader.h"
+#include "IO/XmlUtils.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
 #include "Utils/AsciiStringUtils.h"
@@ -85,14 +86,29 @@ ResolvedSidecar resolveSidecar(const std::filesystem::path &dir,
       }
     }
   }
+  const bool header_declared_missing =
+      !header_file.empty() && IO::isSafeSidecarPath(header_file);
   for (const auto &fb : fallbacks) {
     if (!IO::isSafeSidecarPath(fb)) {
       continue;
     }
     const auto cand = dir / Utils::toUtf8Path(fb);
     if (fileExists(cand)) {
+      if (header_declared_missing) {
+        const std::string msg = std::format(
+            "Configured {} sidecar '{}' was not found; loaded fallback '{}' instead",
+            label, header_file, fb);
+        spdlog::warn("{}", msg);
+        warnings.push_back(msg);
+      }
       return {cand, fb, true, std::move(normalized_header)};
     }
+  }
+  if (header_declared_missing) {
+    const std::string msg = std::format(
+        "Configured {} sidecar '{}' was not found", label, header_file);
+    spdlog::warn("{}", msg);
+    warnings.push_back(msg);
   }
   return {{}, {}, false, std::move(normalized_header)};
 }
@@ -261,6 +277,17 @@ int loadSplitSpawnSidecars(const std::filesystem::path &dir,
       !spawn_filename.empty() &&
       (Utils::endsWithInsensitive(spawn_filename, "-monster.xml") ||
        Utils::endsWithInsensitive(spawn_filename, "-monsters.xml"));
+  const std::string spawn_root_lower =
+      spawn_res.path.empty()
+          ? std::string{}
+          : IO::XmlUtils::peekRootElement(spawn_res.path).root_name_lower;
+  const bool force_monsters_only =
+      monster_named || spawn_root_lower == "monsters";
+  if (!configured_from_monster && !configured_spawn.empty() &&
+      !spawn_res.relative_name.empty() && !spawn_res.used_fallback &&
+      force_monsters_only && map.getMonsterFile().empty()) {
+    map.setMonsterFile(spawn_res.relative_name);
+  }
 
   int monsters_loaded = 0;
   int npcs_loaded = 0;
@@ -317,9 +344,9 @@ int loadSplitSpawnSidecars(const std::filesystem::path &dir,
     }
   };
 
-  if (monster_named || npc_res.path.empty()) {
-    loadSpawnSidecar(monster_named ? IO::SpawnKindFilter::MonstersOnly
-                                   : IO::SpawnKindFilter::All);
+  if (force_monsters_only || npc_res.path.empty()) {
+    loadSpawnSidecar(force_monsters_only ? IO::SpawnKindFilter::MonstersOnly
+                                         : IO::SpawnKindFilter::All);
     if (is_cancelled && is_cancelled()) {
       return monsters_loaded + npcs_loaded;
     }

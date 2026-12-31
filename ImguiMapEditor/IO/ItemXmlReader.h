@@ -45,6 +45,16 @@ public:
      */
     [[nodiscard]] static ItemXmlResult load(const std::filesystem::path& xml_path);
 
+    /**
+     * Collect modular <items> XML catalog paths under `base_dir`:
+     * - If base_dir/materials.xml defines an <items> section, returns those
+     *   manifest entries (honoring `subfolders`).
+     * - Otherwise probes base_dir/items.xml and non-recursive
+     *   base_dir/items/*.xml whose root element is <items>.
+     */
+    [[nodiscard]] static std::vector<std::filesystem::path>
+    collectCandidatePaths(const std::filesystem::path& base_dir);
+
 private:
     static void parseServerIdRangeNode(
         const pugi::xml_node& itemNode,

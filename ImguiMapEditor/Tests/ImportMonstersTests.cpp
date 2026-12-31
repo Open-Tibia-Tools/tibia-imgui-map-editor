@@ -628,6 +628,73 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
                 t_npc->hasNpc() && t_npc->getNpc()->name == "ExistingSam",
             "ReplaceAll with <monsters> split XML must preserve existing NPCs and NPC spawns");
   }
+
+  // Wave 3 regressions: nested OT index recursion, looksLikeSpawnContainer past
+  // first child, mismatch/stem warnings, and full folder import skipping spawns.
+  {
+    const std::filesystem::path pack = dir / "ot_folder_pack";
+    const auto nested_idx = writeTempFile(
+        pack / "sub", "boss_index.xml",
+        "<monsters><monster name=\"BossOne\" file=\"boss_one.xml\"/></monsters>");
+    (void)nested_idx;
+    (void)writeTempFile(
+        pack / "sub", "boss_one.xml",
+        "<monster name=\"BossOne\"><look type=\"35\"/></monster>");
+    (void)writeTempFile(
+        pack / "npc", "vendor_01.xml",
+        "<npc name=\"Alice\"><look type=\"128\"/></npc>");
+    const auto root_idx = writeTempFile(
+        pack, "root_index.xml",
+        "<monsters>"
+        "  <monster file=\"sub/boss_index.xml\"/>"
+        "  <monster name=\"Alice\" file=\"npc/vendor_01.xml\"/>"
+        "</monsters>");
+    const auto nested_res = IO::OtCreatureXmlReader::read(root_idx);
+    require(nested_res.success && nested_res.creatures.size() == 2u,
+            "OtCreatureXmlReader must recurse into nested index XMLs");
+    const bool found_boss = std::ranges::any_of(nested_res.creatures, [](const auto &c) {
+      return c && c->name == "BossOne" && !c->is_npc;
+    });
+    const bool found_npc = std::ranges::any_of(nested_res.creatures, [](const auto &c) {
+      return c && c->name == "vendor_01" && c->is_npc;
+    });
+    require(found_boss && found_npc && nested_res.warnings.size() >= 2u,
+            "OtCreatureXmlReader must respect standalone <npc> root and warn on mismatch & stem name");
+
+    const auto delayed_spawn = writeTempFile(
+        dir, "delayed_spawn.xml",
+        "<monsters>"
+        "  <note text=\"header\"/>"
+        "  <monster centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"1\">"
+        "    <monster name=\"Rat\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>"
+        "  </monster>"
+        "</monsters>");
+    require(IO::OtCreatureXmlReader::classifyXmlFile(delayed_spawn) ==
+                IO::CreatureXmlFileKind::SpawnPlacements,
+            "classifyXmlFile must detect spawn coordinates beyond the first child element");
+
+    (void)writeTempFile(
+        pack, "stray-monster.xml",
+        "<monsters><monster centerx=\"1\" centery=\"1\" centerz=\"7\" radius=\"1\"/></monsters>");
+    const auto dir_res = IO::OtCreatureXmlReader::read(pack);
+    require(dir_res.success && dir_res.creatures.size() >= 2u &&
+                std::ranges::any_of(dir_res.warnings, [](const std::string &w) {
+                  return w.find("stray-monster.xml") != std::string::npos;
+                }),
+            "OtCreatureXmlReader directory import must load definitions and skip spawn XMLs");
+
+    // ImportMonstersDialog::setSourcePath auto-switches mode on spawn XML and allows folder in Definitions mode
+    UI::ImportMonstersDialog dlg;
+    dlg.show();
+    dlg.setSourcePath(delayed_spawn);
+    require(dlg.getOptions().import_mode ==
+                UI::ImportMonstersDialog::ImportMode::Spawns,
+            "ImportMonstersDialog::setSourcePath must auto-switch to Spawns mode for spawn XML");
+    dlg.setSourcePath(pack);
+    require(dlg.getOptions().import_mode ==
+                UI::ImportMonstersDialog::ImportMode::Definitions,
+            "ImportMonstersDialog::setSourcePath must switch to Definitions mode for folders");
+  }
 }
 
 } // namespace

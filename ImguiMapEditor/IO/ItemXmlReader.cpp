@@ -1,6 +1,8 @@
 #include "ItemXmlReader.h"
+#include "IO/MaterialIncludeResolver.h"
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -9,9 +11,45 @@
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <string_view>
+#include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace MapEditor::IO {
+
+std::vector<std::filesystem::path>
+ItemXmlReader::collectCandidatePaths(const std::filesystem::path& base_dir) {
+    if (base_dir.empty()) {
+        return {};
+    }
+    if (auto manifest_items = collectManifestSectionPaths(base_dir, "items");
+        manifest_items.has_value()) {
+        return *manifest_items;
+    }
+
+    std::vector<std::filesystem::path> out;
+    std::unordered_set<std::string> seen;
+    auto tryAdd = [&](const std::filesystem::path& cand) {
+        std::error_code ec;
+        if (cand.empty() || !std::filesystem::is_regular_file(cand, ec) || ec) {
+            return;
+        }
+        if (XmlUtils::peekRootElement(cand).root_name_lower != "items") {
+            return;
+        }
+        const std::string key = Utils::pathComparisonKey(cand);
+        if (seen.insert(key).second) {
+            out.push_back(cand);
+        }
+    };
+
+    tryAdd(base_dir / "items.xml");
+    for (const auto& xml_file :
+         XmlUtils::collectXmlFiles(base_dir / "items", false)) {
+        tryAdd(xml_file);
+    }
+    return out;
+}
 
 namespace {
 

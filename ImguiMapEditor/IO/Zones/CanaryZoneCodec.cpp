@@ -1,4 +1,5 @@
 #include "CanaryZoneCodec.h"
+#include "IO/XmlUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/FormatRules.h"
 #include "Domain/MapFormatProfile.h"
@@ -26,14 +27,8 @@ bool isRegularFile(const std::filesystem::path &p) {
 }
 
 bool looksLikeCanaryZonesXml(const std::filesystem::path &p) {
-  if (!isRegularFile(p)) {
-    return false;
-  }
-  pugi::xml_document doc;
-  if (!doc.load_file(p.c_str())) {
-    return false;
-  }
-  return static_cast<bool>(doc.child("zones"));
+  return isRegularFile(p) &&
+         XmlUtils::peekRootElement(p).root_name_lower == "zones";
 }
 
 } // namespace
@@ -231,7 +226,10 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
   std::string rel_name;
 
   const std::string header_zone = map.getZoneFile();
-  if (!header_zone.empty() && isSafeSidecarPath(header_zone)) {
+  const bool header_zone_declared =
+      !header_zone.empty() && isSafeSidecarPath(header_zone);
+  bool header_zone_missing = false;
+  if (header_zone_declared) {
     const auto cand = resolveSidecarFilePath(map_dir, header_zone);
     if (((cand.exists && cand.utf8_relative != header_zone) ||
          !Utils::isValidUtf8(header_zone)) &&
@@ -241,6 +239,8 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
     if (cand.exists) {
       resolved = cand.path;
       rel_name = cand.utf8_relative;
+    } else {
+      header_zone_missing = true;
     }
   }
   if (resolved.empty()) {
@@ -253,6 +253,17 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
         used_fallback = true;
       }
     }
+  }
+  if (header_zone_missing) {
+    const std::string msg =
+        used_fallback
+            ? std::format(
+                  "Configured zone sidecar '{}' was not found; loaded fallback '{}' instead",
+                  header_zone, rel_name)
+            : std::format("Configured zone sidecar '{}' was not found",
+                          header_zone);
+    spdlog::warn("{}", msg);
+    warnings.push_back(msg);
   }
 
   if (!resolved.empty()) {

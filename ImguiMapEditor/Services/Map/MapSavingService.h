@@ -69,6 +69,7 @@ struct MapSaveOptions {
   bool emit_empty_sidecars = false;
   bool always_make_backup = false;
   bool is_save_as = false;
+  std::optional<Domain::OtbmWriteTarget> waypoint_target;
   std::function<bool()> is_cancelled;
   SaveProgressCallback progress;
 };
@@ -109,6 +110,7 @@ struct ConvertedCopyOptions {
   const Domain::ClientVersion *client_version = nullptr;
   IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
   bool remap_fluid_subtypes = false;
+  std::optional<Domain::OtbmWriteTarget> waypoint_target;
   std::function<bool()> is_cancelled;
 };
 
@@ -182,6 +184,7 @@ private:
     bool remap_fluid_subtypes = false;
     bool always_make_backup = false;
     bool is_save_as = false;
+    Domain::OtbmWriteTarget waypoint_target = Domain::OtbmWriteTarget::Otbm;
     std::function<bool()> is_cancelled;
   };
 

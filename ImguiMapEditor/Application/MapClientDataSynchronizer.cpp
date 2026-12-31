@@ -71,14 +71,10 @@ void MapClientDataSynchronizer::loadMaterialsAndOverrides(
       spdlog::warn(
           "materials.xml not found in '{}'. Falling back to direct loading.",
           Utils::fromUtf8Path(version_data_path));
-    }
-    if (!materials_report.ok || !materials_report.loaded_tilesets) {
       if (!tileset_service_.loadTilesets(version_data_path)) {
         spdlog::warn("No tilesets found in '{}'.",
                      Utils::fromUtf8Path(version_data_path));
       }
-    }
-    if (!materials_report.ok || !materials_report.loaded_palettes) {
       if (!tileset_service_.loadPalettes(version_data_path)) {
         spdlog::warn("No palettes found in '{}'.",
                      Utils::fromUtf8Path(version_data_path));

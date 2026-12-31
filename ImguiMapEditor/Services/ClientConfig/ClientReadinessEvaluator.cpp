@@ -5,6 +5,7 @@
 #include <system_error>
 #include <vector>
 
+#include "IO/ItemXmlReader.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
@@ -442,13 +443,9 @@ std::filesystem::path ClientReadinessEvaluator::resolveBundledItemsXmlPath(
     const std::filesystem::path& data_root) {
     const auto resolved_dir = cv.resolveDataPath(data_root);
     if (resolved_dir.empty()) return {};
-    if (isRegularFile(resolved_dir / "items" / "items.xml")) {
-        return normalizeNativePath(resolved_dir / "items" / "items.xml");
-    }
-    if (isRegularFile(resolved_dir / "items.xml")) {
-        return normalizeNativePath(resolved_dir / "items.xml");
-    }
-    return {};
+    const auto candidates = IO::ItemXmlReader::collectCandidatePaths(resolved_dir);
+    if (candidates.empty()) return {};
+    return normalizeNativePath(candidates.front());
 }
 
 std::filesystem::path ClientReadinessEvaluator::findClientFolderItemsDb(
@@ -466,8 +463,10 @@ std::filesystem::path ClientReadinessEvaluator::findClientFolderItemsDb(
         prefer_srv ? "items/items.otb" : "items/items.srv",
     };
     for (const char* name : cands) {
-        const auto p = client_dir / name;
-        if (isRegularFile(p)) {
+        const std::filesystem::path rel = Utils::toUtf8Path(name);
+        const auto p = Utils::findFileInDirIgnoreCase(
+            client_dir / rel.parent_path(), Utils::fromUtf8Path(rel.filename()));
+        if (!p.empty()) {
             return normalizeNativePath(p);
         }
     }

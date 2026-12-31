@@ -1,8 +1,10 @@
 #include "ClientVersion.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
+#include <algorithm>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace MapEditor {
 namespace Domain {
@@ -44,10 +46,16 @@ std::filesystem::path ClientVersion::resolveDataPath(
     const std::filesystem::path &data_root) const {
   if (data_directory_.empty()) return {};
   std::error_code ec;
+  const std::filesystem::path dir_path = Utils::toUtf8Path(data_directory_);
+  if (dir_path.is_absolute()) {
+    return (std::filesystem::is_directory(dir_path, ec) && !ec)
+               ? dir_path
+               : std::filesystem::path{};
+  }
+
   const std::filesystem::path base =
       data_root.empty() ? (std::filesystem::current_path(ec) / "data") : data_root;
 
-  const std::filesystem::path dir_path = Utils::toUtf8Path(data_directory_);
   if (std::filesystem::exists(base / dir_path, ec) && !ec) {
     return base / dir_path;
   }
@@ -57,10 +65,6 @@ std::filesystem::path ClientVersion::resolveDataPath(
     if (std::filesystem::exists(stripped, ec) && !ec) return stripped;
     ec.clear();
   }
-  if (dir_path.is_absolute() && std::filesystem::exists(dir_path, ec) && !ec) {
-    return dir_path;
-  }
-  ec.clear();
   if (data_source_ == ItemDataSource::Protobuf) {
     if (std::filesystem::is_directory(base / "1525-CrystalServer", ec) && !ec) {
       return base / "1525-CrystalServer";
@@ -82,11 +86,10 @@ std::filesystem::path ClientVersion::getItemMetadataPath(
     return {};
   }
 
-  // 1. User-provided path from preferences (explicit override)
+  // 1. User-provided path from preferences (explicit override - fail closed)
   if (!custom_items_db_path_.empty()) {
     std::filesystem::path custom = custom_items_db_path_;
-    if (custom.is_relative() && !client_path_.empty() &&
-        isRegularFile(client_path_ / custom)) {
+    if (custom.is_relative() && !client_path_.empty()) {
       custom = client_path_ / custom;
     }
     if (!source_override.has_value() || *source_override == data_source_) {
@@ -105,15 +108,31 @@ std::filesystem::path ClientVersion::getItemMetadataPath(
   const char *expected_name =
       (effective_source == ItemDataSource::SRV) ? "items.srv" : "items.otb";
 
-  // 2. Bundled version data directory: <data_root>/[dataDirectory]/items.{otb,srv}
+  // 2. Bundled version data directory: <data_root>/[dataDirectory]/{,items/}items.{otb,srv}
   const auto data_dir = resolveDataPath(data_root);
-  if (!data_dir.empty() && isRegularFile(data_dir / expected_name)) {
-    return data_dir / expected_name;
+  if (!data_dir.empty()) {
+    if (auto found = Utils::findFileInDirIgnoreCase(data_dir, expected_name);
+        !found.empty()) {
+      return found;
+    }
+    if (auto found =
+            Utils::findFileInDirIgnoreCase(data_dir / "items", expected_name);
+        !found.empty()) {
+      return found;
+    }
   }
 
   // 3. Client directory fallback when bundled version data lacks the database
-  if (!client_path_.empty() && isRegularFile(client_path_ / expected_name)) {
-    return client_path_ / expected_name;
+  if (!client_path_.empty()) {
+    if (auto found = Utils::findFileInDirIgnoreCase(client_path_, expected_name);
+        !found.empty()) {
+      return found;
+    }
+    if (auto found = Utils::findFileInDirIgnoreCase(client_path_ / "items",
+                                                    expected_name);
+        !found.empty()) {
+      return found;
+    }
   }
 
   return {};
@@ -135,23 +154,23 @@ std::filesystem::path ClientVersion::getSprPath() const {
 }
 
 std::filesystem::path ClientVersion::getResolvedDatPath() const {
-  const auto configured = getDatPath();
-  if (isRegularFile(configured)) return configured;
-  if (!client_path_.empty()) {
-    if (isRegularFile(client_path_ / "Tibia.dat")) return client_path_ / "Tibia.dat";
-    if (isRegularFile(client_path_ / "tibia.dat")) return client_path_ / "tibia.dat";
+  if (!metadata_file_.empty()) {
+    const auto configured = getDatPath();
+    if (isRegularFile(configured)) return configured;
+    return Utils::findFileInDirIgnoreCase(
+        configured.parent_path(), Utils::fromUtf8Path(configured.filename()));
   }
-  return {};
+  return Utils::findFileInDirIgnoreCase(client_path_, "Tibia.dat");
 }
 
 std::filesystem::path ClientVersion::getResolvedSprPath() const {
-  const auto configured = getSprPath();
-  if (isRegularFile(configured)) return configured;
-  if (!client_path_.empty()) {
-    if (isRegularFile(client_path_ / "Tibia.spr")) return client_path_ / "Tibia.spr";
-    if (isRegularFile(client_path_ / "tibia.spr")) return client_path_ / "tibia.spr";
+  if (!sprites_file_.empty()) {
+    const auto configured = getSprPath();
+    if (isRegularFile(configured)) return configured;
+    return Utils::findFileInDirIgnoreCase(
+        configured.parent_path(), Utils::fromUtf8Path(configured.filename()));
   }
-  return {};
+  return Utils::findFileInDirIgnoreCase(client_path_, "Tibia.spr");
 }
 
 std::filesystem::path ClientVersion::getCatalogPath() const {
@@ -193,12 +212,17 @@ std::filesystem::path ClientVersion::getAppearancesPath() const {
   std::error_code ec;
   const auto dir = catalog.parent_path();
   if (dir.empty() || !std::filesystem::exists(dir, ec)) return {};
+  std::vector<std::filesystem::path> matches;
   for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
-    if (entry.is_regular_file(ec) && isAppearancesDatFilename(entry.path())) {
-      return entry.path();
+    std::error_code entry_ec;
+    if (entry.is_regular_file(entry_ec) && !entry_ec &&
+        isAppearancesDatFilename(entry.path())) {
+      matches.push_back(entry.path().lexically_normal());
     }
   }
-  return {};
+  if (matches.empty()) return {};
+  std::sort(matches.begin(), matches.end());
+  return matches.front();
 }
 
 bool ClientVersion::isConfigured() const {
@@ -222,6 +246,16 @@ bool ClientVersion::hasValidPaths() const {
 }
 
 bool ClientVersion::validateFiles(const std::filesystem::path &data_root) const {
+  if (!custom_items_xml_path_.empty()) {
+    std::filesystem::path xml_path = custom_items_xml_path_;
+    if (xml_path.is_relative() && !client_path_.empty()) {
+      xml_path = client_path_ / xml_path;
+    }
+    if (!isRegularFile(xml_path)) {
+      return false;
+    }
+  }
+
   if (data_source_ == ItemDataSource::Protobuf) {
     const auto catalog = getCatalogPath();
     if (catalog.empty() || !isCatalogJsonPath(catalog) ||
@@ -243,6 +277,7 @@ bool ClientVersion::validateFiles(const std::filesystem::path &data_root) const 
   case ItemDataSource::SRV: {
     const auto path = getItemMetadataPath(std::nullopt, data_root);
     if (isRegularFile(path)) return true;
+    if (!custom_items_db_path_.empty()) return false;
     std::error_code ec;
     const std::filesystem::path base =
         data_root.empty() ? (std::filesystem::current_path(ec) / "data") : data_root;
@@ -251,7 +286,8 @@ bool ClientVersion::validateFiles(const std::filesystem::path &data_root) const 
             ? std::filesystem::path(
                   (data_source_ == ItemDataSource::SRV) ? "items.srv" : "items.otb")
             : path.filename();
-    return isRegularFile(base / filename);
+    return !Utils::findFileInDirIgnoreCase(base, Utils::fromUtf8Path(filename))
+                .empty();
   }
   case ItemDataSource::DAT:
     return true;

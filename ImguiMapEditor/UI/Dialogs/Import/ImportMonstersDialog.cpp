@@ -67,11 +67,26 @@ void ImportMonstersDialog::setSourcePath(const std::filesystem::path &path) {
       .last_checked = last_checked_path_,
       .resolved_path = options_.source_path,
       .is_valid_file = source_file_exists_,
+      .allow_directory = (options_.import_mode == ImportMode::Definitions),
   });
   last_classified_path_ = path_buffer_;
-  if (source_file_exists_ && !options_.source_path.empty()) {
+  if (!options_.source_path.empty()) {
     detected_kind_ =
         IO::OtCreatureXmlReader::classifyXmlFile(options_.source_path);
+    if (detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements) {
+      options_.import_mode = ImportMode::Spawns;
+    } else if (detected_kind_ ==
+               IO::CreatureXmlFileKind::CreatureDefinitions) {
+      options_.import_mode = ImportMode::Definitions;
+    }
+    last_checked_path_.clear();
+    ImportDialogHelpers::updateCachedFilePathValidation({
+        .buffer = path_buffer_,
+        .last_checked = last_checked_path_,
+        .resolved_path = options_.source_path,
+        .is_valid_file = source_file_exists_,
+        .allow_directory = (options_.import_mode == ImportMode::Definitions),
+    });
   } else {
     detected_kind_ = IO::CreatureXmlFileKind::Unknown;
   }
@@ -83,15 +98,17 @@ void ImportMonstersDialog::renderImportModeSection() {
   const bool isDefs = (options_.import_mode == ImportMode::Definitions);
   if (ImGui::RadioButton("Monster/NPC Definitions (XML)", isDefs)) {
     options_.import_mode = ImportMode::Definitions;
+    last_checked_path_.clear();
   }
   ImGui::SameLine();
   ImGui::TextDisabled("(?)");
   Utils::SetTooltipOnHover(
-      "Import OT/Canary/RME monster.xml, npc.xml, monsters.xml, or creatures.xml "
-      "definitions into the Creature palette ('Imported' tileset) and refresh open map outfits");
+      "Import OT/Canary/RME monster.xml, npc.xml, monsters.xml, creatures.xml, "
+      "or a monster/npc folder into the Creature palette ('Imported' tileset)");
 
   if (ImGui::RadioButton("Map Spawns (XML)", !isDefs)) {
     options_.import_mode = ImportMode::Spawns;
+    last_checked_path_.clear();
   }
   ImGui::SameLine();
   ImGui::TextDisabled("(?)");
@@ -102,13 +119,13 @@ void ImportMonstersDialog::renderImportModeSection() {
 
 void ImportMonstersDialog::renderFileSection(float frame_h) {
   const bool isDefs = (options_.import_mode == ImportMode::Definitions);
-  ImGui::TextUnformatted(isDefs ? ICON_FA_FILE " Definition XML File"
+  ImGui::TextUnformatted(isDefs ? ICON_FA_FILE " Definition XML / Folder"
                                 : ICON_FA_FILE " Spawns XML File");
   {
     Typography::ScopedFont smallFont(Typography::Role::Small);
     ImGui::TextDisabled(
         isDefs
-            ? "Select a monsters.xml index, standalone monster/npc XML, or creatures.xml"
+            ? "Select a monsters.xml index, standalone monster/npc XML, creatures.xml, or folder"
             : "Select a spawns.xml, -monster.xml, or -npc.xml placement file");
   }
 
@@ -119,11 +136,16 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
           .last_checked = last_checked_path_,
           .resolved_path = options_.source_path,
           .is_valid_file = source_file_exists_,
+          .allow_directory = isDefs,
       },
       {
           .input_id = "##path",
           .browse_button_id = ICON_FA_FOLDER_OPEN "##BrowseSpawnsXml",
           .browse_tooltip = "Browse for a monster, NPC, or spawns XML file...",
+          .browse_folder_button_id =
+              isDefs ? ICON_FA_FOLDER_TREE "##BrowseDefsFolder" : nullptr,
+          .browse_folder_tooltip =
+              "Browse for a monster/ or npc/ definitions folder...",
           .filter_name = "XML Files",
           .filter_spec = "xml",
           .frame_height = frame_h,

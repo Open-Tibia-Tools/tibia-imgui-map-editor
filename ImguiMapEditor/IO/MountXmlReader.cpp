@@ -1,5 +1,7 @@
 #include "IO/MountXmlReader.h"
 
+#include "IO/XmlUtils.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <cstdint>
 #include <pugixml.hpp>
@@ -15,20 +17,18 @@ MountXmlResult MountXmlReader::read(const std::filesystem::path& path) {
     }
 
     pugi::xml_document doc;
-    const pugi::xml_parse_result parse = doc.load_file(path.c_str());
-    if (!parse) {
-        result.error = std::string("Failed to parse mounts.xml: ") + parse.description();
-        return result;
-    }
-
-    const pugi::xml_node root = doc.child("mounts");
+    const pugi::xml_node root =
+        XmlUtils::loadXmlFile(path, "mounts", doc, result.error);
     if (!root) {
-        result.error = "Missing <mounts> root element";
         return result;
     }
 
     std::unordered_set<uint16_t> seen_client_ids;
-    for (pugi::xml_node node = root.child("mount"); node; node = node.next_sibling("mount")) {
+    for (const pugi::xml_node node : root.children()) {
+        if (node.type() != pugi::node_element ||
+            !Utils::equalsIgnoreCaseAscii(node.name(), "mount")) {
+            continue;
+        }
         const uint32_t raw_client_id = node.attribute("clientid").as_uint(0);
         if (raw_client_id == 0 || raw_client_id > 65535u) {
             continue;

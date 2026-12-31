@@ -71,6 +71,10 @@ public:
   isHeaderProtobufMap(const std::filesystem::path &otbm_path,
                       const OtbmResult &header);
 
+  [[nodiscard]] static bool isProtobufCompatibleOtbmHeader(
+      uint32_t raw_otbm_version, uint32_t items_major, uint32_t items_minor,
+      const Domain::MapFormatProfile *profile = nullptr) noexcept;
+
 private:
   MapFormatDetector() = delete;
 };

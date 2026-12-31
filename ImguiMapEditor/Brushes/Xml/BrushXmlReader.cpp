@@ -117,12 +117,11 @@ bool BrushXmlReader::loadFile(const fs::path &path) {
     return false;
   }
 
-  const std::string absPath =
-      Utils::toGenericUtf8Path(Utils::safeAbsolutePath(path));
-  if (loadedFiles_.contains(absPath)) {
+  const std::string key = Utils::pathComparisonKey(path);
+  if (loadedFiles_.contains(key)) {
     return true;
   }
-  loadedFiles_.insert(absPath);
+  loadedFiles_.insert(key);
 
   pugi::xml_document doc;
   std::string error;

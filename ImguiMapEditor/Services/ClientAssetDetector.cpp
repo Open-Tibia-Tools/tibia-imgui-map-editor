@@ -1,6 +1,7 @@
 #include "ClientAssetDetector.h"
 #include "ClientSignatureDetector.h"
 #include "IO/ClientAssetProbe.h"
+#include "IO/ItemXmlReader.h"
 #include "IO/OtbReader.h"
 #include "IO/OtfiReader.h"
 #include "IO/Protobuf/AppearancesCodec.h"
@@ -128,18 +129,27 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
 [[nodiscard]] std::filesystem::path resolveBundledVersionDir(
     const std::filesystem::path &bundled_data_root, const std::optional<std::string> &matched_data_dir,
     const std::optional<uint32_t> &matched_version) {
-  std::string dir_name;
-  if (matched_data_dir && !matched_data_dir->empty()) {
-    std::filesystem::path p = Utils::toUtf8Path(*matched_data_dir);
-    dir_name = (p.has_parent_path() && p.parent_path().filename() == "data") ? Utils::fromUtf8Path(p.filename()) : *matched_data_dir;
-  } else if (matched_version && *matched_version > 0u) {
-    dir_name = std::to_string(*matched_version);
-  }
-  if (dir_name.empty()) return {};
   std::error_code ec;
+  if (matched_data_dir && !matched_data_dir->empty()) {
+    const std::filesystem::path p = Utils::toUtf8Path(*matched_data_dir);
+    if (p.is_absolute()) {
+      return std::filesystem::is_directory(p, ec) && !ec
+                 ? p
+                 : std::filesystem::path{};
+    }
+    const std::string dir_name =
+        (p.has_parent_path() && p.parent_path().filename() == "data")
+            ? Utils::fromUtf8Path(p.filename())
+            : *matched_data_dir;
+    if (dir_name.empty()) return {};
+    const auto root = bundled_data_root.empty() ? (std::filesystem::current_path(ec) / "data") : bundled_data_root;
+    const auto cand = root / Utils::toUtf8Path(dir_name);
+    return std::filesystem::is_directory(cand, ec) && !ec ? cand : std::filesystem::path{};
+  }
+  if (!matched_version || *matched_version == 0u) return {};
   const auto root = bundled_data_root.empty() ? (std::filesystem::current_path(ec) / "data") : bundled_data_root;
-  const auto cand = root / Utils::toUtf8Path(dir_name);
-  return std::filesystem::is_directory(cand, ec) ? cand : std::filesystem::path{};
+  const auto cand = root / Utils::toUtf8Path(std::to_string(*matched_version));
+  return std::filesystem::is_directory(cand, ec) && !ec ? cand : std::filesystem::path{};
 }
 
 void detectCompanionItemFiles(const std::filesystem::path &client_path, const std::filesystem::path &bundled_dir,
@@ -160,8 +170,9 @@ void detectCompanionItemFiles(const std::filesystem::path &client_path, const st
   }
   // items.xml is always resolved strictly from bundled Data Directory unless explicitly overridden by user.
   if (!bundled_dir.empty()) {
-    if (auto b = resolveCandidate(bundled_dir, {"items/items.xml", "items.xml"}); !b.empty()) {
-      out.items_xml_path = Utils::fromUtf8Path(b.lexically_normal().make_preferred());
+    if (const auto items_files = IO::ItemXmlReader::collectCandidatePaths(bundled_dir);
+        !items_files.empty()) {
+      out.items_xml_path = Utils::fromUtf8Path(items_files.front().lexically_normal().make_preferred());
       out.items_xml_origin = AssetSourceOrigin::BundledData;
     }
   }
@@ -472,9 +483,21 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
 
   // 6. Signature/version hint matching & companion items.otb / items.srv / items.xml discovery
   uint32_t otb_minor = 0, otb_major = 0;
-  if (auto local_otb = resolveCandidate(client_path, {"items.otb", "items/items.otb"}); !local_otb.empty()) {
+  std::filesystem::path local_otb = Utils::findFileInDirIgnoreCase(client_path, "items.otb");
+  if (local_otb.empty()) {
+    local_otb = Utils::findFileInDirIgnoreCase(client_path / "items", "items.otb");
+  }
+  if (!local_otb.empty()) {
     if (const auto info = IO::OtbReader::readVersionInfo(local_otb); info.valid) {
       otb_minor = info.minor_version; otb_major = info.major_version;
+    }
+  } else {
+    std::filesystem::path local_srv = Utils::findFileInDirIgnoreCase(client_path, "items.srv");
+    if (local_srv.empty()) {
+      local_srv = Utils::findFileInDirIgnoreCase(client_path / "items", "items.srv");
+    }
+    if (!local_srv.empty()) {
+      out.matched_source = Domain::ItemDataSource::SRV;
     }
   }
   matchBestHint(hints, out.base.dat_signature.value_or(0u), out.base.spr_signature.value_or(0u),

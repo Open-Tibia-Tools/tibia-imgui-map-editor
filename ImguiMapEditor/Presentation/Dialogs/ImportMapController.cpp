@@ -176,8 +176,13 @@ ImportMapController::detectIdSpaceMismatch(
       Domain::isProtobufServerFamily(file_profile.server_family);
   info.source_is_protobuf = src_is_protobuf;
 
+  const bool is_proto_compat_header =
+      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+          source_header.version.otbm_version,
+          source_header.version.client_version_major,
+          source_header.version.client_version_minor, &file_profile);
   const bool src_has_explicit_otb_header =
-      !src_is_protobuf &&
+      !src_is_protobuf && !is_proto_compat_header &&
       (file_profile.source == Domain::FormatDetectionSource::DetectedFromFile ||
        source_header.saw_tfs_tile_zones ||
        (source_header.version.client_version_major > 0u &&

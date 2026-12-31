@@ -1,5 +1,6 @@
 #include "Utils/PathUtf8.h"
 
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <cstdint>
 #include <format>
@@ -8,6 +9,7 @@
 #include <string_view>
 #include <system_error>
 #include <unordered_set>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -172,6 +174,38 @@ std::string pathComparisonKey(const std::filesystem::path &path) {
 #else
   return toGenericUtf8Path(norm);
 #endif
+}
+
+std::filesystem::path findFileInDirIgnoreCase(const std::filesystem::path &dir,
+                                              std::string_view filename) {
+  if (dir.empty() || filename.empty()) {
+    return {};
+  }
+  const std::filesystem::path exact = dir / toUtf8Path(filename);
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(exact, ec) && !ec) {
+    return exact;
+  }
+  ec.clear();
+  if (!std::filesystem::is_directory(dir, ec) || ec) {
+    return {};
+  }
+  std::vector<std::filesystem::path> matches;
+  for (std::filesystem::directory_iterator it(dir, ec), end;
+       !ec && it != end; it.increment(ec)) {
+    std::error_code entry_ec;
+    if (!it->is_regular_file(entry_ec) || entry_ec) {
+      continue;
+    }
+    if (equalsIgnoreCaseAscii(fromUtf8Path(it->path().filename()), filename)) {
+      matches.push_back(it->path().lexically_normal());
+    }
+  }
+  if (matches.empty()) {
+    return {};
+  }
+  std::sort(matches.begin(), matches.end());
+  return matches.front();
 }
 
 } // namespace MapEditor::Utils

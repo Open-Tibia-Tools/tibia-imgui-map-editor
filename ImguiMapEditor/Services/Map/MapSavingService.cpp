@@ -333,8 +333,11 @@ PlannedSidecars MapSavingService::planSidecars(
     if (plan.split_spawns) {
       if (options.emit_empty_sidecars || !cfg_monster.empty() ||
           !cfg_npc.empty() || !cfg_spawn.empty() || has_spawns) {
+        const std::string &effective_cfg_monster =
+            !cfg_monster.empty() ? cfg_monster : cfg_spawn;
         plan.monster_file = resolveSafeSidecarFilename(
-            cfg_monster, stem + "-monster.xml", plan.warnings, "monster");
+            effective_cfg_monster, stem + "-monster.xml", plan.warnings,
+            "monster");
         plan.npc_file = resolveSafeSidecarFilename(
             cfg_npc, stem + "-npc.xml", plan.warnings, "NPC");
         plan.monster_path = dir / Utils::toUtf8Path(plan.monster_file);
@@ -383,6 +386,28 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   return result;
 }
 
+namespace {
+
+[[nodiscard]] Domain::OtbmWriteTarget resolveEffectiveWaypointTarget(
+    std::optional<Domain::OtbmWriteTarget> explicit_target,
+    Domain::OtbmVersion otbm_ver, const Domain::ChunkedMap &map,
+    bool derive_fresh_sidecar_names) noexcept {
+  if (explicit_target.has_value()) {
+    return *explicit_target;
+  }
+  const bool has_existing_wp_file =
+      !derive_fresh_sidecar_names && !map.getWaypointFile().empty();
+  if (otbm_ver < Domain::OtbmVersion::V3) {
+    return (!map.getWaypoints().empty() || has_existing_wp_file)
+               ? Domain::OtbmWriteTarget::Xml
+               : Domain::OtbmWriteTarget::Otbm;
+  }
+  return has_existing_wp_file ? Domain::OtbmWriteTarget::Both
+                              : Domain::OtbmWriteTarget::Otbm;
+}
+
+} // namespace
+
 MapSaveResult MapSavingService::save(const std::filesystem::path &path,
                                      const Domain::ChunkedMap &map,
                                      const MapSaveOptions &options) {
@@ -392,10 +417,15 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
 
   const Domain::EffectiveFormatRules rules =
       resolveSaveRules(map, options.client_version);
+  const Domain::OtbmWriteTarget effective_waypoint_target =
+      resolveEffectiveWaypointTarget(
+          options.waypoint_target,
+          static_cast<Domain::OtbmVersion>(map.getVersion().otbm_version), map,
+          options.derive_fresh_sidecar_names);
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
-      .waypoint_target = Domain::OtbmWriteTarget::Otbm,
+      .waypoint_target = effective_waypoint_target,
       .derive_fresh_sidecar_names = options.derive_fresh_sidecar_names,
       .emit_empty_sidecars = options.emit_empty_sidecars,
   };
@@ -405,6 +435,7 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const SaveImplOverrides overrides{
       .always_make_backup = options.always_make_backup,
       .is_save_as = options.is_save_as,
+      .waypoint_target = effective_waypoint_target,
       .is_cancelled = options.is_cancelled,
   };
   return saveImpl(path, map, rules, planned, &effective_codecs,
@@ -444,10 +475,14 @@ MapSaveResult MapSavingService::saveConvertedCopy(
           ? rules.default_items_minor
           : options.target_items_minor;
 
+  const Domain::OtbmWriteTarget effective_waypoint_target =
+      resolveEffectiveWaypointTarget(options.waypoint_target,
+                                     options.target_profile.otbm_version, map,
+                                     /*derive_fresh_sidecar_names=*/true);
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
-      .waypoint_target = Domain::OtbmWriteTarget::Otbm,
+      .waypoint_target = effective_waypoint_target,
       .derive_fresh_sidecar_names = true,
       .profile_override = &options.target_profile,
   };
@@ -461,6 +496,7 @@ MapSaveResult MapSavingService::saveConvertedCopy(
       .conversion_mode = options.conversion_mode,
       .remap_fluid_subtypes = options.remap_fluid_subtypes,
       .is_save_as = true,
+      .waypoint_target = effective_waypoint_target,
       .is_cancelled = options.is_cancelled,
   };
   return saveImpl(path, map, rules, planned, &effective_codecs,
@@ -546,8 +582,7 @@ MapSaveResult MapSavingService::saveImpl(
     result.warnings.push_back(msg);
   }
 
-  constexpr Domain::OtbmWriteTarget waypoint_target =
-      Domain::OtbmWriteTarget::Otbm;
+  const Domain::OtbmWriteTarget waypoint_target = overrides.waypoint_target;
 
   IO::AtomicFileTransaction tx;
 

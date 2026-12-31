@@ -1,4 +1,6 @@
 #include "Application/MapCompatibilityCoordinator.h"
+#include "IO/MapFormatDetector.h"
+#include "IO/Protobuf/CatalogContentCodec.h"
 
 #include "Application/ClientVersionManager.h"
 #include "Application/MapLoadingService.h"
@@ -65,7 +67,7 @@ std::string MapCompatibilityCoordinator::formatMissingClientReason(
   const bool is_proto =
       (cv->getDataSource() == Domain::ItemDataSource::Protobuf);
   if (is_proto) {
-    const auto catalog = cv->getCatalogPath();
+    const auto catalog = IO::CatalogContentCodec::findCatalogPath(*cv);
     const auto spr = cv->getSprPath();
     if (catalog.empty() || !std::filesystem::exists(catalog, ec)) {
       missing_files.push_back(catalog.empty()
@@ -75,7 +77,7 @@ std::string MapCompatibilityCoordinator::formatMissingClientReason(
       if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
         missing_files.push_back(Utils::fromUtf8Path(spr.filename()));
       }
-      if (cv->getAppearancesPath().empty()) {
+      if (IO::CatalogContentCodec::resolveAppearancesPath(*cv).empty()) {
         missing_files.push_back("appearances-*.dat");
       }
     }
@@ -195,16 +197,10 @@ UI::MapCompatibilityResult MapCompatibilityCoordinator::checkCompatibility(
   // appearances.dat ID regardless of OTB minor.
   const bool major_match = (client_items_major == map_items_major);
   const bool minor_match = (client_items_minor == map_items_minor);
-  const bool is_otbm_v5 =
-      (map_otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5));
-  const bool incoming_is_proto_family =
-      incoming_profile &&
-      Domain::isProtobufServerFamily(incoming_profile->server_family);
   const bool protobuf_compat =
       client_version->getDataSource() == Domain::ItemDataSource::Protobuf &&
-      (incoming_is_proto_family ||
-       (is_otbm_v5 && ((map_items_major == 0 && map_items_minor == 0) ||
-                       (map_items_major == 4 && map_items_minor == 4))));
+      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
+          map_otbm_version, map_items_major, map_items_minor, incoming_profile);
 
   if ((major_match && minor_match) || protobuf_compat) {
     result.compatible = true;

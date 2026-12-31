@@ -1,10 +1,14 @@
 #pragma once
 
 #include "Domain/Tileset/Tileset.h"
+#include "Utils/AsciiStringUtils.h"
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor::Domain::Palette {
@@ -24,8 +28,64 @@ public:
   const std::string &getName() const { return name_; }
 
   void addTileset(Tileset::Tileset *tileset) {
-    if (tileset) {
-      tilesets_.push_back(tileset);
+    if (!tileset) {
+      return;
+    }
+    if (containsSourceTileset(tileset)) {
+      return;
+    }
+    for (size_t i = 0; i < tilesets_.size(); ++i) {
+      Tileset::Tileset *existing = tilesets_[i];
+      if (!existing ||
+          !Utils::equalsIgnoreCaseAscii(existing->getName(),
+                                        tileset->getName())) {
+        continue;
+      }
+      // Merge same-named tilesets locally inside this palette without mutating
+      // registry-owned Tileset instances shared with other palettes.
+      MergedBinding *binding = findMergedBinding(existing);
+      if (!binding) {
+        auto merged = std::make_unique<Tileset::Tileset>(existing->getName());
+        merged->setSourceFile(existing->getSourceFile());
+        Tileset::Tileset *merged_ptr = merged.get();
+        mergedBindings_.push_back(MergedBinding{
+            .target = merged_ptr,
+            .sources = {existing, tileset},
+        });
+        tilesets_[i] = merged_ptr;
+        mergedTilesets_.push_back(std::move(merged));
+        binding = &mergedBindings_.back();
+      } else {
+        binding->sources.push_back(tileset);
+      }
+      populateMergedTarget(*binding);
+      return;
+    }
+    tilesets_.push_back(tileset);
+  }
+
+  [[nodiscard]] bool
+  containsSourceTileset(const Tileset::Tileset *tileset) const {
+    if (!tileset) {
+      return false;
+    }
+    for (const auto *entry : tilesets_) {
+      if (entry == tileset) {
+        return true;
+      }
+    }
+    for (const auto &binding : mergedBindings_) {
+      if (std::find(binding.sources.begin(), binding.sources.end(), tileset) !=
+          binding.sources.end()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void syncMergedTilesets() {
+    for (auto &binding : mergedBindings_) {
+      populateMergedTarget(binding);
     }
   }
 
@@ -58,9 +118,9 @@ public:
   /**
    * Get tileset by name.
    */
-  Tileset::Tileset *getTileset(const std::string &name) const {
+  Tileset::Tileset *getTileset(std::string_view name) const {
     for (auto *tileset : tilesets_) {
-      if (tileset->getName() == name) {
+      if (Utils::equalsIgnoreCaseAscii(tileset->getName(), name)) {
         return tileset;
       }
     }
@@ -74,9 +134,49 @@ public:
   const std::filesystem::path &getSourceFile() const { return sourceFile_; }
 
 private:
+  struct MergedBinding {
+    Tileset::Tileset *target = nullptr;
+    std::vector<const Tileset::Tileset *> sources;
+  };
+
+  MergedBinding *findMergedBinding(const Tileset::Tileset *target) {
+    for (auto &binding : mergedBindings_) {
+      if (binding.target == target) {
+        return &binding;
+      }
+    }
+    return nullptr;
+  }
+
+  static void populateMergedTarget(MergedBinding &binding) {
+    if (!binding.target) {
+      return;
+    }
+    auto &entries = binding.target->getEntriesMutable();
+    entries.clear();
+    std::unordered_set<Core::BrushId> seen_brushes;
+    for (const Tileset::Tileset *src : binding.sources) {
+      if (!src) {
+        continue;
+      }
+      for (const auto &entry : src->getEntries()) {
+        if (Tileset::isBrush(entry)) {
+          const Core::BrushId bid = Tileset::getBrushId(entry);
+          if (bid != Core::InvalidBrushId && seen_brushes.insert(bid).second) {
+            entries.push_back(entry);
+          }
+        } else {
+          entries.push_back(entry);
+        }
+      }
+    }
+  }
+
   std::string name_;
   std::vector<Tileset::Tileset *>
-      tilesets_; // Non-owning pointers from TilesetRegistry
+      tilesets_; // Non-owning pointers from TilesetRegistry or mergedTilesets_
+  std::vector<std::unique_ptr<Tileset::Tileset>> mergedTilesets_;
+  std::vector<MergedBinding> mergedBindings_;
   std::filesystem::path sourceFile_;
 };
 
@@ -101,20 +201,24 @@ public:
   PaletteRegistry &operator=(PaletteRegistry &&) = default;
 
   void registerPalette(std::unique_ptr<Palette> palette) {
-    if (palette) {
-      std::string name = palette->getName();
-      paletteOrder_.push_back(name);
-      palettes_[name] = std::move(palette);
+    if (!palette) {
+      return;
     }
+    const std::string name = palette->getName();
+    const std::string key = Utils::toLowerAscii(name);
+    if (palettes_.find(key) == palettes_.end()) {
+      paletteOrder_.push_back(name);
+    }
+    palettes_[key] = std::move(palette);
   }
 
-  Palette *getPalette(const std::string &name) {
-    auto it = palettes_.find(name);
+  Palette *getPalette(std::string_view name) {
+    auto it = palettes_.find(Utils::toLowerAscii(name));
     return it != palettes_.end() ? it->second.get() : nullptr;
   }
 
-  const Palette *getPalette(const std::string &name) const {
-    auto it = palettes_.find(name);
+  const Palette *getPalette(std::string_view name) const {
+    auto it = palettes_.find(Utils::toLowerAscii(name));
     return it != palettes_.end() ? it->second.get() : nullptr;
   }
 
@@ -131,9 +235,9 @@ public:
    */
   std::vector<Palette *> getAllPalettes() const {
     std::vector<Palette *> result;
-    result.reserve(palettes_.size());
+    result.reserve(paletteOrder_.size());
     for (const auto &name : paletteOrder_) {
-      auto it = palettes_.find(name);
+      auto it = palettes_.find(Utils::toLowerAscii(name));
       if (it != palettes_.end()) {
         result.push_back(it->second.get());
       }

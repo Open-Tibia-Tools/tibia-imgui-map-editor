@@ -32,23 +32,48 @@ namespace {
     const std::filesystem::path &client_path,
     const std::filesystem::path &configured_path,
     const std::string &configured_name,
-    std::initializer_list<const char *> fallbacks) {
+    const char *default_filename) {
+  // When an explicit filename is configured (e.g. "custom.dat"), match ONLY
+  // that filename (case-insensitive) and fail closed if missing.
+  if (!configured_name.empty()) {
+    if (isRegularFile(configured_path)) {
+      return configured_path;
+    }
+    const auto base_dir = !configured_path.empty() ? configured_path.parent_path()
+                                                   : client_path;
+    const std::filesystem::path configured_rel = Utils::toUtf8Path(configured_name);
+    const std::string target_name =
+        !configured_path.empty()
+            ? Utils::fromUtf8Path(configured_path.filename())
+            : Utils::fromUtf8Path(configured_rel.filename());
+    if (auto ci = Utils::findFileInDirIgnoreCase(base_dir, target_name);
+        !ci.empty()) {
+      return ci;
+    }
+    if (!client_path.empty()) {
+      const auto rel = client_path / configured_rel;
+      if (isRegularFile(rel)) {
+        return rel;
+      }
+      if (auto ci = Utils::findFileInDirIgnoreCase(
+              rel.parent_path(), Utils::fromUtf8Path(rel.filename()));
+          !ci.empty()) {
+        return ci;
+      }
+    }
+    return configured_path.empty() ? (client_path / configured_rel)
+                                   : configured_path;
+  }
+
   if (isRegularFile(configured_path)) {
     return configured_path;
   }
-  if (!configured_name.empty() && !client_path.empty()) {
-    auto rel = client_path / Utils::toUtf8Path(configured_name);
-    if (isRegularFile(rel)) {
-      return rel;
-    }
+  if (auto found = Utils::findFileInDirIgnoreCase(client_path, default_filename);
+      !found.empty()) {
+    return found;
   }
-  for (const char *fb : fallbacks) {
-    auto cand = client_path / fb;
-    if (isRegularFile(cand)) {
-      return cand;
-    }
-  }
-  return configured_path.empty() ? (client_path / *fallbacks.begin()) : configured_path;
+  return configured_path.empty() ? (client_path / default_filename)
+                                 : configured_path;
 }
 
 [[nodiscard]] std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
@@ -108,21 +133,17 @@ namespace {
   const auto sibling_dir = base_xml.parent_path();
   const auto parent_dir = sibling_dir.parent_path();
 
-  std::error_code ec_sibling;
   const bool has_sibling_otb =
       !sibling_dir.empty() &&
-      std::filesystem::is_regular_file(sibling_dir / "items.otb", ec_sibling) &&
-      !ec_sibling;
+      !Utils::findFileInDirIgnoreCase(sibling_dir, "items.otb").empty();
   if (has_sibling_otb) {
     return true;
   }
 
   const bool in_items_subdir = Utils::equalsIgnoreCaseAscii(
       Utils::fromUtf8Path(sibling_dir.filename()), "items");
-  std::error_code ec_parent;
   return in_items_subdir && !parent_dir.empty() && parent_dir != sibling_dir &&
-         std::filesystem::is_regular_file(parent_dir / "items.otb", ec_parent) &&
-         !ec_parent;
+         !Utils::findFileInDirIgnoreCase(parent_dir, "items.otb").empty();
 }
 
 void updateFluidMappingFromXml(
@@ -317,7 +338,7 @@ ClientDataResult ClientDataService::load(
 
   const std::filesystem::path dat_path = resolveLegacyFile(
       client_path, client_version.getDatPath(), client_version.getMetadataFile(),
-      {"Tibia.dat", "tibia.dat"});
+      "Tibia.dat");
 
   std::unique_ptr<IO::DatReaderBase> dat_reader;
   try {
@@ -366,7 +387,7 @@ ClientDataResult ClientDataService::load(
   if (progress) progress(80, "Initializing Sprites...");
   const std::filesystem::path spr_path = resolveLegacyFile(
       client_path, client_version.getSprPath(), client_version.getSpritesFile(),
-      {"Tibia.spr", "tibia.spr"});
+      "Tibia.spr");
 
   if (!spr_reader_) {
     spr_reader_ = std::make_shared<IO::SprReader>();

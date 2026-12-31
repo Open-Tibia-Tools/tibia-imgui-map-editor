@@ -2,6 +2,7 @@
 
 #include "IO/OutfitXmlParser.h"
 #include "IO/SidecarPathUtils.h"
+#include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
@@ -37,7 +38,6 @@ constexpr int kMaxIncludeDepth = 2;
         Detail::findOutfitAttrIgnoreCase(child, "centery")) {
       return true;
     }
-    return false;
   }
   return false;
 }
@@ -115,7 +115,15 @@ bool parseStandaloneFile(const std::filesystem::path &path,
     return false;
   }
 
-  const bool finalIsNpc = expectedIsNpc.value_or(isNpc);
+  // Respect the standalone file's own root element (<npc> vs <monster>) and
+  // warn if the enclosing index section disagreed.
+  const bool finalIsNpc = isNpc;
+  if (expectedIsNpc.has_value() && *expectedIsNpc != isNpc) {
+    result.warnings.push_back(
+        std::format("File '{}' has <{}> root inside opposite section; using <{}>",
+                    Utils::fromUtf8Path(path), isNpc ? "npc" : "monster",
+                    isNpc ? "npc" : "monster"));
+  }
   std::string resolvedName;
   if (finalIsNpc) {
     // TFS / Canary / REDUX-WX parity: NPC spawn lookup name is filename stem.
@@ -127,6 +135,12 @@ bool parseStandaloneFile(const std::filesystem::path &path,
       if (const auto nameAttr = Detail::findOutfitAttrIgnoreCase(root, "name")) {
         resolvedName = nameAttr.as_string();
       }
+    }
+    if (!preferredName.empty() && !resolvedName.empty() &&
+        !Utils::equalsIgnoreCaseAscii(preferredName, resolvedName)) {
+      result.warnings.push_back(std::format(
+          "NPC '{}' uses filename stem '{}' for spawn lookup instead of index name '{}'",
+          Utils::fromUtf8Path(path), resolvedName, preferredName));
     }
   } else {
     if (!preferredName.empty()) {
@@ -249,6 +263,23 @@ void parseDefinitionDocument(const std::filesystem::path &path, int depth,
         return;
       }
       const std::filesystem::path targetPath = baseDir / Utils::toUtf8Path(relStr);
+      const XmlRootPeek targetPeek = XmlUtils::peekRootElement(targetPath);
+      if (targetPeek.root_name_lower == "monsters" ||
+          targetPeek.root_name_lower == "npcs" ||
+          targetPeek.root_name_lower == "creatures") {
+        std::string saved_err = std::move(result.error);
+        result.error.clear();
+        const bool saved_ok = result.success;
+        parseDefinitionDocument(targetPath, depth + 1, visited, result);
+        if (!result.error.empty()) {
+          result.warnings.push_back(std::format(
+              "Failed loading nested creature index '{}': {}",
+              Utils::fromUtf8Path(targetPath), result.error));
+          result.error = std::move(saved_err);
+          result.success = saved_ok;
+        }
+        return;
+      }
       (void)parseStandaloneFile(targetPath, entryName, isNpc, visited, result);
       return;
     }
@@ -305,7 +336,46 @@ OtCreatureXmlReader::read(const std::filesystem::path &path) {
   }
 
   std::unordered_set<std::string> visited;
-  parseDefinitionDocument(path, 0, visited, result);
+  std::error_code ec;
+  if (std::filesystem::is_directory(path, ec) && !ec) {
+    const auto xml_files = XmlUtils::collectXmlFiles(path, /*recursive=*/true);
+    size_t skipped_spawns = 0;
+    for (const auto &file : xml_files) {
+      const auto kind = classifyXmlFile(file);
+      if (kind == CreatureXmlFileKind::SpawnPlacements) {
+        ++skipped_spawns;
+        result.warnings.push_back(
+            std::format("Skipped spawn placement XML '{}' during directory import",
+                        Utils::fromUtf8Path(file)));
+        continue;
+      }
+      if (kind != CreatureXmlFileKind::CreatureDefinitions) {
+        continue;
+      }
+      std::string saved_err = std::move(result.error);
+      result.error.clear();
+      const bool saved_ok = result.success;
+      parseDefinitionDocument(file, 0, visited, result);
+      if (!result.error.empty()) {
+        result.warnings.push_back(
+            std::format("Skipped '{}': {}", Utils::fromUtf8Path(file),
+                        result.error));
+        result.error = std::move(saved_err);
+        result.success = saved_ok;
+      }
+    }
+    if (result.files_parsed == 0) {
+      result.success = false;
+      result.error =
+          skipped_spawns > 0
+              ? "Directory contains only map spawn placement XMLs, not creature definitions"
+              : "No monster/NPC definition XML files found in directory";
+    } else {
+      result.success = true;
+    }
+  } else {
+    parseDefinitionDocument(path, 0, visited, result);
+  }
 
   if (result.success) {
     spdlog::info(
@@ -318,31 +388,28 @@ OtCreatureXmlReader::read(const std::filesystem::path &path) {
 CreatureXmlFileKind
 OtCreatureXmlReader::classifyXmlFile(const std::filesystem::path &path) {
   std::error_code ec;
-  if (path.empty() || !std::filesystem::is_regular_file(path, ec) || ec) {
+  if (path.empty()) {
     return CreatureXmlFileKind::Unknown;
   }
-
-  pugi::xml_document doc;
-  if (!doc.load_file(path.c_str())) {
-    return CreatureXmlFileKind::Unknown;
-  }
-  const pugi::xml_node root = findFirstElement(doc);
-  if (!root) {
-    return CreatureXmlFileKind::Unknown;
-  }
-
-  const std::string_view rootName = root.name();
-  if (Utils::equalsIgnoreCaseAscii(rootName, "spawns")) {
-    return CreatureXmlFileKind::SpawnPlacements;
-  }
-  if (Utils::equalsIgnoreCaseAscii(rootName, "creatures") ||
-      Utils::equalsIgnoreCaseAscii(rootName, "monster") ||
-      Utils::equalsIgnoreCaseAscii(rootName, "npc")) {
+  if (std::filesystem::is_directory(path, ec) && !ec) {
     return CreatureXmlFileKind::CreatureDefinitions;
   }
-  if (Utils::equalsIgnoreCaseAscii(rootName, "monsters") ||
-      Utils::equalsIgnoreCaseAscii(rootName, "npcs")) {
-    return looksLikeSpawnContainer(root)
+  ec.clear();
+  if (!std::filesystem::is_regular_file(path, ec) || ec) {
+    return CreatureXmlFileKind::Unknown;
+  }
+
+  const XmlRootPeek peek = XmlUtils::peekRootElement(path);
+  if (peek.root_name_lower == "spawns") {
+    return CreatureXmlFileKind::SpawnPlacements;
+  }
+  if (peek.root_name_lower == "creatures" ||
+      peek.root_name_lower == "monster" ||
+      peek.root_name_lower == "npc") {
+    return CreatureXmlFileKind::CreatureDefinitions;
+  }
+  if (peek.root_name_lower == "monsters" || peek.root_name_lower == "npcs") {
+    return peek.has_spawn_coords
                ? CreatureXmlFileKind::SpawnPlacements
                : CreatureXmlFileKind::CreatureDefinitions;
   }

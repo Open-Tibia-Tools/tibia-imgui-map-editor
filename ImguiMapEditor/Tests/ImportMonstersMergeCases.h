@@ -60,6 +60,9 @@ importSpawnsForTest(Domain::ChunkedMap &map,
 inline std::filesystem::path writeTempFile(const std::filesystem::path &dir,
                                            const std::string &name,
                                            const std::string &content) {
+  if (!dir.empty()) {
+    std::filesystem::create_directories(dir);
+  }
   const auto path = dir / name;
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out.is_open()) {

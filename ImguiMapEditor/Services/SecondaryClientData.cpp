@@ -1,8 +1,10 @@
 #include "SecondaryClientData.h"
+#include "ClientAssetDetector.h"
 #include "ClientSignatureDetector.h"
 #include "ClientVersionRegistry.h"
 #include "ConfigService.h"
 #include "IO/OtbReader.h"
+#include "IO/SrvReader.h"
 #include "IO/Protobuf/AppearancesCodec.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Protobuf/ProtobufSpriteStore.h"
@@ -10,6 +12,7 @@
 #include "IO/Readers/DatReaderFactory.h"
 #include "ItemDefinitionResolver.h"
 #include "StoragePaths.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <system_error>
@@ -143,24 +146,55 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
 
     spdlog::info("SecondaryClientData: Loading from folder {}", Utils::fromUtf8Path(folder_path));
 
-    auto dat_path = folder_path / "Tibia.dat";
-    if (!pathExists(dat_path)) dat_path = folder_path / "tibia.dat";
-    auto spr_path = folder_path / "Tibia.spr";
-    if (!pathExists(spr_path)) spr_path = folder_path / "tibia.spr";
-    auto otb_path = folder_path / "items.otb";
+    const auto hints = ClientAssetDetector::buildHintSnapshot(
+        registry_snapshot.versions, {});
+    const auto detected = ClientAssetDetector::detectDetailed(
+        folder_path, {}, {}, hints, registry_snapshot.bundled_data_dir);
+    if (detected.detected_source == Domain::ItemDataSource::Protobuf) {
+        const auto catalog_path =
+            detected.base.sprites_file_name.has_value()
+                ? (folder_path / Utils::toUtf8Path(*detected.base.sprites_file_name))
+                : IO::CatalogContentCodec::findCatalogPath(folder_path);
+        const auto resolved_catalog =
+            pathExists(catalog_path)
+                ? catalog_path
+                : IO::CatalogContentCodec::findCatalogPath(folder_path);
+        if (!resolved_catalog.empty()) {
+            return loadProtobufFromFolder(folder_path, resolved_catalog,
+                                          registry_snapshot, is_cancelled);
+        }
+    }
 
+    auto resolveDetectedFile = [&](const std::optional<std::string>& detected_name,
+                                   const char* fallback_name) -> std::filesystem::path {
+        if (detected_name && !detected_name->empty()) {
+            const auto rel = folder_path / Utils::toUtf8Path(*detected_name);
+            if (pathExists(rel)) return rel;
+            if (auto ci = Utils::findFileInDirIgnoreCase(
+                    rel.parent_path(), Utils::fromUtf8Path(rel.filename()));
+                !ci.empty()) {
+                return ci;
+            }
+        }
+        return Utils::findFileInDirIgnoreCase(folder_path, fallback_name);
+    };
+
+    const auto dat_path =
+        resolveDetectedFile(detected.base.metadata_file_name, "Tibia.dat");
+    const auto spr_path =
+        resolveDetectedFile(detected.base.sprites_file_name, "Tibia.spr");
     const auto catalog_path = IO::CatalogContentCodec::findCatalogPath(folder_path);
-    if (!pathExists(dat_path) && !catalog_path.empty()) {
+    if (dat_path.empty() && !catalog_path.empty()) {
         return loadProtobufFromFolder(folder_path, catalog_path,
                                       registry_snapshot, is_cancelled);
     }
 
-    if (!pathExists(dat_path)) {
+    if (dat_path.empty() || !pathExists(dat_path)) {
         result.error = "Tibia.dat not found in folder";
         spdlog::error("{}", result.error);
         return result;
     }
-    if (!pathExists(spr_path)) {
+    if (spr_path.empty() || !pathExists(spr_path)) {
         result.error = "Tibia.spr not found in folder";
         spdlog::error("{}", result.error);
         return result;
@@ -175,16 +209,35 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         return result;
     }
 
-    if (!pathExists(otb_path) && profile) {
-        const auto fallback_otb = profile->getItemMetadataPath(
-            Domain::ItemDataSource::OTB,
-            registry_snapshot.bundled_data_dir);
-        if (!fallback_otb.empty() && pathExists(fallback_otb)) {
-            otb_path = fallback_otb;
+    std::filesystem::path db_path;
+    if (detected.items_db_path && !detected.items_db_path->empty()) {
+        const auto cand = Utils::toUtf8Path(*detected.items_db_path);
+        if (pathExists(cand)) {
+            db_path = cand;
         }
     }
-    if (!pathExists(otb_path)) {
-        result.error = "items.otb not found in folder";
+    if (db_path.empty()) {
+        for (const auto& [dir, name] :
+             {std::pair{folder_path, "items.otb"},
+              std::pair{folder_path / "items", "items.otb"},
+              std::pair{folder_path, "items.srv"},
+              std::pair{folder_path / "items", "items.srv"}}) {
+            if (auto found = Utils::findFileInDirIgnoreCase(dir, name);
+                !found.empty()) {
+                db_path = found;
+                break;
+            }
+        }
+    }
+    if (db_path.empty() && profile) {
+        const auto fallback_db = profile->getItemMetadataPath(
+            std::nullopt, registry_snapshot.bundled_data_dir);
+        if (!fallback_db.empty() && pathExists(fallback_db)) {
+            db_path = fallback_db;
+        }
+    }
+    if (db_path.empty() || !pathExists(db_path)) {
+        result.error = "items.otb / items.srv not found in folder";
         spdlog::error("{}", result.error);
         return result;
     }
@@ -197,16 +250,35 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
     result.client_version = detected_version;
     spdlog::info("SecondaryClientData: Auto-detected version v{}", detected_version);
 
-    auto otb_result = IO::OtbReader::read(otb_path);
-    if (cancelled()) {
-        result.cancelled = true;
-        result.error = "Secondary client loading cancelled";
-        return result;
-    }
-    if (!otb_result.success) {
-        result.error = "Failed to load OTB: " + otb_result.error;
-        spdlog::error("{}", result.error);
-        return result;
+    const bool is_srv = Utils::equalsIgnoreCaseAscii(
+        Utils::fromUtf8Path(db_path.extension()), ".srv");
+    std::vector<IO::ServerItemFragment> server_items;
+    if (is_srv) {
+        auto srv_result = IO::SrvReader::read(db_path);
+        if (cancelled()) {
+            result.cancelled = true;
+            result.error = "Secondary client loading cancelled";
+            return result;
+        }
+        if (!srv_result.success) {
+            result.error = "Failed to load SRV: " + srv_result.error;
+            spdlog::error("{}", result.error);
+            return result;
+        }
+        server_items = std::move(srv_result.items);
+    } else {
+        auto otb_result = IO::OtbReader::read(db_path);
+        if (cancelled()) {
+            result.cancelled = true;
+            result.error = "Secondary client loading cancelled";
+            return result;
+        }
+        if (!otb_result.success) {
+            result.error = "Failed to load OTB: " + otb_result.error;
+            spdlog::error("{}", result.error);
+            return result;
+        }
+        server_items = std::move(otb_result.items);
     }
 
     const Domain::DatFormat dat_format =
@@ -246,7 +318,8 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
     result.sprite_count = static_cast<size_t>(spr_reader_->getSpriteCount());
 
     item_store_.setItems(ItemDefinitionResolver::resolve(
-        Domain::ItemDataSource::OTB, otb_result.items, dat_result));
+        is_srv ? Domain::ItemDataSource::SRV : Domain::ItemDataSource::OTB,
+        server_items, dat_result));
 
     result.item_count = item_store_.getItemTypes().size();
     client_version_ = detected_version;

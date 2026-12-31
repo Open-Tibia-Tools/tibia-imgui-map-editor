@@ -5,6 +5,7 @@
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Presentation/Dialogs/StartupDashboardService.h"
 #include "Services/ClientAssetDetector.h"
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
@@ -446,12 +447,74 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
     require(tfsPeek.valid && tfsPeek.spawn_mode == SpawnStorageMode::Unified,
             "P0-08: TFS map with stray Canary files must remain Unified");
 
-    // SEC directory must populate valid is_sec flag
+    // Empty directory must NOT be reported as valid SEC map
+    const fs::path emptyDir = tmp / "sec_empty";
+    fs::create_directories(emptyDir);
+    const SelectedMapInfo emptyPeek = StartupController::peekSelectedMapInfo(emptyDir, registry);
+    require(!emptyPeek.valid,
+            "Empty directory must not be reported as a valid SEC map");
+
+    // SEC directory with at least one .sec file must populate valid is_sec flag
     const fs::path secDir = tmp / "sec_sample";
     fs::create_directories(secDir);
+    {
+        std::ofstream sf(secDir / "1000-1000-07.Sec");
+        sf << "# empty sec placeholder\n";
+    }
     const SelectedMapInfo secPeek = StartupController::peekSelectedMapInfo(secDir, registry);
     require(secPeek.valid && secPeek.is_sec,
-            "SEC peekSelectedMapInfo must mark is_sec=true");
+            "SEC peekSelectedMapInfo must mark is_sec=true when .Sec files exist");
+
+    // GZIP-compressed TFS map must match OTB client (not Protobuf),
+    // and Canary V3 (3.62) / V4 (4.4) must be accepted by Protobuf client.
+    {
+        ClientVersionRegistry matchReg;
+        ClientVersion otbCv;
+        otbCv.setIndex(1u);
+        otbCv.setVersion(1098u);
+        otbCv.setName("Tibia 10.98");
+        otbCv.setDataSource(ItemDataSource::OTB);
+        otbCv.setOtbMajor(3u);
+        otbCv.setOtbVersion(57u);
+        otbCv.setMapVersionsSupported({2u});
+        ClientVersion protoCv;
+        protoCv.setIndex(2u);
+        protoCv.setVersion(1525u);
+        protoCv.setName("Tibia 15.25");
+        protoCv.setDataSource(ItemDataSource::Protobuf);
+        protoCv.setOtbMajor(4u);
+        protoCv.setOtbVersion(4u);
+        protoCv.setMapVersionsSupported({2u, 3u, 4u});
+        require(matchReg.addClient(otbCv) && matchReg.addClient(protoCv),
+                "matchReg addClient failed");
+        ConfigService cfg;
+        MapEditor::Presentation::StartupDashboardService dash(cfg, matchReg);
+        SelectedMapInfo gzTfs;
+        gzTfs.valid = true;
+        gzTfs.is_compressed = true;
+        gzTfs.otbm_version = 2u;
+        gzTfs.items_major_version = 3u;
+        gzTfs.items_minor_version = 57u;
+        const auto* matched = dash.autoMatchClient(tfsPath, gzTfs);
+        require(matched != nullptr && matched->getIndex() == 1u,
+                "GZIP-compressed TFS map must auto-match OTB client, not Protobuf");
+        SelectedMapInfo canaryV3;
+        canaryV3.valid = true;
+        canaryV3.otbm_version = 2u;
+        canaryV3.items_major_version = 3u;
+        canaryV3.items_minor_version = 62u;
+        const auto compatV3 = dash.evaluateCompatibility(matchReg.getVersion(2u), canaryV3, {});
+        require(compatV3.load_enabled && !compatV3.signature_mismatch,
+                "Canary OTBM V3 (3.62) must be compatible with Protobuf client");
+        SelectedMapInfo canaryV4;
+        canaryV4.valid = true;
+        canaryV4.otbm_version = 3u;
+        canaryV4.items_major_version = 4u;
+        canaryV4.items_minor_version = 4u;
+        const auto compatV4 = dash.evaluateCompatibility(matchReg.getVersion(2u), canaryV4, {});
+        require(compatV4.load_enabled && !compatV4.signature_mismatch,
+                "Canary OTBM V4 (4.4) must be compatible with Protobuf client");
+    }
 
     // Verify StartupDialog::setDetectedFluidMapping propagates into NewMapDialog state
     NewMapDialog nmd;

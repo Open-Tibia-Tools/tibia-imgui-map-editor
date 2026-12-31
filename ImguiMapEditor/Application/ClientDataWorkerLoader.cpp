@@ -1,11 +1,13 @@
 #include "Application/ClientDataWorkerLoader.h"
 
 #include "IO/CreatureXmlReader.h"
+#include "IO/ItemXmlReader.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -42,43 +44,6 @@ const char *dataSourceLabel(Domain::ItemDataSource src) {
   }
 }
 
-template <typename LoaderFunc>
-bool tryLoadResource(const std::filesystem::path &filename,
-                     const std::filesystem::path &map_dir,
-                     const std::filesystem::path &client_path,
-                     const std::filesystem::path &bundled_root,
-                     bool allow_bundled_fallback,
-                     LoaderFunc loader) {
-  struct SearchLocation {
-    std::filesystem::path path;
-    std::string_view message_format;
-  };
-
-  std::vector<SearchLocation> search_locations;
-  if (!map_dir.empty()) {
-    search_locations.push_back(
-        {map_dir / filename, "Loaded {} from map directory"});
-  }
-  if (!client_path.empty()) {
-    search_locations.push_back(
-        {client_path / filename, "Loaded {} from client directory"});
-  }
-  if (allow_bundled_fallback && !bundled_root.empty()) {
-    search_locations.push_back(
-        {bundled_root / filename, "Loaded bundled {}"});
-  }
-
-  for (const auto &loc : search_locations) {
-    std::error_code ec;
-    if (std::filesystem::exists(loc.path, ec) && !ec && loader(loc.path)) {
-      spdlog::info(fmt::runtime(loc.message_format),
-                   Utils::fromUtf8Path(filename));
-      return true;
-    }
-  }
-  return false;
-}
-
 } // namespace
 
 bool ClientDataWorkerLoader::hasAuthoritativeItemsXml(
@@ -89,11 +54,8 @@ bool ClientDataWorkerLoader::hasAuthoritativeItemsXml(
     return true;
   }
   for (const auto &base_dir : {map_dir, client_path}) {
-    if (base_dir.empty()) {
-      continue;
-    }
-    if (isFilePresent(base_dir / "items.xml") ||
-        isFilePresent(base_dir / "items" / "items.xml")) {
+    if (!base_dir.empty() &&
+        !IO::ItemXmlReader::collectCandidatePaths(base_dir).empty()) {
       return true;
     }
   }
@@ -101,15 +63,12 @@ bool ClientDataWorkerLoader::hasAuthoritativeItemsXml(
 }
 
 bool ClientDataWorkerLoader::hasAuthoritativeCreatureXml(
-    const std::filesystem::path &map_dir,
+    const std::filesystem::path & /*map_dir*/,
     const std::filesystem::path &client_path) {
-  for (const auto &base_dir : {map_dir, client_path}) {
-    if (!base_dir.empty() &&
-        !IO::CreatureXmlReader::collectCandidatePaths(base_dir).empty()) {
-      return true;
-    }
-  }
-  return false;
+  // Only client_path replaces bundled version_data_path; map_dir creature XMLs
+  // always overlay on top (matching Tab 2+ MapSidecarLoader behavior).
+  return !client_path.empty() &&
+         !IO::CreatureXmlReader::collectCandidatePaths(client_path).empty();
 }
 
 bool ClientDataWorkerLoader::validateClientFiles(
@@ -136,14 +95,12 @@ bool ClientDataWorkerLoader::validateClientFiles(
   }
 
   if (effective_source == Domain::ItemDataSource::Protobuf) {
-    const auto catalog_path =
-        IO::CatalogContentCodec::findCatalogPath(version_info, client_path);
-    spdlog::info("  Catalog: {} -> {}", Utils::fromUtf8Path(catalog_path),
-                 isFilePresent(catalog_path) ? "EXISTS" : "NOT FOUND");
-    if (!isFilePresent(catalog_path)) {
+    std::string proto_err;
+    if (!IO::CatalogContentCodec::validateClientProtobufFiles(
+            version_info, &proto_err, client_path)) {
       error_out = std::format(
-          "Protobuf catalog-content.json was not found for '{}' in '{}'.",
-          display_name, Utils::fromUtf8Path(client_path));
+          "Protobuf assets invalid for '{}' in '{}': {}", display_name,
+          Utils::fromUtf8Path(client_path), proto_err);
       spdlog::error("{}", error_out);
       return false;
     }
@@ -230,12 +187,9 @@ bool ClientDataWorkerLoader::tryLoadItems(
     const std::filesystem::path &version_data_path,
     const std::filesystem::path &bundled_root,
     const std::filesystem::path &custom_items_xml_path) {
-  const auto load = [&client_data](const std::filesystem::path &path) {
-    return client_data.loadItemData(path);
-  };
-
   if (!custom_items_xml_path.empty()) {
-    if (isRegularFile(custom_items_xml_path) && load(custom_items_xml_path)) {
+    if (isRegularFile(custom_items_xml_path) &&
+        client_data.loadItemData(custom_items_xml_path)) {
       spdlog::info("Loaded custom items.xml from: {}",
                    Utils::fromUtf8Path(custom_items_xml_path));
       return true;
@@ -246,36 +200,38 @@ bool ClientDataWorkerLoader::tryLoadItems(
         Utils::fromUtf8Path(custom_items_xml_path));
     return false;
   }
-  if (tryLoadResource("items.xml", map_dir, client_path, bundled_root,
-                      /*allow_bundled_fallback=*/false, load)) {
-    return true;
-  }
-  if (tryLoadResource(std::filesystem::path("items") / "items.xml", map_dir,
-                      client_path, bundled_root,
-                      /*allow_bundled_fallback=*/false, load)) {
-    return true;
-  }
-  if (!version_data_path.empty()) {
-    const auto version_items_file = version_data_path / "items" / "items.xml";
-    if (isRegularFile(version_items_file) && load(version_items_file)) {
-      spdlog::info("Loaded items.xml from version data folder");
-      return true;
+
+  struct ItemSourceDir {
+    const std::filesystem::path &dir;
+    const char *label;
+  };
+  const std::array<ItemSourceDir, 4> sources{{
+      {map_dir, "map directory"},
+      {client_path, "client directory"},
+      {version_data_path, "version data folder"},
+      {bundled_root, "bundled data folder"},
+  }};
+
+  for (const auto &src : sources) {
+    if (src.dir.empty()) {
+      continue;
     }
-    const auto version_root_file = version_data_path / "items.xml";
-    if (isRegularFile(version_root_file) && load(version_root_file)) {
-      spdlog::info("Loaded items.xml from version data root");
-      return true;
+    const auto candidates = IO::ItemXmlReader::collectCandidatePaths(src.dir);
+    if (candidates.empty()) {
+      continue;
     }
-  }
-  if (!bundled_root.empty()) {
-    if (const auto bundled_items = bundled_root / "items.xml";
-        isRegularFile(bundled_items) && load(bundled_items)) {
-      spdlog::info("Loaded bundled items.xml");
-      return true;
+    bool loaded_any_in_dir = false;
+    for (const auto &file : candidates) {
+      if (client_data.loadItemData(file)) {
+        spdlog::info("Loaded {} from {}", Utils::fromUtf8Path(file.filename()),
+                     src.label);
+        loaded_any_in_dir = true;
+      } else {
+        spdlog::warn("Failed to load item XML '{}' from {}",
+                     Utils::fromUtf8Path(file), src.label);
+      }
     }
-    if (const auto bundled_sub_items = bundled_root / "items" / "items.xml";
-        isRegularFile(bundled_sub_items) && load(bundled_sub_items)) {
-      spdlog::info("Loaded bundled items/items.xml");
+    if (loaded_any_in_dir) {
       return true;
     }
   }
@@ -327,18 +283,23 @@ bool ClientDataWorkerLoader::tryLoadCreatures(
 void ClientDataWorkerLoader::loadMountDataIfPresent(
     Services::ClientDataService &client_data,
     const std::filesystem::path &map_dir,
+    const std::filesystem::path &client_path,
     const std::filesystem::path &version_data_path,
     const std::filesystem::path &data_root) {
-  for (const std::filesystem::path &cand : {
-           map_dir.empty() ? std::filesystem::path() : (map_dir / "mounts.xml"),
-           version_data_path.empty() ? std::filesystem::path()
-                                     : (version_data_path / "mounts.xml"),
-           data_root.empty() ? std::filesystem::path()
-                             : (data_root / "mounts.xml")}) {
-    if (isFilePresent(cand)) {
-      client_data.loadMountData(cand);
+  for (const std::filesystem::path &dir :
+       {map_dir, client_path, version_data_path, data_root}) {
+    if (dir.empty()) {
+      continue;
+    }
+    const auto cand = Utils::findFileInDirIgnoreCase(dir, "mounts.xml");
+    if (cand.empty()) {
+      continue;
+    }
+    if (client_data.loadMountData(cand)) {
       break;
     }
+    spdlog::warn("Failed to load mounts.xml from '{}'",
+                 Utils::fromUtf8Path(cand));
   }
 }
 
@@ -359,10 +320,12 @@ ClientDataWorkerLoader::load(const ClientDataWorkerRequest &request) {
   output.client_path = client_path;
   output.version_data_path = request.version_data_path;
   output.data_root = request.data_root;
+  std::error_code map_ec;
   output.map_dir =
       request.pending_path.empty()
           ? std::filesystem::path()
-          : (request.effective_source == Domain::ItemDataSource::SRV
+          : (std::filesystem::is_directory(request.pending_path, map_ec) &&
+                     !map_ec
                  ? request.pending_path
                  : request.pending_path.parent_path());
 
@@ -410,22 +373,15 @@ ClientDataWorkerLoader::load(const ClientDataWorkerRequest &request) {
   }
 
   const auto custom_items_xml_path = version_info.getCustomItemsXmlPath();
-  output.has_override_items_xml =
-      hasAuthoritativeItemsXml(output.map_dir, client_path, custom_items_xml_path);
-  output.has_override_creatures_xml =
-      hasAuthoritativeCreatureXml(output.map_dir, client_path);
-
   if (request.progress) {
     request.progress(85, "Loading item & creature definitions...");
   }
 
-  const std::filesystem::path fallback_items_version_path =
-      output.has_override_items_xml ? std::filesystem::path()
-                                    : request.version_data_path;
   output.loaded_items_xml = tryLoadItems(
-      *client_data, output.map_dir, client_path, fallback_items_version_path,
-      output.has_override_items_xml ? std::filesystem::path() : request.data_root,
-      custom_items_xml_path);
+      *client_data, output.map_dir, client_path, request.version_data_path,
+      request.data_root, custom_items_xml_path);
+  output.has_override_items_xml =
+      !custom_items_xml_path.empty() || output.loaded_items_xml;
   if (isCancelled()) {
     output.cancelled = true;
     output.error = "Client loading cancelled";
@@ -436,18 +392,28 @@ ClientDataWorkerLoader::load(const ClientDataWorkerRequest &request) {
     request.progress(92, "Loading creature definitions...");
   }
 
-  const std::filesystem::path fallback_creatures_version_path =
-      output.has_override_creatures_xml ? std::filesystem::path()
-                                        : request.version_data_path;
-  output.loaded_creatures_xml = tryLoadCreatures(
-      *client_data, output.map_dir, client_path, fallback_creatures_version_path);
+  // Only a successfully loaded client_path creature catalog suppresses bundled
+  // version_data_path creatures; map_dir always overlays on top (Tab 1 == Tab 2+).
+  const bool client_loaded_creatures =
+      !client_path.empty() &&
+      tryLoadCreatures(*client_data, {}, client_path, {});
+  output.has_override_creatures_xml = client_loaded_creatures;
+  bool base_loaded_creatures = client_loaded_creatures;
+  if (!client_loaded_creatures && !request.version_data_path.empty()) {
+    base_loaded_creatures =
+        tryLoadCreatures(*client_data, {}, {}, request.version_data_path);
+  }
+  const bool map_loaded_creatures =
+      !output.map_dir.empty() &&
+      tryLoadCreatures(*client_data, output.map_dir, {}, {});
+  output.loaded_creatures_xml = base_loaded_creatures || map_loaded_creatures;
   if (isCancelled()) {
     output.cancelled = true;
     output.error = "Client loading cancelled";
     return output;
   }
 
-  loadMountDataIfPresent(*client_data, output.map_dir,
+  loadMountDataIfPresent(*client_data, output.map_dir, client_path,
                          request.version_data_path, request.data_root);
 
   output.item_count = result.item_count;

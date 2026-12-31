@@ -1,5 +1,6 @@
 #include "ProtobufSpriteStore.h"
 #include "CipBmpLzma.h"
+#include "IO/SidecarPathUtils.h"
 #include "Utils/HashUtils.h"
 #include "Utils/PathUtf8.h"
 
@@ -72,6 +73,9 @@ std::filesystem::path utf8ToPath(std::string_view utf8) {
                                        std::string_view sheet_file,
                                        std::vector<uint8_t>& out_rgba,
                                        CipBmpLzma::DecodeScratch& scratch) {
+    if (!IO::isSafeSidecarPath(sheet_file)) {
+        return false;
+    }
     try {
         std::string error;
         const std::filesystem::path full_path = assets_dir / utf8ToPath(sheet_file);
@@ -315,7 +319,7 @@ ProtobufSpriteStore::ProtobufSpriteStore(std::filesystem::path assets_dir,
         Utils::fnv1a64MixU64(fp, static_cast<uint64_t>(index->sheets.size()));
         if (const auto app_file = catalog_doc_.appearancesFile(); app_file.has_value()) {
             Utils::fnv1a64MixString(fp, *app_file);
-            if (!index->assets_dir.empty()) {
+            if (!index->assets_dir.empty() && IO::isSafeSidecarPath(*app_file)) {
                 fnvMixFileStat(fp, index->assets_dir / utf8ToPath(*app_file));
             }
         }
@@ -332,7 +336,9 @@ ProtobufSpriteStore::ProtobufSpriteStore(std::filesystem::path assets_dir,
             const size_t step = std::max<size_t>(1u, index->sheets.size() / kStatSampleTarget);
             size_t sampled = 0;
             for (size_t i = 0; i < index->sheets.size() && sampled < kStatSampleTarget; i += step) {
-                fnvMixFileStat(fp, index->assets_dir / utf8ToPath(index->sheets[i].file));
+                if (IO::isSafeSidecarPath(index->sheets[i].file)) {
+                    fnvMixFileStat(fp, index->assets_dir / utf8ToPath(index->sheets[i].file));
+                }
                 ++sampled;
             }
         }

@@ -23,12 +23,15 @@ struct CachedFilePathRef {
   std::string &last_checked;
   std::filesystem::path &resolved_path;
   bool &is_valid_file;
+  bool allow_directory = false;
 };
 
 struct FilePickerSpec {
   const char *input_id = "##path";
   const char *browse_button_id = ICON_FA_FOLDER_OPEN "##BrowseFile";
   const char *browse_tooltip = "Browse for a file...";
+  const char *browse_folder_button_id = nullptr;
+  const char *browse_folder_tooltip = "Browse for a folder...";
   const char *filter_name = "All Files";
   const char *filter_spec = "*";
   float frame_height = 0.0f;
@@ -70,23 +73,32 @@ inline void updateCachedFilePathValidation(CachedFilePathRef path_state) {
     return;
   }
   std::error_code ec;
-  path_state.is_valid_file =
+  const bool is_file =
       std::filesystem::is_regular_file(path_state.resolved_path, ec) && !ec;
+  ec.clear();
+  const bool is_dir =
+      path_state.allow_directory &&
+      std::filesystem::is_directory(path_state.resolved_path, ec) && !ec;
+  path_state.is_valid_file = is_file || is_dir;
 }
 
 /**
  * Render a file-path input row with a compact square icon-only Browse button
- * (using async IFileDialogService) and cached path validation.
+ * (using async IFileDialogService), optional folder-browse button, and cached
+ * path validation.
  */
 inline void renderFilePathPickerRow(CachedFilePathRef path_state,
                                     const FilePickerSpec &spec) {
   const ImGuiStyle &style = ImGui::GetStyle();
   const float frame_h =
       spec.frame_height > 0.0f ? spec.frame_height : ImGui::GetFrameHeight();
+  const bool show_folder_btn = (spec.browse_folder_button_id != nullptr);
+  const float buttons_w =
+      show_folder_btn ? (frame_h * 2.0f + style.ItemSpacing.x * 2.0f)
+                      : (frame_h + style.ItemSpacing.x);
 
-  ImGui::SetNextItemWidth(std::max(
-      120.0f,
-      ImGui::GetContentRegionAvail().x - frame_h - style.ItemSpacing.x));
+  ImGui::SetNextItemWidth(
+      std::max(120.0f, ImGui::GetContentRegionAvail().x - buttons_w));
   ImGui::InputText(spec.input_id, &path_state.buffer);
   ImGui::SameLine();
   const bool browse_enabled =
@@ -117,6 +129,33 @@ inline void renderFilePathPickerRow(CachedFilePathRef path_state,
       spec.browse_tooltip ? std::string_view(spec.browse_tooltip)
                           : std::string_view("Browse for a file..."),
       "File dialog service is unavailable");
+  if (show_folder_btn) {
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!browse_enabled);
+    if (ImGui::Button(spec.browse_folder_button_id, ImVec2(frame_h, frame_h)) &&
+        browse_enabled) {
+      Core::OpenFolderDialogOptions opts;
+      spec.file_dialog_service->showOpenFolderDialog(
+          opts, spec.owner_token,
+          [on_picked = spec.on_async_picked,
+           on_error = spec.on_async_error](const Core::FileDialogResult &res) {
+            if (res.isSelected()) {
+              on_picked(res.firstPath());
+            } else if (res.outcome == Core::FileDialogOutcome::Error &&
+                       on_error) {
+              on_error(res.error.empty()
+                           ? std::string("Failed to open folder dialog.")
+                           : res.error);
+            }
+          });
+    }
+    ImGui::EndDisabled();
+    Utils::SetActionTooltip(
+        browse_enabled,
+        spec.browse_folder_tooltip ? std::string_view(spec.browse_folder_tooltip)
+                                   : std::string_view("Browse for a folder..."),
+        "File dialog service is unavailable");
+  }
 
   updateCachedFilePathValidation(path_state);
 }

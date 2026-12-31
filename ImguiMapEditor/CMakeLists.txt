@@ -275,6 +275,7 @@ set(IO_SOURCES
     IO/Zones/CanaryZoneCodec.cpp
     IO/Zones/TfsZoneCodec.cpp
     IO/XmlUtils.cpp
+    IO/MaterialIncludeResolver.cpp
     IO/AtomicFile.cpp
     IO/HotkeyTomlReader.cpp
     IO/MenuBarTomlReader.cpp

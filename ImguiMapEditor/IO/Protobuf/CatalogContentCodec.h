@@ -107,6 +107,15 @@ public:
     [[nodiscard]] static std::filesystem::path resolveAppearancesPath(
         const Domain::ClientVersion& client_version,
         const std::filesystem::path& client_path_override = {});
+
+    /**
+     * Authoritative Protobuf readiness check: verifies catalog-content.json
+     * parses cleanly and its resolved appearances file exists on disk.
+     */
+    [[nodiscard]] static bool validateClientProtobufFiles(
+        const Domain::ClientVersion& client_version,
+        std::string* out_error = nullptr,
+        const std::filesystem::path& client_path_override = {});
 };
 
 } // namespace MapEditor::IO
