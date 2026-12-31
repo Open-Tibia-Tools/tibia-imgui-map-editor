@@ -2,8 +2,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <functional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,8 +27,8 @@ struct AtomicWriteResult {
 /**
  * Multi-file atomic save transaction for OTBM + sidecar XML files.
  * Stages temp files alongside each target (preserving subdirectories), backs up
- * existing targets to `<target>~` before replacing them, writes an optional
- * crash-recovery marker, and rolls back all targets on any failure.
+ * existing targets to `<target>~` before replacing them, and rolls back all
+ * targets on any failure.
  */
 class AtomicFileTransaction {
 public:
@@ -47,15 +45,6 @@ public:
 
     void registerTarget(const std::filesystem::path& target,
                         const std::filesystem::path& staged_tmp);
-
-    using CrashMarkerBuilder = std::function<std::string(
-        std::span<const std::filesystem::path> pending_backup_paths)>;
-
-    void setCrashMarker(const std::filesystem::path& marker_path,
-                        std::string_view info = {});
-
-    void setCrashMarkerBuilder(const std::filesystem::path& marker_path,
-                               CrashMarkerBuilder builder);
 
     [[nodiscard]] AtomicWriteResult commit(bool keep_backups = true);
 
@@ -80,10 +69,6 @@ private:
     };
 
     std::vector<Entry> entries_;
-    std::filesystem::path crash_marker_path_;
-    std::string crash_marker_info_;
-    CrashMarkerBuilder crash_marker_builder_;
-    bool crash_marker_written_ = false;
     bool committed_ = false;
     bool rolled_back_ = false;
     std::vector<std::filesystem::path> backed_up_paths_;

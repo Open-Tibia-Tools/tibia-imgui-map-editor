@@ -26,7 +26,6 @@
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Services/ClientDataService.h"
 #include "Services/Feedback/FeedbackService.h"
-#include "Services/Map/MapBackupService.h"
 #include "Services/Map/MapOtbmLoadService.h"
 #include "Services/Map/MapSidecarLoader.h"
 #include "Services/MapMergeService.h"
@@ -793,16 +792,14 @@ void testControllerGuardsBackupAndSync() {
             "P1-11: Post-read saw_canary_tile_zones into OTB target must trigger hard block");
   }
 
-  // 5. Same-family TFS OOB import with async backup snapshot chained into MapMergeTask (P1-4)
+  // 5. Same-family TFS OOB import chained into MapMergeTask
   UI::ImportMapDialog::ImportOptions oob_opts;
   oob_opts.source_path = tfs_oob_path;
-  oob_opts.create_backup_snapshot = true;
   ctrl.startImport({.tab_manager = &tabs,
                     .client_data = &otb_cd,
                     .zone_codecs = &codecs,
                     .feedback = &feedback,
-                    .operation_runner = &op_coord,
-                    .backup_fallback_dir = tmp.path},
+                    .operation_runner = &op_coord},
                    oob_opts);
   drainCoordinator(op_coord);
 
@@ -813,8 +810,6 @@ void testControllerGuardsBackupAndSync() {
               oob_modal->options[2].label == "Cancel",
           "OOB import must prompt [Expand Map] [Skip Out-of-Bounds] [Cancel]");
   feedback.resolveFrontChoice(0u);
-  require(op_coord.isRunning(),
-          "P1-4: create_backup_snapshot must run asynchronously via OperationCoordinator");
   drainCoordinator(op_coord);
 
   require(session->getMap()->getWidth() == 201u && session->getMap()->getHeight() == 201u &&
@@ -822,16 +817,7 @@ void testControllerGuardsBackupAndSync() {
               session->getSelectionService().isEmpty(),
           "Expand Map must resize target, merge tile, and clear stale selection");
 
-  bool found_snapshot = false;
-  for (const auto &entry : fs::directory_iterator(tmp.path)) {
-    const std::string fname = Utils::fromUtf8Path(entry.path().filename());
-    if (fname.find("_import_map_") != std::string::npos && entry.path().extension() == ".otbm") {
-      found_snapshot = true;
-      break;
-    }
-  }
-  require(found_snapshot, "create_backup_snapshot must write *_import_map_*.otbm snapshot");
-  std::cout << "[PASS] Controller hard ID-space block, OOB prompt, async backup & session sync\n";
+  std::cout << "[PASS] Controller hard ID-space block, OOB prompt & session sync\n";
 }
 
 void testZonelessTargetZoneAdoption() {
@@ -1404,13 +1390,11 @@ void testDeferredCatalogCommitCancelBudgetAndDialogReset() {
 
     UI::ImportMapDialog::ImportOptions opts;
     opts.source_path = otbm;
-    opts.create_backup_snapshot = true;
     ctrl.startImport({.tab_manager = &tabs,
                       .client_data = &cd,
                       .zone_codecs = &codecs,
                       .feedback = &feedback,
-                      .operation_runner = &op_coord,
-                      .backup_fallback_dir = oob_dir},
+                      .operation_runner = &op_coord},
                      opts);
     drainCoordinator(op_coord);
     require(feedback.frontModal() != nullptr &&
@@ -1419,16 +1403,9 @@ void testDeferredCatalogCommitCancelBudgetAndDialogReset() {
     feedback.resolveFrontChoice(1u); // Skip Out-of-Bounds
     drainCoordinator(op_coord);
 
-    bool wrote_snap = false;
-    for (const auto &e : fs::directory_iterator(oob_dir)) {
-      if (Utils::fromUtf8Path(e.path().filename()).find("_import_map_") !=
-          std::string::npos) {
-        wrote_snap = true;
-      }
-    }
-    require(!wrote_snap && cd.getCreatureType("OobLocal", false) == nullptr &&
+    require(cd.getCreatureType("OobLocal", false) == nullptr &&
                 cd.getCreatureType("OobMissing", false) == nullptr,
-            "P1-2: All-OOB skip must skip backup snapshot and catalog commit");
+            "P1-2: All-OOB skip must skip catalog commit");
   }
 
   // P1-2c: Real mid-merge cancel after partial chunk mutation rolls back map & leaves ClientDataService untouched
@@ -1559,7 +1536,6 @@ void testDeferredCatalogCommitCancelBudgetAndDialogReset() {
                       .zone_codecs = &codecs,
                       .feedback = &feedback,
                       .operation_runner = &op_coord,
-                      .backup_fallback_dir = bud_dir,
                       .max_undo_tiles = 2u},
                      opts);
     drainCoordinator(op_coord);
@@ -1567,41 +1543,31 @@ void testDeferredCatalogCommitCancelBudgetAndDialogReset() {
     require(bud_modal != nullptr &&
                 bud_modal->kind == Services::UserFeedback::ModalKind::Choice &&
                 bud_modal->title == "Import Exceeds Undo Budget" &&
-                bud_modal->options.size() == 3u &&
-                bud_modal->options[0].label == "Backup & Import" &&
-                bud_modal->options[1].label == "Import Without Undo" &&
-                bud_modal->options[2].label == "Cancel",
-            "P1-3: Over-budget import must show Pattern A [Backup & Import] [Import Without Undo] [Cancel]");
-    feedback.resolveFrontChoice(2u); // Cancel
+                bud_modal->options.size() == 2u &&
+                bud_modal->options[0].label == "Import Without Undo" &&
+                bud_modal->options[1].label == "Cancel",
+            "P1-3: Over-budget import must show Pattern A [Import Without Undo] [Cancel]");
+    feedback.resolveFrontChoice(1u); // Cancel
     require(sess->canUndo() && sess->getMap()->getTile({10, 10, 7}) == nullptr,
             "P1-3: Cancelling over-budget prompt must preserve undo history & map");
 
-    // 2. Choose [Backup & Import] -> writes async backup snapshot, merges, clears undo, commits catalog
+    // 2. Choose [Import Without Undo] -> merges, clears undo, commits catalog
     ctrl.startImport({.tab_manager = &tabs,
                       .client_data = &cd,
                       .zone_codecs = &codecs,
                       .feedback = &feedback,
                       .operation_runner = &op_coord,
-                      .backup_fallback_dir = bud_dir,
                       .max_undo_tiles = 2u},
                      opts);
     drainCoordinator(op_coord);
-    feedback.resolveFrontChoice(0u); // Backup & Import
-    require(op_coord.isRunning(), "P1-3/P1-4: Backup & Import must run async backup");
+    feedback.resolveFrontChoice(0u); // Import Without Undo
     drainCoordinator(op_coord);
 
-    bool wrote_snap = false;
-    for (const auto &e : fs::directory_iterator(bud_dir)) {
-      if (Utils::fromUtf8Path(e.path().filename()).find("_import_map_") !=
-          std::string::npos) {
-        wrote_snap = true;
-      }
-    }
-    require(wrote_snap && !sess->canUndo() &&
+    require(!sess->canUndo() &&
                 sess->getMap()->getTile({10, 10, 7}) != nullptr &&
                 cd.getCreatureType("BudgetLocal", false) != nullptr &&
                 cd.getCreatureType("BudgetMissing", false) != nullptr,
-            "P1-3/P1-2: Backup & Import must create snapshot, merge, clear undo, and commit catalog post-merge");
+            "P1-3/P1-2: Import Without Undo must merge, clear undo, and commit catalog post-merge");
   }
 
   // P2-4: MapMergeTask::cancel() on over-budget merge clears stale undo history
@@ -1725,37 +1691,7 @@ void testScopedCatalogCommitBackupCancelSplitAliasAndImportMonsters() {
             "P0-7: Untouched target tiles must NOT be restamped; merged tiles must use safe outfits");
   }
 
-  // 2. [P0-8] Cancellable MapBackupService::createSnapshot leaves no partial file
-  {
-    const fs::path snap_dir = tmp.path / "snap_cancel";
-    fs::create_directories(snap_dir);
-    ClientDataService cd;
-    initCatalog(cd, ItemDataSource::OTB);
-    auto map = makeTfsMap(64, 64);
-    putGround(*map, cd, {10, 10, 7}, 100);
-    map->setFilename(Utils::fromUtf8Path(snap_dir / "source.otbm"));
-
-    const auto snap = MapBackupService::createSnapshot(
-        *map, MapBackupSnapshotOptions{
-                  .tag = "import_map",
-                  .fallback_dir = snap_dir,
-                  .client_data = &cd,
-                  .zone_codecs = &codecs,
-                  .is_cancelled = []() { return true; },
-              });
-    require(!snap.success && snap.cancelled,
-            "P0-8: Cancelled snapshot must report cancelled=true and success=false");
-    bool any_snap_file = false;
-    for (const auto &e : fs::directory_iterator(snap_dir)) {
-      if (Utils::fromUtf8Path(e.path().filename()).find("_import_map_") !=
-          std::string::npos) {
-        any_snap_file = true;
-      }
-    }
-    require(!any_snap_file, "P0-8: Cancelled snapshot must leave zero snapshot files");
-  }
-
-  // 3. [P0-9] Canary split-spawn load falling back to unified -spawn.xml must NOT alias monster_file
+  // 2. [P0-9] Canary split-spawn load falling back to unified -spawn.xml must NOT alias monster_file
   {
     const fs::path alias_dir = tmp.path / "split_alias";
     fs::create_directories(alias_dir);

@@ -229,12 +229,6 @@ void ImportMapDialog::renderEntityBehaviourSection() {
   Utils::SetTooltipOnHover(
       "Merge imported spawns and creatures with coordinate shifting, or skip them");
   ImGui::PopItemWidth();
-
-  ImGui::Spacing();
-  ImGui::Checkbox("Create safety backup snapshot before importing",
-                  &options_.create_backup_snapshot);
-  Utils::SetTooltipOnHover(
-      "Write a timestamped backup snapshot of the current map before applying imported tiles");
 }
 
 ImportMapDialog::Result ImportMapDialog::renderFooter(float /*frame_h*/) {

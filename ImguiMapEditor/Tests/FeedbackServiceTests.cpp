@@ -6,7 +6,6 @@
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/Feedback/FeedbackService.h"
-#include "Services/Feedback/LoadWarningsLogWriter.h"
 #include "Tests/MockFileDialogService.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
@@ -117,120 +116,6 @@ void testScopedOwnerTokenAndSettings(const fs::path &root) {
     require(!reloaded.showLoadWarningsDialog,
             "Reloaded showLoadWarningsDialog must be false");
   }
-}
-
-void testLoadWarningsLogWriterAndRotation(const fs::path &root) {
-  const fs::path utf8_dir = root / Utils::toUtf8Path(kPtDirUtf8);
-  fs::create_directories(utf8_dir);
-  const fs::path log_path = utf8_dir / Utils::toUtf8Path(kPtLogFileUtf8);
-
-  const std::vector<std::string> raw_warnings{
-      "First warning\r\n   \r\nSecond warning with a\xC3\xA7\xC3\xA3o;semi",
-      "\r\n\t  \r\n",
-      "Third line\nFourth line\r",
-  };
-  const std::array<fs::path, 1> candidates{log_path};
-  const auto r1 = LoadWarningsLogWriter::append(
-      candidates, "Map Loader Warnings", raw_warnings);
-  require(r1.status == LoadWarningsLogWriter::WriteStatus::Written &&
-              r1.path == log_path && r1.error.empty(),
-          "LoadWarningsLogWriter::append failed on UTF-8+';' path: " + r1.error);
-
-  const std::string text1 = readFileUtf8(log_path);
-  require(text1.find("] Map Loader Warnings (4)\n") != std::string::npos &&
-              text1.find("  First warning\n") != std::string::npos &&
-              text1.find("  Second warning with a\xC3\xA7\xC3\xA3o;semi\n") !=
-                  std::string::npos &&
-              text1.find("  Third line\n  Fourth line\n") != std::string::npos &&
-              text1.find('\r') == std::string::npos,
-          "Log block must normalize CRLF, drop blank lines, and preserve UTF-8+';'");
-
-  // Second append must preserve first block
-  const std::vector<std::string> more{"Another warning"};
-  const auto r2 =
-      LoadWarningsLogWriter::append(candidates, "Save Warnings", more);
-  require(r2.status == LoadWarningsLogWriter::WriteStatus::Written,
-          "Second append failed");
-  const std::string text2 = readFileUtf8(log_path);
-  require(text2.find("Map Loader Warnings (4)") != std::string::npos &&
-              text2.find("Save Warnings (1)") != std::string::npos,
-          "Second append must preserve existing log contents");
-
-  // 5 MiB rotation check using actual kMaxLogBytes
-  const fs::path rot_path = utf8_dir / Utils::toUtf8Path("rot;a\xC3\xA7\xC3\xA3o.log");
-  const fs::path rot_backup = Utils::appendUtf8Suffix(rot_path, ".1");
-  {
-    std::ofstream f(rot_path, std::ios::binary | std::ios::trunc);
-    require(f.is_open(), "Failed to seed 5 MiB log file");
-    const std::string chunk(65536u, 'A');
-    for (size_t written = 0u; written < LoadWarningsLogWriter::kMaxLogBytes;
-         written += chunk.size()) {
-      f.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-    }
-    require(f.good(), "Failed writing 5 MiB seed");
-  }
-  const std::array<fs::path, 1> rot_cands{rot_path};
-  const auto r3 = LoadWarningsLogWriter::append(rot_cands, "Rotated", more);
-  require(r3.status == LoadWarningsLogWriter::WriteStatus::Written,
-          "5 MiB rotation append failed: " + r3.error);
-  require(fs::exists(rot_backup) &&
-              fs::file_size(rot_backup) >= LoadWarningsLogWriter::kMaxLogBytes,
-          "Old 5 MiB log must rotate to <path>.1");
-  const std::string post_rot = readFileUtf8(rot_path);
-  require(post_rot.size() < 1024u &&
-              post_rot.find("Rotated (1)") != std::string::npos,
-          "Fresh rotated log must contain only new block");
-
-  // Candidate fallback & total failure handling (directory cannot be opened as file)
-  const fs::path dir_as_file = utf8_dir / "blocked_dir";
-  fs::create_directories(dir_as_file);
-  const fs::path fallback_file = utf8_dir / "fallback.log";
-  const std::array<fs::path, 2> fallback_cands{dir_as_file, fallback_file};
-  const auto r_fb =
-      LoadWarningsLogWriter::append(fallback_cands, "Fallback", more);
-  require(r_fb.status == LoadWarningsLogWriter::WriteStatus::Written &&
-              r_fb.path == fallback_file,
-          "Writer must fall back to next candidate path on failure");
-
-  const std::array<fs::path, 1> fail_cands{dir_as_file};
-  const auto r_fail =
-      LoadWarningsLogWriter::append(fail_cands, "WillFail", more);
-  require(r_fail.status == LoadWarningsLogWriter::WriteStatus::Failed &&
-              !r_fail.error.empty(),
-          "Writer must return Failed when all candidate paths fail");
-
-  // Whitespace-only warnings must not create or append empty (0) header blocks
-  const fs::path blank_path = utf8_dir / "blank_only.log";
-  const std::vector<std::string> blank_warnings{"   ", "\r\n\t  \r\n"};
-  const std::array<fs::path, 1> blank_cands{blank_path};
-  const auto r_blank = LoadWarningsLogWriter::append(
-      blank_cands, "BlankOnly", blank_warnings);
-  require(r_blank.status == LoadWarningsLogWriter::WriteStatus::Written &&
-              !fs::exists(blank_path),
-          "Whitespace-only warnings must skip writing empty header blocks");
-
-  // Second rotation safely replaces existing .1 via atomic moveFileReplace
-  {
-    std::ofstream f(rot_path, std::ios::binary | std::ios::trunc);
-    require(f.is_open(), "Failed to seed second 5 MiB rotation");
-    const std::string chunk(65536u, 'B');
-    for (size_t written = 0u; written < LoadWarningsLogWriter::kMaxLogBytes;
-         written += chunk.size()) {
-      f.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-    }
-    require(f.good(), "Failed writing second 5 MiB seed");
-  }
-  const std::vector<std::string> after_rot2{"Post second rotation"};
-  const auto r4 = LoadWarningsLogWriter::append(rot_cands, "Rotated2", after_rot2);
-  require(r4.status == LoadWarningsLogWriter::WriteStatus::Written &&
-              fs::exists(rot_backup) &&
-              fs::file_size(rot_backup) >= LoadWarningsLogWriter::kMaxLogBytes,
-          "Second rotation must atomically replace existing .1 backup");
-  const std::string backup_head = readFileUtf8(rot_backup).substr(0, 16);
-  require(backup_head == std::string(16u, 'B'),
-          "Replaced .1 backup must contain the newly rotated generation");
-  require(readFileUtf8(rot_path).find("Post second rotation") != std::string::npos,
-          "Active log after second rotation must hold new warning block");
 }
 
 void testStatusPreemptionTtlAndRingCap() {
@@ -522,14 +407,11 @@ void testModalPriorityChainingOwnershipAndCancellation(const fs::path &root) {
   // 5. postWarnings suppression + write-failure fallback to modal
   const fs::path utf8_dir = root / Utils::toUtf8Path(kPtDirUtf8);
   const fs::path log_file = utf8_dir / Utils::toUtf8Path("svc;a\xC3\xA7\xC3\xA3o.log");
-  const fs::path blocked_dir = utf8_dir / "unwritable_warnings_dir";
-  fs::create_directories(blocked_dir);
   bool show_pref = true;
   int setter_calls = 0;
   svc.setCallbacks({
       .should_show_load_warnings_dialog = [&]() { return show_pref; },
       .set_show_load_warnings_dialog = [&](bool v) { show_pref = v; ++setter_calls; },
-      .get_warnings_log_paths = [&]() { return std::vector<fs::path>{log_file}; },
   });
   svc.postWarnings({.title = "Map Loader Warnings",
                     .warnings = {"Missing creature: Rat", "Unknown tile flag"},
@@ -541,28 +423,16 @@ void testModalPriorityChainingOwnershipAndCancellation(const fs::path &root) {
   require(svc.resolveFrontWarnings(true, w1->id) && !show_pref && setter_calls == 1,
           "Suppressing warnings modal must persist showLoadWarningsDialog=false");
 
-  // Suppressed -> writes to UTF-8+';' log file and skips modal
+  // Suppressed -> skips modal and records in session log + transient banner
+  const size_t logs_before = svc.logEntryCount();
   svc.postWarnings({.title = "Suppressed Load Warnings",
                     .warnings = {"Logged warning 1", "Logged warning 2"},
                     .source = "MapLoad"});
-  require(!svc.hasPendingModals(), "Suppressed warnings skip modal when log write succeeds");
-  const std::string written = readFileUtf8(log_file);
-  require(written.find("Suppressed Load Warnings (2)") != std::string::npos &&
-              written.find("Logged warning 1") != std::string::npos,
-          "Suppressed warnings must be written to load-warnings.log");
-
-  // Log write failure -> falls back to modal with respect_suppress_preference=false
-  svc.setCallbacks({
-      .should_show_load_warnings_dialog = [&]() { return false; },
-      .set_show_load_warnings_dialog = [&](bool v) { show_pref = v; },
-      .get_warnings_log_paths = [&]() { return std::vector<fs::path>{blocked_dir}; },
-  });
-  svc.postWarnings({.title = "Must Not Be Lost", .warnings = {"Critical warning"}, .source = "MapLoad"});
-  auto w_fb = svc.frontModal();
-  require(w_fb && w_fb->kind == ModalKind::Warnings && !w_fb->respect_suppress_preference &&
-              w_fb->message.find("Failed to write load-warnings.log") != std::string::npos,
-          "Log write failure must fall back to Warnings modal without suppress option");
-  require(svc.resolveFrontWarnings(true, w_fb->id), "resolve fallback modal");
+  require(!svc.hasPendingModals(), "Suppressed warnings must skip modal");
+  require(svc.logEntryCount() == logs_before + 1u &&
+              svc.activeStatus().has_value() &&
+              svc.activeStatus()->summary.find("session log") != std::string::npos,
+          "Suppressed warnings must be recorded in session log and status banner");
 
   // 6. Concurrent producer safety
   constexpr int kThreads = 4, kPerThread = 25;
@@ -790,7 +660,7 @@ void testHeadlessImGuiComponents(const fs::path &root) {
               readFileUtf8(export_path).find("Missing house 42") != std::string::npos,
           "Export must write warnings atomically to UTF-8+';' path");
   activateItem(warn_popup,
-               warn_popup->GetID("Don't show this dialog again (log warnings to load-warnings.log)"),
+               warn_popup->GetID("Don't show this dialog again (record warnings in session log)"),
                stepHost);
   activateItem(warn_popup, warn_popup->GetID(ICON_FA_XMARK " Close"), stepHost);
   require(!host.isModalOpen() && !show_warnings_pref && !svc.showLoadWarningsDialog(),
@@ -933,7 +803,6 @@ int main() {
   try {
     TestHarness::ScopedTempDir tmp("tme_feedback_service");
     testScopedOwnerTokenAndSettings(tmp.path);
-    testLoadWarningsLogWriterAndRotation(tmp.path);
     testStatusPreemptionTtlAndRingCap();
     testModalPriorityChainingOwnershipAndCancellation(tmp.path);
     testHeadlessImGuiComponents(tmp.path);

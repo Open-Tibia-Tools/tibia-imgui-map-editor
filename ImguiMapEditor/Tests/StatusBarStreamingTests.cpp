@@ -149,27 +149,10 @@ void testStatusBarStreamingDebounceAndPills() {
                stepClickFailed);
   require(clicked_failed && opened_log,
           "Clicking sprite failure pill must set failed_sprites_clicked and open_log_drawer_requested");
-
-  // 6. Similarity indexing pill with progress clamping (including NaN).
-  renderBar({.visual_indexing_active = false,
-             .visual_indexing_progress = 0.5f,
-             .now = t2 + 400ms});
-  require(!res.visual_indexing_pill_shown,
-          "Inactive visual indexing must hide indexing pill");
-
-  for (const float progress :
-       {0.0f, 0.42f, 1.0f, -0.5f, 1.5f,
-        std::numeric_limits<float>::quiet_NaN()}) {
-    renderBar({.visual_indexing_active = true,
-               .visual_indexing_progress = progress,
-               .now = t2 + 420ms});
-    require(res.visual_indexing_pill_shown,
-            "Active visual indexing must render suggestions indexing pill");
-  }
 }
 
 void testStatusBarNarrowPriorityLayoutAndSmallFont() {
-  // P1-7: Narrow viewport with all 4 pills active must keep clickable
+  // P1-7: Narrow viewport with all pills active must keep clickable
   // Warnings/Log badge and Sprite Error pill strictly inside viewport bounds.
   {
     ScopedHeadlessImGui imgui(ImVec2(320.0f, 600.0f));
@@ -192,8 +175,6 @@ void testStatusBarNarrowPriorityLayoutAndSmallFont() {
             .baseline_text = "Very long status message that clips on narrow windows",
             .pending_sprite_loads = 150u,
             .failed_sprite_loads = 3u,
-            .visual_indexing_active = true,
-            .visual_indexing_progress = 0.75f,
             .now = now,
         });
       });
@@ -203,8 +184,8 @@ void testStatusBarNarrowPriorityLayoutAndSmallFont() {
 
     ImGuiWindow *sb_win = findWindowContaining(Presentation::StatusBar::kWindowName);
     require(sb_win != nullptr, "Narrow StatusBar window must exist");
-    require(res.failed_sprites_pill_shown && !res.visual_indexing_pill_shown,
-            "Narrow StatusBar must keep clickable sprite error pill and drop lower-priority indexing pill (P1-7)");
+    require(res.failed_sprites_pill_shown,
+            "Narrow StatusBar must keep clickable sprite error pill (P1-7)");
 
     // Geometrically click the right-anchored Warnings/Log badge inside the 320px viewport
     bool opened_log = false;

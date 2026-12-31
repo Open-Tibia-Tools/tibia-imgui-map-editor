@@ -1,8 +1,5 @@
 #include "Services/Feedback/FeedbackService.h"
 
-#include "Services/Feedback/LoadWarningsLogWriter.h"
-#include "Utils/PathUtf8.h"
-
 #include <algorithm>
 #include <format>
 #include <spdlog/spdlog.h>
@@ -253,43 +250,18 @@ void FeedbackService::postWarnings(WarningsReportRequest request) {
 
   const bool should_show = showLoadWarningsDialog();
   if (request.respect_suppress_preference && !should_show) {
-    std::function<std::vector<std::filesystem::path>()> paths_getter;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      paths_getter = callbacks_.get_warnings_log_paths;
-    }
-    const std::vector<std::filesystem::path> candidate_paths =
-        paths_getter ? paths_getter() : std::vector<std::filesystem::path>{};
-
-    const auto write_res = LoadWarningsLogWriter::append(
-        candidate_paths, title, request.warnings,
-        LoadWarningsLogWriter::kMaxLogBytes);
-    if (write_res.status == LoadWarningsLogWriter::WriteStatus::Written) {
-      StatusNotice notice{};
-      notice.severity = Severity::Warning;
-      notice.source = request.source;
-      notice.summary = std::format(
-          "{} warning{} logged to {}", request.warnings.size(),
-          request.warnings.size() == 1u ? "" : "s",
-          Utils::fromUtf8Path(write_res.path.filename()));
-      notice.record_in_log = false;
-      // Avoid duplicating unread warning count since warnings were already
-      // logged above; only update the transient status banner.
-      std::lock_guard<std::mutex> lock(mutex_);
-      setStatusBannerLocked(std::move(notice));
-      return;
-    }
-
-    spdlog::error("[{}] Failed to write load-warnings.log: {}",
-                  request.source.empty() ? "LoadWarnings" : request.source,
-                  write_res.error);
-    if (!request.summary.empty()) {
-      request.summary += "\n";
-    }
-    request.summary += std::format(
-        "Failed to write load-warnings.log ({}). Showing warnings here so none are lost.",
-        write_res.error);
-    request.respect_suppress_preference = false;
+    StatusNotice notice{};
+    notice.severity = Severity::Warning;
+    notice.source = request.source;
+    notice.summary = std::format("{} warning{} recorded in session log",
+                                 request.warnings.size(),
+                                 request.warnings.size() == 1u ? "" : "s");
+    notice.record_in_log = false;
+    // Avoid duplicating unread warning count since warnings were already
+    // logged above; only update the transient status banner.
+    std::lock_guard<std::mutex> lock(mutex_);
+    setStatusBannerLocked(std::move(notice));
+    return;
   }
 
   std::lock_guard<std::mutex> lock(mutex_);

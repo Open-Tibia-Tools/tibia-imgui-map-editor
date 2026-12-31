@@ -64,13 +64,6 @@ public:
   void selectClientForSwitch(uint32_t client_index);
 
   /**
-   * Scan per-PID crash recovery markers and prompt user via IFeedbackSink
-   * ("Editor Crashed": [Recover Map] [Ignore]). Never deletes markers on scan.
-   */
-  void checkCrashRecovery(
-      const std::filesystem::path &user_config_dir_override = {});
-
-  /**
    * Request application exit.
    */
   void requestExit();

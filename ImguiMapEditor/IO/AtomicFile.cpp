@@ -234,15 +234,10 @@ AtomicFileTransaction::~AtomicFileTransaction() {
 
 AtomicFileTransaction::AtomicFileTransaction(AtomicFileTransaction&& other) noexcept
     : entries_(std::move(other.entries_)),
-      crash_marker_path_(std::move(other.crash_marker_path_)),
-      crash_marker_info_(std::move(other.crash_marker_info_)),
-      crash_marker_builder_(std::move(other.crash_marker_builder_)),
-      crash_marker_written_(other.crash_marker_written_),
       committed_(other.committed_),
       rolled_back_(other.rolled_back_),
       backed_up_paths_(std::move(other.backed_up_paths_)),
       failed_restores_(std::move(other.failed_restores_)) {
-    other.crash_marker_written_ = false;
     other.committed_ = true;
     other.rolled_back_ = true;
     other.entries_.clear();
@@ -257,15 +252,10 @@ AtomicFileTransaction& AtomicFileTransaction::operator=(
         rollback();
     }
     entries_ = std::move(other.entries_);
-    crash_marker_path_ = std::move(other.crash_marker_path_);
-    crash_marker_info_ = std::move(other.crash_marker_info_);
-    crash_marker_builder_ = std::move(other.crash_marker_builder_);
-    crash_marker_written_ = other.crash_marker_written_;
     committed_ = other.committed_;
     rolled_back_ = other.rolled_back_;
     backed_up_paths_ = std::move(other.backed_up_paths_);
     failed_restores_ = std::move(other.failed_restores_);
-    other.crash_marker_written_ = false;
     other.committed_ = true;
     other.rolled_back_ = true;
     other.entries_.clear();
@@ -307,21 +297,6 @@ void AtomicFileTransaction::registerTarget(const std::filesystem::path& target,
         }
     }
     entries_.push_back(Entry{target, staged_tmp, {}, false, false, false});
-}
-
-void AtomicFileTransaction::setCrashMarker(const std::filesystem::path& marker_path,
-                                           std::string_view info) {
-    crash_marker_path_ = marker_path;
-    crash_marker_info_.assign(info);
-    crash_marker_builder_ = nullptr;
-}
-
-void AtomicFileTransaction::setCrashMarkerBuilder(
-    const std::filesystem::path& marker_path,
-    CrashMarkerBuilder builder) {
-    crash_marker_path_ = marker_path;
-    crash_marker_info_.clear();
-    crash_marker_builder_ = std::move(builder);
 }
 
 AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
@@ -377,41 +352,6 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
         entry.backup_path = appendUtf8Suffix(entry.target, "~");
     }
 
-    if (!crash_marker_path_.empty()) {
-        std::vector<std::filesystem::path> pending_backups;
-        pending_backups.reserve(entries_.size());
-        for (const auto& entry : entries_) {
-            if (entry.had_existing) {
-                pending_backups.push_back(entry.backup_path);
-            }
-        }
-
-        std::string payload;
-        if (crash_marker_builder_) {
-            if (!pending_backups.empty()) {
-                payload = crash_marker_builder_(pending_backups);
-            }
-        } else {
-            payload = crash_marker_info_;
-            if (payload.empty()) {
-                for (const auto& backup_path : pending_backups) {
-                    payload += fromUtf8Path(backup_path);
-                    payload.push_back('\n');
-                }
-            }
-        }
-
-        if (!payload.empty()) {
-            const AtomicWriteResult marker_res =
-                writeFileAtomically(crash_marker_path_, payload, false);
-            if (!marker_res.ok) {
-                rollback();
-                return {false, "Failed to write crash marker: " + marker_res.error};
-            }
-            crash_marker_written_ = true;
-        }
-    }
-
     backed_up_paths_.clear();
     for (auto& entry : entries_) {
         if (!entry.had_existing) {
@@ -437,10 +377,6 @@ AtomicWriteResult AtomicFileTransaction::commit(bool keep_backups) {
         entry.placed = true;
     }
 
-    if (crash_marker_written_) {
-        removeQuietly(crash_marker_path_);
-        crash_marker_written_ = false;
-    }
     if (!keep_backups) {
         for (const auto& entry : entries_) {
             if (entry.backed_up) {
@@ -489,10 +425,6 @@ bool AtomicFileTransaction::rollback(std::string* error_out) {
         }
     }
 
-    if (crash_marker_written_ && failed_restores_.empty()) {
-        removeQuietly(crash_marker_path_);
-        crash_marker_written_ = false;
-    }
     if (failed_restores_.empty()) {
         backed_up_paths_.clear();
     } else {

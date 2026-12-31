@@ -52,8 +52,6 @@ struct OtbmConvertOptions {
   const ZoneCodecRegistry *zone_codecs = nullptr;
   std::optional<Domain::EffectiveFormatRules> rules;
   std::optional<OtbmConvertTarget> target;
-  std::filesystem::path crash_marker_path;
-  AtomicFileTransaction::CrashMarkerBuilder crash_marker_builder;
   OtbmConvertProgressCallback progress;
   std::function<bool()> is_cancelled;
 };

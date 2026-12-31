@@ -60,8 +60,8 @@ struct PlannedSidecars {
 };
 
 /**
- * Designated-initializer options controlling map saving, crash recovery
- * markers, timestamped backups, progress reporting, and cancellation.
+ * Designated-initializer options controlling map saving, timestamped backups,
+ * progress reporting, and cancellation.
  */
 struct MapSaveOptions {
   const Domain::ClientVersion *client_version = nullptr;
@@ -69,7 +69,6 @@ struct MapSaveOptions {
   bool emit_empty_sidecars = false;
   bool always_make_backup = false;
   bool is_save_as = false;
-  std::filesystem::path crash_marker_path;
   std::function<bool()> is_cancelled;
   SaveProgressCallback progress;
 };
@@ -110,7 +109,6 @@ struct ConvertedCopyOptions {
   const Domain::ClientVersion *client_version = nullptr;
   IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
   bool remap_fluid_subtypes = false;
-  std::filesystem::path crash_marker_path;
   std::function<bool()> is_cancelled;
 };
 
@@ -204,7 +202,6 @@ private:
     bool remap_fluid_subtypes = false;
     bool always_make_backup = false;
     bool is_save_as = false;
-    std::filesystem::path crash_marker_path;
     std::function<bool()> is_cancelled;
   };
 

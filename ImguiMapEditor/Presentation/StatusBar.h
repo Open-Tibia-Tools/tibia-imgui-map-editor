@@ -15,8 +15,6 @@ struct StatusBarContext {
   std::string_view baseline_text = "Ready";
   size_t pending_sprite_loads = 0;
   size_t failed_sprite_loads = 0;
-  bool visual_indexing_active = false;
-  float visual_indexing_progress = 0.0f;
   std::chrono::steady_clock::time_point now =
       std::chrono::steady_clock::now();
 };
@@ -26,7 +24,6 @@ struct StatusBarResult {
   bool failed_sprites_clicked = false;
   bool sprite_streaming_pill_shown = false;
   bool failed_sprites_pill_shown = false;
-  bool visual_indexing_pill_shown = false;
   float rendered_height = 0.0f;
 };
 
@@ -35,7 +32,7 @@ struct StatusBarResult {
  *
  * 3-zone layout:
  *   Left:         Semantic icon + transient FeedbackService notice or baseline
- *   Center-Right: Debounced sprite streaming pill, sprite-error pill, indexing pill
+ *   Center-Right: Debounced sprite streaming pill and sprite-error pill
  *   Far-Right:    Clickable warnings / session log badge opening FeedbackLogDrawer
  *
  * Steady-state rendering performs zero per-frame heap allocations.

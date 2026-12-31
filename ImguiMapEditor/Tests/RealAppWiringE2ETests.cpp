@@ -40,7 +40,6 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Feedback/FeedbackService.h"
-#include "Services/Map/MapBackupService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/SecondaryClientData.h"
 #include "Services/SettingsRegistry.h"
@@ -259,18 +258,6 @@ void writeSyntheticDataPack(const fs::path &data_root,
       "</materials>\n");
 }
 
-uint64_t findGuaranteedDeadPid() {
-  // Keep within signed 32-bit pid_t range so POSIX ::kill(pid, 0) executes
-  // cleanly on Linux CI as well as Windows OpenProcess.
-  for (uint64_t candidate = 2000000000ull; candidate < 2000002000ull;
-       candidate += 4ull) {
-    if (!Services::MapBackupService::isMarkerProcessAlive(candidate, 0u, 0u)) {
-      return candidate;
-    }
-  }
-  throw std::runtime_error("Could not find a dead PID for crash recovery test");
-}
-
 /**
  * Real production wiring rig assembling the exact Application collaborator
  * graph (UIFactory + SessionWiringService + CloseFlowCoordinator +
@@ -358,10 +345,6 @@ struct RealAppWiringRig {
               PersistenceManager::savePreferences(settings_registry,
                                                   &brush_system,
                                                   &version_manager);
-            },
-        .get_warnings_log_paths =
-            [cfg = storage_paths.getUserConfigDir()]() {
-              return std::vector<fs::path>{cfg / "load-warnings.log"};
             },
     });
 
@@ -1052,14 +1035,15 @@ void testScenario3ReplaceSaveAsGuardAndPreferencesWiring() {
   activateItem(
       editor_body,
       editor_body->GetID(
-          "Show load warnings in a dialog (otherwise write load-warnings.log)"),
+          "Show load warnings in a dialog (otherwise record in session log)"),
       step);
   require(!rig.settings_registry.getAppSettings().showLoadWarningsDialog &&
               !rig.feedback_service.showLoadWarningsDialog(),
           "showLoadWarningsDialog toggle must sync AppSettings and "
           "FeedbackService::setShowLoadWarningsDialogPreference");
 
-  // Suppressed warnings must log to load-warnings.log rather than enqueue a modal
+  // Suppressed warnings must record in session log rather than enqueue a modal
+  const size_t logs_before = rig.feedback_service.logEntryCount();
   rig.feedback_service.postWarnings({
       .title = "Suppressed Test Warnings",
       .summary = "Should not open dialog",
@@ -1069,18 +1053,9 @@ void testScenario3ReplaceSaveAsGuardAndPreferencesWiring() {
   });
   require(!rig.feedback_service.hasPendingModals(),
           "Suppressed warnings must not enqueue modal after Preferences toggle");
-  const fs::path warn_log_path =
-      rig.storage_paths.getUserConfigDir() / "load-warnings.log";
-  std::error_code log_ec;
-  require(fs::is_regular_file(warn_log_path, log_ec) && !log_ec,
-          "Suppressed warnings must write load-warnings.log in user config dir");
-  {
-    std::ifstream in(warn_log_path, std::ios::binary);
-    const std::string log_body((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
-    require(log_body.find("Synthetic warning") != std::string::npos,
-            "load-warnings.log must contain the suppressed warning entry");
-  }
+  require(rig.feedback_service.logEntryCount() == logs_before + 1u &&
+              rig.feedback_service.unreadWarningCount() >= 1u,
+          "Suppressed warnings must record entry in FeedbackService session log");
 
   activateItem(
       editor_body,
@@ -1157,150 +1132,7 @@ void testScenario3ReplaceSaveAsGuardAndPreferencesWiring() {
 }
 
 // ============================================================================
-// Scenario 4: Real OTBM + Sidecars Crash-Recovery Round-Trip
-// ============================================================================
-void testScenario4RealOtbmAndSidecarsCrashRecoveryRoundTrip() {
-  RealAppWiringRig rig("tme_real_e2e_crash_recovery");
-  const uint32_t client_idx =
-      rig.registerSyntheticClient(rig.tmp.path / "client");
-
-  const fs::path map_dir = rig.tmp.path / "recovery";
-  const fs::path target_otbm = map_dir / "world_recover.otbm";
-  std::error_code ec;
-  fs::create_directories(map_dir, ec);
-
-  // 1. Build a real map with tiles, town, house, and monster spawn, then save
-  //    using REAL MapSavingService::save.
-  Domain::ChunkedMap src_map;
-  src_map.createNew(64, 64, 1098,
-                    Domain::toRawOtbmVersion(Domain::OtbmVersion::V3), 3, 57,
-                    "Crash recovery round-trip");
-  src_map.setName("world_recover");
-  src_map.addTown(1u, "Thais", Domain::Position(12, 12, 7));
-
-  auto *house_tile = src_map.getOrCreateTile(10, 10, 7);
-  house_tile->setGround(std::make_unique<Domain::Item>(100u));
-  house_tile->addItem(std::make_unique<Domain::Item>(102u));
-  house_tile->setHouseId(1u);
-
-  auto *entry_tile = src_map.getOrCreateTile(10, 11, 7);
-  entry_tile->setGround(std::make_unique<Domain::Item>(100u));
-
-  auto house = std::make_unique<Domain::House>(1u);
-  house->name = "Recovery Villa";
-  house->entry_position = Domain::Position(10, 11, 7);
-  house->rent = 500u;
-  house->town_id = 1u;
-  house->addTile(Domain::Position(10, 10, 7));
-  src_map.addHouse(std::move(house));
-
-  auto *spawn_tile = src_map.getOrCreateTile(15, 15, 7);
-  spawn_tile->setGround(std::make_unique<Domain::Item>(100u));
-  spawn_tile->setSpawn(std::make_unique<Domain::Spawn>(
-      Domain::Position(15, 15, 7), 3, Domain::SpawnKind::Monster));
-  spawn_tile->setCreature(
-      std::make_unique<Domain::Creature>("Orc", 60, 2, false));
-
-  Services::MapSavingService saver(nullptr,
-                                   rig.ui.map_operations->getZoneCodecRegistry());
-  saver.setSaveHouses(true);
-  saver.setSaveSpawns(true);
-  const auto save_res = saver.save(
-      target_otbm, src_map,
-      Services::MapSaveOptions{
-          .derive_fresh_sidecar_names = true,
-          .emit_empty_sidecars = true,
-      });
-  require(save_res.success, "Initial MapSavingService::save failed: " +
-                                save_res.error);
-
-  const fs::path house_path = map_dir / Utils::toUtf8Path(src_map.getHouseFile());
-  const fs::path spawn_path = map_dir / Utils::toUtf8Path(src_map.getSpawnFile());
-  require(fs::is_regular_file(target_otbm, ec) &&
-              fs::is_regular_file(house_path, ec) &&
-              fs::is_regular_file(spawn_path, ec),
-          "Real OTBM + house + spawn sidecars must exist after save");
-
-  // 2. Simulate interrupted overwrite: copy good files to '~' backups, corrupt
-  //    targets with truncated garbage bytes, write dead-PID JSON crash marker.
-  const fs::path otbm_bak = Utils::appendUtf8Suffix(target_otbm, "~");
-  const fs::path house_bak = Utils::appendUtf8Suffix(house_path, "~");
-  const fs::path spawn_bak = Utils::appendUtf8Suffix(spawn_path, "~");
-  fs::copy_file(target_otbm, otbm_bak, fs::copy_options::overwrite_existing, ec);
-  require(!ec, "Failed copying OTBM backup");
-  fs::copy_file(house_path, house_bak, fs::copy_options::overwrite_existing, ec);
-  require(!ec, "Failed copying house backup");
-  fs::copy_file(spawn_path, spawn_bak, fs::copy_options::overwrite_existing, ec);
-  require(!ec, "Failed copying spawn backup");
-
-  writeBinaryFile(target_otbm, "CORRUPT_TRUNCATED_OTBM_HEADER");
-  writeBinaryFile(house_path, "<houses><truncated");
-  writeBinaryFile(spawn_path, "<spawns><truncated");
-
-  const uint64_t dead_pid = findGuaranteedDeadPid();
-  const fs::path marker_dir = Services::MapBackupService::crashRecoveryDir(
-      rig.storage_paths.getUserConfigDir());
-  const fs::path marker_path =
-      marker_dir / std::format("saving.{}.deadbeef00000001.0.json", dead_pid);
-  const std::vector<fs::path> backups{otbm_bak, house_bak, spawn_bak};
-  writeBinaryFile(
-      marker_path,
-      Services::MapBackupService::serializeCrashMarkerJson(
-          dead_pid, "2026-12-29T12:00:00Z", target_otbm, backups,
-          0xdeadbeef00000001ull, 1ull));
-
-  // 3. Run REAL StartupController::checkCrashRecovery() and choose [Recover Map]
-  rig.ui.startup_controller->checkCrashRecovery(
-      rig.storage_paths.getUserConfigDir());
-  const auto crash_modal = rig.feedback_service.frontModal();
-  require(crash_modal != nullptr && crash_modal->kind == ModalKind::Choice &&
-              crash_modal->title == "Editor Crashed",
-          "StartupController::checkCrashRecovery must prompt 'Editor Crashed'");
-  require(rig.feedback_service.resolveFrontChoice(0u, crash_modal->id),
-          "Resolving [Recover Map] failed");
-  require(!fs::exists(marker_path, ec),
-          "Crash marker must be deleted after successful recovery");
-
-  // 4. Load recovered map via REAL MapLoadingService + OperationCoordinator
-  rig.ui.map_operations->handleOpenRecentMap(target_otbm, client_idx, true, true);
-  require(rig.op_coord.isRunning(),
-          "Recovered map load must run on OperationCoordinator");
-  rig.drainOperations();
-
-  require(rig.state_manager.isInState(AppStateManager::State::Editor) &&
-              rig.tab_manager.getTabCount() == 1,
-          "Recovered map must load cleanly into Editor");
-  const auto *rec_map = rig.tab_manager.getActiveSession()->getMap();
-  require(rec_map != nullptr, "Recovered ChunkedMap must be non-null");
-
-  const auto *rec_house_tile = rec_map->getTile(10, 10, 7);
-  require(rec_house_tile != nullptr && rec_house_tile->hasGround() &&
-              rec_house_tile->getGround()->getServerId() == 100u &&
-              rec_house_tile->getItemCount() == 1u &&
-              rec_house_tile->getItem(0)->getServerId() == 102u &&
-              rec_house_tile->getHouseId() == 1u,
-          "Recovered house tile items and house_id must match original");
-
-  const auto *rec_house = rec_map->getHouse(1u);
-  require(rec_house != nullptr && rec_house->name == "Recovery Villa" &&
-              rec_house->rent == 500u && rec_house->town_id == 1u &&
-              rec_house->entry_position == Domain::Position(10, 11, 7),
-          "Recovered house sidecar metadata must match original");
-
-  const auto *rec_spawn_tile = rec_map->getTile(15, 15, 7);
-  require(rec_spawn_tile != nullptr && rec_spawn_tile->hasSpawn() &&
-              rec_spawn_tile->getSpawn()->radius == 3 &&
-              rec_spawn_tile->hasMonster() &&
-              rec_spawn_tile->getMonster()->name == "Orc" &&
-              rec_spawn_tile->getMonster()->spawn_time == 60,
-          "Recovered spawn & creature sidecar must match original");
-
-  std::cout << "[PASS] Scenario 4: Real OTBM + house/spawn sidecars "
-               "crash-recovery round-trip\n";
-}
-
-// ============================================================================
-// Scenario 5: PlatformManager::formatWindowTitle & syncWindowTitle
+// Scenario 4: PlatformManager::formatWindowTitle & syncWindowTitle
 // ============================================================================
 void testScenario5PlatformManagerWindowTitleSync() {
   auto map = std::make_unique<Domain::ChunkedMap>();
@@ -1389,9 +1221,8 @@ int main() {
     testScenario1FullProductionLifecycle();
     testScenario2RenderOrchestratorReadFreezeAndModalArbitration();
     testScenario3ReplaceSaveAsGuardAndPreferencesWiring();
-    testScenario4RealOtbmAndSidecarsCrashRecoveryRoundTrip();
     testScenario5PlatformManagerWindowTitleSync();
-    std::cout << "ALL RealAppWiringE2ETests PASSED (5 scenarios)\n";
+    std::cout << "ALL RealAppWiringE2ETests PASSED (4 scenarios)\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "RealAppWiringE2ETests FAILED: " << e.what() << "\n";

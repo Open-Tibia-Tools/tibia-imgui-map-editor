@@ -703,7 +703,7 @@ FeedbackModalHost::ResolutionAction FeedbackModalHost::renderWarningsModal(
     if (snapshot.respect_suppress_preference) {
       ImGui::Spacing();
       ImGui::Checkbox(
-          "Don't show this dialog again (log warnings to load-warnings.log)",
+          "Don't show this dialog again (record warnings in session log)",
           &suppress_future_warnings_);
     }
 

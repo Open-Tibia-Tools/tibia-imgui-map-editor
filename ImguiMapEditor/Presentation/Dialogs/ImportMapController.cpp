@@ -13,7 +13,6 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/CreatureImportService.h"
-#include "Services/Map/MapBackupService.h"
 #include "Services/Map/MapOtbmLoadService.h"
 #include "Services/Map/MapSidecarLoader.h"
 #include "Services/Selection/SelectionService.h"
@@ -169,7 +168,6 @@ ChoiceRequest ImportMapController::buildOutOfBoundsChoiceRequest(
 
 ChoiceRequest ImportMapController::buildOverUndoBudgetChoiceRequest(
     size_t planned_tiles, size_t max_undo_tiles,
-    std::function<void()> on_backup_and_import,
     std::function<void()> on_import_without_undo,
     std::function<void()> on_cancel) {
   ChoiceRequest req;
@@ -180,21 +178,13 @@ ChoiceRequest ImportMapController::buildOverUndoBudgetChoiceRequest(
   req.message = std::format(
       "This import affects {} tile(s), which exceeds the {}-tile undo budget.\n\n"
       "Proceeding will clear your existing undo history and cannot be undone "
-      "or cancelled mid-merge.",
+      "or cancelled mid-merge. Cancel and save first (Ctrl+S) if you want a "
+      "backup.",
       planned_tiles, max_undo_tiles);
-  req.options.push_back(ChoiceOption{
-      .label = "Backup & Import",
-      .icon = ICON_FA_FLOPPY_DISK,
-      .tooltip =
-          "Write a safety backup snapshot first, then import without undo",
-      .emphasis = ButtonEmphasis::PrimaryAccent,
-      .on_selected = std::move(on_backup_and_import),
-  });
   req.options.push_back(ChoiceOption{
       .label = "Import Without Undo",
       .icon = ICON_FA_TRIANGLE_EXCLAMATION,
-      .tooltip =
-          "Import directly without creating a safety backup (clears undo history)",
+      .tooltip = "Import directly without undo (clears undo history)",
       .emphasis = ButtonEmphasis::DestructiveAccent,
       .on_selected = std::move(on_import_without_undo),
   });
@@ -556,12 +546,7 @@ void ImportMapController::continueAfterBoundsDecision(
     ChoiceRequest req = buildOverUndoBudgetChoiceRequest(
         planned_tiles, max_undo,
         [this, pending, expand_to_fit]() {
-          executeImport(pending, expand_to_fit,
-                        /*create_backup_snapshot=*/true);
-        },
-        [this, pending, expand_to_fit]() {
-          executeImport(pending, expand_to_fit,
-                        /*create_backup_snapshot=*/false);
+          executeImport(pending, expand_to_fit);
         },
         []() {});
     req.scope_session_id = pending->session_id;
@@ -570,12 +555,11 @@ void ImportMapController::continueAfterBoundsDecision(
     return;
   }
 
-  executeImport(pending, expand_to_fit, pending->options.create_backup_snapshot);
+  executeImport(pending, expand_to_fit);
 }
 
 void ImportMapController::executeImport(
-    const std::shared_ptr<PendingImport> &pending, bool expand_to_fit,
-    bool create_backup_snapshot) {
+    const std::shared_ptr<PendingImport> &pending, bool expand_to_fit) {
   if (!pending || !pending->loaded.map) {
     return;
   }
@@ -596,94 +580,7 @@ void ImportMapController::executeImport(
     return;
   }
 
-  if (!create_backup_snapshot) {
-    launchMergeTask(pending, expand_to_fit);
-    return;
-  }
-
-  // Track A2 async safety backup snapshot chained into Track B MapMergeTask.
-  const Domain::ChunkedMap *const_target_map = session->getMap();
-  const Services::ClientDataService *const_client_data = ctx.client_data;
-  const std::optional<Domain::ClientVersion> client_ver_copy =
-      pending->client_version;
-  const IO::ZoneCodecRegistry *zone_codecs = ctx.zone_codecs;
-  const std::filesystem::path fallback_dir = ctx.backup_fallback_dir;
-  auto shared_snap = std::make_shared<Services::MapBackupSnapshotResult>();
-
-  const bool started = ctx.operation_runner->startAsync(
-      Core::UserFeedback::AsyncOperationSpec{
-          .title = "Creating Safety Backup",
-          .initial_stage = "Creating pre-import safety backup snapshot...",
-          .cancellable = true,
-          .determinate = true,
-          .cancel_overrides_completion = true,
-          .lock_session_id = pending->session_id,
-          .owner_token = feedback_owner_.token(),
-          .worker =
-              [const_target_map, fallback_dir, const_client_data,
-               client_ver_copy, zone_codecs, shared_snap](
-                  Core::UserFeedback::IProgressReporter &reporter)
-              -> Core::UserFeedback::JobState {
-            *shared_snap = Services::MapBackupService::createSnapshot(
-                *const_target_map,
-                Services::MapBackupSnapshotOptions{
-                    .tag = "import_map",
-                    .fallback_dir = fallback_dir,
-                    .client_data = const_client_data,
-                    .client_version =
-                        client_ver_copy ? &*client_ver_copy : nullptr,
-                    .zone_codecs = zone_codecs,
-                    .is_cancelled =
-                        Core::UserFeedback::makeCancelPredicate(reporter),
-                    .progress = Core::UserFeedback::makeScaledIntProgress(
-                        reporter, 0.0f, 1.0f),
-                });
-            if (shared_snap->cancelled || reporter.isCancelled()) {
-              return Core::UserFeedback::JobState::Cancelled;
-            }
-            return shared_snap->success
-                       ? Core::UserFeedback::JobState::Completed
-                       : Core::UserFeedback::JobState::Failed;
-          },
-          .on_complete =
-              [this, pending, expand_to_fit,
-               shared_snap](Core::UserFeedback::JobState final_state) {
-                if (final_state == Core::UserFeedback::JobState::Cancelled ||
-                    shared_snap->cancelled) {
-                  if (pending->ctx.feedback) {
-                    Core::UserFeedback::postStatusOrLog(
-                        pending->ctx.feedback, Severity::Info, "ImportMap",
-                        "Map import cancelled.");
-                  }
-                  return;
-                }
-                if (final_state == Core::UserFeedback::JobState::Failed ||
-                    !shared_snap->success) {
-                  const std::string err =
-                      shared_snap->error.empty()
-                          ? "Failed to create pre-import safety backup snapshot."
-                          : shared_snap->error;
-                  spdlog::error("Import aborted: {}", err);
-                  if (pending->ctx.feedback) {
-                    Core::UserFeedback::postAlertOrLog(
-                        pending->ctx.feedback, Severity::Error, "ImportMap",
-                        "Safety Backup Failed",
-                        "Import was aborted because the safety backup "
-                        "snapshot could not be created.",
-                        {err}, ModalPriority::Normal, pending->session_id);
-                  }
-                  return;
-                }
-                spdlog::info("Created pre-import safety backup snapshot: {}",
-                             Utils::fromUtf8Path(shared_snap->snapshot_path));
-                launchMergeTask(pending, expand_to_fit);
-              },
-      });
-  if (!started) {
-    Core::UserFeedback::postStatusOrLog(
-        ctx.feedback, Severity::Warning, "ImportMap",
-        "Cannot create safety backup while another operation is in progress.");
-  }
+  launchMergeTask(pending, expand_to_fit);
 }
 
 void ImportMapController::launchMergeTask(

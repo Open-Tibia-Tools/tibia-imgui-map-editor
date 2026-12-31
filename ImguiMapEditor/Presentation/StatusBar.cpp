@@ -162,7 +162,6 @@ StatusBarResult StatusBar::render(const StatusBarContext &ctx) {
     //   1. Warnings/Log badge (always kept, right-anchored)
     //   2. Sprite errors pill (clickable; abbreviated before dropping)
     //   3. Sprite streaming pill (informational; abbreviated then dropped)
-    //   4. Visual indexing pill (informational; abbreviated then dropped first)
     constexpr float kMinLeftZoneW = 48.0f;
     constexpr float kZoneGap = 12.0f;
     const float pill_budget =
@@ -219,38 +218,8 @@ StatusBarResult StatusBar::render(const StatusBarContext &ctx) {
       }
     }
 
-    std::array<char, 96> index_buf{};
-    std::string_view index_text;
-    float index_w = 0.0f;
-    if (ctx.visual_indexing_active) {
-      const float clamped =
-          std::isfinite(ctx.visual_indexing_progress)
-              ? std::clamp(ctx.visual_indexing_progress, 0.0f, 1.0f)
-              : 0.0f;
-      const int pct = static_cast<int>(std::lround(clamped * 100.0f));
-      const std::string_view full_index = Utils::formatToStack(
-          index_buf, "{} Indexing suggestions ({}%)...",
-          ICON_FA_MAGNIFYING_GLASS, pct);
-      const float full_w = measurePillWidth(full_index, style);
-      if (right_zone_w + pill_gap + full_w <= pill_budget) {
-        index_text = full_index;
-        index_w = full_w;
-        right_zone_w += pill_gap + index_w;
-      } else {
-        const std::string_view compact_index = Utils::formatToStack(
-            index_buf, "{} {}%", ICON_FA_MAGNIFYING_GLASS, pct);
-        const float compact_w = measurePillWidth(compact_index, style);
-        if (right_zone_w + pill_gap + compact_w <= pill_budget) {
-          index_text = compact_index;
-          index_w = compact_w;
-          right_zone_w += pill_gap + index_w;
-        }
-      }
-    }
-
     result.sprite_streaming_pill_shown = (stream_w > 0.0f);
     result.failed_sprites_pill_shown = (fail_w > 0.0f);
-    result.visual_indexing_pill_shown = (index_w > 0.0f);
 
     const float right_zone_start_x =
         start_cursor_x + std::max(0.0f, avail_w - right_zone_w);
@@ -321,24 +290,6 @@ StatusBarResult StatusBar::render(const StatusBarContext &ctx) {
       UI::Utils::SetTooltipOnHover(
           "Background sprite streaming is loading tiles for the active view");
       cursor_x += stream_w + pill_gap;
-    }
-
-    if (index_w > 0.0f) {
-      ImGui::SetCursorPos(ImVec2(cursor_x, pill_y));
-      const ImVec2 pill_min = ImGui::GetCursorScreenPos();
-      const ImVec2 pill_max(pill_min.x + index_w, pill_min.y + pill_h);
-      dl->AddRectFilled(pill_min, pill_max,
-                        ImGui::ColorConvertFloat4ToU32(SC::BadgeBg(SC::MUTED)),
-                        style.FrameRounding);
-      dl->AddText(
-          ImVec2(pill_min.x + style.FramePadding.x + 4.0f,
-                 pill_min.y + pill_text_offset),
-          ImGui::ColorConvertFloat4ToU32(SC::BadgeMutedText()),
-          index_text.data(), index_text.data() + index_text.size());
-      ImGui::Dummy(ImVec2(index_w, pill_h));
-      UI::Utils::SetTooltipOnHover(
-          "Building visual similarity index for item replacement suggestions");
-      cursor_x += index_w + pill_gap;
     }
 
     if (fail_w > 0.0f) {

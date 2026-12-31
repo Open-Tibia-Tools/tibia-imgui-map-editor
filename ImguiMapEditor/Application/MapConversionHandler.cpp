@@ -7,7 +7,6 @@
 #include "Domain/FormatRules.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
-#include "Services/Map/MapBackupService.h"
 #include "Services/Map/MapSavingService.h"
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "Utils/AsciiStringUtils.h"
@@ -280,13 +279,6 @@ void MapConversionHandler::promptAndRunConversion(
 
             const Domain::ItemDefinitionStore* item_store =
                 &client_data_->getItemDefinitionStore();
-            const std::filesystem::path user_config_dir =
-                storage_paths_.getUserConfigDir();
-            const std::filesystem::path crash_marker_path =
-                user_config_dir.empty()
-                    ? std::filesystem::path{}
-                    : Services::MapBackupService::allocateCrashMarkerPath(
-                          user_config_dir);
 
             auto shared_result = std::make_shared<IO::OtbmConvertResult>();
             const bool started = operation_runner_.startAsync(
@@ -299,8 +291,7 @@ void MapConversionHandler::promptAndRunConversion(
                     .owner_token = feedback_owner_.token(),
                     .worker =
                         [input_path, output_path, direction, item_store,
-                         target_rules, target, crash_marker_path,
-                         shared_result](
+                         target_rules, target, shared_result](
                             Core::UserFeedback::IProgressReporter& reporter)
                         -> Core::UserFeedback::JobState {
                         const auto zone_codecs =
@@ -309,22 +300,6 @@ void MapConversionHandler::promptAndRunConversion(
                         conv_opts.zone_codecs = &zone_codecs;
                         conv_opts.rules = target_rules;
                         conv_opts.target = target;
-                        conv_opts.crash_marker_path = crash_marker_path;
-                        if (!crash_marker_path.empty()) {
-                            const uint64_t pid = IO::currentProcessId();
-                            const std::string started_at =
-                                Services::MapBackupService::
-                                    formatIsoUtcTimestamp();
-                            conv_opts.crash_marker_builder =
-                                [pid, started_at, output_path](
-                                    std::span<const std::filesystem::path>
-                                        pending_backups) {
-                                    return Services::MapBackupService::
-                                        serializeCrashMarkerJson(
-                                            pid, started_at, output_path,
-                                            pending_backups);
-                                };
-                        }
                         conv_opts.progress =
                             Core::UserFeedback::makeScaledIntProgress(
                                 reporter, 0.0f, 1.0f);
@@ -593,14 +568,6 @@ void MapConversionHandler::saveConvertedCopy(
 
             const Services::ClientDataService* client_data = client_data_;
 
-            const std::filesystem::path user_config_dir =
-                storage_paths_.getUserConfigDir();
-            const std::filesystem::path crash_marker_path =
-                user_config_dir.empty()
-                    ? std::filesystem::path{}
-                    : Services::MapBackupService::allocateCrashMarkerPath(
-                          user_config_dir);
-
             auto shared_res = std::make_shared<Services::MapSaveResult>();
             const bool started = operation_runner_.startAsync(
                 Core::UserFeedback::AsyncOperationSpec{
@@ -614,8 +581,7 @@ void MapConversionHandler::saveConvertedCopy(
                         [save_path, const_map, client_data, zone_codecs,
                          target_profile, items_major, items_minor,
                          loaded_cv_copy, loaded_matches_target,
-                         conversion_mode, remap_fluid_subtypes,
-                         crash_marker_path, shared_res](
+                         conversion_mode, remap_fluid_subtypes, shared_res](
                             Core::UserFeedback::IProgressReporter& reporter)
                         -> Core::UserFeedback::JobState {
                         Services::MapSavingService saving_service(client_data,
@@ -631,7 +597,6 @@ void MapConversionHandler::saveConvertedCopy(
                                                   : nullptr,
                             .conversion_mode = conversion_mode,
                             .remap_fluid_subtypes = remap_fluid_subtypes,
-                            .crash_marker_path = crash_marker_path,
                             .is_cancelled =
                                 Core::UserFeedback::makeCancelPredicate(
                                     reporter),

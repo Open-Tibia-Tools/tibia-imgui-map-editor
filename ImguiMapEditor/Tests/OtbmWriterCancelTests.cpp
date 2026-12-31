@@ -135,7 +135,6 @@ void testCancelDuringOtbmWritePreservesDiskAndCleansMarker() {
 
   std::atomic<int> checks{0};
   Services::MapSaveOptions opts;
-  opts.crash_marker_path = marker_path;
   opts.derive_fresh_sidecar_names = true;
   opts.is_cancelled = [&checks]() {
     return checks.fetch_add(1, std::memory_order_relaxed) >= 4;
@@ -144,8 +143,6 @@ void testCancelDuringOtbmWritePreservesDiskAndCleansMarker() {
   const auto cancel_res = saver.save(map_path, *map, opts);
   require(!cancel_res.success && cancel_res.cancelled,
           "Mid-OTBM cancel must report success=false, cancelled=true");
-  require(!fs::exists(marker_path),
-          "Per-PID crash recovery marker must be deleted on cancel");
   assertNoTempFilesInDir(tmp.path, "mid-OTBM cancel");
   require(readBytes(map_path) == orig_otbm,
           "Prior .otbm file must remain byte-for-byte intact after cancel");
@@ -163,7 +160,6 @@ void testCancelDuringOtbmWritePreservesDiskAndCleansMarker() {
 void testCancelDuringSidecarWriteRollsBackAtomicTransaction() {
   TestHarness::ScopedTempDir tmp("tme_cancel_sidecar");
   const fs::path map_path = tmp.path / "world.otbm";
-  const fs::path marker_path = tmp.path / "saving_marker_sidecar.json";
 
   auto map = makePopulatedMap();
   Services::MapSavingService saver;
@@ -185,7 +181,6 @@ void testCancelDuringSidecarWriteRollsBackAtomicTransaction() {
   // house/spawn sidecar stage!)
   std::atomic<bool> trigger_cancel{false};
   Services::MapSaveOptions opts;
-  opts.crash_marker_path = marker_path;
   opts.progress = [&trigger_cancel](int pct, const std::string &) {
     if (pct >= 65) {
       trigger_cancel.store(true, std::memory_order_release);
@@ -198,8 +193,6 @@ void testCancelDuringSidecarWriteRollsBackAtomicTransaction() {
   const auto cancel_res = saver.save(map_path, *map, opts);
   require(!cancel_res.success && cancel_res.cancelled,
           "Mid-sidecar cancel must report success=false, cancelled=true");
-  require(!fs::exists(marker_path),
-          "Crash recovery marker must be deleted on sidecar cancel");
   assertNoTempFilesInDir(tmp.path, "mid-sidecar cancel");
   require(readBytes(map_path) == orig_otbm,
           "Staged .otbm must NOT overwrite prior .otbm when sidecar cancels");
@@ -252,7 +245,6 @@ void testOtbmIdConverterCancelPreservesOutput() {
 void testCancelDuringZonesXmlWriteRollsBackAtomicTransaction() {
   TestHarness::ScopedTempDir tmp("tme_cancel_zones");
   const fs::path map_path = tmp.path / "canary_world.otbm";
-  const fs::path marker_path = tmp.path / "saving_marker_zones.json";
 
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->createNew(256, 256, 1525,
@@ -294,7 +286,6 @@ void testCancelDuringZonesXmlWriteRollsBackAtomicTransaction() {
   std::atomic<bool> in_zones_stage{false};
   std::atomic<int> zone_stage_checks{0};
   Services::MapSaveOptions opts;
-  opts.crash_marker_path = marker_path;
   opts.progress = [&in_zones_stage](int pct, const std::string &status) {
     if (pct >= 95 || status.find("zones") != std::string::npos) {
       in_zones_stage.store(true, std::memory_order_release);
@@ -311,8 +302,6 @@ void testCancelDuringZonesXmlWriteRollsBackAtomicTransaction() {
   const auto cancel_res = saver.save(map_path, *map, opts);
   require(!cancel_res.success && cancel_res.cancelled,
           "Mid-zones cancel must report success=false, cancelled=true");
-  require(!fs::exists(marker_path),
-          "Crash recovery marker must be deleted on zones cancel");
   assertNoTempFilesInDir(tmp.path, "mid-zones cancel");
   require(readBytes(map_path) == orig_otbm,
           "Prior .otbm must remain intact when zones sidecar cancels");

@@ -198,13 +198,6 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
       ui->main_window->setTabMutationsFrozen(
           blocking_ui ||
           (ctx.close_flow && ctx.close_flow->isTabMutationFrozen()));
-      if (ui->replace_controller) {
-        const auto idx = ui->replace_controller->getVisualIndexingProgress();
-        ui->main_window->setVisualIndexingStatus(
-            !idx.finished && idx.total > 0u, idx.fraction());
-      } else {
-        ui->main_window->setVisualIndexingStatus(false, 0.0f);
-      }
       std::array<char, 96> baseline_buf{};
       const std::string_view baseline =
           formatStatusBaseline(baseline_buf, client_version);
@@ -447,10 +440,6 @@ void RenderOrchestrator::renderDialogs(
   const auto *zone_codecs =
       (ui && ui->map_operations) ? ui->map_operations->getZoneCodecRegistry()
                                  : nullptr;
-  const auto backup_fallback_dir =
-      ctx.platform_manager
-          ? ctx.platform_manager->getStoragePaths().getUserConfigDir()
-          : std::filesystem::path{};
 
   ImGui::BeginDisabled(top_modal_active);
 
@@ -472,7 +461,6 @@ void RenderOrchestrator::renderDialogs(
         .minimap_window = ui ? ui->minimap_window.get() : nullptr,
         .feedback = ctx.feedback_service,
         .operation_runner = ctx.operation_coordinator,
-        .backup_fallback_dir = backup_fallback_dir,
     });
 
     dialogs.import_monsters_controller.processResult(

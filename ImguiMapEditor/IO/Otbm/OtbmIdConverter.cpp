@@ -117,14 +117,6 @@ OtbmConvertResult OtbmIdConverter::convert(
     return result;
   }
   tx.registerTarget(output_path, write_path);
-  if (!options.crash_marker_path.empty()) {
-    if (options.crash_marker_builder) {
-      tx.setCrashMarkerBuilder(options.crash_marker_path,
-                               options.crash_marker_builder);
-    } else {
-      tx.setCrashMarker(options.crash_marker_path);
-    }
-  }
 
   NodeFileWriteHandle writer(write_path, magic, output_gzip);
   if (!writer.isOk()) {

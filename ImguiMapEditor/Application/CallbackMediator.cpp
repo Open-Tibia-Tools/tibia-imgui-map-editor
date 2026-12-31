@@ -37,8 +37,7 @@
 namespace MapEditor {
 
 void CallbackMediator::wireAll(const AppWiringContext &ctx) {
-  if (ctx.feedback_service && ctx.settings_registry && ctx.platform_manager) {
-    const auto storage_paths = ctx.platform_manager->getStoragePaths();
+  if (ctx.feedback_service && ctx.settings_registry) {
     ctx.feedback_service->setShowLoadWarningsDialogPreference(
         ctx.settings_registry->getAppSettings().showLoadWarningsDialog);
     ctx.feedback_service->setCallbacks({
@@ -48,17 +47,6 @@ void CallbackMediator::wireAll(const AppWiringContext &ctx) {
               if (!sr) return;
               sr->getAppSettings().showLoadWarningsDialog = show;
               PersistenceManager::savePreferences(*sr, bs, vm);
-            },
-        .get_warnings_log_paths =
-            [storage_paths]() {
-              std::vector<std::filesystem::path> paths;
-              if (auto cfg = storage_paths.getUserConfigDir(); !cfg.empty()) {
-                paths.push_back(cfg / "load-warnings.log");
-              }
-              if (auto exe = storage_paths.getExecutableDir(); !exe.empty()) {
-                paths.push_back(exe / "load-warnings.log");
-              }
-              return paths;
             },
     });
   }

@@ -12,8 +12,7 @@ namespace MapEditor::UI {
 /**
  * Dialog for importing another OTBM map into the current map with RME parity:
  * offset delta (default 0,0,0, Z clamped [-15, 15]), merge/overwrite mode,
- * House/Town/Spawn import behaviors, optional pre-import backup snapshot,
- * and inline error/warning banners.
+ * House/Town/Spawn import behaviors, and inline error/warning banners.
  */
 class ImportMapDialog {
 public:
@@ -25,7 +24,6 @@ public:
     Services::ImportBehavior town_mode = Services::ImportBehavior::SmartMerge;
     Services::SpawnImportBehavior spawn_mode =
         Services::SpawnImportBehavior::Merge;
-    bool create_backup_snapshot = false;
   };
 
   enum class Result {

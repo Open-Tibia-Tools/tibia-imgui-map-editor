@@ -66,7 +66,6 @@ struct FeedbackLogEntry {
 struct FeedbackServiceCallbacks {
   std::function<bool()> should_show_load_warnings_dialog;
   std::function<void(bool)> set_show_load_warnings_dialog;
-  std::function<std::vector<std::filesystem::path>()> get_warnings_log_paths;
 };
 
 /**

@@ -63,7 +63,6 @@ public:
     UI::MinimapWindow *minimap_window = nullptr;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
     Core::UserFeedback::IOperationRunner *operation_runner = nullptr;
-    std::filesystem::path backup_fallback_dir;
     size_t max_undo_tiles =
         Services::MapMergeService::MergeOptions{}.max_undo_tiles;
   };
@@ -82,7 +81,7 @@ public:
 
   /**
    * Headless entry point executing the full import pipeline (load, format/OOB
-   * guards, optional backup snapshot, merge, and session sync) for `options`.
+   * guards, merge, and session sync) for `options`.
    */
   void startImport(const Context &ctx,
                    const UI::ImportMapDialog::ImportOptions &options);
@@ -112,7 +111,6 @@ public:
   buildOverUndoBudgetChoiceRequest(
       size_t planned_tiles,
       size_t max_undo_tiles,
-      std::function<void()> on_backup_and_import,
       std::function<void()> on_import_without_undo,
       std::function<void()> on_cancel = {});
 
@@ -127,7 +125,7 @@ private:
   void continueAfterBoundsDecision(std::shared_ptr<PendingImport> pending,
                                    bool expand_to_fit);
   void executeImport(const std::shared_ptr<PendingImport> &pending,
-                     bool expand_to_fit, bool create_backup_snapshot);
+                     bool expand_to_fit);
   void launchMergeTask(const std::shared_ptr<PendingImport> &pending,
                        bool expand_to_fit);
   void finalizeImportResult(

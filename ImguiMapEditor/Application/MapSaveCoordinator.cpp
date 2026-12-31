@@ -11,7 +11,6 @@
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
-#include "Services/Map/MapBackupService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -362,19 +361,12 @@ bool MapSaveCoordinator::createAndSaveNewMap(
   saving_service.setSaveHouses(true);
   saving_service.setSaveSpawns(true);
 
-  const std::filesystem::path user_config_dir = storage_paths_.getUserConfigDir();
-  const std::filesystem::path crash_marker_path =
-      user_config_dir.empty()
-          ? std::filesystem::path{}
-          : Services::MapBackupService::allocateCrashMarkerPath(user_config_dir);
-
   const auto save_result = saving_service.save(
       save_path, *map,
       Services::MapSaveOptions{
           .client_version = selected_client,
           .derive_fresh_sidecar_names = true,
           .emit_empty_sidecars = true,
-          .crash_marker_path = crash_marker_path,
           .progress =
               [](int percent, const std::string &) {
                 if (percent == 100 || percent % 10 == 0) {
@@ -485,12 +477,6 @@ void MapSaveCoordinator::performSaveAsync(
   const bool always_make_backup =
       app_settings_ && app_settings_->alwaysMakeBackup;
 
-  const std::filesystem::path user_config_dir = storage_paths_.getUserConfigDir();
-  const std::filesystem::path crash_marker_path =
-      user_config_dir.empty()
-          ? std::filesystem::path{}
-          : Services::MapBackupService::allocateCrashMarkerPath(user_config_dir);
-
   std::optional<Domain::ClientVersion> loaded_cv_copy;
   if (version_manager_) {
     if (const auto *cv = version_manager_->getLoadedClientSnapshot()) {
@@ -516,7 +502,7 @@ void MapSaveCoordinator::performSaveAsync(
           .worker =
               [const_map, save_path, client_data, zone_codecs, loaded_cv_copy,
                stem_changed, emit_empty_sidecars, always_make_backup,
-               effective_is_save_as, crash_marker_path, shared_result](
+               effective_is_save_as, shared_result](
                   Core::UserFeedback::IProgressReporter &reporter)
               -> Core::UserFeedback::JobState {
             Services::MapSavingService saving_service(client_data, zone_codecs);
@@ -530,7 +516,6 @@ void MapSaveCoordinator::performSaveAsync(
                 .emit_empty_sidecars = emit_empty_sidecars,
                 .always_make_backup = always_make_backup,
                 .is_save_as = effective_is_save_as,
-                .crash_marker_path = crash_marker_path,
                 .is_cancelled =
                     Core::UserFeedback::makeCancelPredicate(reporter),
                 .progress = Core::UserFeedback::makeScaledIntProgress(

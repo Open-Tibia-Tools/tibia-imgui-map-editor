@@ -396,13 +396,8 @@ struct RealGpuWorldRig {
         .storage_paths_override = storage_paths,
         .enable_visual_disk_cache = false,
     });
+    settings_registry.getAppSettings().showLoadWarningsDialog = false;
     feedback_service.setShowLoadWarningsDialogPreference(false);
-    feedback_service.setCallbacks({
-        .get_warnings_log_paths =
-            [cfg = storage_paths.getUserConfigDir()]() {
-              return std::vector<fs::path>{cfg / "load-warnings.log"};
-            },
-    });
 
     session_wiring =
         std::make_unique<SessionWiringService>(SessionWiringService::Context{

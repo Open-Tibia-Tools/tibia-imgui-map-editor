@@ -406,7 +406,6 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const SaveImplOverrides overrides{
       .always_make_backup = options.always_make_backup,
       .is_save_as = options.is_save_as,
-      .crash_marker_path = options.crash_marker_path,
       .is_cancelled = options.is_cancelled,
   };
   return saveImpl(path, map, rules, planned, &effective_codecs,
@@ -485,7 +484,6 @@ MapSaveResult MapSavingService::saveConvertedCopy(
       .conversion_mode = options.conversion_mode,
       .remap_fluid_subtypes = options.remap_fluid_subtypes,
       .is_save_as = true,
-      .crash_marker_path = options.crash_marker_path,
       .is_cancelled = options.is_cancelled,
   };
   return saveImpl(path, map, rules, planned, &effective_codecs,
@@ -575,17 +573,6 @@ MapSaveResult MapSavingService::saveImpl(
       Domain::OtbmWriteTarget::Otbm;
 
   IO::AtomicFileTransaction tx;
-  if (!overrides.crash_marker_path.empty()) {
-    const uint64_t pid = IO::currentProcessId();
-    const std::string started_at = MapBackupService::formatIsoUtcTimestamp();
-    tx.setCrashMarkerBuilder(
-        overrides.crash_marker_path,
-        [pid, started_at, path](
-            std::span<const std::filesystem::path> pending_backups) {
-          return MapBackupService::serializeCrashMarkerJson(
-              pid, started_at, path, pending_backups);
-        });
-  }
 
   std::string stage_err;
   const auto staged_otbm = tx.stagePath(path, &stage_err);

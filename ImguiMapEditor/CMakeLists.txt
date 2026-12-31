@@ -311,7 +311,6 @@ set(SERVICES_SOURCES
     Services/Visual/SpriteUtils.cpp
     Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
-    Services/Feedback/LoadWarningsLogWriter.cpp
     Services/Feedback/FeedbackService.cpp
     Services/BrushFootprintCalculator.cpp
     Services/BrushSettingsService.cpp
@@ -968,15 +967,6 @@ add_tme_test(OtbmWriterCancelTests Tests/OtbmWriterCancelTests.cpp LABELS core i
 add_tme_test(MinimapExportTests Tests/MinimapExportTests.cpp LABELS core io services)
 add_tme_test(ModalLayoutAndTooltipTests Tests/ModalLayoutAndTooltipTests.cpp LABELS core services ui)
 add_tme_test(RealAppWiringE2ETests Tests/RealAppWiringE2ETests.cpp LABELS core services ui)
-add_tme_test(SystemFeedbackVisualTests Tests/SystemFeedbackVisualTests.cpp LABELS rendering ui gpu)
-target_sources(SystemFeedbackVisualTests PRIVATE
-    Tests/SystemFeedbackVisualScenariosCore.cpp
-    Tests/SystemFeedbackVisualScenariosImport.cpp
-    Tests/SystemFeedbackVisualScenariosPolish.cpp
-)
-if(WIN32)
-    target_link_libraries(SystemFeedbackVisualTests PRIVATE dxgi)
-endif()
 add_tme_test(HidpiFramebufferSizingTests Tests/HidpiFramebufferSizingTests.cpp LABELS rendering gpu)
 target_sources(HidpiFramebufferSizingTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(SdlGpuValidationAndLifecycleTests Tests/SdlGpuValidationAndLifecycleTests.cpp LABELS rendering gpu)

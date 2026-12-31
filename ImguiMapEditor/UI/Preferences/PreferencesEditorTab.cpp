@@ -174,14 +174,13 @@ void PreferencesEditorTab::renderMapSafetySection(
   auto &app_settings = *ctx.app_settings;
   ImGui::Spacing();
   if (ImGui::Checkbox(
-          "Show load warnings in a dialog (otherwise write load-warnings.log)",
+          "Show load warnings in a dialog (otherwise record in session log)",
           &app_settings.showLoadWarningsDialog)) {
     ctx.notifySettingsChanged();
   }
   Utils::SetTooltipOnHover(
       "When enabled, map load/save warnings open a dedicated review dialog. "
-      "When disabled, warnings are appended to load-warnings.log and remain "
-      "available in the bottom StatusBar log drawer.");
+      "When disabled, warnings are recorded in the bottom StatusBar log drawer.");
 
   if (ImGui::Checkbox("Always create timestamped map backups on save",
                       &app_settings.alwaysMakeBackup)) {

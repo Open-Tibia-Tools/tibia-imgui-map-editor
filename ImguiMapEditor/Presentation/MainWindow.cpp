@@ -315,8 +315,6 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
           sprite_manager ? sprite_manager->getPendingLoadCount() : 0u,
       .failed_sprite_loads =
           sprite_manager ? sprite_manager->getFailedLoadCount() : 0u,
-      .visual_indexing_active = visual_indexing_active_,
-      .visual_indexing_progress = visual_indexing_progress_,
   });
   if (bar_res.open_log_drawer_requested && on_open_feedback_log_) {
     on_open_feedback_log_();

@@ -122,11 +122,6 @@ public:
     locked_session_id_ = session_id;
   }
 
-  void setVisualIndexingStatus(bool active, float progress) noexcept {
-    visual_indexing_active_ = active;
-    visual_indexing_progress_ = progress;
-  }
-
 private:
   void renderLightingToolbar();
   bool renderMapTab(int tab_index, Core::IEditorSessionView &session,
@@ -154,8 +149,6 @@ private:
   bool tab_mutations_frozen_ = false;
   bool focus_active_tab_requested_ = false;
   bool input_blocked_ = false;
-  bool visual_indexing_active_ = false;
-  float visual_indexing_progress_ = 0.0f;
   std::optional<int> pending_active_tab_index_;
   std::optional<uint64_t> last_rendered_active_session_id_;
   std::optional<uint64_t> user_focused_session_id_;

@@ -34,9 +34,6 @@ bool Application::initialize() {
   initializeServices();
   initializeWorkspace();
   wireCollaborators();
-  if (ui_.startup_controller) {
-    ui_.startup_controller->checkCrashRecovery();
-  }
 
   spdlog::info("Initialization complete");
   return true;
