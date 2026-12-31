@@ -61,7 +61,6 @@ public:
   [[nodiscard]] bool isLoading(uint32_t sprite_id) const;
   [[nodiscard]] bool isFailed(uint32_t sprite_id) const;
   [[nodiscard]] size_t getPendingLoadCount() const;
-  [[nodiscard]] size_t getFailedLoadCount() const;
   [[nodiscard]] std::pair<uint16_t, uint16_t>
   getSpriteDimensions(uint32_t sprite_id) const;
 

@@ -152,12 +152,10 @@ void StartupController::clearSelectionState() {
   dialog_.setClientNotConfigured(false);
   dialog_.setLoadEnabled(false);
   dialog_.setStatusMessage("");
-  dialog_.clearLoadError();
 }
 
 void StartupController::reportLoadError(std::string_view message) {
-  dialog_.setLoadError(std::string(message));
-  dialog_.setStatusMessage(std::string(message));
+  dialog_.setStatusMessage(std::string(message), true);
 }
 
 void StartupController::handleMapSelection(const std::filesystem::path &path,
@@ -169,7 +167,6 @@ void StartupController::handleMapSelection(const std::filesystem::path &path,
   dialog_.setManualClientOverride(false);
   dialog_.setIgnoreSignatures(false);
   dialog_.setStatusMessage("");
-  dialog_.clearLoadError();
 
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
@@ -250,14 +247,14 @@ void StartupController::handleClientSelection(uint32_t index) {
   matched_client_index_ = index;
   dialog_.setManualClientOverride(true);
   dialog_.setIgnoreSignatures(false);
-  dialog_.clearLoadError();
+  dialog_.setStatusMessage("");
   evaluateClientCompatibility(selected_version);
 }
 
 void StartupController::handleAutoMatchClient() {
   dialog_.setManualClientOverride(false);
   dialog_.setIgnoreSignatures(false);
-  dialog_.clearLoadError();
+  dialog_.setStatusMessage("");
   if (!selected_map_path_.empty()) {
     handleClientAutoMatch(selected_map_path_);
   }
@@ -267,7 +264,7 @@ void StartupController::handleBrowseMap() {
   spdlog::info("Opening file dialog for map selection");
   if (!file_dialog_service_) {
     const std::string msg = "File dialog service is unavailable.";
-    dialog_.setLoadError(msg);
+    dialog_.setStatusMessage(msg, true);
     if (feedback_sink_) {
       feedback_sink_->postAlert({
           .severity = Core::UserFeedback::Severity::Error,
@@ -292,7 +289,7 @@ void StartupController::handleBrowseMap() {
         if (res.outcome == Core::FileDialogOutcome::Error) {
           const std::string err =
               res.error.empty() ? "Failed to open file dialog." : res.error;
-          dialog_.setLoadError(err);
+          dialog_.setStatusMessage(err, true);
           if (feedback_sink_) {
             feedback_sink_->postAlert({
                 .severity = Core::UserFeedback::Severity::Error,
@@ -322,7 +319,7 @@ void StartupController::handleBrowseSecMap() {
   spdlog::info("Opening folder dialog for .sec map selection");
   if (!file_dialog_service_) {
     const std::string msg = "File dialog service is unavailable.";
-    dialog_.setLoadError(msg);
+    dialog_.setStatusMessage(msg, true);
     if (feedback_sink_) {
       feedback_sink_->postAlert({
           .severity = Core::UserFeedback::Severity::Error,
@@ -345,7 +342,7 @@ void StartupController::handleBrowseSecMap() {
         if (res.outcome == Core::FileDialogOutcome::Error) {
           const std::string err =
               res.error.empty() ? "Failed to open folder dialog." : res.error;
-          dialog_.setLoadError(err);
+          dialog_.setStatusMessage(err, true);
           if (feedback_sink_) {
             feedback_sink_->postAlert({
                 .severity = Core::UserFeedback::Severity::Error,
@@ -367,7 +364,6 @@ void StartupController::handleBrowseSecMap() {
 
         if (probe.status ==
             Presentation::SecFolderProbeResult::Status::Valid) {
-          dialog_.clearLoadError();
           dialog_.setStatusMessage("");
           config_.addRecentFile(Utils::fromUtf8Path(path));
           refreshRecentMapsCache();
@@ -388,8 +384,7 @@ void StartupController::handleBrowseSecMap() {
           dialog_.setSignatureMismatch(false, "");
           dialog_.setClientNotConfigured(false);
           dialog_.setLoadEnabled(false);
-          dialog_.setStatusMessage(probe.map_info.description);
-          dialog_.setLoadError(probe.map_info.description);
+          dialog_.setStatusMessage(probe.map_info.description, true);
 
           if (probe.status ==
               Presentation::SecFolderProbeResult::Status::Unreadable) {
@@ -461,7 +456,7 @@ void StartupController::handleNewMapConfirmed(
         if (res.outcome == Core::FileDialogOutcome::Error) {
           const std::string err =
               res.error.empty() ? "Failed to open save dialog." : res.error;
-          dialog_.setLoadError(err);
+          dialog_.setStatusMessage(err, true);
           if (feedback_sink_) {
             feedback_sink_->postAlert({
                 .severity = Core::UserFeedback::Severity::Error,
@@ -489,7 +484,7 @@ void StartupController::handleNewMapConfirmed(
 }
 
 void StartupController::handleLoadMap() {
-  dialog_.clearLoadError();
+  dialog_.setStatusMessage("");
   spdlog::info("Loading map: {} (ignore_signatures={})",
                Utils::fromUtf8Path(selected_map_path_),
                dialog_.isIgnoreSignatures());
@@ -571,8 +566,17 @@ void StartupController::handleOpenRecentFolder(
   if (dir.empty() || !std::filesystem::exists(dir, ec)) {
     const std::string msg =
         "Containing folder does not exist: " + Utils::fromUtf8Path(dir);
-    dialog_.setLoadError(msg);
-    spdlog::warn("{}", msg);
+    dialog_.setStatusMessage(msg, true);
+    if (feedback_sink_) {
+      feedback_sink_->postAlert({
+          .severity = Core::UserFeedback::Severity::Error,
+          .title = "Cannot Open Folder",
+          .summary = msg,
+          .source = "Startup",
+      });
+    } else {
+      spdlog::warn("{}", msg);
+    }
     return;
   }
   if (!system_launcher_) {
@@ -582,8 +586,17 @@ void StartupController::handleOpenRecentFolder(
   if (!system_launcher_->openDirectory(dir)) {
     const std::string msg =
         "Could not open folder in file manager: " + Utils::fromUtf8Path(dir);
-    dialog_.setLoadError(msg);
-    spdlog::warn("{}", msg);
+    dialog_.setStatusMessage(msg, true);
+    if (feedback_sink_) {
+      feedback_sink_->postAlert({
+          .severity = Core::UserFeedback::Severity::Error,
+          .title = "Cannot Open Folder",
+          .summary = msg,
+          .source = "Startup",
+      });
+    } else {
+      spdlog::warn("{}", msg);
+    }
   }
 }
 

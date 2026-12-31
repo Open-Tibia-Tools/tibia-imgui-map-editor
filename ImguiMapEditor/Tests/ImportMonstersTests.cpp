@@ -543,7 +543,7 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
                     Services::UserFeedback::ModalKind::Warnings &&
                 def_warn_modal->title == "Import Monsters/NPCs Warnings",
             "P2-3: commitDefinitionImport must forward warnings to IFeedbackSink::postWarnings");
-    feedback.resolveFrontWarnings(false);
+    feedback.resolveFrontWarnings();
 
     // 2. Spawn XML with radius=0 & spawntime<10 emits parse warnings
     const auto spawn_xml = writeTempFile(
@@ -568,7 +568,7 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
                     Services::UserFeedback::ModalKind::Warnings &&
                 spawn_warn_modal->title == "Import Spawns Warnings",
             "P2-3: commitSpawnImport must forward parsed.warnings to IFeedbackSink::postWarnings");
-    feedback.resolveFrontWarnings(false);
+    feedback.resolveFrontWarnings();
   }
 
   // P2-7: ImportMonstersDialog::setOptions clears stale path on empty source_path

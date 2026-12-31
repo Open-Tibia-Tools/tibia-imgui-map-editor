@@ -15,7 +15,6 @@
 #include "Application/MapCallbackWiring.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
-#include "Application/PersistenceManager.h"
 #include "Application/PlatformManager.h"
 #include "Application/PropertiesWiring.h"
 #include "Application/ReplaceMediator.h"
@@ -37,20 +36,6 @@
 namespace MapEditor {
 
 void CallbackMediator::wireAll(const AppWiringContext &ctx) {
-  if (ctx.feedback_service && ctx.settings_registry) {
-    ctx.feedback_service->setShowLoadWarningsDialogPreference(
-        ctx.settings_registry->getAppSettings().showLoadWarningsDialog);
-    ctx.feedback_service->setCallbacks({
-        .set_show_load_warnings_dialog =
-            [sr = ctx.settings_registry, bs = ctx.brush_system,
-             vm = ctx.version_manager](bool show) {
-              if (!sr) return;
-              sr->getAppSettings().showLoadWarningsDialog = show;
-              PersistenceManager::savePreferences(*sr, bs, vm);
-            },
-    });
-  }
-
   DialogCallbackWiring::wire(ctx);
   MapCallbackWiring::wire(ctx);
   UiCallbackWiring::wire(ctx);
@@ -152,11 +137,6 @@ void CallbackMediator::wireAll(const AppWiringContext &ctx) {
   }
   if (ctx.ui && ctx.ui->main_window) {
     ctx.ui->main_window->setFeedbackService(ctx.feedback_service);
-    ctx.ui->main_window->setOpenFeedbackLogCallback([dlgs = ctx.dialogs]() {
-      if (dlgs) {
-        dlgs->feedback_log_drawer.open();
-      }
-    });
   }
   if (ctx.session_lifecycle) {
     ctx.session_lifecycle->setSessionDestroyCallback(

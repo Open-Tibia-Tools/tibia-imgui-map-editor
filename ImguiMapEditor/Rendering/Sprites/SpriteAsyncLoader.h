@@ -50,7 +50,6 @@ public:
   [[nodiscard]] bool isPending(uint32_t sprite_id) const;
   [[nodiscard]] bool isFailed(uint32_t sprite_id) const;
   [[nodiscard]] size_t getPendingCount() const;
-  [[nodiscard]] size_t getFailedCount() const;
 
   void clear();
   void clearRange(uint32_t min_id, uint32_t max_id_exclusive);

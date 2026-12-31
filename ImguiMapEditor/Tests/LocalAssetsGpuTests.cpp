@@ -396,8 +396,6 @@ struct RealGpuWorldRig {
         .storage_paths_override = storage_paths,
         .enable_visual_disk_cache = false,
     });
-    settings_registry.getAppSettings().showLoadWarningsDialog = false;
-    feedback_service.setShowLoadWarningsDialogPreference(false);
 
     session_wiring =
         std::make_unique<SessionWiringService>(SessionWiringService::Context{
@@ -469,7 +467,6 @@ struct RealGpuWorldRig {
       close_flow->cancel();
     }
     dialogs.client_config_controller.close();
-    dialogs.feedback_modal_host.cancelPendingDialogs();
     dialogs.export_minimap_controller.cancelPending();
     dialogs.import_controller.cancelPending();
     dialogs.import_monsters_controller.cancelPending();
@@ -722,7 +719,7 @@ bool testAsyncWorldOtbmLoadAndRender1525(const fs::path &client_dir,
     int zero_pending_frames = 0;
     while (zero_pending_frames < 2) {
       renderMapFrame(*renderer, *session->getMap(), *render_state, W, H, ticks);
-      rig.version_manager.update(&rig.feedback_service);
+      rig.version_manager.update();
       if (sm->getPendingLoadCount() == 0u) {
         ++zero_pending_frames;
       } else {
@@ -762,13 +759,18 @@ bool testAsyncWorldOtbmLoadAndRender1525(const fs::path &client_dir,
             "Golden Rule violation: cached vs dynamic MapRenderer differed by " +
                 std::to_string(parity_diffs) + " pixel(s) on real 15.25 world.otbm");
 
-    // 3. Verify zero Error alerts or Error log entries on FeedbackService
-    require(!rig.feedback_service.hasPendingModals(),
-            "Real 15.25 load/render must not enqueue unexpected error modals");
-    for (const auto &entry : rig.feedback_service.snapshotLog()) {
-      require(entry.severity != Core::UserFeedback::Severity::Error,
-              "Unexpected Severity::Error feedback entry during 15.25 load/render: " +
-                  entry.summary);
+    // 3. Dismiss expected load warnings (Redux parity) and verify zero Error modals/status
+    while (auto modal = rig.feedback_service.frontModal()) {
+      require(modal->kind == Services::UserFeedback::ModalKind::Warnings,
+              "Real 15.25 load/render must not enqueue unexpected Alert/Choice modals: " +
+                  modal->title + " - " + modal->message);
+      require(rig.feedback_service.resolveFrontWarnings(modal->id),
+              "Failed to dismiss expected load warnings modal");
+    }
+    if (const auto active_status = rig.feedback_service.activeStatus()) {
+      require(active_status->severity != Core::UserFeedback::Severity::Error,
+              "Unexpected Severity::Error status during 15.25 load/render: " +
+                  active_status->summary);
     }
 
     // 4. REAL IngameBoxWindow headless render over the live wired MapRenderer

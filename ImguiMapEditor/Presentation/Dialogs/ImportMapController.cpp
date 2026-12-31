@@ -773,7 +773,6 @@ void ImportMapController::finalizeImportResult(
               combined_warnings.size()),
           .warnings = std::move(combined_warnings),
           .source = "ImportMap",
-          .respect_suppress_preference = true,
       });
     }
   }
@@ -790,9 +789,7 @@ void ImportMapController::finalizeImportResult(
   Core::UserFeedback::postStatusOrLog(
       ctx.feedback, status_sev, "ImportMap", formatSummaryMessage(merge_result),
       true,
-      std::chrono::milliseconds{merge_result.history_cleared ? 8000 : 5000},
-      merge_result.hasMutations() || merge_result.tiles_skipped > 0 ||
-          merge_result.history_cleared);
+      std::chrono::milliseconds{merge_result.history_cleared ? 8000 : 5000});
 }
 
 } // namespace MapEditor::Presentation

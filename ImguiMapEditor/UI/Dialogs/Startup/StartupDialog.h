@@ -85,9 +85,7 @@ public:
   void setClientNotConfigured(bool not_configured);
   void setManualClientOverride(bool manual);
   void setSelectedMapMissing(bool missing);
-  void setStatusMessage(const std::string &message);
-  void setLoadError(std::string message);
-  void clearLoadError() noexcept;
+  void setStatusMessage(const std::string &message, bool is_error = false);
   void setSelectedIndex(int index);
   void setCachedClients(std::vector<ClientRowCache> rows);
 
@@ -111,9 +109,10 @@ public:
     return selected_map_info_;
   }
   const ClientInfo &getClientInfo() const { return client_info_; }
-  const std::string &getLoadError() const noexcept {
-    return load_error_message_;
+  const std::string &getStatusMessage() const noexcept {
+    return status_message_;
   }
+  bool isStatusError() const noexcept { return status_is_error_; }
 
 private:
   // === Render methods ===
@@ -142,7 +141,7 @@ private:
   bool manual_client_override_ = false;
   bool selected_map_missing_ = false;
   std::string status_message_;
-  std::string load_error_message_;
+  bool status_is_error_ = false;
 
   // Modal trigger flags (dialogs manage their own state)
   bool show_new_map_modal_ = false;

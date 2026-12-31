@@ -314,8 +314,7 @@ struct AppSettings {
   bool warnDuplicateDoorId = true;
   bool useLargeContainerIcons = true;
 
-  // Map safety & diagnostics ([general], [window], [editor])
-  bool showLoadWarningsDialog = true;
+  // Map safety & diagnostics ([window], [editor])
   EditorCloseAction editorCloseAction = EditorCloseAction::ReturnToStartupMenu;
   bool alwaysMakeBackup = false;
 

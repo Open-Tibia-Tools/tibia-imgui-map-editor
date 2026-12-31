@@ -4,17 +4,12 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientData.h"
-#include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 
 namespace MapEditor {
-namespace Core::UserFeedback {
-class IFeedbackSink;
-}
 namespace Services {
 class ClientVersionRegistry;
 }
@@ -73,10 +68,9 @@ public:
   bool hasSecondaryClient() const { return secondary_client_ != nullptr; }
 
   /**
-   * Update resources per frame (drives async sprite loading and posts
-   * debounced sprite-load failure telemetry when a feedback sink is provided).
+   * Update resources per frame (drives async sprite loading).
    */
-  void update(Core::UserFeedback::IFeedbackSink *feedback = nullptr);
+  void update();
 
   // Clear secondary client
   void clearSecondaryClient();
@@ -100,9 +94,6 @@ private:
   std::optional<Domain::ClientVersion> loaded_client_snapshot_;
   std::optional<Domain::MapFormatProfile> workspace_mapping_intent_;
   uint32_t loaded_client_index_ = 0;
-  size_t last_reported_failed_sprites_ = 0;
-  std::chrono::steady_clock::time_point last_sprite_error_report_time_{};
-  bool has_reported_sprite_errors_ = false;
 };
 
 } // namespace MapEditor

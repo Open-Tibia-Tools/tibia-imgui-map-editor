@@ -4,7 +4,6 @@
 #include "UI/Core/Typography.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/FeedbackBanner.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
@@ -496,14 +495,8 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
     handleShortcuts(ctx, actions);
 
     if (ctx.banner_visible && !ctx.banner_message.empty()) {
-      const auto banner = Widgets::renderFeedbackBanner({
-          .severity = ctx.banner_severity,
-          .message = ctx.banner_message,
-          .action_label = "Dismiss",
-          .action_tooltip = "Dismiss this message",
-          .id = "##ReplaceDialogFeedbackBanner",
-      });
-      if (banner.action_clicked) {
+      if (Utils::renderInlineNotice(ctx.banner_severity, ctx.banner_message, {},
+                                    "Dismiss", "Dismiss this message")) {
         actions.push_back(DismissBannerAction{});
       }
       ImGui::Spacing();

@@ -3,7 +3,6 @@
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/FeedbackBanner.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <cmath>
@@ -120,16 +119,10 @@ void StartupDialog::setSelectedMapMissing(bool missing) {
   selected_map_missing_ = missing;
 }
 
-void StartupDialog::setStatusMessage(const std::string &message) {
+void StartupDialog::setStatusMessage(const std::string &message,
+                                     bool is_error) {
   status_message_ = message;
-}
-
-void StartupDialog::setLoadError(std::string message) {
-  load_error_message_ = std::move(message);
-}
-
-void StartupDialog::clearLoadError() noexcept {
-  load_error_message_.clear();
+  status_is_error_ = is_error && !status_message_.empty();
 }
 
 bool StartupDialog::canLoadNow() const {
@@ -174,24 +167,6 @@ void StartupDialog::render(const std::vector<RecentMapEntry> &recent_maps,
     renderToolbar();
     if (const float gap = std::max(0.0f, section_gap - style.ItemSpacing.y); gap > 0.0f) {
       ImGui::Dummy(ImVec2(0.0f, gap));
-    }
-
-    if (!load_error_message_.empty()) {
-      const auto banner = Widgets::renderFeedbackBanner({
-          .severity = Core::UserFeedback::Severity::Error,
-          .message = load_error_message_,
-          .title = "Failed to Load Map",
-          .action_label = "Dismiss",
-          .action_tooltip = "Dismiss this error message",
-          .id = "##StartupLoadErrorBanner",
-      });
-      if (banner.action_clicked) {
-        load_error_message_.clear();
-      }
-      if (const float gap = std::max(0.0f, section_gap - style.ItemSpacing.y);
-          gap > 0.0f) {
-        ImGui::Dummy(ImVec2(0.0f, gap));
-      }
     }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -410,8 +385,8 @@ void StartupDialog::renderFooter(float footer_total_h, float btn_h) {
         badge_text = "Client matches map items version. Ready to load.";
         badge_col = SC::SuccessText();
       }
-    } else if (selected_map_missing_ || !selected_map_info_.valid ||
-               client_not_configured_) {
+    } else if (status_is_error_ || selected_map_missing_ ||
+               !selected_map_info_.valid || client_not_configured_) {
       status_icon = ICON_FA_CIRCLE_XMARK;
       badge_col = SC::DangerText();
     } else if (signature_mismatch_ || ignore_signatures_) {

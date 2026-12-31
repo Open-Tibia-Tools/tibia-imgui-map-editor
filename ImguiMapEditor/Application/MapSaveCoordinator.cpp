@@ -411,7 +411,6 @@ bool MapSaveCoordinator::finalizeSaveResult(
                                    save_result.warnings.size()),
             .warnings = save_result.warnings,
             .source = "MapSave",
-            .respect_suppress_preference = true,
         });
       } else {
         for (const auto &w : save_result.warnings) {

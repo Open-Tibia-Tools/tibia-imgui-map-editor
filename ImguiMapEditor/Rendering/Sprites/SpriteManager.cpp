@@ -285,10 +285,6 @@ size_t SpriteManager::getPendingLoadCount() const {
   return async_loader_ ? async_loader_->getPendingCount() : 0u;
 }
 
-size_t SpriteManager::getFailedLoadCount() const {
-  return async_loader_ ? async_loader_->getFailedCount() : 0u;
-}
-
 std::pair<uint16_t, uint16_t>
 SpriteManager::getSpriteDimensions(uint32_t sprite_id) const {
   if (sprite_id == 0) {

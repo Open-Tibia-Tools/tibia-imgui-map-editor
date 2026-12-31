@@ -308,17 +308,10 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
 
   // Reserve dock-safe bottom StatusBar via BeginViewportSideBar BEFORE
   // DockSpaceOverViewport so docked windows never overlap the bar.
-  const StatusBarResult bar_res = status_bar_.render(StatusBarContext{
+  status_bar_.render(StatusBarContext{
       .feedback = feedback_service_,
       .baseline_text = status_baseline,
-      .pending_sprite_loads =
-          sprite_manager ? sprite_manager->getPendingLoadCount() : 0u,
-      .failed_sprite_loads =
-          sprite_manager ? sprite_manager->getFailedLoadCount() : 0u,
   });
-  if (bar_res.open_log_drawer_requested && on_open_feedback_log_) {
-    on_open_feedback_log_();
-  }
 
   const ImGuiID dockspace_id =
       ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());

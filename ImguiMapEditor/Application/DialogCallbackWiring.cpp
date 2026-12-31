@@ -130,14 +130,9 @@ void wireCoreDialogsAndServices(const AppWiringContext &ctx) {
       });
   dialogs.preferences.setApplySettingsCallback(
       [sr = ctx.settings_registry, pm = ctx.platform_manager,
-       bs = ctx.brush_system, vm = ctx.version_manager,
-       fb = ctx.feedback_service]() {
+       bs = ctx.brush_system, vm = ctx.version_manager]() {
         if (!sr) {
           return;
-        }
-        if (fb) {
-          fb->setShowLoadWarningsDialogPreference(
-              sr->getAppSettings().showLoadWarningsDialog);
         }
         if (pm) {
           pm->applyVisualSettings(sr->getAppSettings());

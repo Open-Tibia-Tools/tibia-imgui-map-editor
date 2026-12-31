@@ -461,7 +461,6 @@ set(UI_SOURCES
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
     UI/Dialogs/ClientConfiguration/ClientAssetPathsSection.cpp
     UI/Dialogs/BulkSpawnValueDialog.cpp
-    UI/Dialogs/FeedbackLogDrawer.cpp
     UI/Dialogs/FeedbackModalHost.cpp
     UI/Dialogs/ProgressModal.cpp
     UI/Dialogs/EditHouseDialog.cpp
@@ -568,7 +567,6 @@ set(UI_SOURCES
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
     UI/Widgets/MapFormatOptionsWidget.cpp
-    UI/Widgets/FeedbackBanner.cpp
     UI/Widgets/PickModeBanner.cpp
     UI/Widgets/HighlightPreferencesSection.cpp
     UI/Widgets/HotkeyEditorModal.cpp
@@ -961,7 +959,6 @@ add_tme_test(ImportMapTests Tests/ImportMapTests.cpp LABELS core io services ui)
 add_tme_test(OperationCoordinatorTests Tests/OperationCoordinatorTests.cpp LABELS core services ui)
 add_tme_test(TimeSlicedTasksTests Tests/TimeSlicedTasksTests.cpp LABELS core services ui)
 add_tme_test(HistorySavePointTests Tests/HistorySavePointTests.cpp LABELS core services)
-add_tme_test(StatusBarStreamingTests Tests/StatusBarStreamingTests.cpp LABELS core services ui)
 add_tme_test(OtbmWriterCancelTests Tests/OtbmWriterCancelTests.cpp LABELS core io services)
 add_tme_test(MinimapExportTests Tests/MinimapExportTests.cpp LABELS core io services)
 add_tme_test(ModalLayoutAndTooltipTests Tests/ModalLayoutAndTooltipTests.cpp LABELS core services ui)

@@ -7,7 +7,6 @@
 #include "UI/Core/Typography.h"
 #include "UI/Dialogs/Import/ImportDialogHelpers.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/FeedbackBanner.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <array>
@@ -220,14 +219,11 @@ void ImportMonstersDialog::renderMergeModeSection() {
 
   if (options_.merge_mode == MergeMode::ReplaceAll) {
     ImGui::Spacing();
-    (void)Widgets::renderFeedbackBanner({
-        .severity = Core::UserFeedback::Severity::Warning,
-        .message =
-            "All existing spawns and creatures on the active map will be "
-            "removed and replaced with the imported XML placements.",
-        .title = "Replace All Spawns",
-        .id = "##ImportMonstersReplaceWarn",
-    });
+    (void)Utils::renderInlineNotice(
+        Core::UserFeedback::Severity::Warning,
+        "All existing spawns and creatures on the active map will be "
+        "removed and replaced with the imported XML placements.",
+        "Replace All Spawns");
   }
 }
 
@@ -306,12 +302,8 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
 
     if (!inline_error_.empty()) {
       ImGui::Spacing();
-      (void)Widgets::renderFeedbackBanner({
-          .severity = Core::UserFeedback::Severity::Error,
-          .message = inline_error_,
-          .title = "File Picker Error",
-          .id = "##ImportMonstersInlineError",
-      });
+      (void)Utils::renderInlineNotice(Core::UserFeedback::Severity::Error,
+                                      inline_error_, "File Picker Error");
     }
 
     ImGui::Spacing();

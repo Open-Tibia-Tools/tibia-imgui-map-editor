@@ -37,7 +37,6 @@ void reportTimeSlicedFeedback(
                                warnings.size()),
         .warnings = warnings,
         .source = src,
-        .respect_suppress_preference = false,
         .scope_session_id = scope_session_id,
     });
   }

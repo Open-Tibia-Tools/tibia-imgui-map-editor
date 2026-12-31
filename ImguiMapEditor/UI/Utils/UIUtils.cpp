@@ -2,7 +2,9 @@
 
 #include "Core/Config.h"
 #include "UI/Core/Theme.h"
+#include "Utils/StringCopy.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <imgui.h>
 
@@ -197,6 +199,77 @@ int renderPatternAFooter(std::span<const ModalButtonSpec> buttons,
     SetActionTooltip(!btn.disabled, btn.enabled_tooltip, btn.disabled_tooltip);
   }
   return clicked_index;
+}
+
+const char *severityIcon(Core::UserFeedback::Severity severity) noexcept {
+  using Core::UserFeedback::Severity;
+  switch (severity) {
+  case Severity::Info:
+    return ICON_FA_CIRCLE_INFO;
+  case Severity::Success:
+    return ICON_FA_CIRCLE_CHECK;
+  case Severity::Warning:
+    return ICON_FA_TRIANGLE_EXCLAMATION;
+  case Severity::Error:
+    return ICON_FA_CIRCLE_EXCLAMATION;
+  }
+  return ICON_FA_CIRCLE_INFO;
+}
+
+ImVec4 severityTextColor(Core::UserFeedback::Severity severity) {
+  using Core::UserFeedback::Severity;
+  namespace SC = SemanticColors;
+  switch (severity) {
+  case Severity::Info:
+    return SC::InfoText();
+  case Severity::Success:
+    return SC::SuccessText();
+  case Severity::Warning:
+    return SC::WarningText();
+  case Severity::Error:
+    return SC::DangerText();
+  }
+  return SC::InfoText();
+}
+
+bool renderInlineNotice(Core::UserFeedback::Severity severity,
+                        std::string_view message, std::string_view title,
+                        std::string_view action_label,
+                        std::string_view action_tooltip) {
+  if (message.empty() && title.empty()) {
+    return false;
+  }
+  const ImVec4 col = severityTextColor(severity);
+  ImGui::TextColored(col, "%s", severityIcon(severity));
+  ImGui::SameLine();
+  if (!title.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextUnformatted(title.data(), title.data() + title.size());
+    ImGui::PopStyleColor();
+    if (!message.empty()) {
+      ImGui::SameLine();
+      ImGui::TextUnformatted("-");
+      ImGui::SameLine();
+    }
+  }
+  bool clicked = false;
+  if (!message.empty()) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextUnformatted(message.data(), message.data() + message.size());
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+  }
+  if (!action_label.empty()) {
+    ImGui::SameLine();
+    std::array<char, 64> label_buf{};
+    ::MapEditor::Utils::copyTruncate(label_buf, action_label);
+    clicked = ImGui::SmallButton(label_buf.data());
+    if (!action_tooltip.empty()) {
+      SetTooltipOnHover(action_tooltip);
+    }
+  }
+  return clicked;
 }
 
 OkCancelFooterResult renderOkCancelFooter(const OkCancelFooterOptions &opts) {

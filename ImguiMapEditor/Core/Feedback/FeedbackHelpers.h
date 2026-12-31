@@ -32,8 +32,7 @@ guardWithOwnerToken(std::optional<Core::ScopedOwnerToken> owner_token,
 inline void postStatusOrLog(
     IFeedbackSink *sink, Severity severity, std::string_view source,
     std::string summary, bool show_notifications = true,
-    std::chrono::milliseconds ttl = StatusNotice::kDefaultTtl,
-    bool record_in_log = false) {
+    std::chrono::milliseconds ttl = StatusNotice::kDefaultTtl) {
   if (!show_notifications) {
     return;
   }
@@ -43,7 +42,6 @@ inline void postStatusOrLog(
         .summary = std::move(summary),
         .source = std::string(source),
         .ttl = ttl,
-        .record_in_log = record_in_log,
     });
     return;
   }

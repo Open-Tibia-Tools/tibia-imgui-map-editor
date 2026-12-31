@@ -47,11 +47,8 @@ toFeedbackSeverity(ApplyNoticeLevel level) noexcept {
 void postStatusOrLog(Core::UserFeedback::IFeedbackSink *sink,
                      Core::UserFeedback::Severity severity,
                      std::string message) {
-  Core::UserFeedback::postStatusOrLog(
-      sink, severity, "Replace", std::move(message), true,
-      Core::UserFeedback::StatusNotice::kDefaultTtl,
-      severity == Core::UserFeedback::Severity::Warning ||
-          severity == Core::UserFeedback::Severity::Error);
+  Core::UserFeedback::postStatusOrLog(sink, severity, "Replace",
+                                      std::move(message));
 }
 
 void postAlertOrLog(Core::UserFeedback::IFeedbackSink *sink, std::string title,

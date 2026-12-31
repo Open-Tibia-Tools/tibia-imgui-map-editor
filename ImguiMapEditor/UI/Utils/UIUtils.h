@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Feedback/IFeedbackSink.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <cstddef>
@@ -231,6 +232,23 @@ computePatternAFooterMinWidth(std::span<const ModalButtonSpec> buttons,
 renderPatternAFooter(std::span<const ModalButtonSpec> buttons,
                      float *out_min_width = nullptr,
                      float min_button_width = 96.0f, float spacing = -1.0f);
+
+[[nodiscard]] const char *
+severityIcon(Core::UserFeedback::Severity severity) noexcept;
+
+[[nodiscard]] ImVec4
+severityTextColor(Core::UserFeedback::Severity severity);
+
+/**
+ * Compact inline severity notice (icon + optional title + wrapped text +
+ * optional small inline action button). Returns true if the action button was
+ * clicked.
+ */
+[[nodiscard]] bool
+renderInlineNotice(Core::UserFeedback::Severity severity,
+                   std::string_view message, std::string_view title = {},
+                   std::string_view action_label = {},
+                   std::string_view action_tooltip = {});
 
 /**
  * Renders a Pattern A right-aligned equal-width [OK] [Cancel] dialog footer

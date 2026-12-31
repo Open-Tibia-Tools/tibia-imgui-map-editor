@@ -320,10 +320,6 @@ size_t SpriteAsyncLoader::getPendingCount() const {
   return pending_loads_.size();
 }
 
-size_t SpriteAsyncLoader::getFailedCount() const {
-  return failed_loads_.size();
-}
-
 void SpriteAsyncLoader::clear() {
   pending_loads_.clear();
   failed_loads_.clear();

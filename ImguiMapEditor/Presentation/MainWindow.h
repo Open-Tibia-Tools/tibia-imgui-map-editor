@@ -102,10 +102,6 @@ public:
     feedback_service_ = service;
   }
 
-  void setOpenFeedbackLogCallback(std::function<void()> callback) {
-    on_open_feedback_log_ = std::move(callback);
-  }
-
   void setTabMutationsFrozen(bool frozen) noexcept {
     tab_mutations_frozen_ = frozen;
   }
@@ -135,7 +131,6 @@ private:
                            const Rendering::AnimationTicks *anim_ticks);
 
   std::function<void(int)> on_close_requested_;
-  std::function<void()> on_open_feedback_log_;
 
   Services::ViewSettings &view_settings_;
   UI::MapPanel &map_panel_;

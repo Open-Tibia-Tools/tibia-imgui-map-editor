@@ -605,10 +605,6 @@ void RenderOrchestrator::renderDialogs(
     dialogs.map_parity_validator_controller.render();
   }
 
-  if (ctx.feedback_service) {
-    dialogs.feedback_log_drawer.render(*ctx.feedback_service);
-  }
-
   ImGui::EndDisabled();
 
   bool show_progress_modal = false;
@@ -629,10 +625,7 @@ void RenderOrchestrator::renderDialogs(
 
   if (ctx.feedback_service && !blocking_ui && !show_progress_modal &&
       !progress_modal_open) {
-    auto *file_dialog_svc =
-        ctx.platform_manager ? &ctx.platform_manager->getFileDialogService()
-                             : nullptr;
-    dialogs.feedback_modal_host.render(*ctx.feedback_service, file_dialog_svc);
+    dialogs.feedback_modal_host.render(*ctx.feedback_service);
   }
 }
 

@@ -35,16 +35,12 @@ enum class ModalPriority : uint8_t {
 };
 
 struct StatusNotice {
-  static constexpr std::chrono::milliseconds kDefaultTtl{4000};
-  static constexpr std::chrono::milliseconds kDefaultWarningTtl{8000};
+  static constexpr std::chrono::milliseconds kDefaultTtl{5000};
 
   Severity severity = Severity::Info;
   std::string summary;                     // Single-line ASCII-safe text
   std::string source;                      // Subsystem tag ("MapSave", "ImportMap")
-  // std::nullopt -> 8000ms for Warning, 4000ms otherwise; <= 0ms = persistent.
-  std::optional<std::chrono::milliseconds> ttl = std::nullopt;
-  // std::nullopt -> true for Warning/Error, false otherwise; explicit false suppresses log entry.
-  std::optional<bool> record_in_log = std::nullopt;
+  std::chrono::milliseconds ttl = kDefaultTtl;
 };
 
 struct ChoiceOption {
@@ -87,7 +83,6 @@ struct WarningsReportRequest {
   std::string summary;
   std::vector<std::string> warnings;
   std::string source;
-  bool respect_suppress_preference = true; // True honors showLoadWarningsDialog -> log file
   std::optional<uint64_t> scope_session_id;
 };
 

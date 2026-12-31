@@ -662,7 +662,6 @@ void MapOperationHandler::finalizeLoadedOtbm(
                                  combined_warnings.size()),
           .warnings = std::move(combined_warnings),
           .source = "MapLoad",
-          .respect_suppress_preference = true,
       });
     } else {
       for (const auto &w : combined_warnings) spdlog::warn("Map load warning: {}", w);

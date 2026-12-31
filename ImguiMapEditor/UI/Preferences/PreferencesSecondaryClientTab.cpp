@@ -5,7 +5,6 @@
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/FeedbackBanner.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -248,12 +247,9 @@ void PreferencesSecondaryClientTab::renderFolderInput() {
 
 void PreferencesSecondaryClientTab::renderLoadAction() {
   if (!error_message_.empty()) {
-    (void)Widgets::renderFeedbackBanner({
-        .severity = Core::UserFeedback::Severity::Error,
-        .message = error_message_,
-        .title = "Secondary Client Load Failed",
-        .id = "##SecondaryClientErrorBanner",
-    });
+    (void)Utils::renderInlineNotice(Core::UserFeedback::Severity::Error,
+                                    error_message_,
+                                    "Secondary Client Load Failed");
     ImGui::Spacing();
   }
 

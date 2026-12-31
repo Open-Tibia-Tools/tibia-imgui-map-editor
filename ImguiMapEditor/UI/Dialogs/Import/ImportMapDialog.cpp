@@ -5,7 +5,6 @@
 #include "UI/Core/Typography.h"
 #include "UI/Dialogs/Import/ImportDialogHelpers.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/FeedbackBanner.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
@@ -196,14 +195,11 @@ void ImportMapDialog::renderMergeModeSection() {
 
   if (options_.overwrite_existing) {
     ImGui::Spacing();
-    (void)Widgets::renderFeedbackBanner({
-        .severity = Core::UserFeedback::Severity::Warning,
-        .message =
-            "Existing tiles, stacked items, house assignments, and zones at "
-            "overlapping coordinates will be replaced.",
-        .title = "Overwrite Mode Enabled",
-        .id = "##ImportOverwriteWarning",
-    });
+    (void)Utils::renderInlineNotice(
+        Core::UserFeedback::Severity::Warning,
+        "Existing tiles, stacked items, house assignments, and zones at "
+        "overlapping coordinates will be replaced.",
+        "Overwrite Mode Enabled");
   }
 }
 
@@ -299,12 +295,8 @@ ImportMapDialog::Result ImportMapDialog::render() {
 
     if (!inline_error_.empty()) {
       ImGui::Spacing();
-      (void)Widgets::renderFeedbackBanner({
-          .severity = Core::UserFeedback::Severity::Error,
-          .message = inline_error_,
-          .title = "Import Failed",
-          .id = "##ImportInlineError",
-      });
+      (void)Utils::renderInlineNotice(Core::UserFeedback::Severity::Error,
+                                      inline_error_, "Import Failed");
     }
 
     ImGui::Spacing();

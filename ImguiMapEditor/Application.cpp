@@ -194,7 +194,7 @@ int Application::run() {
 void Application::update() {
   feedback_service_.tick(std::chrono::steady_clock::now());
   operation_coordinator_.tick();
-  version_manager_.update(&feedback_service_);
+  version_manager_.update();
 
   if (!operation_coordinator_.isBlockingUi()) {
     platform_manager_.getFileDialogService().drainMainThreadCallbacks();
@@ -252,7 +252,6 @@ void Application::shutdown() {
   }
   dialogs_.client_config_controller.close();
   dialogs_.client_config.cancelPendingFileDialogs();
-  dialogs_.feedback_modal_host.cancelPendingDialogs();
   dialogs_.export_minimap_controller.cancelPending();
   dialogs_.import_controller.cancelPending();
   dialogs_.import_monsters_controller.cancelPending();

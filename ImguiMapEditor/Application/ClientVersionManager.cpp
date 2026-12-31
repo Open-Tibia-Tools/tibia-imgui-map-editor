@@ -1,5 +1,4 @@
 #include "ClientVersionManager.h"
-#include "Core/Feedback/IFeedbackSink.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/StoragePaths.h"
 #include <format>
@@ -17,9 +16,6 @@ void ClientVersionManager::setClientData(
 void ClientVersionManager::setSpriteManager(
     std::unique_ptr<Services::SpriteManager> sprites) {
   sprite_manager_ = std::move(sprites);
-  last_reported_failed_sprites_ = 0u;
-  last_sprite_error_report_time_ = {};
-  has_reported_sprite_errors_ = false;
   spdlog::info("ClientVersionManager: Sprite manager set ({})",
                sprite_manager_ ? "valid" : "null");
 }
@@ -49,44 +45,10 @@ void ClientVersionManager::setWorkspaceMappingIntent(
       intent.zone_system_id.empty() ? "none" : intent.zone_system_id);
 }
 
-void ClientVersionManager::update(Core::UserFeedback::IFeedbackSink *feedback) {
-  if (!sprite_manager_) {
-    return;
+void ClientVersionManager::update() {
+  if (sprite_manager_) {
+    sprite_manager_->processAsyncLoads();
   }
-  sprite_manager_->processAsyncLoads();
-  if (!feedback) {
-    return;
-  }
-
-  const size_t failed = sprite_manager_->getFailedLoadCount();
-  if (failed <= last_reported_failed_sprites_) {
-    return;
-  }
-
-  const auto now = std::chrono::steady_clock::now();
-  constexpr auto kSpriteErrorReportDebounce = std::chrono::seconds{2};
-  if (has_reported_sprite_errors_ &&
-      (now - last_sprite_error_report_time_) < kSpriteErrorReportDebounce) {
-    return;
-  }
-
-  const size_t delta = failed - last_reported_failed_sprites_;
-  last_reported_failed_sprites_ = failed;
-  last_sprite_error_report_time_ = now;
-  has_reported_sprite_errors_ = true;
-
-  feedback->postStatus({
-      .severity = Core::UserFeedback::Severity::Warning,
-      .summary =
-          (delta == failed)
-              ? std::format(
-                    "{} client sprite{} failed to load (open log for details).",
-                    failed, failed == 1u ? "" : "s")
-              : std::format("{} client sprite{} failed to load (+{} new).",
-                            failed, failed == 1u ? "" : "s", delta),
-      .source = "Sprites",
-      .record_in_log = true,
-  });
 }
 
 void ClientVersionManager::clearSecondaryClient() {
@@ -121,9 +83,6 @@ void ClientVersionManager::releaseAll() {
   loaded_client_snapshot_.reset();
   workspace_mapping_intent_.reset();
   loaded_client_index_ = 0;
-  last_reported_failed_sprites_ = 0u;
-  last_sprite_error_report_time_ = {};
-  has_reported_sprite_errors_ = false;
 
   spdlog::info("ClientVersionManager: All resources released");
 }

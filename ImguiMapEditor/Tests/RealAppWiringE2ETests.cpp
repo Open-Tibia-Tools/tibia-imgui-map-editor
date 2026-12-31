@@ -336,18 +336,6 @@ struct RealAppWiringRig {
     dialogs.client_config.setFileDialogService(&mock_file_dialogs);
     dialogs.preferences.setFileDialogService(&mock_file_dialogs);
 
-    feedback_service.setShowLoadWarningsDialogPreference(
-        settings_registry.getAppSettings().showLoadWarningsDialog);
-    feedback_service.setCallbacks({
-        .set_show_load_warnings_dialog =
-            [this](bool show) {
-              settings_registry.getAppSettings().showLoadWarningsDialog = show;
-              PersistenceManager::savePreferences(settings_registry,
-                                                  &brush_system,
-                                                  &version_manager);
-            },
-    });
-
     session_wiring =
         std::make_unique<SessionWiringService>(SessionWiringService::Context{
             .version_manager = &version_manager,
@@ -443,7 +431,7 @@ struct RealAppWiringRig {
               "Timed out waiting for OperationCoordinator to become idle");
       op_coord.tick();
       feedback_service.tick(std::chrono::steady_clock::now());
-      version_manager.update(&feedback_service);
+      version_manager.update();
       std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
     op_coord.tick();
@@ -477,7 +465,6 @@ struct RealAppWiringRig {
       close_flow->cancel();
     }
     dialogs.client_config_controller.close();
-    dialogs.feedback_modal_host.cancelPendingDialogs();
     dialogs.export_minimap_controller.cancelPending();
     dialogs.import_controller.cancelPending();
     dialogs.import_monsters_controller.cancelPending();
@@ -959,34 +946,6 @@ void testScenario3ReplaceCloseAndPreferencesWiring() {
   require(rig.settings_registry.getAppSettings().editorCloseAction ==
               Services::EditorCloseAction::ExitApplication,
           "editorCloseAction combo must update AppSettings");
-
-  require(rig.settings_registry.getAppSettings().showLoadWarningsDialog &&
-              rig.feedback_service.showLoadWarningsDialog(),
-          "showLoadWarningsDialog must default to true");
-  activateItem(
-      editor_body,
-      editor_body->GetID(
-          "Show load warnings in a dialog (otherwise record in session log)"),
-      step);
-  require(!rig.settings_registry.getAppSettings().showLoadWarningsDialog &&
-              !rig.feedback_service.showLoadWarningsDialog(),
-          "showLoadWarningsDialog toggle must sync AppSettings and "
-          "FeedbackService::setShowLoadWarningsDialogPreference");
-
-  // Suppressed warnings must record in session log rather than enqueue a modal
-  const size_t logs_before = rig.feedback_service.logEntryCount();
-  rig.feedback_service.postWarnings({
-      .title = "Suppressed Test Warnings",
-      .summary = "Should not open dialog",
-      .warnings = {"Synthetic warning"},
-      .source = "E2E",
-      .respect_suppress_preference = true,
-  });
-  require(!rig.feedback_service.hasPendingModals(),
-          "Suppressed warnings must not enqueue modal after Preferences toggle");
-  require(rig.feedback_service.logEntryCount() == logs_before + 1u &&
-              rig.feedback_service.unreadWarningCount() >= 1u,
-          "Suppressed warnings must record entry in FeedbackService session log");
 
   activateItem(
       editor_body,

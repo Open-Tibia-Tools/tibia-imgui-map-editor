@@ -247,7 +247,7 @@ void testMapOperationHandlerFailureSurfacesAlertAndStartupBanner() {
   handler.setFeedbackSink(&feedback);
   handler.setStartupLoadErrorCallback(
       [&startup_dialog](std::string_view msg) {
-        startup_dialog.setLoadError(std::string(msg));
+        startup_dialog.setStatusMessage(std::string(msg), true);
       });
 
   handler.handleOpenRecentMap(missing_map, 0u, false, true);
@@ -258,10 +258,11 @@ void testMapOperationHandlerFailureSurfacesAlertAndStartupBanner() {
               unconf_modal->title == "Client Not Configured" &&
               !unconf_modal->message.empty(),
           "Unconfigured client failure must post an Error AlertRequest");
-  require(!startup_dialog.getLoadError().empty(),
-          "Unconfigured client failure must propagate inline error to StartupDialog");
+  require(!startup_dialog.getStatusMessage().empty() &&
+              startup_dialog.isStatusError(),
+          "Unconfigured client failure must propagate error status to StartupDialog");
   (void)feedback.resolveFrontAlert();
-  startup_dialog.clearLoadError();
+  startup_dialog.setStatusMessage("");
 
   // Also test entering loadMapFromPath() with a configured client whose DAT/SPR
   // are invalid -> must post "Failed to Load Map" AND update StartupDialog banner.
@@ -282,10 +283,11 @@ void testMapOperationHandlerFailureSurfacesAlertAndStartupBanner() {
               load_modal->title == "Failed to Load Map" &&
               !load_modal->message.empty(),
           "loadMapFromPath failure must post 'Failed to Load Map' Error AlertRequest");
-  require(!startup_dialog.getLoadError().empty(),
-          "loadMapFromPath failure must propagate inline error to StartupDialog");
+  require(!startup_dialog.getStatusMessage().empty() &&
+              startup_dialog.isStatusError(),
+          "loadMapFromPath failure must propagate error status to StartupDialog");
 
-  std::cout << "[PASS] MapOperationHandler failure surfaces AlertRequest & StartupDialog banner\n";
+  std::cout << "[PASS] MapOperationHandler failure surfaces AlertRequest & StartupDialog status\n";
 }
 
 void testClientSwitchPreflightFailureSurfacesAlert() {
@@ -387,12 +389,14 @@ void testStartupInvalidSecFolderClearsStaleStatusAndSurfacesError() {
 
   require(!dialog.canLoadNow() && !dialog.getSelectedMapInfo().valid,
           "Invalid SEC folder must clear stale load-enabled & map selection state");
-  require(dialog.getLoadError().find(".sec") != std::string::npos,
-          "Invalid SEC folder must populate StartupDialog error banner");
+  require(dialog.getStatusMessage().find(".sec") != std::string::npos &&
+              dialog.isStatusError(),
+          "Invalid SEC folder must populate StartupDialog error status");
 
   controller.reportLoadError("Client load failed for Canary 15.25");
-  require(dialog.getLoadError().find("Canary 15.25") != std::string::npos,
-          "StartupController::reportLoadError must populate StartupDialog error banner");
+  require(dialog.getStatusMessage().find("Canary 15.25") != std::string::npos &&
+              dialog.isStatusError(),
+          "StartupController::reportLoadError must populate StartupDialog error status");
 
   std::cout << "[PASS] StartupController invalid SEC folder clears stale state & surfaces error\n";
 }

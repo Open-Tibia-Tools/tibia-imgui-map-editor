@@ -9,7 +9,6 @@
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
-#include "UI/Dialogs/FeedbackLogDrawer.h"
 #include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Dialogs/ProgressModal.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
@@ -63,9 +62,8 @@ struct DialogContainer {
     // Selection dialogs
     UI::BulkSpawnValueDialog bulk_spawn_value;
 
-    // Declarative user feedback modal host, progress modal & session log drawer
+    // Declarative user feedback modal host & progress modal
     UI::FeedbackModalHost feedback_modal_host;
-    UI::FeedbackLogDrawer feedback_log_drawer;
     UI::ProgressModal progress_modal;
 
     // Dialog controllers

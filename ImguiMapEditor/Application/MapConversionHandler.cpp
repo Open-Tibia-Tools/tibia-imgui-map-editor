@@ -261,7 +261,6 @@ void MapConversionHandler::promptAndRunConversion(
                                 out_name, warnings.size()),
                             .warnings = std::move(warnings),
                             .source = "MapConvert",
-                            .respect_suppress_preference = true,
                         });
                     } else {
                         spdlog::warn("Conversion produced {} warning(s)",
@@ -546,7 +545,6 @@ void MapConversionHandler::saveConvertedCopy(
                                     warnings.size()),
                                 .warnings = std::move(warnings),
                                 .source = "MapConvert",
-                                .respect_suppress_preference = true,
                             });
                         } else {
                             for (const auto& w : warnings) {

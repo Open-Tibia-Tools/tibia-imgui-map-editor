@@ -125,7 +125,6 @@ void ReplaceMediator::wire(const Context &ctx) {
                 .severity = sev,
                 .summary = std::move(msg),
                 .source = "Replace",
-                .record_in_log = has_warnings,
             });
           } else if (has_warnings) {
             spdlog::warn("{}", msg);
