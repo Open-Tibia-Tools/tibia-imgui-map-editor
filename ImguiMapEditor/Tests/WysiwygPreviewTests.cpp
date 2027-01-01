@@ -827,9 +827,13 @@ void testLowZoomPreviewPreservesTilesAndOverlayPasses() {
       {.viewport_bounds = fullVp, .detail_tier = lowTier, .has_viewport = true});
   highZoomRaw.updateFrameContext(
       {.viewport_bounds = fullVp, .detail_tier = highTier, .has_viewport = true});
+  rawProv.updateCursorPosition(anchor);
+  highZoomRaw.updateCursorPosition(anchor);
   rawProv.prepare();
   highZoomRaw.prepare();
-  require(rawProv.getTiles().size() == 9u && highZoomRaw.getTiles().size() == 9u,
+  require(rawProv.getAnchorPosition() == highZoomRaw.getAnchorPosition() &&
+              rawProv.getTiles().size() == 9u &&
+              highZoomRaw.getTiles().size() == 9u,
           "independent low/high zoom providers must both keep full 3x3 tiles");
 
   // Large Raw brush at 3% zoom clips to viewport instead of dropping everything.
@@ -852,15 +856,17 @@ void testLowZoomPreviewPreservesTilesAndOverlayPasses() {
   require(!bigRaw.getTiles().empty() && bigRaw.getTiles().size() < 21u * 21u,
           "large brush at 3% zoom must clip to viewport while keeping visible tiles");
 
-  // Verify PreviewOverlay::render() executes erase-mask and special overlay
-  // passes at 21%/20%/17%/10%/3% zoom in both Classic and Modern modes, and
-  // safely rejects non-positive/NaN/Inf zoom.
+  // Verify PreviewOverlay::render() executes the erase-mask pass (previously
+  // gated behind !skipSpritesForLod) at 21%/20%/17%/10%/3% zoom in both Classic
+  // and Modern modes, and safely rejects non-positive/NaN/Inf zoom.
+  // Keep zone_color == 0 and no special indicators so verts > 0 strictly proves
+  // renderEraseMaskPass() ran without masking from renderSpecialOverlaysPass().
   TestHarness::ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
   Rendering::OverlaySpriteCache dummyCache(std::shared_ptr<IO::ISpriteSource>{});
   PreviewTileData overlayTile(0, 0, 0);
   overlayTile.addItem(101u, 0, 0.0f, std::nullopt, PreviewItemRole::Primary);
   overlayTile.is_erase_preview = true;
-  overlayTile.zone_color = 0x8038D9FFu;
+  overlayTile.zone_color = 0u;
   const std::vector<PreviewTileData> overlayTiles{overlayTile};
 
   auto measureOverlayVerts = [&](float zoom, Core::HighlightMode mode) -> int {
