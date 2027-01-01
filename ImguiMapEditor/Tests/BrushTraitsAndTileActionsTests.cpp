@@ -164,20 +164,21 @@ void testExtendedBrushBoolDrawUndraw() {
   using namespace MapEditor::Domain;
 
   Services::ClientDataService cd;
+  std::vector<ItemType> items;
   auto addType = [&](uint16_t sid, ItemGroup grp, ItemFlag flags = ItemFlag::None) {
     ItemType t{};
     t.server_id = sid;
     t.client_id = sid;
     t.group = grp;
     t.flags = flags;
-    cd.getItemTypes().push_back(std::move(t));
+    items.push_back(std::move(t));
   };
   addType(100, ItemGroup::Ground);
   addType(1000, ItemGroup::None);
   addType(1400, ItemGroup::None);
   addType(1500, ItemGroup::None, ItemFlag::AlwaysOnBottom);
   addType(2100, ItemGroup::Door);
-  cd.rebuildItemIndexes();
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);
@@ -300,6 +301,7 @@ void testTileActionOpsCanActionParity() {
   using namespace MapEditor::Domain;
 
   Services::ClientDataService cd;
+  std::vector<ItemType> items;
   auto addType = [&](uint16_t sid, ItemGroup grp, ItemFlag flags = ItemFlag::None,
                      uint16_t rotTo = 0) {
     ItemType t;
@@ -308,7 +310,7 @@ void testTileActionOpsCanActionParity() {
     t.group = grp;
     t.flags = flags;
     t.rotateTo = rotTo;
-    cd.getItemTypes().push_back(std::move(t));
+    items.push_back(std::move(t));
   };
   addType(100, ItemGroup::Ground);
   addType(500, ItemGroup::None);
@@ -317,7 +319,7 @@ void testTileActionOpsCanActionParity() {
   addType(2001, ItemGroup::None);
   addType(2100, ItemGroup::Door);
   addType(2101, ItemGroup::Door);
-  cd.rebuildItemIndexes();
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);

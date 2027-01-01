@@ -75,7 +75,6 @@ void addBrowseTileCatalogItems(PropertiesTestFixture &fx) {
   add(4444, "ceremonial ornate golden dragon trophy", [](ItemType &) {});
   add(35973, "podium of renown",
       [](ItemType &t) { t.item_type = ItemTypeEnum::Podium; });
-  fx.cd.rebuildItemIndexes();
 }
 
 void testLifecycleDeferredSelectionAndCommitOnDeactivate() {

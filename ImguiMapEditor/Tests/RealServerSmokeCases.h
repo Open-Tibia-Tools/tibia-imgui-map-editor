@@ -266,34 +266,36 @@ inline LoadedCatalog loadServerItemCatalog(const fs::path &server_dir,
   }
 
   const bool alias_pickupable = (spec.data_source == ItemDataSource::Protobuf);
-  for (const auto &frag : xml_res.items) {
-    if (frag.server_id == 0u && frag.client_id.has_value()) {
-      for (const uint32_t sid : cat.store.findAllByClientId(*frag.client_id)) {
-        if (auto *item = cat.store.getItemTypeByServerId(sid)) {
-          ItemDefinitionResolver::mergeXmlOverride(*item, frag, alias_pickupable);
+  cat.store.mutateBatch([&](auto &editor) {
+    for (const auto &frag : xml_res.items) {
+      if (frag.server_id == 0u && frag.client_id.has_value()) {
+        for (const uint32_t sid : editor.findAllByClientId(*frag.client_id)) {
+          (void)editor.updateByServerId(sid, [&](Domain::ItemType &item) {
+            ItemDefinitionResolver::mergeXmlOverride(item, frag, alias_pickupable);
+          });
         }
+        continue;
       }
-      continue;
-    }
-    auto *item = cat.store.getItemTypeByServerId(frag.server_id);
-    if (!item) continue;
-    if (frag.client_id.has_value()) {
-      if (const auto dit = dat_index.find(*frag.client_id); dit != dat_index.end()) {
-        if (spec.data_source == ItemDataSource::Protobuf) {
-          ItemDefinitionResolver::applyDatVisualsOnly(
-              *item, dat_res.items[dit->second],
-              DatVisualOverwriteMode::ReplaceVisuals);
+      (void)editor.updateByServerId(frag.server_id, [&](Domain::ItemType &item) {
+        if (frag.client_id.has_value()) {
+          if (const auto dit = dat_index.find(*frag.client_id); dit != dat_index.end()) {
+            if (spec.data_source == ItemDataSource::Protobuf) {
+              ItemDefinitionResolver::applyDatVisualsOnly(
+                  item, dat_res.items[dit->second],
+                  DatVisualOverwriteMode::ReplaceVisuals);
+            }
+          }
         }
-      }
+        ItemDefinitionResolver::mergeXmlOverride(item, frag, alias_pickupable);
+      });
     }
-    ItemDefinitionResolver::mergeXmlOverride(*item, frag, alias_pickupable);
-  }
+    editor.forEach([](Domain::ItemType &item) {
+      ItemDefinitionResolver::normalizeResolvedItemType(item);
+    });
+  });
 
-  auto &all_items = cat.store.getItemTypes();
-  ItemDefinitionResolver::normalizeResolvedItemTypes(all_items);
-  cat.store.rebuildIndexes();
-
-  cat.total_items = all_items.size();
+  const auto &all_items = cat.store.getItemTypes();
+  cat.total_items = cat.store.getItemCount();
   for (const auto &it : all_items) {
     if (it.isDeprecated()) ++cat.deprecated_items;
   }

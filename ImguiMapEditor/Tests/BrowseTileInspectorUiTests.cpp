@@ -598,7 +598,6 @@ void testFormatCapabilitiesAndFluidPropagation() {
     classified.flags = ItemFlag::Pickupable;
     classified.classification = 4;
     fx.addItemTypeIfMissing(std::move(classified));
-    fx.cd.rebuildItemIndexes();
   }
 
   // 1) TFS 10.98 (items 3.60) enables native Podium (Attr 40) & Forge Tier (Attr 41)

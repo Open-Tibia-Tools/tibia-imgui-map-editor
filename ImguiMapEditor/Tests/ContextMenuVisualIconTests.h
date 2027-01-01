@@ -137,8 +137,7 @@ inline void verifyDoorPreviewAndPrecedence(
   ItemType doorItem;
   doorItem.server_id = kDoorServerId;
   doorItem.client_id = 1632;
-  clientData.getItemTypes().push_back(doorItem);
-  clientData.rebuildItemIndexes();
+  clientData.setItems({doorItem});
 
   auto wallBrush =
       std::make_unique<WallBrush>("Test Door Wall", 1025, registry);
@@ -245,8 +244,7 @@ inline void runAll() {
   techStair.server_id = 459;
   techStair.client_id = 469;
   techStair.group = ItemGroup::Ground;
-  clientData.getItemTypes().push_back(techStair);
-  clientData.rebuildItemIndexes();
+  clientData.setItems({techStair});
 
   MapEditor::Services::TechnicalItemRegistry techItems;
   MapEditor::AppLogic::MapTabManager tabs;

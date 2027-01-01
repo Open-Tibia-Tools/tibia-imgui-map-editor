@@ -78,7 +78,6 @@ void addExtendedItems(PropertiesTestFixture &fx) {
       ItemFlag::CanReadText | ItemFlag::CanWriteText | ItemFlag::Pickupable;
   book.maxTextLen = 512;
   fx.addItemTypeIfMissing(std::move(book));
-  fx.cd.rebuildItemIndexes();
 }
 
 void testItemCreatureSpawnAndAbaLifecycle() {
