@@ -126,7 +126,6 @@ public:
     bool isPasteOrDrag = false;
     bool anchorInvariantRigid = false;
     bool hasOccluders = false;
-    bool forcePerimeterLod = false;
     double nowSec = -1.0; // < 0 samples ImGui::GetTime()
   };
 

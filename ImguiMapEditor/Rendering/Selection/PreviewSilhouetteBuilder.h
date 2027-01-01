@@ -75,7 +75,6 @@ struct PreviewSilhouetteRequest {
   uint32_t map_revision = 0;
   bool anchor_invariant_rigid = false;
   bool has_occluders = false;
-  bool force_perimeter_lod = false;
   bool has_viewport_clip_px = false;
   int clip_min_x = 0; // relative to origin in world pixels
   int clip_min_y = 0;
@@ -138,7 +137,6 @@ struct PreviewSilhouetteCache {
   int clip_max_y = 0;
   bool anchor_invariant_rigid = false;
   bool has_occluders = false;
-  bool force_perimeter_lod = false;
   uint64_t next_revision = 1;
 
   UnifiedSilhouetteScratch scratch;

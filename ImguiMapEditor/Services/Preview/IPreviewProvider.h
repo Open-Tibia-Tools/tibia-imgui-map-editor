@@ -94,15 +94,15 @@ public:
 
     /**
      * Lightweight preparation of the spatial footprint mask only (without
-     * running full tile planning). Used by FootprintMaskLod and overlay
-     * passes that query getFootprintMask().
+     * running full tile planning). Used by overlay passes that query
+     * getFootprintMask().
      */
     virtual void prepareFootprint() {}
 
     /**
-     * Optional cached spatial footprint bitmask for FootprintMaskLod and
-     * Modern perimeter rendering (0 B GPU upload on cursor move for rigid /
-     * feathered / Paste / Drag footprints).
+     * Optional cached spatial footprint bitmask for GPU tile-mask outlines,
+     * zone/erase washes, and Modern perimeter rendering (0 B GPU upload on
+     * cursor move for rigid / feathered / Paste / Drag footprints).
      */
     [[nodiscard]] virtual std::optional<PreviewFootprintMaskView>
     getFootprintMask() const {

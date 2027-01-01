@@ -106,9 +106,7 @@ void DoodadBrushPreviewProvider::updateCursorPosition(
     return;
   }
   anchor_ = cursor;
-  if (frameCtx_.detail_tier != Core::PreviewDetailTier::FootprintMaskLod) {
-    needsRegen_ = true;
-  }
+  needsRegen_ = true;
 }
 
 void DoodadBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
@@ -307,16 +305,6 @@ void DoodadBrushPreviewProvider::buildPreview() {
   lastMapRevision_ = map_ ? map_->getRevision() : 0u;
 
   ensureStampAndMaskCached();
-
-  if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
-    tiles_.clear();
-    bounds_ = boundsFromTileMask(cachedFootprintMask_);
-    needsRegen_ = false;
-    if (++contentRevision_ == 0) {
-      contentRevision_ = 1;
-    }
-    return;
-  }
 
   if (lastPreviewKey_.ctrlErase) {
     buildErasePreview();
