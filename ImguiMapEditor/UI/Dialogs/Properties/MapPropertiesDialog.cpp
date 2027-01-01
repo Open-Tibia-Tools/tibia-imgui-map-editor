@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <imgui.h>
+#include <utility>
 
 namespace MapEditor {
 namespace UI {
@@ -88,9 +89,34 @@ void MapPropertiesDialog::open(
   metadata_ = metadata;
   is_supported_ = is_supported;
   remap_fluid_subtypes_ = false;
+  pending_browse_request_ = std::nullopt;
   is_open_ = true;
   just_opened_ = true;
   escape_guard_.reset();
+}
+
+void MapPropertiesDialog::setSidecarFile(MapPropertiesPanel::SidecarKind kind,
+                                         std::string relative_path) {
+  switch (kind) {
+  case MapPropertiesPanel::SidecarKind::House:
+    edit_.house_file = std::move(relative_path);
+    break;
+  case MapPropertiesPanel::SidecarKind::Spawn:
+    edit_.spawn_file = std::move(relative_path);
+    break;
+  case MapPropertiesPanel::SidecarKind::Monster:
+    edit_.monster_file = std::move(relative_path);
+    break;
+  case MapPropertiesPanel::SidecarKind::Npc:
+    edit_.npc_file = std::move(relative_path);
+    break;
+  case MapPropertiesPanel::SidecarKind::Zone:
+    edit_.zone_file = std::move(relative_path);
+    break;
+  case MapPropertiesPanel::SidecarKind::Waypoint:
+    edit_.waypoint_file = std::move(relative_path);
+    break;
+  }
 }
 
 MapPropertiesDialog::Result
@@ -178,8 +204,14 @@ MapPropertiesDialog::render(bool modal_popup_open) {
             .id_space_changed = isIdSpaceChanged(),
             .fluid_mapping_changed = isFluidMappingChanged(),
             .remap_fluid_subtypes = &remap_fluid_subtypes_,
+            .has_existing_waypoint_sidecar =
+                !baseline_edit_.waypoint_file.empty(),
+            .browse_available = browse_available_,
         };
         panel_res = panel_.render(edit_, metadata_, panel_opts);
+        if (panel_res.browse_requested.has_value()) {
+          pending_browse_request_ = panel_res.browse_requested;
+        }
       }
       ImGui::EndChild();
 

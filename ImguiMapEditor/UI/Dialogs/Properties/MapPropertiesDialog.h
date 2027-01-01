@@ -8,6 +8,8 @@
 #include "UI/Panels/MapPropertiesPanel.h"
 #include "UI/Utils/UIUtils.h"
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace MapEditor {
 namespace UI {
@@ -45,6 +47,7 @@ public:
     client_version_ = nullptr;
     detected_fluid_mapping_ = std::nullopt;
     lock_workspace_intent_ = false;
+    pending_browse_request_ = std::nullopt;
     escape_guard_.reset();
   }
 
@@ -65,6 +68,18 @@ public:
     detected_fluid_mapping_ = detected_fluid_mapping;
     lock_workspace_intent_ = lock_workspace_intent;
   }
+
+  void setBrowseAvailable(bool available) noexcept {
+    browse_available_ = available;
+  }
+
+  [[nodiscard]] std::optional<MapPropertiesPanel::SidecarKind>
+  consumeBrowseRequest() noexcept {
+    return std::exchange(pending_browse_request_, std::nullopt);
+  }
+
+  void setSidecarFile(MapPropertiesPanel::SidecarKind kind,
+                      std::string relative_path);
 
   [[nodiscard]] Result render(bool modal_popup_open = false);
 
@@ -117,6 +132,9 @@ private:
   const Domain::ClientVersion *client_version_ = nullptr;
   std::optional<Domain::FluidMapping> detected_fluid_mapping_ = std::nullopt;
   bool lock_workspace_intent_ = false;
+  bool browse_available_ = false;
+  std::optional<MapPropertiesPanel::SidecarKind> pending_browse_request_ =
+      std::nullopt;
   MapPropertiesPanel panel_{};
   Utils::DialogEscapeGuard escape_guard_{};
 };

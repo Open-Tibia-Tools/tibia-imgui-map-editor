@@ -1,7 +1,9 @@
 #include "UI/Panels/MapPropertiesPanel.h"
 
+#include "IO/SidecarPathUtils.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -139,63 +141,109 @@ bool renderPrimaryFormatControls(
   return changed;
 }
 
-bool renderSidecarSection(Services::Properties::MapPropertyEdit &edit,
-                          const MapPropertiesPanel::SidecarAvailability &avail,
-                          const Domain::EffectiveFormatRules &rules,
-                          const ImVec4 &label_col) {
+std::optional<MapPropertiesPanel::SidecarKind>
+renderSidecarSection(Services::Properties::MapPropertyEdit &edit,
+                     const MapPropertiesPanel::SidecarAvailability &avail,
+                     const Domain::EffectiveFormatRules &rules,
+                     const MapPropertiesPanel::RenderOptions &options,
+                     const ImVec4 &label_col, bool &out_changed) {
   struct SidecarRow {
+    MapPropertiesPanel::SidecarKind kind;
     const char *label;
     const char *id;
+    const char *browse_id;
     std::string *value;
     bool enabled;
     const char *active_tip;
     const char *disabled_tip;
   };
   const std::array<SidecarRow, 6> rows{{
-      {"House File:", "##housefile", &edit.house_file, avail.house_enabled,
+      {MapPropertiesPanel::SidecarKind::House, "House File:", "##housefile",
+       "##browse_house", &edit.house_file, avail.house_enabled,
        "External XML file for house data (e.g. map-house.xml).",
        "House sidecar unavailable for this format."},
-      {"Spawn File:", "##spawnfile", &edit.spawn_file, avail.spawn_enabled,
+      {MapPropertiesPanel::SidecarKind::Spawn, "Spawn File:", "##spawnfile",
+       "##browse_spawn", &edit.spawn_file, avail.spawn_enabled,
        "External XML file for Unified spawns (e.g. map-spawn.xml).",
        "Inactive in Split spawn mode (uses Monster and NPC files)."},
-      {"Monster File:", "##monsterfile", &edit.monster_file, avail.monster_enabled,
+      {MapPropertiesPanel::SidecarKind::Monster,
+       "Monster File:", "##monsterfile", "##browse_monster", &edit.monster_file,
+       avail.monster_enabled,
        "External XML file for Split monster spawns (e.g. map-monster.xml).",
        "Inactive in Unified spawn mode (uses Spawn File)."},
-      {"NPC File:", "##npcfile", &edit.npc_file, avail.npc_enabled,
+      {MapPropertiesPanel::SidecarKind::Npc, "NPC File:", "##npcfile",
+       "##browse_npc", &edit.npc_file, avail.npc_enabled,
        "External XML file for Split NPC spawns (OTBM attr 23, e.g. map-npc.xml).",
        !rules.allow_ext_spawn_npc_23
            ? "Disabled: Target server family rejects OTBM attr 23 (-npc.xml)."
            : "Inactive in Unified spawn mode (uses Spawn File)."},
-      {"Zone File:", "##zonefile", &edit.zone_file, avail.zone_enabled,
+      {MapPropertiesPanel::SidecarKind::Zone, "Zone File:", "##zonefile",
+       "##browse_zone", &edit.zone_file, avail.zone_enabled,
        "External XML file for Canary zones (OTBM attr 24, e.g. map-zones.xml).",
        edit.zone_system_id == Domain::ZoneSystems::kTfs
            ? "Disabled: TFS Zones are stored inline via tile flag 0x0040 (no -zones.xml)."
            : "Disabled: Requires Canary or Crystal server family with Canary Zones enabled."},
-      {"Waypoint File:", "##waypointfile", &edit.waypoint_file, avail.waypoint_enabled,
+      {MapPropertiesPanel::SidecarKind::Waypoint,
+       "Waypoint File:", "##waypointfile", "##browse_waypoint",
+       &edit.waypoint_file, avail.waypoint_enabled,
        "External XML file for waypoints (e.g. map-waypoint.xml).",
-       "Waypoint sidecar unavailable for this format."},
+       "Disabled: Waypoints are embedded inside the OTBM file on OTBM v3+ maps."},
   }};
 
   ImGui::TextColored(label_col, ICON_FA_LINK " External Files");
+  const float sp = ImGui::GetStyle().ItemSpacing.x;
+  const float frame_h = ImGui::GetFrameHeight();
+  const float warn_w = ImGui::CalcTextSize(ICON_FA_TRIANGLE_EXCLAMATION).x;
   float max_w = 0.0f;
   for (const auto &r : rows) max_w = std::max(max_w, ImGui::CalcTextSize(r.label).x);
-  const float label_w =
-      std::max(104.0f, std::ceil(max_w + ImGui::GetStyle().ItemSpacing.x));
+  const float label_w = std::max(104.0f, std::ceil(max_w + sp));
 
-  bool changed = false;
+  std::optional<MapPropertiesPanel::SidecarKind> browse_requested;
   for (const auto &r : rows) {
+    const bool show_unsafe_warn =
+        r.enabled && !r.value->empty() && !IO::isSafeSidecarPath(*r.value);
+    const float reserve_w =
+        sp + frame_h + (show_unsafe_warn ? (sp + warn_w) : 0.0f);
+
     ImGui::BeginDisabled(!r.enabled);
     const float row_x = ImGui::GetCursorPosX();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(r.label);
     ImGui::SameLine();
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_x + label_w));
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputText(r.id, r.value)) changed = true;
+    ImGui::SetNextItemWidth(
+        std::max(60.0f, ImGui::GetContentRegionAvail().x - reserve_w));
+    const ImGuiInputTextFlags input_flags =
+        r.enabled ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly;
+    if (ImGui::InputText(r.id, r.value, input_flags)) {
+      out_changed = true;
+    }
     ImGui::EndDisabled();
     Utils::SetActionTooltip(r.enabled, r.active_tip, r.disabled_tip);
+
+    if (show_unsafe_warn) {
+      ImGui::SameLine(0.0f, sp);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(SC::WarningText(), "%s",
+                         ICON_FA_TRIANGLE_EXCLAMATION);
+      Utils::SetTooltipOnHover(
+          "Sidecar path must be a safe relative path inside the map directory "
+          "(no '..' or drive/root prefix); unsafe paths fall back to default "
+          "on save.");
+    }
+
+    ImGui::SameLine(0.0f, sp);
+    const char *browse_tip =
+        !r.enabled ? r.disabled_tip
+        : !options.browse_available ? "File browser is unavailable."
+                                    : "Browse for XML sidecar file...";
+    if (Utils::RenderSquareIconButton(
+            r.browse_id, ICON_FA_FOLDER_OPEN, browse_tip, false,
+            !r.enabled || !options.browse_available)) {
+      browse_requested = r.kind;
+    }
   }
-  return changed;
+  return browse_requested;
 }
 
 } // namespace
@@ -248,18 +296,24 @@ void MapPropertiesPanel::applyServerFamilySelection(
 MapPropertiesPanel::SidecarAvailability
 MapPropertiesPanel::computeSidecarAvailability(
     const Services::Properties::MapPropertyEdit &edit,
-    const Domain::ClientVersion *client_version) noexcept {
+    const Domain::ClientVersion *client_version,
+    bool has_existing_waypoint_sidecar) noexcept {
   const auto profile = buildProfileFromEdit(edit);
   const auto rules = Domain::resolveFormatRules(
       profile, client_version, edit.items_major, edit.items_minor);
   const bool split = profile.usesSplitSpawns();
+  const bool inline_waypoints =
+      Domain::otbmSupportsInlineWaypoints(profile.otbm_version);
+  const bool waypoint_enabled =
+      !inline_waypoints || has_existing_waypoint_sidecar ||
+      !edit.waypoint_file.empty();
   return {.house_enabled = true,
           .spawn_enabled = !split,
           .monster_enabled = split,
           .npc_enabled = split && rules.allow_ext_spawn_npc_23,
           .zone_enabled = (profile.zone_system_id == Domain::ZoneSystems::kCanary) &&
                           rules.allow_ext_zone_file_24,
-          .waypoint_enabled = true};
+          .waypoint_enabled = waypoint_enabled};
 }
 
 MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
@@ -316,10 +370,10 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
     renderSectionDivider();
     const auto rules = Domain::resolveFormatRules(
         profile, options.client_version, edit.items_major, edit.items_minor);
-    if (renderSidecarSection(edit, computeSidecarAvailability(edit, options.client_version),
-                             rules, label_col)) {
-      res.changed = true;
-    }
+    const auto avail_sidecars = computeSidecarAvailability(
+        edit, options.client_version, options.has_existing_waypoint_sidecar);
+    res.browse_requested = renderSidecarSection(edit, avail_sidecars, rules,
+                                                options, label_col, res.changed);
   }
   ImGui::EndChild();
   ImGui::SameLine();

@@ -239,6 +239,9 @@ void wireMapPropertiesDialog(const AppWiringContext &ctx) {
   auto *map_operations = ctx.ui ? ctx.ui->map_operations.get() : nullptr;
 
   ctrl.setFeedbackSink(ctx.feedback_service);
+  if (ctx.platform_manager) {
+    ctrl.setFileDialogService(&ctx.platform_manager->getFileDialogService());
+  }
   ctrl.setCatalogProvider(
       [vm = ctx.version_manager, tabs = ctx.tab_manager]()
           -> Presentation::MapPropertiesController::CatalogSnapshot {
