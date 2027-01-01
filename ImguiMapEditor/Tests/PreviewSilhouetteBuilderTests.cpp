@@ -18,6 +18,7 @@
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
 #include "Tests/TestImGuiHarness.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -665,7 +666,7 @@ void testTileRendererModernHaloRectsSmoke() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PreviewSilhouetteBuilderTests) {
   try {
     testRawBrushRoleClassification();
     testAutoborderRolesAndNoOpFallback();

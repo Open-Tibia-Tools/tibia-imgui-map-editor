@@ -54,6 +54,7 @@
 #include "UI/Windows/MinimapWindow.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <atomic>
@@ -790,7 +791,7 @@ void testScenario5TabSwitchPreservesViewState() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(RealAppWiringE2ETests) {
   try {
     testScenario1FullProductionLifecycle();
     testScenario2RenderOrchestratorReadFreezeAndModalArbitration();

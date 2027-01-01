@@ -3,8 +3,8 @@
     Fast MSVC-aware incremental build & CTest wrapper for Tibia Map Editor.
 .EXAMPLE
     .\tools\build.ps1 TibiaMapEditorCore
-    .\tools\build.ps1 SelectionServiceTests -Test
-    .\tools\build.ps1 -AllTests -Test
+    .\tools\build.ps1 BrushSmoke -Test
+    .\tools\build.ps1 -AllTests -Headless -Test
     .\tools\build.ps1 -App
 #>
 param(
@@ -39,13 +39,48 @@ if (-not $vsPath) {
 }
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
 
+# Export shared ccache settings so cross-worktree cache hits remain warm on incremental builds.
+if ($env:TME_NO_CCACHE -ne "1") {
+    $ccacheCmd = Get-Command ccache.exe -ErrorAction SilentlyContinue
+    $ccacheExe = if ($ccacheCmd) { $ccacheCmd.Source } elseif (Test-Path "$env:USERPROFILE\.local\bin\ccache.exe") { "$env:USERPROFILE\.local\bin\ccache.exe" } else { $null }
+    if ($ccacheExe) {
+        $env:CCACHE_BASEDIR = $RepoRoot
+        $env:CCACHE_NOHASHDIR = "1"
+        $env:CCACHE_COMPRESS = "1"
+        $env:CCACHE_DEPEND = "1"
+        $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
+        $env:CCACHE_COMPILERCHECK = "content"
+        if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = "10G" }
+    }
+}
+
 $targetList = [System.Collections.Generic.List[string]]::new()
 if ($Core) { $targetList.Add("TibiaMapEditorCore") }
 if ($App) { $targetList.Add("TibiaMapEditor") }
 if ($AllTests) {
-    $testsJson = & ctest --test-dir $BuildDir --show-only=json-v1 | ConvertFrom-Json
-    foreach ($t in $testsJson.tests) {
-        $targetList.Add($t.name)
+    $ninjaTargets = & ninja -C $BuildDir -t targets all 2>$null
+    $runnerCandidates = if ($Headless) {
+        @("TmeEngineTestsRunner", "TmeCoreTestsRunner")
+    } else {
+        @("TmeEngineTestsRunner", "TmeEngineGpuTestsRunner", "TmeCoreTestsRunner", "TmeCoreGpuTestsRunner")
+    }
+    $matchedRunners = @($runnerCandidates | Where-Object {
+        $runner = $_
+        $ninjaTargets | Where-Object { $_ -match "^$([regex]::Escape($runner))(\.exe)?:" }
+    })
+    if ($matchedRunners.Count -gt 0) {
+        foreach ($r in $matchedRunners) {
+            if (-not $targetList.Contains($r)) { $targetList.Add($r) }
+        }
+    } else {
+        $testsJson = & ctest --test-dir $BuildDir --show-only=json-v1 | ConvertFrom-Json
+        foreach ($t in $testsJson.tests) {
+            if ($Headless) {
+                $labels = @($t.properties | Where-Object { $_.name -eq "LABELS" } | ForEach-Object { $_.value })
+                if ($labels -contains "gpu") { continue }
+            }
+            $targetList.Add($t.name)
+        }
     }
 }
 foreach ($t in $Targets) {
@@ -77,7 +112,8 @@ if ($Test) {
     if ($TestFilter) {
         $ctestArgs += @("-R", $TestFilter)
     } elseif (-not $AllTests) {
-        $onlyTests = $targetList | Where-Object { $_ -ne "TibiaMapEditorCore" -and $_ -ne "TibiaMapEditor" }
+        $nonTests = @("TibiaMapEditorCore", "TibiaMapEditor", "TmeEngineTestsRunner", "TmeEngineGpuTestsRunner", "TmeCoreTestsRunner", "TmeCoreGpuTestsRunner")
+        $onlyTests = @($targetList | Where-Object { $nonTests -notcontains $_ })
         if ($onlyTests.Count -gt 0) {
             $regex = "^(" + (($onlyTests | ForEach-Object { [regex]::Escape($_) }) -join "|") + ")$"
             $ctestArgs += @("-R", $regex)

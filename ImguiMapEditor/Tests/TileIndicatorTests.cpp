@@ -13,6 +13,7 @@
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <filesystem>
@@ -528,7 +529,7 @@ void testClientCreatureRegistryDelegation() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TileIndicatorTests) {
   try {
     testIndicatorVisualMetadata();
     testBitmapMasks();

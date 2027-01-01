@@ -22,6 +22,7 @@
 #include "Services/Map/MapEditingService.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -513,7 +514,7 @@ void testRawOwnedAlignedItemsRetainSelectionOnMoveAndPaste(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SelectionAlignedUndoTests) {
   try {
     SelectionAlignedEnv env;
     testDeleteCutMovePasteRealignmentLegacyMode(env);

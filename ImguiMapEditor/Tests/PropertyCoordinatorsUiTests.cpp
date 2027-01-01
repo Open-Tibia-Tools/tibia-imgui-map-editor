@@ -19,6 +19,7 @@
 #include "UI/Widgets/PickModeBanner.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "Utils/StackFormat.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -490,7 +491,7 @@ void testStackFormatAndTypedDragDrop() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PropertyCoordinatorsUiTests) {
   try {
     testStackFormatAndTypedDragDrop();
     testFeedbackChoiceModalPickBannerAndPatternAFooter();

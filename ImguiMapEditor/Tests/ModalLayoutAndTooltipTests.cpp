@@ -37,6 +37,7 @@
 #include "UI/Utils/UIUtils.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <filesystem>
@@ -1372,7 +1373,7 @@ DockSpace       ID=0x08BD597D Window=0x1BBC0F80 Pos=0,23 Size=1600,850 Split=X
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ModalLayoutAndTooltipTests) {
   try {
     testMapCompatibilityPopupDynamicWidthAt15And20Pt();
     testClientConfigurationImportErrorTitle();

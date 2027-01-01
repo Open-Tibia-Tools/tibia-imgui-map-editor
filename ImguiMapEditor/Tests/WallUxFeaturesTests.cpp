@@ -18,6 +18,7 @@
 #include "Services/Map/WallMaterialSwap.h"
 #include "Services/Preview/PreviewService.h"
 #include "WallUxTestHelpers.h"
+#include "Tests/TestEntry.h"
 #include <filesystem>
 #include <iostream>
 
@@ -339,7 +340,7 @@ void testWallMaterialSwap() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(WallUxFeaturesTests) {
   try {
     testShiftDragDimensionBadge();
     testWallMaterialSwap();

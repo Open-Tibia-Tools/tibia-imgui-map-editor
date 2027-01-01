@@ -27,6 +27,7 @@
 #include "Services/Properties/PropertyValidator.h"
 #include "Services/ViewSettings.h"
 #include "UI/Helpers/BuiltinToolDescriptors.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -567,7 +568,7 @@ void testSpawnValidatorAlternativesPzAndEmptyNpcRadius(const Domain::ItemType *g
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(NpcSpawnAndSplitParityTests) {
   try {
     Domain::ItemType ground{};
     ground.server_id = 100;

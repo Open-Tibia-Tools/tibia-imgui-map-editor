@@ -10,6 +10,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/TilesetService.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <stdexcept>
 #include <cassert>
@@ -29,7 +30,7 @@ bool containsPosition(const std::vector<MapEditor::Domain::Position> &positions,
 }
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DoodadPlanningSmoke) {
   try {
     MapEditor::Brushes::BrushRegistry registry;
     MapEditor::Domain::ChunkedMap map;

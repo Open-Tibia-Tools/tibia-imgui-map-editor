@@ -24,6 +24,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
 #include "WallOcclusionOtbmTest.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -513,7 +514,7 @@ void runAllTests() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(WallOcclusionGlTests) {
   try {
     runAllTests();
     std::cout << "All WallOcclusionGlTests passed.\n";

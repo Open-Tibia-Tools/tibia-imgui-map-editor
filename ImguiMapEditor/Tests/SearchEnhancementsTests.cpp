@@ -22,6 +22,7 @@
 #include "Services/Search/MissingGroundClassifier.h"
 #include "Services/ViewSettings.h"
 #include "Tests/SearchTestFixtures.h"
+#include "Tests/TestEntry.h"
 
 namespace {
 
@@ -583,7 +584,7 @@ void testViewSettingsDefaults() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SearchEnhancementsTests) {
   try {
     testParallelForkJoinDeterminism();
     testMissingGroundChunkMaskAndCrossChunkVoids();

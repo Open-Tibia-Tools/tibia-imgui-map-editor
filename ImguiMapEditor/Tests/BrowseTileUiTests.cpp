@@ -20,6 +20,7 @@
 #include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Windows/BrowseTile/BrowseTileFrameChrome.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -598,7 +599,7 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrowseTileUiTests) {
   try {
     testLifecycleDeferredSelectionAndCommitOnDeactivate();
     testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip();

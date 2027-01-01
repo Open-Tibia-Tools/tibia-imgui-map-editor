@@ -22,6 +22,7 @@
 #include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -714,7 +715,7 @@ void testSpawnTwoColumnRosterAndUnsavedSwitchGuards() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(EntityPropertiesUiTests) {
   try {
     testItemCreatureSpawnAndAbaLifecycle();
     testTeleportEyedropperAndUidDoorConflicts();

@@ -26,6 +26,7 @@
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -676,7 +677,7 @@ void testRandomizeSelectionPreservesGroundEquivalentAndVoidBorders() {
 
 #include "SelectionMetadataTransferTests.h"
 
-int main() {
+TME_TEST_MAIN(SelectionEditRoundTripTests) {
   try {
     testZeroUafAcrossSelectMutateUndoRedoDelete();
     testMoveGroundMultiItemOrderDzMergeAndUndoRedo();

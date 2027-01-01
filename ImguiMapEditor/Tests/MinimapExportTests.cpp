@@ -6,6 +6,7 @@
 #include "Services/Map/MinimapExportService.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <atomic>
 #include <cstdint>
@@ -195,7 +196,7 @@ void testCancelPreservesPreExistingFile() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MinimapExportTests) {
   try {
     testNormalExportReportsMonotonicProgress();
     testCancelLeavesZeroPartialFilesForFormat(MinimapExportFormat::Png, "PNG");

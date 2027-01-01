@@ -16,6 +16,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -629,7 +630,7 @@ void testPartialAndFullNoOpGroundBrushFallback() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SameDiagWallSilhouetteTests) {
   try {
     testDepthKeyPackingAndResolution();
     testSameDiagNeCutoutVsDefaultMode();

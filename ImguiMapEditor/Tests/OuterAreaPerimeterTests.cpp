@@ -4,6 +4,7 @@
 #include "Presentation/Overlays/OuterAreaPerimeterRenderer.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Tests/TestImGuiHarness.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -351,7 +352,7 @@ void testSolidOutsetPerimeterAndMultiFloorSpanDraw() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(OuterAreaPerimeterTests) {
   try {
     testCornerJoinsConvexConcaveHoleAndCheckerboard();
     testWindowedChunkParityVsUnwindowed();

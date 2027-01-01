@@ -11,6 +11,7 @@
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Rendering/Tile/TileIndicatorEmitter.h"
 #include "Services/ClientDataService.h"
+#include "Tests/TestEntry.h"
 
 #include <iostream>
 #include <memory>
@@ -410,7 +411,7 @@ void testVisualElevationAndVisualHooks() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(VisualParityTests) {
   try {
     testCanary12PatternFluidSlots();
     testPodiumDirectionDefaults();

@@ -34,6 +34,7 @@
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <chrono>
 #include <filesystem>
@@ -1719,7 +1720,7 @@ void testScopedCatalogCommitBackupCancelSplitAliasAndImportMonsters() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ImportMapTests) {
   try {
     testDefaultOffsetAndNegativeZClamping();
     testWorkerConstClientDataSafety();

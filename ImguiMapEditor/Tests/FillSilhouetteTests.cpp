@@ -16,6 +16,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/GroundFloodFill.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -601,7 +602,7 @@ void testZoomOutOpaqueFastPathAndStandbyLru() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(FillSilhouetteTests) {
   try {
     TestEnv env;
     env.init();

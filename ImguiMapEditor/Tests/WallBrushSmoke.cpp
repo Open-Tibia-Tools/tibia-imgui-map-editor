@@ -20,6 +20,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Brushes/WallLookupService.h"
 #include "Services/TilesetService.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <algorithm>
 #include <array>
@@ -415,7 +416,7 @@ void requireWallPerformance(ChunkedMap &map, BrushRegistry &registry,
 
 #include "WallBrushCoreCases.h"
 
-int main() {
+TME_TEST_MAIN(WallBrushSmoke) {
   try {
     const fs::path sourceRoot = WALL_SMOKE_SOURCE_DIR;
     const fs::path dataPath = sourceRoot.parent_path() / "data" / "1098";

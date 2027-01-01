@@ -9,6 +9,7 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/Feedback/FeedbackService.h"
+#include "Tests/TestEntry.h"
 
 #include <atomic>
 #include <chrono>
@@ -649,7 +650,7 @@ void testTimeSlicedOwnerExpiryCancelsWithoutCommit() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(OperationCoordinatorTests) {
   try {
     testAtomicProgressChannelThrottleAndScaling();
     testAsyncCompleteAndDeferredOpenTimer();

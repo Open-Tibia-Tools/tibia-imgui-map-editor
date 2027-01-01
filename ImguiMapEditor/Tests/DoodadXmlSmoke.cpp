@@ -1,6 +1,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Xml/DoodadXmlHelper.h"
+#include "Tests/TestEntry.h"
 #include <pugixml.hpp>
 #include <iostream>
 #include <stdexcept>
@@ -14,7 +15,7 @@ void require(bool condition, const std::string &msg) {
 }
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DoodadXmlSmoke) {
   try {
     // 1. Test default draggable is false
     {

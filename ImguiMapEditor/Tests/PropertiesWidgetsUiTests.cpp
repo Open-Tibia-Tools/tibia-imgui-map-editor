@@ -31,6 +31,7 @@
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
 #include "UI/Widgets/Properties/TileStackView.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -653,7 +654,7 @@ void testPropertiesAndContainerGridSlotStyleIntegration() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PropertiesWidgetsUiTests) {
   try {
     testItemCreatureSpawnWidgetsAndSectionLayout();
     testPropertiesAndContainerGridSlotStyleIntegration();

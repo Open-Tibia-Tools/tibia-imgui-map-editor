@@ -39,6 +39,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -724,7 +725,7 @@ void testCreatureRendererAndGeometryKindStrictParity() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SidecarAndInfraRegressionTests) {
   try {
     testMultiTabLoadSidecarCreatureStamping();
     testHybridSpawnAndNpcSidecarLoading();

@@ -37,6 +37,7 @@
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Tests/TestEntry.h"
 
 #include <chrono>
 #include <cstdint>
@@ -1292,7 +1293,7 @@ void testTwoStageAsyncOtbmLoadCommitsMaterialsBeforeMapParsing() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MapLoadErrorPropagationTests) {
   try {
     testClientDataSynchronizerExactErrors();
     testMapOperationHandlerFailureSurfacesAlertAndStartupBanner();

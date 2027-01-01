@@ -12,6 +12,7 @@
 #include "Services/Map/MapSavingService.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <atomic>
@@ -401,7 +402,7 @@ void testAlwaysMakeBackupInPlaceVsSaveAsAndCollisionDeduplication() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(OtbmWriterCancelTests) {
   try {
     testCancelDuringOtbmWritePreservesDisk();
     testCancelDuringSidecarWriteRollsBackAtomicTransaction();

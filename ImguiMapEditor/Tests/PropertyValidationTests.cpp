@@ -9,6 +9,7 @@
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Properties/PropertyValidator.h"
 #include "Tests/PropertiesServiceTestFixture.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -237,7 +238,7 @@ void testPropertyValidatorRules(const PropertyServiceCatalog &cat) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PropertyValidationTests) {
   try {
     PropertyServiceCatalog catalog;
     testUniquenessIndexAndExcludedInstances(catalog);

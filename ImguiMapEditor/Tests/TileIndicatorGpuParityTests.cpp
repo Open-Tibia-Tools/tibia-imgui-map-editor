@@ -21,6 +21,7 @@
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -463,7 +464,7 @@ void runGpuParityTest() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TileIndicatorGpuParityTests) {
   try {
     runGpuParityTest();
     return 0;

@@ -34,6 +34,7 @@
 #include "Tests/TestTempDir.h"
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <atomic>
@@ -715,7 +716,7 @@ size_t testWave5AsyncLoadProgressAndSaveCancel1525(const fs::path &root_dir) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(LocalAssetsTests) {
   try {
     const auto root_dir =
         TestSupport::LocalAssets::requireLocalAssetsRootOrSkip(

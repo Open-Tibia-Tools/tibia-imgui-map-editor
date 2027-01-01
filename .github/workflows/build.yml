@@ -104,7 +104,6 @@ jobs:
 
       - name: Setup ccache
         run: |
-          echo "/usr/lib/ccache" >> $GITHUB_PATH
           mkdir -p ~/.ccache
           ccache --max-size=2G
           ccache --set-config=compression=true
@@ -132,6 +131,8 @@ jobs:
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCMAKE_BUILD_TYPE=Release \
               -DTME_BUILD_BENCHMARKS=OFF \
+              -DTME_BUILD_GPU_TESTS=OFF \
+              -DTME_ENABLE_IPO=${{ github.event_name != 'pull_request' && 'ON' || 'OFF' }} \
               -DCMAKE_INSTALL_RPATH="\$ORIGIN:\$ORIGIN/lib" \
               -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON; then
               exit 0
@@ -145,6 +146,11 @@ jobs:
           done
 
       - name: Build Tibia Map Editor
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: '1'
+          CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+          CCACHE_COMPILERCHECK: content
         run: cmake --build build --parallel
 
       - name: Run headless tests
@@ -219,6 +225,9 @@ jobs:
 
     env:
       VCPKG_DEFAULT_TRIPLET: x64-windows
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: '1'
+      CCACHE_COMPRESS: '1'
       CCACHE_DEPEND: '1'
       CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
       CCACHE_COMPILERCHECK: content
@@ -280,7 +289,7 @@ jobs:
         uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
         with:
           key: ccache-time-${{ runner.os }}-windows2025
-          max-size: 1G
+          max-size: 4G
 
       - name: Configure CMake
         shell: pwsh
@@ -295,6 +304,8 @@ jobs:
             cmake -S ImguiMapEditor -B build -G Ninja `
               -DCMAKE_BUILD_TYPE=Release `
               -DTME_BUILD_BENCHMARKS=OFF `
+              -DTME_BUILD_GPU_TESTS=OFF `
+              -DTME_ENABLE_IPO=${{ github.event_name != 'pull_request' && 'ON' || 'OFF' }} `
               -DCMAKE_CXX_COMPILER=cl `
               -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
               -DVCPKG_TARGET_TRIPLET=x64-windows `
@@ -317,6 +328,11 @@ jobs:
       - name: Run headless tests
         shell: pwsh
         run: ctest --test-dir build -LE gpu --output-on-failure --no-tests=error
+
+      - name: Show ccache stats
+        if: always()
+        shell: pwsh
+        run: ccache --show-stats
 
       - name: Package Windows distribution
         shell: pwsh

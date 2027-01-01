@@ -26,6 +26,7 @@
 #include "UI/Windows/Palettes/TownPaletteView.h"
 #include "UI/Windows/Palettes/WaypointPaletteView.h"
 #include "UI/Windows/Palettes/ZonePaletteView.h"
+#include "Tests/TestEntry.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -379,7 +380,7 @@ void testWaypointDirectDeleteBrushClearAndRmbSafeDeferred() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PaletteHardcodedTests) {
   try {
     testHardcodedPaletteRegistryAndZoneAvailability();
     testPaletteWindowManagerMultiInstanceAndPersistence();

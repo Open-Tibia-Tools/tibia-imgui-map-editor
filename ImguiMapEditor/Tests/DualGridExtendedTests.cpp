@@ -17,6 +17,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/PreviewService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -521,7 +522,7 @@ void testOverlappingPatchBorderFusion() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DualGridExtendedTests) {
   try {
     testConfigDefaultsAndSessionOnly(); testNoStackedDiagonalsAndOverlapGroundProtection();
     testLavaInnerBorderAndOuterInvertWithoutRimGround(); testMountain25DCliffAutoFallback();

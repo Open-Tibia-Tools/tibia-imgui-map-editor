@@ -31,6 +31,7 @@
 #include "Services/Selection/SelectionActions.h"
 #include "Services/TilesetService.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -539,7 +540,7 @@ void testBrushSettingsTomlPersistenceAndLegacyIgnore() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CarpetParityAndOwnershipTests) {
   try {
     const auto d1098 = std::filesystem::path(CARPET_PARITY_SOURCE_DIR).parent_path() / "data" / "1098";
     TinyCollisionEnv tinyEnv;
