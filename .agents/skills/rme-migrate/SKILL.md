@@ -24,11 +24,11 @@ Follow these steps strictly to avoid architectural drift when porting RME code.
 
 ## 2. Check Existing Modules & Active Docs
 - Search `ImguiMapEditor/` before adding files (`Utils/`, `UI/Utils/`, `Rendering/Utils/`, `Services/`, `Brushes/`).
-- Check `docs/INDEX.md` and `docs/parity/` for active specs. **Ignore `docs/archive/**`** as active requirements.
+- Check `docs/INDEX.md` and `docs/architecture/` for active specs.
 - For item metadata, consume final `Domain::ItemType` rows from `Domain::ItemDefinitionStore` - never branch on OTB/SRV/DAT/XML origin outside `Services::ItemDefinitionResolver`.
 
-## 3. Write or Update a Short Parity Contract
-- For any non-trivial feature, add/update `docs/parity/<feature>.md` using [resources/parity-template.md](./resources/parity-template.md) and link it from `docs/INDEX.md`.
+## 3. Capture a Short Parity Checklist (PR / Plan)
+- For any non-trivial feature, fill out [resources/parity-template.md](./resources/parity-template.md) in the PR description or implementation plan (and update `docs/architecture/` + `docs/INDEX.md` only if a lasting architectural invariant changes).
 
 ## 4. Design & Implement Cleanly
 - Respect strict layer boundaries (zero new exceptions; only the frozen 13-entry `PRE_EXISTING_CORE_FWD_ALLOWLIST` in `tools/check_arch.py` exists for legacy `Core/` forward declarations).

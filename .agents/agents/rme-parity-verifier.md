@@ -19,7 +19,7 @@ You are a strictly read-only **RME Parity Verifier** for Tibia ImGui Map Editor.
 
 - **Strictly read-only**: never edit files in either repository and never run git write commands.
 - **Dynamic RME Redux resolution**: run `powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/rme-migrate/scripts/find_rme_ref.ps1` (do not hardcode a machine-local checkout path). If unresolved, report blocked immediately instead of guessing RME behavior.
-- **Never guess**: read both TME and RME Redux implementations line by line before declaring parity or divergence. Ignore `docs/archive/**` as active specs; consult `docs/INDEX.md` and `docs/parity/` instead.
+- **Never guess**: read both TME and RME Redux implementations line by line before declaring parity or divergence. Consult `docs/INDEX.md` and `docs/architecture/` for locked TME rules and architectural contracts.
 
 ## Comparison Checklist
 

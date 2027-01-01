@@ -2,7 +2,7 @@
 
 C++20 / SDL3 / `SDL_GPU` (Vulkan, D3D12, Metal) / HLSL / Dear ImGui (`v1.93.1-docking`) Tibia map editor with **RME parity** as baseline.
 
-Subdirectory rules: [Rendering/AGENTS.md](ImguiMapEditor/Rendering/AGENTS.md), [UI/AGENTS.md](ImguiMapEditor/UI/AGENTS.md), [Services/AGENTS.md](ImguiMapEditor/Services/AGENTS.md), [Tests/AGENTS.md](ImguiMapEditor/Tests/AGENTS.md). Active docs: `docs/INDEX.md`; **never treat `docs/archive/**` as active requirements**.
+Subdirectory rules: [Rendering/AGENTS.md](ImguiMapEditor/Rendering/AGENTS.md), [UI/AGENTS.md](ImguiMapEditor/UI/AGENTS.md), [Services/AGENTS.md](ImguiMapEditor/Services/AGENTS.md), [Tests/AGENTS.md](ImguiMapEditor/Tests/AGENTS.md). Active docs: `docs/INDEX.md`.
 
 ## 1. Core Rules
 
@@ -14,7 +14,7 @@ Subdirectory rules: [Rendering/AGENTS.md](ImguiMapEditor/Rendering/AGENTS.md), [
 - **Plan-then-apply & preview parity**: `AutoborderEngine::planInto(...)` emits a pure `TileDiffList` using `AutoborderScratch` without mutating `ChunkedMap`, shared by `applyPlannedIntentWithHistory()` and `AutoborderBrushPreviewProvider`. Deterministic seeds come from `PreviewService::getCurrentSeed()`.
 - **Single item-metadata source**: only `Services::ItemDefinitionResolver` merges OTB/SRV/DAT/XML into `Domain::ItemDefinitionStore`. Callers never branch on origin.
 - **Generated files (never hand-edit)**: `Services/Brushes/*LookupTable.inc` (`tools/generate_lookup_tables.py --check`); `shaders/compiled/**` and `Rendering/Resources/ShaderMetadata.h` (`tools/compile_shaders.py --check`).
-- **RME parity oracle**: `docs/INDEX.md`, `docs/architecture/ground-brush-pipeline.md`, `docs/parity/`, and read-only RME Redux (resolve via `.agents/skills/rme-migrate/scripts/find_rme_ref.ps1`).
+- **RME parity oracle**: `docs/INDEX.md`, `docs/architecture/ground-brush-pipeline.md`, and read-only RME Redux (resolve via `.agents/skills/rme-migrate/scripts/find_rme_ref.ps1`).
 - **Rule-file cap**: Antigravity truncates rules at 24,000 B; `tools/check_arch.py` enforces `<= 22,000` B on every `AGENTS.md`/`GEMINI.md`. Keep runbooks in `.agents/skills/`.
 
 ## 2. Build, Targets & Tests

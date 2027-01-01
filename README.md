@@ -122,7 +122,7 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[AGENTS.md](AGENTS.md)** before
 1. Keep `python tools/check_arch.py` and `python tools/check_docs.py` green (enforced by CI and `.agents/hooks.json`).
 2. Do not hand-edit `ImguiMapEditor/Services/Brushes/*LookupTable.inc` (update `tools/generate_lookup_tables.py`) or `ImguiMapEditor/shaders/compiled/` / `ImguiMapEditor/Rendering/Resources/ShaderMetadata.h` (run `tools/compile_shaders.py`).
 3. Register new `.cpp` files explicitly in `ImguiMapEditor/CMakeLists.txt` and add standalone `require(...)` tests under `ImguiMapEditor/Tests/`.
-4. For porting features from RME Redux, follow `.agents/skills/rme-migrate/SKILL.md` and document active contracts under `docs/parity/`.
+4. For porting features from RME Redux, follow `.agents/skills/rme-migrate/SKILL.md` and keep `docs/INDEX.md` and `docs/architecture/` aligned when architectural contracts change.
 
 ---
 

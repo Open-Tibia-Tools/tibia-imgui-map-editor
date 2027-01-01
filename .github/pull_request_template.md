@@ -5,7 +5,7 @@
 ## RME Parity Oracle (if applicable)
 
 - [ ] N/A (not an RME parity change)
-- Reference cited (`docs/parity/*.md`, `docs/architecture/*.md`, or RME Redux `source/` file & line):
+- Reference cited (`docs/architecture/*.md` or RME Redux `source/` file & line):
 
 ## Locked Editor Product Rules
 

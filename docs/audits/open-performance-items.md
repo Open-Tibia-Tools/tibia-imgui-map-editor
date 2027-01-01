@@ -12,7 +12,6 @@ test_targets: [MagicWandTests, SelectionServiceTests, ItemDatabaseResolverTest, 
 # Open Hot-Path Performance Items
 
 Distilled list of **still-open** performance items verified against the current codebase on `8092ea9c`.
-The full original December 2026 audit (including resolved items) is archived at `docs/archive/2026-12-completed-plans/performance-antipatterns-audit.md`.
 
 ## Resolved Since Original Audit (Do Not Re-Do)
 

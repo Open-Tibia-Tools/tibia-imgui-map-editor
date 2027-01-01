@@ -48,7 +48,7 @@ ctest --test-dir build-ninja -LE gpu --output-on-failure
 
 ## Architecture & Conventions
 
-- Start with `AGENTS.md` and `docs/INDEX.md` for layer boundaries, locked editor product rules, and active parity docs.
+- Start with `AGENTS.md` and `docs/INDEX.md` for layer boundaries, locked editor product rules, and active architecture docs.
 - UI layout/CTA/toolbar/typography conventions live in `.agents/skills/tme-cta-ui/SKILL.md` and `ImguiMapEditor/UI/AGENTS.md`.
 - Always register new `.cpp` files explicitly in `ImguiMapEditor/CMakeLists.txt` (no `file(GLOB)`).
 - Never hand-edit `ImguiMapEditor/ext/**` or generated files.

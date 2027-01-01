@@ -11,7 +11,7 @@ test_targets: [MapFormatAndZonesTests, TechnicalZoneSpawnTests, DataPacksXmlTest
 
 # Locked Editor Product & Format Rules
 
-This document is the canonical English specification of non-negotiable product rules distilled from the December 2026 14-server and 6-server audits (archived in `docs/archive/2026-12-completed-plans/`). Do not relax or regress any rule below without explicit product sign-off.
+This document is the canonical English specification of non-negotiable product rules distilled from the December 2026 14-server and 6-server audits. Do not relax or regress any rule below without explicit product sign-off.
 
 ---
 
