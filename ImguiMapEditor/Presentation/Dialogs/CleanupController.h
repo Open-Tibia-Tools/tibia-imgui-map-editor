@@ -36,7 +36,7 @@ public:
 
   struct Context {
     Core::ISessionTabProvider *tab_manager = nullptr;
-    Services::ClientDataService *client_data = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     Rendering::RenderingManager *rendering_manager = nullptr;
     Brushes::BrushSystem *brush_system = nullptr;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;

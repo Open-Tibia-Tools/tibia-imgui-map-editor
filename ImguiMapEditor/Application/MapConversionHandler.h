@@ -38,7 +38,7 @@ class MapConversionHandler {
 public:
     MapConversionHandler(
         MapTabManager& tab_manager,
-        Services::ClientDataService* client_data,
+        const Services::ClientDataService* client_data,
         Core::UserFeedback::IOperationRunner& operation_runner);
     
     void convertToServerId();
@@ -53,7 +53,7 @@ public:
         const Domain::ClientVersion* loaded_cv,
         std::function<void(bool accepted)> on_dialog_resolved = nullptr);
     
-    void setClientData(Services::ClientDataService* client_data) {
+    void setClientData(const Services::ClientDataService* client_data) {
         client_data_ = client_data;
         if (!client_data_) {
             file_dialog_owner_.cancelPending();
@@ -86,7 +86,7 @@ private:
         const std::filesystem::path& input_path);
     
     MapTabManager& tab_manager_;
-    Services::ClientDataService* client_data_;
+    const Services::ClientDataService* client_data_;
     Core::UserFeedback::IOperationRunner& operation_runner_;
     Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
     Core::IFileDialogService* file_dialog_service_ = nullptr;

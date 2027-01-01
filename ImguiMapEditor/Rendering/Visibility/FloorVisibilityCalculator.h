@@ -50,7 +50,7 @@ struct FloorVisibilityOptions {
  */
 class FloorVisibilityCalculator {
 public:
-    explicit FloorVisibilityCalculator(Services::ClientDataService* client_data);
+    explicit FloorVisibilityCalculator(const Services::ClientDataService* client_data);
 
     /**
      * Calculate first (topmost) visible floor from camera position using default options.
@@ -116,7 +116,7 @@ public:
         const Domain::TileOverrideList* tile_overrides = nullptr) const;
 
 private:
-    Services::ClientDataService* client_data_;
+    const Services::ClientDataService* client_data_;
 
     struct ResolvedThing {
         const Domain::Item* item = nullptr;

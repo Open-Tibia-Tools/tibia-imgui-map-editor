@@ -42,7 +42,7 @@ bool isBorderCandidate(const Domain::Item *item, const Brushes::BrushRegistry *r
 template <typename BrushT>
 const BrushT *findBrushForItem(const Brushes::BrushRegistry *registry, uint16_t item_id, Brushes::BrushType type) {
   if (!registry) return nullptr;
-  for (Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(item_id)) {
+  for (const Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(item_id)) {
     if (brush && brush->getType() == type) { if (const auto *typed = Brushes::asBrush<BrushT>(brush)) return typed; }
   }
   return nullptr;
@@ -55,7 +55,7 @@ std::vector<const Brushes::WallBrush *> collectConnectedWallBrushes(
   if (!registry || seed->getType() != Brushes::BrushType::Wall) return family;
 
   std::vector<const Brushes::WallBrush *> all_walls;
-  for (Brushes::IBrush *brush : registry->getAllBrushes()) {
+  for (const Brushes::IBrush *brush : registry->getAllBrushes()) {
     if (brush && brush->getType() == Brushes::BrushType::Wall) {
       if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(brush)) all_walls.push_back(wb);
     }
@@ -240,7 +240,7 @@ bool MagicWandTargetResolver::tileHasWallOrDoor(
       return true;
     }
     if (!registry) continue;
-    for (Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(item->getServerId())) {
+    for (const Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(item->getServerId())) {
       if (brush && (brush->getType() == Brushes::BrushType::Wall ||
                     brush->getType() == Brushes::BrushType::Door)) {
         return true;

@@ -41,7 +41,7 @@ namespace {
 
 using namespace Services::Properties;
 
-[[nodiscard]] Services::ClientDataService *
+[[nodiscard]] const Services::ClientDataService *
 resolveClientData(const AppWiringContext &ctx,
                   const AppLogic::EditorSession *session) noexcept {
   if (ctx.version_manager && ctx.version_manager->getClientData()) {

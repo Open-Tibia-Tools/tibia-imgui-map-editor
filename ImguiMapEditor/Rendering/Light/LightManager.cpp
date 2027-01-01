@@ -49,7 +49,7 @@ void copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx, int32_t cy,
 
 } // namespace
 
-LightManager::LightManager(Services::ClientDataService *client_data)
+LightManager::LightManager(const Services::ClientDataService *client_data)
     : client_data_(client_data) {}
 
 LightManager::~LightManager() = default;

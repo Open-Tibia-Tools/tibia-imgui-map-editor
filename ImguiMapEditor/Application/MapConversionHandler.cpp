@@ -22,7 +22,7 @@ namespace AppLogic {
 
 MapConversionHandler::MapConversionHandler(
     MapTabManager& tab_manager,
-    Services::ClientDataService* client_data,
+    const Services::ClientDataService* client_data,
     Core::UserFeedback::IOperationRunner& operation_runner)
     : tab_manager_(tab_manager)
     , client_data_(client_data)

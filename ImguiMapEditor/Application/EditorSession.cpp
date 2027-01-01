@@ -160,7 +160,7 @@ void applyTileDeleteGroups(
 
 EditorSession::EditorSession(std::unique_ptr<Domain::MapInstance> document,
                              SessionID session_id,
-                             Services::ClientDataService *client_data)
+                             const Services::ClientDataService *client_data)
     : document_(std::move(document)),
       selection_service_(
           std::make_unique<Services::Selection::SelectionService>()),

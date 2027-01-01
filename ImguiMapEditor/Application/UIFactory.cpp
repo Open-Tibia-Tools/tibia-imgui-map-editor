@@ -337,7 +337,7 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
   auto *input_ctrl = components.input_controller.get();
   Presentation::WorkspaceController::SessionHooks workspace_hooks{
       .on_client_data_changed =
-          [input_ctrl](Services::ClientDataService *data) {
+          [input_ctrl](const Services::ClientDataService *data) {
             input_ctrl->setClientDataService(data);
           },
       .on_sprite_manager_changed =

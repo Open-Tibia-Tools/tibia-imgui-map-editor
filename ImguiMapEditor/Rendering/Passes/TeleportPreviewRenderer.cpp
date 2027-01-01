@@ -24,7 +24,7 @@ constexpr int64_t kAnimQuantizeMs = 50;
 TeleportPreviewRenderer::TeleportPreviewRenderer(
     GpuDevice &device, GpuPipelineCache &pipelines, GpuStagingRing &staging,
     SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
-    Services::ClientDataService *client_data)
+    const Services::ClientDataService *client_data)
     : device_(device), pipelines_(pipelines), staging_(staging),
       sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
       client_data_(client_data), game_target_(device.handle()),

@@ -18,7 +18,7 @@
 
 namespace MapEditor::Rendering {
 
-MapRenderer::MapRenderer(Services::ClientDataService *client_data,
+MapRenderer::MapRenderer(const Services::ClientDataService *client_data,
                          Services::SpriteManager *sprite_manager)
     : client_data_(client_data), sprite_manager_(sprite_manager) {}
 

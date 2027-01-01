@@ -181,7 +181,7 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
     }
 
     if (!op_running && ctx.replace_mediator) {
-      auto *cd =
+      const auto *cd =
           ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
       ctx.replace_mediator->syncPreviewOverlay(session, cd);
     }
@@ -313,7 +313,7 @@ void RenderOrchestrator::renderEditorState(
   ImGui::BeginDisabled(top_modal_active);
 
   auto *current_map = session ? session->getMap() : nullptr;
-  auto *client_data =
+  const auto *client_data =
       ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
   auto *sprite_manager =
       ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
@@ -423,7 +423,7 @@ void RenderOrchestrator::renderDialogs(
   auto *config = sr ? &sr->getConfig() : nullptr;
   auto *active =
       ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
-  auto *client_data =
+  const auto *client_data =
       ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
   auto *sprite_manager =
       ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
@@ -437,9 +437,12 @@ void RenderOrchestrator::renderDialogs(
   ImGui::BeginDisabled(top_modal_active);
 
   if (!op_running) {
+    auto *mutable_client_data = ctx.version_manager
+                                    ? ctx.version_manager->getMutableClientData()
+                                    : nullptr;
     dialogs.import_controller.processResult({
         .tab_manager = ctx.tab_manager,
-        .client_data = client_data,
+        .client_data = mutable_client_data,
         .client_version = client_version,
         .zone_codecs = zone_codecs,
         .brush_registry =
@@ -458,7 +461,7 @@ void RenderOrchestrator::renderDialogs(
 
     dialogs.import_monsters_controller.processResult(
         {.tab_manager = ctx.tab_manager,
-         .client_data = client_data,
+         .client_data = mutable_client_data,
          .rendering_manager = ctx.rendering_manager,
          .dialog = &dialogs.import_monsters,
          .brush_registry =

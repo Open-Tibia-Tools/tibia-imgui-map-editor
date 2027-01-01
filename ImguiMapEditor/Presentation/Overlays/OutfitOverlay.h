@@ -22,7 +22,7 @@ namespace Rendering {
 struct OutfitRenderParams {
   ImDrawList *draw_list = nullptr;
   const Domain::Outfit *outfit = nullptr;
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   OverlaySpriteCache *overlay_cache = nullptr;
   glm::vec2 screen_pos{0.0f};

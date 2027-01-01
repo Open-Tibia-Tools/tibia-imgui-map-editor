@@ -29,7 +29,7 @@ class GpuPipelineCache;
  */
 class WallOutlineRenderer : public IRenderPass {
 public:
-  explicit WallOutlineRenderer(Services::ClientDataService *client_data);
+  explicit WallOutlineRenderer(const Services::ClientDataService *client_data);
   ~WallOutlineRenderer() override { shutdown(); }
 
   WallOutlineRenderer(const WallOutlineRenderer &) = delete;
@@ -69,7 +69,7 @@ private:
 
   [[nodiscard]] bool ensureBufferCapacity(uint32_t byte_size);
 
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
 
   GpuDevice *device_ = nullptr;
   GpuPipelineCache *pipelines_ = nullptr;
