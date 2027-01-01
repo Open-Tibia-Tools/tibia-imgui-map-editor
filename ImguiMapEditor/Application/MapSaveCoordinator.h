@@ -5,6 +5,7 @@
 #include "Core/Feedback/IOperationRunner.h"
 #include "Core/IFileDialogService.h"
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <vector>
@@ -48,6 +49,7 @@ public:
   void saveActiveMap();
   void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
   void saveActiveMapAs();
+  void saveActiveMapAsGzip();
 
   /**
    * Creates an empty map configured with its resolved 3-axis MapFormatProfile
@@ -95,6 +97,21 @@ public:
 private:
   struct SaveCompletionGuard;
 
+  enum class SaveDialogMode : uint8_t {
+    Save,
+    SaveAs,
+  };
+
+  enum class SaveCompressionMode : uint8_t {
+    PreserveMap,
+    ForceGzip,
+  };
+
+  struct SaveRequestOptions {
+    SaveDialogMode dialog_mode = SaveDialogMode::Save;
+    SaveCompressionMode compression_mode = SaveCompressionMode::PreserveMap;
+  };
+
   [[nodiscard]] bool isSaveBusy(bool reject_during_close_flow) const noexcept;
   [[nodiscard]] EditorSession *
   findSessionById(SessionID session_id, int *out_tab_index = nullptr) const;
@@ -104,11 +121,11 @@ private:
                      const Services::MapSaveResult &save_result) const;
   void performSaveAsync(SessionID session_id,
                         const std::filesystem::path &save_path,
-                        bool is_save_as,
+                        SaveRequestOptions options,
                         std::shared_ptr<SaveCompletionGuard> guard);
   void saveSessionAsAsync(SessionID session_id,
                           std::shared_ptr<SaveCompletionGuard> guard,
-                          bool is_save_as);
+                          SaveRequestOptions options);
 
   MapTabManager &tab_manager_;
   const MapLoadingService &loading_service_;

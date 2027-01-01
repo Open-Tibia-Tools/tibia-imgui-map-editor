@@ -80,6 +80,11 @@ void wireFileAndImportMenuCallbacks(const AppWiringContext &ctx) {
       ops->handleSaveAsMap();
     }
   });
+  menu_bar->setSaveAsGzipMapCallback([ops]() {
+    if (ops) {
+      ops->handleSaveAsGzipMap();
+    }
+  });
   menu_bar->setCloseMapCallback(
       [tabs = ctx.tab_manager, cf = ctx.close_flow]() {
         if (tabs && cf) {

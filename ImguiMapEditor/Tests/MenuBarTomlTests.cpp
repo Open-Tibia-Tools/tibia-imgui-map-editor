@@ -249,12 +249,12 @@ void testActionRegistrarBindings() {
         .callbacks = callbacks,
     });
 
-    require(registrar.actionCount() == 133u,
-            std::format("Expected 133 registered menu actions, got {}.", registrar.actionCount()));
+    require(registrar.actionCount() == 134u,
+            std::format("Expected 134 registered menu actions, got {}.", registrar.actionCount()));
     require(!registrar.hasActiveSession(), "Expected no active session without tab manager.");
 
-    constexpr std::array<std::string_view, 20> kSampleActions = {
-        "NEW", "OPEN", "SWITCH_CLIENT", "UNDO", "REDO", "AUTOMAGIC",
+    constexpr std::array<std::string_view, 21> kSampleActions = {
+        "NEW", "OPEN", "SAVE_AS_GZIP", "SWITCH_CLIENT", "UNDO", "REDO", "AUTOMAGIC",
         "ZOOM_IN", "FIND_ITEM", "SEARCH_ON_MAP_EVERYTHING", "EDIT_TOWNS",
         "MAP_PARITY_VALIDATOR", "SEARCH_ON_SELECTION_EVERYTHING", "BORDER_IS_GROUND",
         "SHOW_ALL_FLOORS", "SHOW_ALL_FLOORS_CLIENT", "UI_TILE_ANIMATION_ALWAYS",
@@ -267,9 +267,11 @@ void testActionRegistrarBindings() {
 
     // Late callback binding must be observed dynamically.
     int new_calls = 0;
+    int save_as_gzip_calls = 0;
     int close_all_calls = 0;
     int switch_calls = 0;
     callbacks.on_new_map = [&]() { ++new_calls; };
+    callbacks.on_save_as_gzip_map = [&]() { ++save_as_gzip_calls; };
     callbacks.on_close_all = [&]() { ++close_all_calls; };
 
     const auto* new_binding = registrar.findAction("NEW");
@@ -279,6 +281,16 @@ void testActionRegistrarBindings() {
             "NEW action hotkey id mismatch.");
     new_binding->execute();
     require(new_calls == 1, "NEW callback did not fire.");
+
+    const auto* gzip_binding = registrar.findAction("SAVE_AS_GZIP");
+    require(gzip_binding != nullptr && gzip_binding->execute,
+            "SAVE_AS_GZIP action missing execute handler.");
+    require(gzip_binding->is_enabled && !gzip_binding->is_enabled(),
+            "SAVE_AS_GZIP action must require an active session.");
+    require(gzip_binding->hotkey_action_id == nullptr,
+            "SAVE_AS_GZIP action must not bind an unrelated hotkey id.");
+    gzip_binding->execute();
+    require(save_as_gzip_calls == 1, "SAVE_AS_GZIP callback did not fire.");
 
     // SWITCH_CLIENT falls back to on_close_all until on_switch_client is set.
     const auto* switch_binding = registrar.findAction("SWITCH_CLIENT");

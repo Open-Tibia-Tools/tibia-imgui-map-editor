@@ -235,6 +235,9 @@ void MapOperationHandler::saveSessionAsync(SessionID session_id,
 void MapOperationHandler::handleSaveAsMap() {
   save_coordinator_->saveActiveMapAs();
 }
+void MapOperationHandler::handleSaveAsGzipMap() {
+  save_coordinator_->saveActiveMapAsGzip();
+}
 
 void MapOperationHandler::handleSaveConvertedCopy(
     SessionID session_id, const Domain::MapFormatProfile &target_profile,

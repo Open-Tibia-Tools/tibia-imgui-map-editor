@@ -54,6 +54,7 @@ struct MenuBarCallbacks {
     ActionCallback on_open_sec_map;
     ActionCallback on_save_map;
     ActionCallback on_save_as_map;
+    ActionCallback on_save_as_gzip_map;
     ActionCallback on_close_map;
     ActionCallback on_import_map;
     ActionCallback on_import_monsters;
