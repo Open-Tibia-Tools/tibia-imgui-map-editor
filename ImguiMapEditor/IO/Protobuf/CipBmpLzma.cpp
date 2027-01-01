@@ -33,14 +33,14 @@ struct LzmaStreamGuard {
     ~LzmaStreamGuard() { lzma_end(&stream); }
 };
 
-struct FileCloser {
+struct CipBmpFileCloser {
     void operator()(std::FILE* fp) const noexcept {
         if (fp) {
             std::fclose(fp);
         }
     }
 };
-using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
+using ScopedCipBmpFile = std::unique_ptr<std::FILE, CipBmpFileCloser>;
 
 [[nodiscard]] uint16_t readLeU16(const uint8_t* ptr) noexcept {
     return static_cast<uint16_t>(ptr[0]) | (static_cast<uint16_t>(ptr[1]) << 8u);
@@ -432,7 +432,7 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
 #else
     raw_file = std::fopen(path.c_str(), "rb");
 #endif
-    ScopedFile file(raw_file);
+    ScopedCipBmpFile file(raw_file);
     if (!file) {
         error = std::format("Failed to open Protobuf sprite sheet '{}'", path_utf8);
         return false;

@@ -29,6 +29,7 @@
 #include "Services/Map/WallMaterialSwap.h"
 #include "Services/Preview/PreviewService.h"
 #include "Domain/Zones/ZoneToolRegistry.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
 
@@ -557,7 +558,7 @@ void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BucketSurfaceAndRoomFillTests) {
   try {
     testRoomOverlayStrategies();
     testSurfaceStrategies();

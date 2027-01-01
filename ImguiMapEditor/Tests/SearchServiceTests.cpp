@@ -22,6 +22,7 @@
 #include "Services/Selection/SelectionService.h"
 #include "Tests/SearchTestFixtures.h"
 #include "UI/Widgets/Search/SearchSlotBadges.h"
+#include "Tests/TestEntry.h"
 
 namespace {
 
@@ -719,7 +720,7 @@ void testSearchControllerLifecycleAndHotkeys() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SearchServiceTests) {
   try {
     testFindItemUniqueActionAndContainers();
     testWriteableTeleportsCreaturesPickupableAndEverything();

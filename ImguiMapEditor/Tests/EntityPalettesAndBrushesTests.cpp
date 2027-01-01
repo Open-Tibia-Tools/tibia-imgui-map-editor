@@ -29,6 +29,7 @@
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/IPreviewProvider.h"
 #include "Domain/Zones/ZoneToolRegistry.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -480,7 +481,7 @@ void testBrushIndicatorPreviews() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(EntityPalettesAndBrushesTests) {
   try {
     ItemFixtures fx;
     testHousesMetricsCrudBrushesAndUndo(fx);

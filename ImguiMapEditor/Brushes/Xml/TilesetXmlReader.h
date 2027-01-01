@@ -5,10 +5,13 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
-#include <pugixml.hpp>
 #include <string>
 #include <unordered_set>
 #include <vector>
+
+namespace pugi {
+class xml_node;
+}
 
 namespace MapEditor::Brushes {
 class BrushRegistry;

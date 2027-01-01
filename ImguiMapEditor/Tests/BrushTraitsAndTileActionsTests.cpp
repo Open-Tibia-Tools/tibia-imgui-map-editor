@@ -36,6 +36,7 @@
 #include "Domain/Zones/ZoneToolRegistry.h"
 #include "Tests/BrushDrawContractTests.h"
 #include "Tests/TestBrushModeHelper.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -613,7 +614,7 @@ void testCancelStrokeAbortsWithoutCommit() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrushTraitsAndTileActionsTests) {
   try {
     testBrushTraitsAndBoolDrawUndraw();
     testExtendedBrushBoolDrawUndraw();

@@ -48,13 +48,13 @@ struct WallPushPullApplyResult {
   std::vector<Domain::Position> changedPositions;
 };
 
-[[nodiscard]] const Brushes::WallBrush *
+[[nodiscard]] const ::MapEditor::Brushes::WallBrush *
 hasMovableWallAt(const Domain::ChunkedMap &map,
-                 Brushes::BrushRegistry &registry,
+                 ::MapEditor::Brushes::BrushRegistry &registry,
                  const Domain::Position &pos);
 
 [[nodiscard]] WallPushPullPlan planWallPushPull(
-    const Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    const Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
     const Domain::Position &origin, const Domain::Position &cursor,
     WallPushAxis lockedAxis = WallPushAxis::None, bool autoBorder = true,
     uint32_t seed = 0, int32_t spanSizeX = 1, int32_t spanSizeY = 1);

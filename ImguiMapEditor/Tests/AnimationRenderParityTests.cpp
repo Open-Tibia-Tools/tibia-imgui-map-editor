@@ -26,6 +26,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -667,7 +668,7 @@ void runParityTests() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(AnimationRenderParityTests) {
   try {
     runParityTests();
     std::cout << "ALL AnimationRenderParityTests PASSED\n";

@@ -19,6 +19,7 @@
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -635,7 +636,7 @@ void testObserverLifetimeAndMapTabCloseOrder() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SelectionServiceTests) {
   try {
     testSelectionRegionToggleSnapshotAndObservers();
     testPointerFreeEntityIdAndStackIntegrity();

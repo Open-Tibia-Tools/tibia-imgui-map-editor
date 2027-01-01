@@ -6,6 +6,7 @@
 #include "IO/Loader/SourceFragments.h"
 #include "IO/OtbReader.h"
 #include "IO/PreviewInteractionsTomlReader.h"
+#include "IO/Readers/DatReaderBase.h"
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/PreviewItemResolver.h"
 #include "Services/GamePreview/PreviewPathfinder.h"
@@ -13,6 +14,7 @@
 #include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -643,7 +645,7 @@ void testAllFourItemDataSources() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PreviewInteractionsTests) {
     try {
         testBundledTomlValidationLayeringAndClear();
         testReal1098OtbAndCanary1525ZeroNameHeuristics();

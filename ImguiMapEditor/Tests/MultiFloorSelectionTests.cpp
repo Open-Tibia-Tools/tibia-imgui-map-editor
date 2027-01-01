@@ -22,6 +22,7 @@
 #include "Services/Selection/SelectionService.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -510,7 +511,7 @@ void testCompensatedRoomAndUpward3DBfs() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MultiFloorSelectionTests) {
   try {
     testFloorVisibilityModeAndPersistence();
     testFindSelectedLowerFloorTile();

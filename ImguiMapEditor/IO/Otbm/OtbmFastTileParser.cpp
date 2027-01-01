@@ -3,6 +3,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Tile.h"
+#include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/Otbm/OtbmTileItemPlacement.h"
 #include <algorithm>
@@ -18,8 +19,6 @@
 namespace MapEditor::IO::OtbmFastDetail {
 namespace {
 
-constexpr uint8_t kNodeStart = 0xFE;
-constexpr uint8_t kNodeEnd = 0xFF;
 constexpr int32_t kMaxWorldCoord = 65535;
 
 void syncOptionalBorderAfterGroundReplace(
@@ -272,14 +271,14 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
     return true;
   }
 
-  if (cur < end && *cur == kNodeStart) {
+  if (cur < end && *cur == NODE_START) {
     if (!parseContainerChildren(cur, end, *item, otbm_ver, client_data, rules,
                                 scratch, warnings, 0)) {
       return wrapInvalidItemChild(item_node_start, cur, end, resolved_id, tile,
                                   scratch, error);
     }
   }
-  if (cur >= end || *cur != kNodeEnd) {
+  if (cur >= end || *cur != NODE_END) {
     error = "Missing closing byte or stray byte in OTBM_ITEM at " +
             formatTilePos(tile.getPosition());
     return false;
@@ -389,7 +388,7 @@ bool parseTileChildren(const uint8_t *&cur, const uint8_t *end,
                        const Domain::EffectiveFormatRules &rules,
                        bool last_ground_wins_always, Domain::Tile &tile,
                        OtbmWorkerBatch &batch) {
-  while (cur < end && *cur == kNodeStart) {
+  while (cur < end && *cur == NODE_START) {
     const uint8_t *child_node_start = cur;
     ++cur;
     FastPayload child = readNodePayload(cur, end, batch.scratch);
@@ -414,7 +413,7 @@ bool parseTileChildren(const uint8_t *&cur, const uint8_t *end,
     } else if (const IZoneCodec *custom_codec =
                    zone_codecs ? zone_codecs->findByOtbmTileNode(child_type)
                                : nullptr;
-               custom_codec && cur < end && *cur == kNodeEnd) {
+               custom_codec && cur < end && *cur == NODE_END) {
       std::vector<uint8_t> payload(child.data + child.pos,
                                    child.data + child.size);
       batch.positions_with_zones.insert(pos);
@@ -501,7 +500,7 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         const Domain::EffectiveFormatRules &rules,
                         OtbmWorkerBatch &batch) {
   const uint8_t *cur = start;
-  if (cur >= end || *cur != kNodeStart) {
+  if (cur >= end || *cur != NODE_START) {
     batch.error = "Invalid TileArea start byte";
     return false;
   }
@@ -528,7 +527,7 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
   const bool last_duplicate_tile_wins = Domain::hasFlag(
       rules.stack_quirks, Domain::StackOrderQuirks::LastDuplicateTileWins);
 
-  while (cur < end && *cur == kNodeStart) {
+  while (cur < end && *cur == NODE_START) {
     ++cur;
     FastPayload tp = readNodePayload(cur, end, batch.scratch);
 
@@ -632,7 +631,7 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
       return false;
     }
 
-    if (cur >= end || *cur != kNodeEnd) {
+    if (cur >= end || *cur != NODE_END) {
       batch.error = "Missing closing byte or stray byte in tile node at " +
                     formatTilePos(pos);
       return false;
@@ -648,7 +647,7 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
     batch.item_count += countItemsOnTile(*tile);
   }
 
-  if (cur >= end || *cur != kNodeEnd) {
+  if (cur >= end || *cur != NODE_END) {
     batch.error = "Missing closing byte or stray byte in OTBM_TILE_AREA node";
     return false;
   }

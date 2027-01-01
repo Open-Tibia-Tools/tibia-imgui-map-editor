@@ -21,8 +21,6 @@ namespace MapEditor::IO {
 namespace {
 
 constexpr int kMaxConvertDepth = 512;
-constexpr uint8_t kNodeStart = 0xFE;
-constexpr uint8_t kNodeEnd = 0xFF;
 
 struct DeferredInlineItem {
   uint16_t item_id = 0;
@@ -456,7 +454,7 @@ void rewriteOtbmNodeTree(const uint8_t *&cur, const uint8_t *end,
     ctx.error = "OTBM node nesting depth exceeded maximum (512)";
     return;
   }
-  if (cur >= end || *cur != kNodeStart) {
+  if (cur >= end || *cur != NODE_START) {
     ctx.error = "Truncated or malformed OTBM input stream";
     return;
   }
@@ -522,14 +520,14 @@ void rewriteOtbmNodeTree(const uint8_t *&cur, const uint8_t *end,
       writer.writeU8(di.v1_count);
       writer.endNode();
     }
-    while (cur < end && *cur == kNodeStart) {
+    while (cur < end && *cur == NODE_START) {
       rewriteOtbmNodeTree(cur, end, writer, ctx, depth + 1);
       if (!ctx.error.empty()) {
         break;
       }
     }
     if (ctx.error.empty()) {
-      if (cur >= end || *cur != kNodeEnd) {
+      if (cur >= end || *cur != NODE_END) {
         ctx.error = "Truncated or malformed OTBM input stream";
       } else {
         ++cur;

@@ -22,10 +22,12 @@
 #include "Tests/TestTempDir.h"
 #include "Tests/XmlLoadersFoundationExtraTests.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <pugixml.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -496,7 +498,7 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(XmlLoadersFoundationTests) {
   try {
     TestHarness::ScopedTempDir tmpDir("tme_xml_loaders_foundation");
     const fs::path &tmp = tmpDir.path;

@@ -11,9 +11,11 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <spdlog/spdlog.h>
+#include <toml++/toml.hpp>
 
 namespace MapEditor {
 namespace Services {
@@ -94,17 +96,101 @@ toml::table* walkParentConstOrMutable(toml::table& root,
 
 } // namespace
 
+struct ConfigService::Impl {
+    toml::table config;
+
+    [[nodiscard]] const toml::node* findNode(std::string_view key) const {
+        const auto segments = splitPath(key);
+        if (segments.empty()) {
+            return nullptr;
+        }
+
+        if (segments.size() == 1) {
+            if (const auto* general = config.get(kDefaultSection)) {
+                if (const auto* general_tbl = general->as_table()) {
+                    if (const auto* found = general_tbl->get(segments[0])) {
+                        return found;
+                    }
+                }
+            }
+            return config.get(segments[0]);
+        }
+
+        return walkSegmentsConst(config, segments);
+    }
+
+    std::pair<toml::table*, std::string> resolveParentTableForWrite(std::string_view key) {
+        auto segments = splitPath(key);
+        if (segments.empty()) {
+            return {nullptr, {}};
+        }
+
+        if (segments.size() == 1) {
+            segments.insert(segments.begin(), kDefaultSection);
+        }
+
+        toml::table* parent = walkParentConstOrMutable(config, segments, /*create_missing=*/true);
+        return {parent, std::string(segments.back())};
+    }
+
+    std::pair<toml::table*, std::string> resolveParentTableForArrayWrite(std::string_view key) {
+        const auto segments = splitPath(key);
+        if (segments.empty()) {
+            return {nullptr, {}};
+        }
+
+        if (segments.size() == 1) {
+            return {&config, std::string(segments[0])};
+        }
+
+        toml::table* parent = walkParentConstOrMutable(config, segments, /*create_missing=*/true);
+        return {parent, std::string(segments.back())};
+    }
+};
+
+ConfigService::ConfigService() : impl_(std::make_unique<Impl>()) {}
+
 ConfigService::ConfigService(std::filesystem::path config_path)
-    : config_path_(std::move(config_path)) {}
+    : impl_(std::make_unique<Impl>()),
+      config_path_(std::move(config_path)) {}
 
 ConfigService::ConfigService(const StoragePaths& storage_paths)
-    : storage_paths_(storage_paths),
+    : impl_(std::make_unique<Impl>()),
+      storage_paths_(storage_paths),
       config_path_(storage_paths.getConfigTomlPath()) {}
 
 ConfigService::~ConfigService() {
-    if (dirty_ && !config_path_.empty()) {
+    if (dirty_ && !config_path_.empty() && impl_) {
         save();
     }
+}
+
+ConfigService::ConfigService(ConfigService&& other) noexcept
+    : impl_(std::move(other.impl_)),
+      storage_paths_(std::move(other.storage_paths_)),
+      config_path_(std::move(other.config_path_)),
+      dirty_(other.dirty_),
+      imgui_ini_path_(std::move(other.imgui_ini_path_)) {
+    other.dirty_ = false;
+    other.config_path_.clear();
+    other.imgui_ini_path_.clear();
+}
+
+ConfigService& ConfigService::operator=(ConfigService&& other) noexcept {
+    if (this != &other) {
+        if (dirty_ && !config_path_.empty() && impl_) {
+            save();
+        }
+        impl_ = std::move(other.impl_);
+        storage_paths_ = std::move(other.storage_paths_);
+        config_path_ = std::move(other.config_path_);
+        dirty_ = other.dirty_;
+        imgui_ini_path_ = std::move(other.imgui_ini_path_);
+        other.dirty_ = false;
+        other.config_path_.clear();
+        other.imgui_ini_path_.clear();
+    }
+    return *this;
 }
 
 bool ConfigService::load() {
@@ -117,7 +203,7 @@ bool ConfigService::load() {
     if (!std::filesystem::exists(config_path_, ec) || ec) {
         spdlog::info("Config file does not exist, using defaults: {}",
                      Utils::fromUtf8Path(config_path_));
-        config_ = toml::table{};
+        impl_->config = toml::table{};
         dirty_ = false;
         return true;
     }
@@ -130,19 +216,19 @@ bool ConfigService::load() {
             return false;
         }
 
-        config_ = toml::parse(file, config_path_utf8);
+        impl_->config = toml::parse(file, config_path_utf8);
         dirty_ = false;
         spdlog::info("Loaded config from: {}", config_path_utf8);
         return true;
     } catch (const toml::parse_error& e) {
         spdlog::error("Failed to parse TOML config '{}': {}",
                       config_path_utf8, e.description());
-        config_ = toml::table{};
+        impl_->config = toml::table{};
         return false;
     } catch (const std::exception& e) {
         spdlog::error("Failed to load config '{}': {}",
                       config_path_utf8, e.what());
-        config_ = toml::table{};
+        impl_->config = toml::table{};
         return false;
     }
 }
@@ -158,7 +244,7 @@ bool ConfigService::save() {
         std::ostringstream oss;
         constexpr auto flags =
             toml::toml_formatter::default_flags & ~toml::format_flags::allow_literal_strings;
-        oss << toml::toml_formatter(config_, flags) << '\n';
+        oss << toml::toml_formatter(impl_->config, flags) << '\n';
 
         const auto write_result = IO::writeFileAtomically(
             config_path_, oss.str(), /*create_backup=*/false);
@@ -183,69 +269,110 @@ void ConfigService::setConfigPath(const std::filesystem::path& path) {
     imgui_ini_path_.clear();
 }
 
-const toml::node* ConfigService::findNode(std::string_view key) const {
-    const auto segments = splitPath(key);
-    if (segments.empty()) {
-        return nullptr;
-    }
+bool ConfigService::getBool(std::string_view key, bool default_value) const {
+    const toml::node* node = impl_->findNode(key);
+    return node ? node->value<bool>().value_or(default_value) : default_value;
+}
 
-    if (segments.size() == 1) {
-        if (const auto* general = config_.get(kDefaultSection)) {
-            if (const auto* general_tbl = general->as_table()) {
-                if (const auto* found = general_tbl->get(segments[0])) {
-                    return found;
-                }
-            }
+int64_t ConfigService::getInt64(std::string_view key, int64_t default_value) const {
+    const toml::node* node = impl_->findNode(key);
+    return node ? node->value<int64_t>().value_or(default_value) : default_value;
+}
+
+double ConfigService::getDouble(std::string_view key, double default_value) const {
+    const toml::node* node = impl_->findNode(key);
+    return node ? node->value<double>().value_or(default_value) : default_value;
+}
+
+std::string ConfigService::getString(std::string_view key,
+                                     const std::string& default_value) const {
+    const toml::node* node = impl_->findNode(key);
+    return node ? node->value<std::string>().value_or(default_value) : default_value;
+}
+
+std::vector<std::string> ConfigService::getStringList(
+    std::string_view key, const std::vector<std::string>& default_value) const {
+    const toml::node* node = impl_->findNode(key);
+    if (!node) {
+        return default_value;
+    }
+    const auto* arr = node->as_array();
+    if (!arr) {
+        return default_value;
+    }
+    std::vector<std::string> result;
+    result.reserve(arr->size());
+    for (const auto& elem : *arr) {
+        if (auto str = elem.value<std::string>()) {
+            result.push_back(std::move(*str));
         }
-        return config_.get(segments[0]);
     }
-
-    return walkSegmentsConst(config_, segments);
+    return result;
 }
 
-std::pair<toml::table*, std::string>
-ConfigService::resolveParentTableForWrite(std::string_view key) {
-    auto segments = splitPath(key);
-    if (segments.empty()) {
-        return {nullptr, {}};
+void ConfigService::setBool(std::string_view key, bool value) {
+    auto [table, leaf] = impl_->resolveParentTableForWrite(key);
+    if (!table || leaf.empty()) {
+        return;
     }
-
-    if (segments.size() == 1) {
-        segments.insert(segments.begin(), kDefaultSection);
-    }
-
-    toml::table* parent = walkParentConstOrMutable(config_, segments, /*create_missing=*/true);
-    return {parent, std::string(segments.back())};
+    table->insert_or_assign(leaf, value);
+    dirty_ = true;
 }
 
-std::pair<toml::table*, std::string>
-ConfigService::resolveParentTableForArrayWrite(std::string_view key) {
-    const auto segments = splitPath(key);
-    if (segments.empty()) {
-        return {nullptr, {}};
+void ConfigService::setInt64(std::string_view key, int64_t value) {
+    auto [table, leaf] = impl_->resolveParentTableForWrite(key);
+    if (!table || leaf.empty()) {
+        return;
     }
-
-    if (segments.size() == 1) {
-        return {&config_, std::string(segments[0])};
-    }
-
-    toml::table* parent = walkParentConstOrMutable(config_, segments, /*create_missing=*/true);
-    return {parent, std::string(segments.back())};
+    table->insert_or_assign(leaf, value);
+    dirty_ = true;
 }
 
-const toml::array* ConfigService::getArray(std::string_view key) const {
+void ConfigService::setDouble(std::string_view key, double value) {
+    auto [table, leaf] = impl_->resolveParentTableForWrite(key);
+    if (!table || leaf.empty()) {
+        return;
+    }
+    table->insert_or_assign(leaf, value);
+    dirty_ = true;
+}
+
+void ConfigService::setString(std::string_view key, std::string_view value) {
+    auto [table, leaf] = impl_->resolveParentTableForWrite(key);
+    if (!table || leaf.empty()) {
+        return;
+    }
+    table->insert_or_assign(leaf, std::string(value));
+    dirty_ = true;
+}
+
+void ConfigService::setStringList(std::string_view key,
+                                  const std::vector<std::string>& value) {
+    auto [table, leaf] = impl_->resolveParentTableForWrite(key);
+    if (!table || leaf.empty()) {
+        return;
+    }
+    toml::array arr;
+    for (const auto& item : value) {
+        arr.push_back(item);
+    }
+    table->insert_or_assign(leaf, std::move(arr));
+    dirty_ = true;
+}
+
+const void* ConfigService::getArrayErased(std::string_view key) const {
     const auto segments = splitPath(key);
     if (segments.empty()) {
         return nullptr;
     }
 
     if (segments.size() == 1) {
-        if (const auto* root_node = config_.get(segments[0])) {
+        if (const auto* root_node = impl_->config.get(segments[0])) {
             if (const auto* arr = root_node->as_array()) {
                 return arr;
             }
         }
-        if (const auto* general = config_.get(kDefaultSection)) {
+        if (const auto* general = impl_->config.get(kDefaultSection)) {
             if (const auto* general_tbl = general->as_table()) {
                 if (const auto* node = general_tbl->get(segments[0])) {
                     return node->as_array();
@@ -255,21 +382,22 @@ const toml::array* ConfigService::getArray(std::string_view key) const {
         return nullptr;
     }
 
-    const toml::node* node = walkSegmentsConst(config_, segments);
+    const toml::node* node = walkSegmentsConst(impl_->config, segments);
     return node ? node->as_array() : nullptr;
 }
 
-void ConfigService::setArray(std::string_view key, toml::array value) {
-    auto [table, leaf] = resolveParentTableForArrayWrite(key);
-    if (!table || leaf.empty()) {
+void ConfigService::setArrayErased(std::string_view key, void* moved_toml_array) {
+    auto [table, leaf] = impl_->resolveParentTableForArrayWrite(key);
+    if (!table || leaf.empty() || !moved_toml_array) {
         return;
     }
-    table->insert_or_assign(leaf, std::move(value));
+    auto* arr = static_cast<toml::array*>(moved_toml_array);
+    table->insert_or_assign(leaf, std::move(*arr));
     dirty_ = true;
 }
 
 bool ConfigService::contains(const std::string& key) const {
-    return findNode(key) != nullptr;
+    return impl_->findNode(key) != nullptr;
 }
 
 void ConfigService::remove(const std::string& key) {
@@ -280,13 +408,13 @@ void ConfigService::remove(const std::string& key) {
 
     bool erased = false;
     if (segments.size() == 1) {
-        if (auto* general = config_.get(kDefaultSection)) {
+        if (auto* general = impl_->config.get(kDefaultSection)) {
             if (auto* general_tbl = general->as_table()) {
                 erased |= general_tbl->erase(segments[0]) > 0;
             }
         }
-        erased |= config_.erase(segments[0]) > 0;
-    } else if (auto* parent = walkParentConstOrMutable(config_, segments, /*create_missing=*/false)) {
+        erased |= impl_->config.erase(segments[0]) > 0;
+    } else if (auto* parent = walkParentConstOrMutable(impl_->config, segments, /*create_missing=*/false)) {
         erased |= parent->erase(segments.back()) > 0;
     }
 

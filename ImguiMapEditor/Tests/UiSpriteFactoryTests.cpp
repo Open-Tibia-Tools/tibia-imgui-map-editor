@@ -19,6 +19,7 @@
 #include "Tests/TestTempDir.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "Utils/ImageBlending.h"
+#include "Tests/TestEntry.h"
 
 #include <cmath>
 #include <cstdint>
@@ -616,7 +617,7 @@ void testRasterizerSprSeamsAndStoragePaths() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(UiSpriteFactoryTests) {
   try {
     testFluidAndPatterns();
     testItemFactoryAndBlending();

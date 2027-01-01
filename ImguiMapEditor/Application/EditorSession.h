@@ -1,12 +1,12 @@
 #pragma once
 #include "Core/IEditorSessionView.h"
+#include "Core/SessionId.h"
 #include "Domain/CopyBuffer.h"
 #include "Domain/GamePreviewState.h"
 #include "Domain/MapBrushSessionState.h"
 #include "Domain/MapInstance.h"
 #include "Domain/MinimapViewState.h"
 #include "Domain/Search/SearchSessionState.h"
-#include "Rendering/Frame/RenderingManager.h" // For SessionID
 #include "Services/Preview/PreviewService.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Search/SearchResultLiveTracker.h"
@@ -43,7 +43,7 @@ namespace AppLogic {
  */
 class EditorSession : public Core::IEditorSessionView {
 public:
-  using SessionID = MapEditor::Rendering::RenderingManager::SessionID;
+  using SessionID = MapEditor::Core::SessionID;
 
   explicit EditorSession(std::unique_ptr<Domain::MapInstance> document,
                          SessionID session_id,

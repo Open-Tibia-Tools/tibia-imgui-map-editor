@@ -24,6 +24,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -644,7 +645,7 @@ void testDualFlagOnTopRendersOnceAboveCreature(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(RenderCacheParityTests) {
   try {
     testFlatHashMapAndSet();
     testDomainStoreAndChunkedFloor();

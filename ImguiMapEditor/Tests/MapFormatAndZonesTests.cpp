@@ -23,6 +23,7 @@
 #include "Services/Map/MapSavingService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Domain/Zones/ZoneToolRegistry.h"
+#include "Tests/TestEntry.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -363,7 +364,7 @@ void testWorkspaceMappingIntentLifecycle() {
 
 #include "MapFormatZoneProofTests.h"
 
-int main() {
+TME_TEST_MAIN(MapFormatAndZonesTests) {
   try {
     TempDirGuard tmp("tme-map-format-and-zones-tests");
     const ItemDefinitionStore store = makeStore();

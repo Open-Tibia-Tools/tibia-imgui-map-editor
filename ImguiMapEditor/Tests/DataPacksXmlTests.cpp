@@ -18,6 +18,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionPersistence.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -598,7 +599,7 @@ void testCarpetAndTableDataPackParity(const fs::path &dataRoot) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DataPacksXmlTests) {
   try {
     const fs::path sourceDir(DATA_PACKS_TESTS_SOURCE_DIR);
     const fs::path dataRoot = sourceDir.parent_path() / "data";

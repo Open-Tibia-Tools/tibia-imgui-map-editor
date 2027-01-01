@@ -13,6 +13,7 @@
 #include "Rendering/Visibility/FloorVisibilityCalculator.h"
 #include "Services/ClientDataService.h"
 #include "Services/LightingPolicy.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -553,7 +554,7 @@ void testIngameFloorFade() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(LightingParityTests) {
   try {
     testPaletteAndPreviewLightMapFalloff();
     testLightingPolicy();

@@ -54,6 +54,7 @@
 #include "Services/TilesetService.h"
 #include "Core/KeyCodes.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Tests/TestEntry.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -73,7 +74,7 @@ namespace fs = std::filesystem;
 #include "BrushSmokeFeatures.h"
 #include "BrushSmokeUndoDoor.h"
 
-int main() {
+TME_TEST_MAIN(BrushSmoke) {
   try {
     const fs::path sourceRoot = BRUSH_SMOKE_SOURCE_DIR;
     const fs::path dataPath = sourceRoot.parent_path() / "data" / "1098";

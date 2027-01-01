@@ -19,6 +19,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -524,7 +525,7 @@ void testWallDecorationBrushTargetResolution() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MagicWandSilhouetteTests) {
   try {
     testHangableWallCandleOffsetAndSilhouettes();
     testAdjacentBushesOccludedSilhouettesAndStepInvalidation();

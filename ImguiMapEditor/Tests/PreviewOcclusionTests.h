@@ -6,10 +6,12 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
 #include <cstdint>
+#include <toml++/toml.hpp>
 #include <vector>
 
 namespace {
@@ -332,10 +334,10 @@ inline void testCollectorBoundsAndEdgeCases() {
   TechnicalItemRegistry techReg;
   {
     ConfigService techCfg;
-    techCfg.setArray("technical_items.invisible_walls.server_ids",
-                     toml::array{402});
-    techCfg.setArray("technical_items.invisible_walls.client_ids",
-                     toml::array{});
+    setConfigArray(techCfg, "technical_items.invisible_walls.server_ids",
+                   toml::array{402});
+    setConfigArray(techCfg, "technical_items.invisible_walls.client_ids",
+                   toml::array{});
     techReg.loadFromConfig(techCfg);
   }
   collectPreviewSeOccluders(invTiles, {19, 19, 7}, &techMap, &cd, scratch, &techReg);

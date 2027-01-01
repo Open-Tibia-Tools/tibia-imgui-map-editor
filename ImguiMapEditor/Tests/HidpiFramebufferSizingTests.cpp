@@ -21,6 +21,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -531,7 +532,7 @@ void testIngameAndTeleportPreviewRendererHidpi(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(HidpiFramebufferSizingTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     const std::filesystem::path shader_dir =

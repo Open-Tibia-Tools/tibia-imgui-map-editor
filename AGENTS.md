@@ -22,7 +22,7 @@ Subdirectory rules: [Rendering/AGENTS.md](ImguiMapEditor/Rendering/AGENTS.md), [
 All source lives in `ImguiMapEditor/` (no `src/`). `ImguiMapEditor/CMakeLists.txt` lists `.cpp` files **explicitly** (no `file(GLOB)`).
 
 - **Libraries**: `TibiaMapEditorEngine` (ImGui-free: `Domain`, `IO`, `Services`, `Brushes`, `Rendering`) and `TibiaMapEditorCore` (Platform/App/Controllers/Presentation/UI + ImGui); `TibiaMapEditor` and CTest targets link `TibiaMapEditorCore`.
-- **Windows builds**: `build_ninja.bat` (x64 Release, Ninja, vcpkg, auto-detects `ccache`; outputs `build-ninja/TibiaMapEditor.exe` + root `compile_commands.json`). Fast worktree commands:
+- **Windows builds**: `build_ninja.bat` (fast dev default: app-only, `IPO=OFF`, shared `%LOCALAPPDATA%\tme-cache` vcpkg/ImGui/ccache, `lld-link`; pass `--full` for tests + benchmarks + `IPO=ON`, uncached). Outputs `build-ninja/TibiaMapEditor.exe` + root `compile_commands.json`. Fast worktree commands:
   ```powershell
   .\tools\bootstrap_worktree.ps1 -BuildCore -MaxParallelJobs 4
   .\tools\build.ps1 TibiaMapEditorCore
@@ -30,13 +30,13 @@ All source lives in `ImguiMapEditor/` (no `src/`). `ImguiMapEditor/CMakeLists.tx
   .\tools\build.ps1 -AllTests -Headless -Test
   .\tools\build.ps1 -App
   ```
-- **Presets / Linux**: `ImguiMapEditor/CMakePresets.json` (`x64-Debug`, `x64-Release`, `x64-Release-Fast`), `ImguiMapEditor/BUILD.md`.
-- **Tests**: standalone `require(...)` executables via `add_tme_test(...)` (164 total; 18 `gpu`, 2 `local_assets` returning 77 when `TME_TESTY_DIR` is unset):
+- **Presets / Linux**: `ImguiMapEditor/CMakePresets.json` (`x64-Dev`/`build-dev`, `x64-Debug`, `x64-Release`, `x64-Release-Fast`), `ImguiMapEditor/BUILD.md`.
+- **Tests**: standalone `require(...)` tests via `Tests/TestEntry.h` (`TME_TEST_MAIN(<Name>)`) and `add_tme_test(...)` (164 total; 18 `gpu`, 2 `local_assets` returning 77 when `TME_TESTY_DIR` is unset). With `TME_CONSOLIDATE_TESTS=ON` (default), tests compile into 4 runners (`TmeEngineTestsRunner`, `TmeEngineGpuTestsRunner`, `TmeCoreTestsRunner`, `TmeCoreGpuTestsRunner`) with per-test alias targets and `ENGINE_ONLY` support:
   ```powershell
   ctest --test-dir build-ninja --output-on-failure         # all
   ctest --test-dir build-ninja -LE gpu --output-on-failure # headless
   ```
-- **Compiler & CI**: `CMAKE_CXX_STANDARD 20` (`REQUIRED ON`), `/W3 /we4715 /external:anglebrackets /external:W0` (MSVC), `-Wall -Wextra -Werror=return-type` (GCC/Clang). `PchEngine.h`/`PchUi.h` are `PRIVATE` (keep files self-contained). `TME_UNITY_BUILD=OFF`. `TibiaMapEditorAssets` syncs `clients_templates.toml`, `shaders/`, FontAwesome, `../assets/`, `../data/`. CI (`.github/workflows/build.yml`) runs `check_arch.py`, `python-tests`, and `ctest -LE gpu` on `ubuntu-26.04` and `windows-2025`.
+- **Compiler & CI**: `CMAKE_CXX_STANDARD 20` (`REQUIRED ON`), `/W3 /we4715 /external:anglebrackets /external:W0` (MSVC), `-Wall -Wextra -Werror=return-type` (GCC/Clang). `PchEngine.h`/`PchUi.h` are `PRIVATE` (keep files self-contained). Build options: `TME_USE_LLD=ON`, `TME_BUILD_GPU_TESTS=ON`, `TME_CONSOLIDATE_TESTS=ON`, `TME_UNITY_BUILD=OFF`. `TibiaMapEditorAssets` runs `tools/sync_assets.py` (stat-cached). CI (`.github/workflows/build.yml`) runs `check_arch.py`, `python-tests`, `ctest -LE gpu`, and software-GPU pilot tests on `ubuntu-26.04` and `windows-2025` (IPO on `main`/tags/`workflow_dispatch`).
 
 ## 3. Layout & Layer Rules
 

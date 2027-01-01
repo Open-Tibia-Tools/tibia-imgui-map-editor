@@ -3,6 +3,7 @@
 #include "IO/Protobuf/CipBmpLzma.h"
 #include "IO/Protobuf/ProtobufSpriteStore.h"
 #include "IO/Protobuf/ProtobufToDatConverter.h"
+#include "Tests/TestEntry.h"
 #include <lzma.h>
 #include <array>
 #include <atomic>
@@ -511,7 +512,7 @@ void testAppearancesAndConverter(const fs::path& assetsDir) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ProtobufAssetsTests) {
     try {
         TempDirGuard tmp("tme-protobuf-assets-tests");
         testCatalogAndSpriteStore(tmp.path);

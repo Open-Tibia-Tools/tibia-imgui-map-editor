@@ -27,6 +27,7 @@
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
 #include "Tests/TestImGuiHarness.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -397,7 +398,7 @@ void testCreatureEraserAndSemanticZoneSeparation() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ModernErasePreviewTests) {
   try {
     testDoodadCtrlMixed3x3EraseFootprint();
     testRawCtrlEraseRemovedItemsAndSpriteSilhouette();

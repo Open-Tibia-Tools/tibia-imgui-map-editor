@@ -50,11 +50,11 @@ public:
   MissingGroundClassifier(
       const Domain::ChunkedMap &map,
       const Domain::ItemDefinitionStore *item_store,
-      const Brushes::BrushRegistry *brush_registry = nullptr);
+      const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr);
 
   void prepare(const Domain::ChunkedMap &map,
                const Domain::ItemDefinitionStore *item_store,
-               const Brushes::BrushRegistry *brush_registry = nullptr);
+               const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr);
 
   /**
    * Refreshes town temple positions and zone store pointer without rebuilding
@@ -66,7 +66,7 @@ public:
 
   [[nodiscard]] bool
   isPreparedFor(const Domain::ItemDefinitionStore *item_store,
-                const Brushes::BrushRegistry *brush_registry) const noexcept {
+                const ::MapEditor::Brushes::BrushRegistry *brush_registry) const noexcept {
     return prepared_ && item_store_ == item_store &&
            brush_registry_ == brush_registry;
   }
@@ -196,7 +196,7 @@ private:
       std::vector<MissingGroundHit> &out_hits) const;
 
   const Domain::ItemDefinitionStore *item_store_ = nullptr;
-  const Brushes::BrushRegistry *brush_registry_ = nullptr;
+  const ::MapEditor::Brushes::BrushRegistry *brush_registry_ = nullptr;
   const Domain::IZoneStore *zone_store_ = nullptr;
   bool prepared_ = false;
   std::vector<uint8_t> item_roles_;

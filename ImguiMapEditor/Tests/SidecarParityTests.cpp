@@ -28,6 +28,7 @@
 #include "Services/Map/SpawnValidatorService.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -886,7 +887,7 @@ void testWave3SidecarAndFormatRegressions(const fs::path &root,
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SidecarParityTests) {
   try {
     TestHarness::ScopedTempDir tmp("tme_w2b_sidecar_parity");
     const ItemDefinitionStore store = makeStore();

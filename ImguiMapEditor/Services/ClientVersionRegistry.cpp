@@ -16,7 +16,7 @@ namespace Services {
 
 namespace {
 
-bool isRegularFile(const std::filesystem::path &p) {
+bool isRegistryRegularFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::is_regular_file(p, ec) && !ec;
 }
@@ -50,7 +50,7 @@ bool hasPackMaterials(const std::filesystem::path &data_root,
                       std::string_view dir_name,
                       const StoragePaths &storage_paths) {
   const auto dir = resolveDirInRoot(data_root, dir_name, storage_paths);
-  return !dir.empty() && isRegularFile(dir / "materials.xml");
+  return !dir.empty() && isRegistryRegularFile(dir / "materials.xml");
 }
 
 } // namespace

@@ -22,6 +22,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/CanaryNpcParityCases.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 
 #include <chrono>
 #include <cstdint>
@@ -581,7 +582,7 @@ void testOtbm5HeaderHybridSidecarsAndSpawnReader(const fs::path &root) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CanaryNpcParityTests) {
   try {
     TestHarness::ScopedTempDir tmp("canary_npc_parity");
     testTownCameraCenterParity(tmp.path);

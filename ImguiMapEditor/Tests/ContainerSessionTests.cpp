@@ -15,6 +15,7 @@
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Properties/PropertyValidator.h"
 #include "Tests/PropertiesServiceTestFixture.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -511,7 +512,7 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ContainerSessionTests) {
   try {
     PropertyServiceCatalog catalog;
     testContainerSessionStackAndAtomicCommit(catalog);

@@ -14,6 +14,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/TilesetService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -190,7 +191,7 @@ void requireBatchedVsSequentialPlanParity(
 #include "AutoborderCoreCases.h"
 #include "AutoborderSmokeGroundParity.h"
 
-int main() {
+TME_TEST_MAIN(AutoborderSmoke) {
   try {
     const fs::path sourceRoot = AUTOBORDER_SMOKE_SOURCE_DIR;
     const fs::path dataPath = sourceRoot.parent_path() / "data" / "1098";

@@ -13,6 +13,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Brushes/TableLookupService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
 #include <random>
@@ -261,7 +262,7 @@ void testPreviewCommitParityAndUndoRedo() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TableSmoke) {
   testLookupService();
   testHorizontalAndVerticalChains();
   testFallbackAndEmptyBucketPreservation();

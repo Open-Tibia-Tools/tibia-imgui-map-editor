@@ -24,6 +24,7 @@
 #include "Tests/IngamePreviewFadeGlCases.h"
 #include "Tests/IngamePreviewParityGlCases.h"
 #include "Tests/TeleportPreviewGlCases.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -658,7 +659,7 @@ void testShowCreaturesSuppression(TestSupport::GpuTestContext &ctx,
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(IngamePreviewGlTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;

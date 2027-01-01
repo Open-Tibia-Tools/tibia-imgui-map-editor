@@ -17,6 +17,7 @@
 #include "Services/Replace/ReplacePreviewTileMap.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/ReplaceEngineEdgeCaseTests.h"
+#include "Tests/TestEntry.h"
 
 #include <chrono>
 #include <cstdint>
@@ -725,7 +726,7 @@ void testLivePreviewTileOverridesParityAndReadOnly() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ReplaceEngineTests) {
   try {
     testDeterminismSteppingCancelAndStaleGuard();
     testPrecedenceShadowingSinglePassAndThreePhase();

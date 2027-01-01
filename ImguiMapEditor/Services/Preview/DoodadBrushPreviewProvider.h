@@ -75,7 +75,7 @@ private:
   void buildErasePreview();
   uint32_t buildStableSeed() const;
 
-  const Brushes::DoodadBrush &brush_;
+  const ::MapEditor::Brushes::DoodadBrush &brush_;
   const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   Domain::Position anchor_{0, 0, 0};
@@ -93,7 +93,7 @@ private:
   bool lastLeaveUnique_ = true;
   uint64_t contentRevision_ = 1;
 
-  Brushes::DoodadBrush::DoodadLayout cachedRawStamp_;
+  ::MapEditor::Brushes::DoodadBrush::DoodadLayout cachedRawStamp_;
   Domain::ChunkTileMask cachedFootprintMask_;
   bool stampCacheValid_ = false;
   StampKey cachedStampKey_{};

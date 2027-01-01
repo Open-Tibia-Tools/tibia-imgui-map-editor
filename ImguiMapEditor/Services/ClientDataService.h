@@ -4,17 +4,15 @@
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/CreatureType.h"
-#include "Domain/FluidColorMap.h"
+#include "Domain/FluidMapping.h"
 #include "Domain/IClientDataProvider.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/MountDefinition.h"
 #include "Domain/PreviewInteractionRules.h"
 #include "IO/ISpriteSource.h"
+#include "IO/Loader/SourceFragments.h"
 #include "IO/OtbReader.h"
-#include "IO/Protobuf/ProtobufSpriteStore.h"
-#include "IO/Readers/DatReaderBase.h"
-#include "IO/SprReader.h"
 #include "Services/ClientCreatureRegistry.h"
 #include "Services/GamePreview/PreviewInteractionCatalog.h"
 
@@ -30,6 +28,11 @@
 #include <vector>
 
 namespace MapEditor {
+namespace IO {
+class ProtobufSpriteStore;
+class SprReader;
+struct DatResult;
+} // namespace IO
 namespace Services {
 
 class TechnicalItemRegistry;
@@ -68,8 +71,8 @@ using LoadProgressCallback = std::function<void(int percent, const std::string& 
  */
 class ClientDataService : public Domain::IClientDataProvider {
 public:
-    ClientDataService() = default;
-    ~ClientDataService() override = default;
+    ClientDataService();
+    ~ClientDataService() override;
 
     // Non-copyable
     ClientDataService(const ClientDataService&) = delete;

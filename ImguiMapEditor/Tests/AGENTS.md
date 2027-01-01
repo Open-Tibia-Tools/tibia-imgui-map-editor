@@ -2,7 +2,8 @@
 
 Standalone CTest executables using throw-on-failure `require(...)` (no GTest/Catch2). Inherits root [AGENTS.md](../../AGENTS.md).
 
-- **Registration**: every new test file (`*Tests.cpp`, `*Smoke.cpp`, `*Test.cpp`) must be registered in `ImguiMapEditor/CMakeLists.txt` via `add_tme_test(<Target> Tests/<File>.cpp LABELS ...)`. `tools/check_arch.py` fails on unregistered `.cpp` files.
+- **Entry point & registration**: use `Tests/TestEntry.h` (`TME_TEST_MAIN(<Target>)`) instead of a raw `main(...)`, and register every new test file (`*Tests.cpp`, `*Smoke.cpp`, `*Test.cpp`) in `ImguiMapEditor/CMakeLists.txt` via `add_tme_test(<Target> Tests/<File>.cpp LABELS ...)`. Pass `ENGINE_ONLY` when a test only needs `TibiaMapEditorEngine`. `tools/check_arch.py` fails on unregistered `.cpp` files.
+- **Consolidated runners (`TME_CONSOLIDATE_TESTS=ON`, default)**: tests link into 4 executables (`TmeEngineTestsRunner`, `TmeEngineGpuTestsRunner`, `TmeCoreTestsRunner`, `TmeCoreGpuTestsRunner`) with per-test alias targets for `.\tools\build.ps1 <TargetName> -Test`. Pass `-DTME_CONSOLIDATE_TESTS=OFF` for standalone per-test executables.
 - **Labels & gating**:
   - Headless tests run under `ctest --test-dir build-ninja -LE gpu --output-on-failure`.
   - **18** GPU tests (via `Tests/GpuTestContext.cpp`) carry label **`gpu`** and require a Vulkan/D3D12/Metal adapter.

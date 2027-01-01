@@ -104,7 +104,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DTME_ENABLE_IPO=OFF \
-            -DTME_BUILD_BENCHMARKS=OFF
+            -DTME_BUILD_BENCHMARKS=OFF \
+            -DTME_BUILD_GPU_TESTS=OFF
 
       - name: Build instrumented targets
         run: cmake --build build --parallel

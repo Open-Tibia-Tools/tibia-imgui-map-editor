@@ -16,6 +16,7 @@
 #include "Services/RecentLocationsService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 #include <lzma.h>
 #include <algorithm>
 #include <array>
@@ -469,7 +470,7 @@ void testClientDataService(const fs::path& protoDir, const fs::path& legacyDir) 
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ClientAssetDetectorTests) {
     try {
         TempDirGuard tmp("tme-client-asset-detector-tests");
         const fs::path protoDir = tmp.path / "proto_client";

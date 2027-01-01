@@ -25,7 +25,7 @@ namespace MapEditor::Rendering {
 
 using Domain::Selection::EntityId;
 using Domain::Selection::EntityType;
-using Resolution = SearchTargetSilhouetteResult::Resolution;
+using SearchTargetResolution = SearchTargetSilhouetteResult::Resolution;
 
 namespace {
 
@@ -133,7 +133,7 @@ void ensureTargetAlphaMasks(const Domain::Tile &tile,
       });
 }
 
-void countMaskCells(const UnifiedMaskData &mask, size_t &out_visible,
+void countSearchTargetMaskCells(const UnifiedMaskData &mask, size_t &out_visible,
                     size_t &out_occluded) noexcept {
   out_visible = 0;
   out_occluded = 0;
@@ -323,11 +323,11 @@ void SearchTargetSilhouetteBuilder::build(
 
   const Domain::Tile *tile = req.map->getTile(pos);
   if (req.target.entity_instance_id == 0u) {
-    out.resolution = Resolution::FallbackTileOutline;
+    out.resolution = SearchTargetResolution::FallbackTileOutline;
     return;
   }
   if (!tile) {
-    out.resolution = Resolution::None;
+    out.resolution = SearchTargetResolution::None;
     return;
   }
 
@@ -336,10 +336,10 @@ void SearchTargetSilhouetteBuilder::build(
   if (!resolved.has_value()) {
     if (const Domain::Spawn *spawn = tile->getSpawn();
         spawn && spawn->getInstanceId() == req.target.entity_instance_id) {
-      out.resolution = Resolution::FallbackTileOutline;
+      out.resolution = SearchTargetResolution::FallbackTileOutline;
       return;
     }
-    out.resolution = Resolution::None;
+    out.resolution = SearchTargetResolution::None;
     return;
   }
 
@@ -347,7 +347,7 @@ void SearchTargetSilhouetteBuilder::build(
   out.resolved_from_container = resolved->from_container;
 
   if (!req.sprite_manager) {
-    out.resolution = Resolution::FallbackTileOutline;
+    out.resolution = SearchTargetResolution::FallbackTileOutline;
     return;
   }
 
@@ -404,7 +404,7 @@ void SearchTargetSilhouetteBuilder::build(
   size_t pass1_visible = 0;
   size_t pass1_occluded = 0;
   if (pass1_ok) {
-    countMaskCells(pass1.mask, pass1_visible, pass1_occluded);
+    countSearchTargetMaskCells(pass1.mask, pass1_visible, pass1_occluded);
   }
   const size_t pass1_total = pass1_visible + pass1_occluded;
   const bool needs_xray =
@@ -414,7 +414,7 @@ void SearchTargetSilhouetteBuilder::build(
         pass1_visible * 100u < pass1_total * kMinVisiblePercent));
 
   if (!needs_xray) {
-    out.resolution = Resolution::ItemOrCreatureOutline;
+    out.resolution = SearchTargetResolution::ItemOrCreatureOutline;
     out.is_xray_fallback = false;
     out.had_missing_masks = pass1.had_missing_masks;
     out.visible_pixel_count = pass1_visible;
@@ -433,15 +433,15 @@ void SearchTargetSilhouetteBuilder::build(
   size_t pass2_visible = 0;
   size_t pass2_occluded = 0;
   if (pass2_ok) {
-    countMaskCells(pass2.mask, pass2_visible, pass2_occluded);
+    countSearchTargetMaskCells(pass2.mask, pass2_visible, pass2_occluded);
   }
   if (!pass2_ok || pass2_visible == 0u) {
     out.had_missing_masks = pass1.had_missing_masks || pass2.had_missing_masks;
-    out.resolution = Resolution::FallbackTileOutline;
+    out.resolution = SearchTargetResolution::FallbackTileOutline;
     return;
   }
 
-  out.resolution = Resolution::ItemOrCreatureOutline;
+  out.resolution = SearchTargetResolution::ItemOrCreatureOutline;
   out.is_xray_fallback = true;
   out.had_missing_masks = pass1.had_missing_masks || pass2.had_missing_masks;
   out.visible_pixel_count = pass1_ok ? pass1_visible : 0u;
@@ -519,7 +519,7 @@ SearchTargetSilhouetteBuilder::updateCached(
   }
 
   bool is_animated = false;
-  if (cache.result.resolution == Resolution::ItemOrCreatureOutline) {
+  if (cache.result.resolution == SearchTargetResolution::ItemOrCreatureOutline) {
     if (const Domain::Tile *tile = req.map->getTile(req.target.position)) {
       const ResolvedSearchTarget resolved{cache.result.resolved_entity,
                                           cache.result.resolved_from_container};

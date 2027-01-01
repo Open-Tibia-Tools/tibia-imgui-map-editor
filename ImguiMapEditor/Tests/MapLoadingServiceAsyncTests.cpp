@@ -36,6 +36,7 @@
 #include "Tests/SyntheticClientFixtures.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1834,7 +1835,7 @@ void testPreSeededCreatureBrushesAndDeferredPlaceholderResolution() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MapLoadingServiceAsyncTests) {
   try {
     testAsyncSecTwoStageLoad();
     testAsyncNewMapFromStartupUnifiedPipeline();

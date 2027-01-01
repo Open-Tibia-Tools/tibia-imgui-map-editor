@@ -100,7 +100,7 @@ void logDoodadDataDiagnostics(const ::MapEditor::Brushes::BrushRegistry &registr
 
 } // namespace
 
-TilesetService::TilesetService(MapEditor::Brushes::BrushRegistry &brushRegistry)
+TilesetService::TilesetService(::MapEditor::Brushes::BrushRegistry &brushRegistry)
     : brushRegistry_(brushRegistry) {}
 
 TilesetService::~TilesetService() = default;
@@ -417,7 +417,7 @@ size_t TilesetService::syncUnassignedCreatureBrushes(
     if (!creature || creature->name.empty()) {
       continue;
     }
-    Brushes::IBrush *brush = brushRegistry_.upsertCreatureBrush(
+    ::MapEditor::Brushes::IBrush *brush = brushRegistry_.upsertCreatureBrush(
         creature->name, creature->outfit, creature->is_npc);
     if (!brush) {
       continue;

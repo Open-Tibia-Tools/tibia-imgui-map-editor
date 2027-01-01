@@ -23,6 +23,7 @@
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Widgets/PaletteTooltipCard.h"
 #include "UI/Widgets/PaletteTooltipPainter.h"
+#include "Tests/TestEntry.h"
 #include "UI/Widgets/TilesetGridCellRenderer.h"
 
 #include <algorithm>
@@ -597,7 +598,7 @@ void testSealedCatalogTooltipAndTilesetRendererRegression() {
 
 } // namespace
 
-int main() try {
+TME_TEST_MAIN(PaletteTooltipModelTests) try {
   testSubtitlesAndDurations();
   testFlagsTonesCapsAndProperties();
   testDecayGraphAndNegativeXmlOverride();

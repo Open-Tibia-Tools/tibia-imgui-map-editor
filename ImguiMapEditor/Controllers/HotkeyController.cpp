@@ -4,6 +4,7 @@
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
 #include "Core/ISessionTabProvider.h"
+#include "Core/KeyCodeMagicEnum.h"
 #include "Core/KeyCodes.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/Search/SearchSessionState.h"
@@ -18,7 +19,6 @@
 #include <array>
 #include <imgui.h>
 #include <imgui_internal.h>
-#include <magic_enum/magic_enum.hpp>
 #include <spdlog/spdlog.h>
 #include <string_view>
 

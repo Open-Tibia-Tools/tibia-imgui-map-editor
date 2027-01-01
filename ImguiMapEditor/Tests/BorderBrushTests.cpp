@@ -30,6 +30,7 @@
 #include "BorderBrushExperimentalTests.h"
 #include "BorderBrushHollowAndPpmTests.h"
 #include "BorderBrushStackOrderTests.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -379,7 +380,7 @@ void testGroundIntegrationVariantBAndVariantAAndReverse() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BorderBrushTests) {
   try {
     testAutoRegistrationPreviewPriorityAndNoItemBinding();
     testStackAltReplaceAndCtrlErase();

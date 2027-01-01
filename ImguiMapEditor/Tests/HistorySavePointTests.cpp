@@ -21,6 +21,7 @@
 #include "Services/ClientDataService.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <iostream>
@@ -556,7 +557,7 @@ void testEmptyDescriptionUndoRedoBoundsAndProfileCallbacks() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(HistorySavePointTests) {
   try {
     testEditUndoRedoAndMidStackSavePoint();
     testRedoTailTruncationInvalidatesSavePoint();

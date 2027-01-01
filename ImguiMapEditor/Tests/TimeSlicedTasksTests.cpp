@@ -36,6 +36,7 @@
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <atomic>
@@ -746,7 +747,7 @@ void testValidatorsChunkedScanAndCancel() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TimeSlicedTasksTests) {
   try {
     testOperationCoordinatorStartTimeSlicedTaskDeferredOpenAndCancel();
     testBorderizeAndRandomizeTasksCompleteAndCancelRollback();

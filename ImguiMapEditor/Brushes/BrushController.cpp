@@ -4,6 +4,7 @@
 #include "Brushes/BrushTileResolver.h"
 #include "Brushes/TileActionOps.h"
 #include "Brushes/Core/IBrushSettings.h"
+#include "Domain/ChunkedMap.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {
@@ -62,6 +63,10 @@ void BrushController::initialize(
 
 void BrushController::setBrushRegistry(BrushRegistry *registry) {
   selection_.setBrushRegistry(registry);
+}
+
+bool BrushController::mapUsesSplitSpawns() const noexcept {
+  return map_ && map_->getFormatProfile().usesSplitSpawns();
 }
 
 void BrushController::setBrushSettingsService(
