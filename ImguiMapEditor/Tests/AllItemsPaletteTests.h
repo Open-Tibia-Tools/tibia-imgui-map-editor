@@ -11,6 +11,7 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Helpers/AllItemsCatalogCache.h"
@@ -465,10 +466,10 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   const uint64_t verBefore = techReg.getVersion();
   {
     Services::ConfigService techCfg;
-    techCfg.setArray("technical_items.invisible_walkable.server_ids",
-                     toml::array{460, 15653});
-    techCfg.setArray("technical_items.invisible_walkable.client_ids",
-                     toml::array{470});
+    setConfigArray(techCfg, "technical_items.invisible_walkable.server_ids",
+                   toml::array{460, 15653});
+    setConfigArray(techCfg, "technical_items.invisible_walkable.client_ids",
+                   toml::array{470});
     techReg.loadFromConfig(techCfg);
   }
   requireCheck(techReg.getVersion() > verBefore,

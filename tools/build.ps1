@@ -25,7 +25,8 @@ $BuildDir = Join-Path $RepoRoot "build-ninja"
 
 if (-not (Test-Path (Join-Path $BuildDir "build.ninja")) -or $Configure) {
     Write-Host "Running full configure/build via build_ninja.bat..."
-    cmd /c (Join-Path $RepoRoot "build_ninja.bat")
+    $buildBat = Join-Path $RepoRoot "build_ninja.bat"
+    & $buildBat
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -102,9 +103,15 @@ if ($targetList.Contains("TibiaMapEditor")) {
 
 $targetArgs = ($targetList | ForEach-Object { $_ }) -join " "
 Write-Host "Building: $targetArgs"
-$cmd = "call `"$vcvars`" x64 >nul && cmake --build `"$BuildDir`" --target $targetArgs --parallel"
-cmd /c $cmd
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$tmpCmd = Join-Path ([System.IO.Path]::GetTempPath()) ("tme_build_" + [guid]::NewGuid().ToString("N") + ".cmd")
+try {
+    $cmdBody = "@echo off`r`ncall `"$vcvars`" x64 >nul || exit /b %ERRORLEVEL%`r`ncmake --build `"$BuildDir`" --target $targetArgs --parallel`r`n"
+    [System.IO.File]::WriteAllText($tmpCmd, $cmdBody, [System.Text.Encoding]::ASCII)
+    & cmd.exe /d /c $tmpCmd
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    Remove-Item -LiteralPath $tmpCmd -Force -ErrorAction SilentlyContinue
+}
 
 if ($Test) {
     $ctestArgs = @("--test-dir", $BuildDir, "--output-on-failure")

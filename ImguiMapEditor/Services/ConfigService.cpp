@@ -160,13 +160,38 @@ ConfigService::ConfigService(const StoragePaths& storage_paths)
       config_path_(storage_paths.getConfigTomlPath()) {}
 
 ConfigService::~ConfigService() {
-    if (dirty_ && !config_path_.empty()) {
+    if (dirty_ && !config_path_.empty() && impl_) {
         save();
     }
 }
 
-ConfigService::ConfigService(ConfigService&&) noexcept = default;
-ConfigService& ConfigService::operator=(ConfigService&&) noexcept = default;
+ConfigService::ConfigService(ConfigService&& other) noexcept
+    : impl_(std::move(other.impl_)),
+      storage_paths_(std::move(other.storage_paths_)),
+      config_path_(std::move(other.config_path_)),
+      dirty_(other.dirty_),
+      imgui_ini_path_(std::move(other.imgui_ini_path_)) {
+    other.dirty_ = false;
+    other.config_path_.clear();
+    other.imgui_ini_path_.clear();
+}
+
+ConfigService& ConfigService::operator=(ConfigService&& other) noexcept {
+    if (this != &other) {
+        if (dirty_ && !config_path_.empty() && impl_) {
+            save();
+        }
+        impl_ = std::move(other.impl_);
+        storage_paths_ = std::move(other.storage_paths_);
+        config_path_ = std::move(other.config_path_);
+        dirty_ = other.dirty_;
+        imgui_ini_path_ = std::move(other.imgui_ini_path_);
+        other.dirty_ = false;
+        other.config_path_.clear();
+        other.imgui_ini_path_.clear();
+    }
+    return *this;
+}
 
 bool ConfigService::load() {
     if (config_path_.empty()) {

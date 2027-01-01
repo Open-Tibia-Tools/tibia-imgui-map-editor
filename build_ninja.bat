@@ -107,7 +107,7 @@ if not defined TME_SHARED_CACHE (
 if not exist "%TME_SHARED_CACHE%" mkdir "%TME_SHARED_CACHE%"
 
 set "VCPKG_HASH="
-for /f "usebackq tokens=*" %%h in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 '%SOURCE_DIR%\vcpkg.json').Hash.Substring(0,12).ToLowerInvariant()"`) do (
+for /f "usebackq tokens=*" %%h in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 (Join-Path $env:SOURCE_DIR 'vcpkg.json')).Hash.Substring(0,12).ToLowerInvariant()"`) do (
     set "VCPKG_HASH=%%h"
 )
 if "!VCPKG_HASH!"=="" (
@@ -117,6 +117,8 @@ if "!VCPKG_HASH!"=="" (
 
 set "SHARED_VCPKG=%TME_SHARED_CACHE%\vcpkg_installed\!VCPKG_HASH!"
 set "SHARED_VCPKG_READY=%SHARED_VCPKG%\.tme-vcpkg-ready"
+set "SHARED_VCPKG_LOCK=%SHARED_VCPKG%.lock"
+set "SHARED_VCPKG_LOCK_HELD=0"
 set "SHARED_VCPKG_FLAG="
 if exist "!SHARED_VCPKG_READY!" (
     set "SHARED_VCPKG_FLAG=-DVCPKG_MANIFEST_INSTALL=OFF"
@@ -131,11 +133,6 @@ if not exist "%SHARED_IMGUI%\imgui.h" (
     set "IMGUI_SEED="
     if defined TME_IMGUI_SEED_DIR (
         if exist "%TME_IMGUI_SEED_DIR%\imgui.h" set "IMGUI_SEED=%TME_IMGUI_SEED_DIR%"
-    )
-    if not defined IMGUI_SEED (
-        if exist "E:\Github\tibia-imgui-map-editor\build-ninja\_deps\imgui-src\imgui.h" (
-            set "IMGUI_SEED=E:\Github\tibia-imgui-map-editor\build-ninja\_deps\imgui-src"
-        )
     )
     if defined IMGUI_SEED (
         echo INFO - Seeding shared ImGui from !IMGUI_SEED!...
@@ -216,6 +213,27 @@ if "!FULL_BUILD!"=="1" (
 set "SHARED_VCPKG_CMAKE=!SHARED_VCPKG:\=/!"
 set "SHARED_IMGUI_CMAKE=!SHARED_IMGUI:\=/!"
 
+if exist "!SHARED_VCPKG_READY!" goto vcpkg_lock_done
+if not exist "%TME_SHARED_CACHE%\vcpkg_installed" mkdir "%TME_SHARED_CACHE%\vcpkg_installed"
+:wait_vcpkg_lock
+mkdir "!SHARED_VCPKG_LOCK!" >nul 2>&1
+if !ERRORLEVEL! equ 0 goto vcpkg_lock_acquired
+if exist "!SHARED_VCPKG_READY!" (
+    set "SHARED_VCPKG_FLAG=-DVCPKG_MANIFEST_INSTALL=OFF"
+    goto vcpkg_lock_done
+)
+echo INFO - Waiting for another worktree populating !SHARED_VCPKG!...
+powershell -NoProfile -Command "Start-Sleep -Seconds 2"
+goto wait_vcpkg_lock
+:vcpkg_lock_acquired
+set "SHARED_VCPKG_LOCK_HELD=1"
+if exist "!SHARED_VCPKG_READY!" (
+    set "SHARED_VCPKG_FLAG=-DVCPKG_MANIFEST_INSTALL=OFF"
+    rmdir "!SHARED_VCPKG_LOCK!" >nul 2>&1
+    set "SHARED_VCPKG_LOCK_HELD=0"
+)
+:vcpkg_lock_done
+
 cmake -G Ninja ^
       -S "%SOURCE_DIR%" ^
       -B "%BUILD_DIR%" ^
@@ -230,17 +248,23 @@ cmake -G Ninja ^
       !CCACHE_FLAG! ^
       >> "%LOG_FILE%" 2>&1
 
-if !ERRORLEVEL! neq 0 (
+set "CMAKE_CFG_RC=!ERRORLEVEL!"
+if !CMAKE_CFG_RC! neq 0 (
+    if "!SHARED_VCPKG_LOCK_HELD!"=="1" rmdir "!SHARED_VCPKG_LOCK!" >nul 2>&1
     echo ERROR: CMake configuration failed.
     echo See %LOG_FILE% for details.
     echo --- Last 30 lines of log: ---
     powershell -NoProfile -Command "Get-Content '%LOG_FILE%' | Select-Object -Last 30"
     exit /b 1
 )
-if not exist "!SHARED_VCPKG_READY!" (
-    if exist "!SHARED_VCPKG!\x64-windows" (
-        type nul > "!SHARED_VCPKG_READY!"
+if "!SHARED_VCPKG_LOCK_HELD!"=="1" (
+    if not exist "!SHARED_VCPKG_READY!" (
+        if exist "!SHARED_VCPKG!\x64-windows" (
+            type nul > "!SHARED_VCPKG_READY!"
+        )
     )
+    rmdir "!SHARED_VCPKG_LOCK!" >nul 2>&1
+    set "SHARED_VCPKG_LOCK_HELD=0"
 )
 echo OK - Configuration complete.
 

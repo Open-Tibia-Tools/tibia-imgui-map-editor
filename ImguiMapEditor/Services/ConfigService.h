@@ -86,16 +86,9 @@ public:
         }
     }
 
-    // Structured TOML array access (undotted keys map to root [[key]] array-of-tables)
-    template <typename TomlArray>
-    [[nodiscard]] const TomlArray* getArrayAs(std::string_view key) const {
-        return static_cast<const TomlArray*>(getArrayErased(key));
-    }
-
-    template <typename TomlArray>
-    void setArray(std::string_view key, TomlArray value) {
-        setArrayErased(key, &value);
-    }
+    // Structured TOML array access is restricted to ConfigTomlAccess (ConfigTomlAccess.h)
+    // so ConfigService.h stays free of <toml++/toml.hpp> without exposing unsafe void* templates.
+    friend struct ConfigTomlAccess;
 
     [[nodiscard]] bool contains(const std::string& key) const;
     void remove(const std::string& key);

@@ -106,10 +106,10 @@ void TechnicalItemRegistry::saveToConfig(ConfigService &config) const {
     toml::array clientArr;
     appendIdVectorToToml(serverArr, categories_[i].serverIds);
     appendIdVectorToToml(clientArr, categories_[i].clientIds);
-    config.setArray(std::format("technical_items.{}.server_ids", name),
-                    std::move(serverArr));
-    config.setArray(std::format("technical_items.{}.client_ids", name),
-                    std::move(clientArr));
+    setConfigArray(config, std::format("technical_items.{}.server_ids", name),
+                   std::move(serverArr));
+    setConfigArray(config, std::format("technical_items.{}.client_ids", name),
+                   std::move(clientArr));
   }
 }
 

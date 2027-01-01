@@ -9,6 +9,7 @@
 #include "Rendering/Tile/TileIndicatorEmitter.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
@@ -122,13 +123,13 @@ void testTechnicalItemRegistryConfigRoundTrip() {
   std::filesystem::remove(tempPath, ec);
 
   Services::ConfigService seedCfg;
-  seedCfg.setArray("technical_items.invisible_stairs.server_ids",
-                   toml::array{777, 778});
-  seedCfg.setArray("technical_items.invisible_stairs.client_ids",
-                   toml::array{888});
+  setConfigArray(seedCfg, "technical_items.invisible_stairs.server_ids",
+                 toml::array{777, 778});
+  setConfigArray(seedCfg, "technical_items.invisible_stairs.client_ids",
+                 toml::array{888});
   // Explicit empty override must survive round-trip instead of reverting.
-  seedCfg.setArray("technical_items.primal_lights.server_ids", toml::array{});
-  seedCfg.setArray("technical_items.primal_lights.client_ids", toml::array{});
+  setConfigArray(seedCfg, "technical_items.primal_lights.server_ids", toml::array{});
+  setConfigArray(seedCfg, "technical_items.primal_lights.client_ids", toml::array{});
 
   Services::TechnicalItemRegistry writer;
   writer.loadFromConfig(seedCfg);

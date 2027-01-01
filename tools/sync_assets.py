@@ -24,8 +24,9 @@ DATA_EXCLUDE_PATTERNS = (
 
 
 def is_excluded_data_name(name: str) -> bool:
+    candidate = name.lower() if os.name == "nt" else name
     for pattern in DATA_EXCLUDE_PATTERNS:
-        if fnmatch.fnmatchcase(name, pattern):
+        if fnmatch.fnmatchcase(candidate, pattern):
             return True
     return False
 

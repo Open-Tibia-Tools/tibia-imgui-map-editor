@@ -218,7 +218,7 @@ inline void testConfigServiceTomlRoundTrip(const fs::path& tmp) {
         m1.insert("path", "C:/maps/world.otbm");
         m1.insert("client_version", int64_t{1525});
         recentArr.push_back(std::move(m1));
-        cfg.setArray("recent_maps", std::move(recentArr));
+        setConfigArray(cfg, "recent_maps", std::move(recentArr));
         require(cfg.save(), "ConfigService::save failed");
     }
 

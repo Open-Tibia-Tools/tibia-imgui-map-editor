@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/Map/Fill/GroundFillStrategy.h"
 #include <array>
 #include <cstdint>
@@ -377,10 +378,10 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     TechnicalItemRegistry tech;
     {
       ConfigService techCfg;
-      techCfg.setArray("technical_items.invisible_walls.server_ids",
-                       toml::array{459});
-      techCfg.setArray("technical_items.invisible_walls.client_ids",
-                       toml::array{459});
+      setConfigArray(techCfg, "technical_items.invisible_walls.server_ids",
+                     toml::array{459});
+      setConfigArray(techCfg, "technical_items.invisible_walls.client_ids",
+                     toml::array{459});
       tech.loadFromConfig(techCfg);
     }
     auto *occMapTile = map.getOrCreateTile({11, 11, 7});

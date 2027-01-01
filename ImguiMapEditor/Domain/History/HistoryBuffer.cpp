@@ -15,19 +15,47 @@ HistoryBuffer::HistoryBuffer(const HistoryConfig& config)
 }
 
 HistoryBuffer::~HistoryBuffer() = default;
-HistoryBuffer::HistoryBuffer(HistoryBuffer&&) noexcept = default;
-HistoryBuffer& HistoryBuffer::operator=(HistoryBuffer&&) noexcept = default;
+HistoryBuffer::HistoryBuffer(HistoryBuffer&& other) noexcept
+    : impl_(std::move(other.impl_))
+    , current_index_(other.current_index_)
+    , config_(other.config_)
+    , current_memory_(other.current_memory_)
+    , next_revision_id_(other.next_revision_id_)
+    , base_revision_id_(other.base_revision_id_)
+    , saved_revision_id_(other.saved_revision_id_) {
+    other.current_index_ = 0u;
+    other.current_memory_ = 0u;
+    other.base_revision_id_ = other.next_revision_id_;
+    other.saved_revision_id_.reset();
+}
+
+HistoryBuffer& HistoryBuffer::operator=(HistoryBuffer&& other) noexcept {
+    if (this != &other) {
+        impl_ = std::move(other.impl_);
+        current_index_ = other.current_index_;
+        config_ = other.config_;
+        current_memory_ = other.current_memory_;
+        next_revision_id_ = other.next_revision_id_;
+        base_revision_id_ = other.base_revision_id_;
+        saved_revision_id_ = other.saved_revision_id_;
+        other.current_index_ = 0u;
+        other.current_memory_ = 0u;
+        other.base_revision_id_ = other.next_revision_id_;
+        other.saved_revision_id_.reset();
+    }
+    return *this;
+}
 
 bool HistoryBuffer::canRedo() const {
-    return current_index_ < impl_->entries.size();
+    return impl_ && current_index_ < impl_->entries.size();
 }
 
 size_t HistoryBuffer::size() const {
-    return impl_->entries.size();
+    return impl_ ? impl_->entries.size() : 0u;
 }
 
 void HistoryBuffer::push(std::unique_ptr<HistoryEntry> entry) {
-    if (!entry || !entry->hasChanges()) {
+    if (!impl_ || !entry || !entry->hasChanges()) {
         return;
     }
     
@@ -121,7 +149,9 @@ std::string HistoryBuffer::getRedoDescription() const {
 }
 
 void HistoryBuffer::clear() {
-    impl_->entries.clear();
+    if (impl_) {
+        impl_->entries.clear();
+    }
     current_index_ = 0u;
     current_memory_ = 0u;
     base_revision_id_ = next_revision_id_++;

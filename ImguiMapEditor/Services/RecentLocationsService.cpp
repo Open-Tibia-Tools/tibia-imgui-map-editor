@@ -109,7 +109,7 @@ void RecentLocationsService::saveToConfig(ConfigService& config) const {
             std::chrono::system_clock::to_time_t(e.last_used)));
         maps_array.push_back(std::move(entry));
     }
-    config.setArray("recent_maps", std::move(maps_array));
+    setConfigArray(config, "recent_maps", std::move(maps_array));
 }
 
 } // namespace Services
