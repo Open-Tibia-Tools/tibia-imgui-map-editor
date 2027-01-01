@@ -46,10 +46,12 @@ Utils::ResolvedBrushPreview buildItemPreview(
   preview.isItem = true;
   preview.previewId = serverId;
   if (ctx.spriteManager && type) {
-    preview.texture =
+    preview.region =
         Utils::GetItemPreview(*ctx.spriteManager, type, std::nullopt, frame);
   }
-  preview.fallbackLabel = std::format("{}", serverId);
+  if (!preview.region.isValid()) {
+    preview.fallbackLabel = std::format("{}", serverId);
+  }
   return preview;
 }
 

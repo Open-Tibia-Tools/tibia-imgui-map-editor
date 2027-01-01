@@ -5,7 +5,6 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
@@ -191,7 +190,7 @@ void renderCompactPodiumSummary(
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
     OutfitWidgets::drawCheckerBackdrop(dl, box_min, box_max, 8.0f);
-    const Rendering::Texture *tex = nullptr;
+    Core::UiTextureRegion tex{};
     if (has_outfit && ctx.client_data && ctx.sprite_manager) {
       Domain::Outfit outfit{};
       outfit.lookType = data.show_outfit ? data.look_type : uint16_t{0};

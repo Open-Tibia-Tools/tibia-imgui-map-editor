@@ -2,6 +2,7 @@
 
 #include "Core/TextureHandle.h"
 #include "Core/TileIndicatorTypes.h"
+#include "Core/UiTextureRegion.h"
 #include <imgui.h>
 
 namespace MapEditor::UI::Utils {
@@ -11,6 +12,10 @@ struct MenuVisualIcon {
   Core::TextureHandle texture{};
   float texWidth = 0.0f;
   float texHeight = 0.0f;
+  float u0 = 0.0f;
+  float v0 = 0.0f;
+  float u1 = 1.0f;
+  float v1 = 1.0f;
   Core::TileIndicatorType indicator = Core::TileIndicatorType::None;
 
   [[nodiscard]] bool hasCustomVisual() const noexcept {
@@ -28,6 +33,22 @@ struct MenuVisualIcon {
             .texture = tex,
             .texWidth = w,
             .texHeight = h};
+  }
+
+  [[nodiscard]] static MenuVisualIcon
+  fromRegion(const Core::UiTextureRegion &reg,
+             const char *fallbackGlyph = nullptr) noexcept {
+    if (!reg.isValid()) {
+      return fromGlyph(fallbackGlyph);
+    }
+    return {.faGlyph = fallbackGlyph,
+            .texture = reg.texture,
+            .texWidth = static_cast<float>(reg.width > 0u ? reg.width : 1u),
+            .texHeight = static_cast<float>(reg.height > 0u ? reg.height : 1u),
+            .u0 = reg.u0,
+            .v0 = reg.v0,
+            .u1 = reg.u1,
+            .v1 = reg.v1};
   }
 
   [[nodiscard]] static MenuVisualIcon

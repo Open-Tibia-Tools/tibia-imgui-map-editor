@@ -65,8 +65,8 @@ void drawCustomMenuIcon(ImGuiWindow *window, ImDrawList *dl,
     const ImU32 tint =
         IM_COL32(255, 255, 255, static_cast<int>(std::lround(255.0f * alpha)));
     UI::addImageNearest(dl, icon.texture, ImVec2(fit.min_x, fit.min_y),
-                        ImVec2(fit.max_x, fit.max_y), ImVec2(0.0f, 0.0f),
-                        ImVec2(1.0f, 1.0f), tint);
+                        ImVec2(fit.max_x, fit.max_y), ImVec2(icon.u0, icon.v0),
+                        ImVec2(icon.u1, icon.v1), tint);
   }
 }
 

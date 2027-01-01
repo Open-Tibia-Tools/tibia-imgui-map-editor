@@ -7,7 +7,6 @@
 #include "Domain/Creature.h"
 #include "Domain/FormatRules.h"
 #include "Domain/Tile.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/EntityBrushResolver.h"
@@ -65,13 +64,8 @@ resolveMinSpawnTime(const SpawnCreaturesPanelContext &ctx) {
   if (sel.has_value() && sel->brush && ctx.client_data && ctx.sprite_manager) {
     const auto preview = Utils::ResolveBrushPreview(
         sel->brush, ctx.client_data, ctx.sprite_manager, false, 0);
-    if (preview.texture && preview.texture->isValid()) {
-      return Utils::MenuVisualIcon::fromTexture(
-          Core::TextureHandle::fromUint(preview.texture->id()),
-          static_cast<float>(std::max<uint32_t>(1u, preview.texture->getWidth())),
-          static_cast<float>(
-              std::max<uint32_t>(1u, preview.texture->getHeight())),
-          ICON_FA_DRAGON);
+    if (preview.region.isValid()) {
+      return Utils::MenuVisualIcon::fromRegion(preview.region, ICON_FA_DRAGON);
     }
   }
   return Utils::MenuVisualIcon::fromGlyph(ICON_FA_DRAGON);
@@ -205,36 +199,36 @@ void drawCreatureRowThumbnail(
 
   bool drew_sprite = false;
   if (ctx.client_data && ctx.sprite_manager) {
-    const Rendering::Texture *tex = nullptr;
+    Core::UiTextureRegion reg{};
     if (ctx.map) {
       if (const Domain::Tile *tile = ctx.map->getTile(entry.pos)) {
         const Domain::Creature *cr =
             tile->findCreatureByInstanceId(entry.instance_id);
         if (!cr) cr = tile->getCreatureByKind(entry.is_npc);
         if (cr) {
-          tex = resolveCreatureDirectionTexture(*cr, hdr_ctx, cr->direction);
+          reg = resolveCreatureDirectionRegion(*cr, hdr_ctx, cr->direction);
         }
       }
     }
-    if (!tex) {
-      tex = Utils::GetCreaturePreview(
+    if (!reg.isValid()) {
+      reg = Utils::GetCreaturePreview(
                 *ctx.client_data, *ctx.sprite_manager, entry.name,
                 {.kind = entry.is_npc ? Utils::CreaturePreviewKind::Npc
                                       : Utils::CreaturePreviewKind::Monster,
                  .animate = false,
                  .elapsed_ms = 0})
-                .texture;
+                .region;
     }
-    if (tex && tex->isValid()) {
+    if (reg.isValid()) {
       const Utils::FittedRect fit = Utils::FitSpriteInSlot(
           ImVec2(icon_min.x + 1.0f, icon_min.y + 1.0f),
           ImVec2(icon_max.x - 1.0f, icon_max.y - 1.0f),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+          static_cast<float>(std::max<uint16_t>(1u, reg.width)),
+          static_cast<float>(std::max<uint16_t>(1u, reg.height)));
       UI::addImageNearest(
-          dl, Core::TextureHandle::fromUint(tex->id()),
+          dl, reg.texture,
           ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-          ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+          ImVec2(reg.u0, reg.v0), ImVec2(reg.u1, reg.v1), tint);
       drew_sprite = true;
     }
   }

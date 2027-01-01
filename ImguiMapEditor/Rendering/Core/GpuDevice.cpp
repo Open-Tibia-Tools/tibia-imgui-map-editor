@@ -7,8 +7,11 @@
 #include <spdlog/spdlog.h>
 #include <utility>
 
+#include "Rendering/Core/SpriteUploadStager.h"
+
 namespace MapEditor::Rendering {
 
+GpuDevice::GpuDevice() noexcept = default;
 GpuDevice::~GpuDevice() { shutdown(); }
 
 GpuDevice::GpuDevice(GpuDevice &&other) noexcept
@@ -16,6 +19,9 @@ GpuDevice::GpuDevice(GpuDevice &&other) noexcept
       nearest_clamp_(std::move(other.nearest_clamp_)),
       linear_clamp_(std::move(other.linear_clamp_)),
       deferred_textures_(std::move(other.deferred_textures_)),
+      frame_texture_stager_(std::move(other.frame_texture_stager_)),
+      frame_texture_uploads_open_(
+          std::exchange(other.frame_texture_uploads_open_, false)),
       frame_epoch_(std::exchange(other.frame_epoch_, 0u)) {}
 
 GpuDevice &GpuDevice::operator=(GpuDevice &&other) noexcept {
@@ -25,6 +31,9 @@ GpuDevice &GpuDevice::operator=(GpuDevice &&other) noexcept {
     nearest_clamp_ = std::move(other.nearest_clamp_);
     linear_clamp_ = std::move(other.linear_clamp_);
     deferred_textures_ = std::move(other.deferred_textures_);
+    frame_texture_stager_ = std::move(other.frame_texture_stager_);
+    frame_texture_uploads_open_ =
+        std::exchange(other.frame_texture_uploads_open_, false);
     frame_epoch_ = std::exchange(other.frame_epoch_, 0u);
   }
   return *this;
@@ -119,12 +128,21 @@ bool GpuDevice::createSharedSamplers() {
 }
 
 void GpuDevice::shutdown() noexcept {
+  frame_texture_uploads_open_ = false;
   if (device_ == nullptr) {
+    if (frame_texture_stager_) {
+      frame_texture_stager_->shutdown();
+      frame_texture_stager_.reset();
+    }
     flushDeferredReleases();
     return;
   }
 
   SDL_WaitForGPUIdle(device_);
+  if (frame_texture_stager_) {
+    frame_texture_stager_->shutdown();
+    frame_texture_stager_.reset();
+  }
   flushDeferredReleases();
   nearest_clamp_.reset();
   linear_clamp_.reset();
@@ -165,6 +183,69 @@ size_t GpuDevice::pendingDeferredTextureCount() const noexcept {
     total += slot.size();
   }
   return total;
+}
+
+bool GpuDevice::beginFrameTextureUploads() {
+  if (device_ == nullptr) {
+    frame_texture_uploads_open_ = false;
+    return false;
+  }
+  if (!frame_texture_stager_) {
+    try {
+      frame_texture_stager_ = std::make_unique<SpriteUploadStager>();
+    } catch (const std::bad_alloc &) {
+      spdlog::error("GpuDevice::beginFrameTextureUploads: allocation failed");
+      frame_texture_uploads_open_ = false;
+      return false;
+    }
+    if (!frame_texture_stager_->initialize(
+            device_, SpriteUploadStager::DEFAULT_CHUNK_SIZE)) {
+      frame_texture_stager_.reset();
+      frame_texture_uploads_open_ = false;
+      return false;
+    }
+  }
+  if (!frame_texture_stager_->beginBatch(true)) {
+    frame_texture_uploads_open_ = false;
+    return false;
+  }
+  frame_texture_uploads_open_ = true;
+  return true;
+}
+
+bool GpuDevice::hasPendingFrameTextureUploads() const noexcept {
+  return frame_texture_stager_ && frame_texture_stager_->pendingCount() > 0u;
+}
+
+void GpuDevice::flushFrameTextureUploads(SDL_GPUCopyPass *copy_pass) {
+  if (frame_texture_stager_) {
+    frame_texture_stager_->flush(copy_pass);
+  }
+  frame_texture_uploads_open_ = false;
+}
+
+void GpuDevice::endFrameTextureUploads() noexcept {
+  frame_texture_uploads_open_ = false;
+  if (frame_texture_stager_) {
+    frame_texture_stager_->reset();
+  }
+}
+
+bool GpuDevice::uploadOrStageTexture(SDL_GPUTexture *texture, const void *data,
+                                     uint32_t width, uint32_t height,
+                                     uint32_t bytes_per_pixel, uint32_t layer,
+                                     uint32_t mip_level, uint32_t x,
+                                     uint32_t y) {
+  if (frame_texture_uploads_open_ && frame_texture_stager_) {
+    if (device_ == nullptr || texture == nullptr || data == nullptr ||
+        width == 0u || height == 0u || bytes_per_pixel == 0u) {
+      return false;
+    }
+    return frame_texture_stager_->stageRegion(
+        texture, x, y, width, height, data, bytes_per_pixel, layer, mip_level);
+  }
+  return uploadTextureImmediate(texture, data, width, height, bytes_per_pixel,
+                                layer, mip_level, x, y);
 }
 
 std::string_view GpuDevice::getDriverName() const noexcept {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/UiTextureRegion.h"
 #include "Domain/FluidColorMap.h"
 #include <cstdint>
 #include <optional>
@@ -16,10 +17,6 @@ using ItemType = ItemDefinition;
 struct Outfit;
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Rendering {
-class Texture;
-} // namespace MapEditor::Rendering
-
 struct ImVec2;
 
 namespace MapEditor::UI::Utils {
@@ -35,8 +32,8 @@ struct FittedRect {
 [[nodiscard]] FittedRect FitSpriteInSlot(ImVec2 slot_min, ImVec2 slot_max,
                                          float tex_w, float tex_h) noexcept;
 
-// Retrieves a preview texture for an item via UiSpriteFactory.
-Rendering::Texture *
+// Retrieves a preview texture region for an item via UiSpriteFactory.
+[[nodiscard]] Core::UiTextureRegion
 GetItemPreview(Services::SpriteManager &spriteManager,
                const Domain::ItemType *itemType,
                std::optional<uint16_t> subtype = std::nullopt, int frame = 0,
@@ -44,12 +41,14 @@ GetItemPreview(Services::SpriteManager &spriteManager,
 
 // Result struct for creature preview to include recommended size
 struct CreaturePreviewResult {
-  Rendering::Texture *texture = nullptr;
+  Core::UiTextureRegion region{};
   float size = 32.0f; // Recommended max pixel dimension (default 32)
   float width = 32.0f;
   float height = 32.0f;
 
-  operator bool() const { return texture != nullptr; }
+  [[nodiscard]] explicit constexpr operator bool() const noexcept {
+    return region.isValid();
+  }
 };
 
 enum class CreaturePreviewKind : uint8_t {
@@ -62,6 +61,7 @@ struct CreaturePreviewOptions {
   CreaturePreviewKind kind = CreaturePreviewKind::Any;
   bool animate = false;
   int64_t elapsed_ms = 0;
+  bool outfit_already_resolved = false;
 };
 
 // Retrieves a preview texture and size for a creature by name.

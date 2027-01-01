@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 namespace {
 constexpr float TILE_SIZE = MapEditor::Config::Rendering::TILE_SIZE;
@@ -42,6 +43,7 @@ struct ChunkRenderingStrategy::ParallelBuildPool {
     const Domain::Chunk *chunk = nullptr;
     std::vector<TileInstance> tiles;
     std::vector<AnimatedPatch> patches;
+    CompiledAnimatedPatches compiled_patches;
     std::vector<const Domain::Tile *> tooltips;
     std::vector<uint32_t> missing;
   };
@@ -82,11 +84,11 @@ struct ChunkRenderingStrategy::ParallelBuildPool {
   void runJobs(const TileRenderer &proto) {
     TileRenderer local = proto.createWorkerClone();
     const size_t total = jobs.size();
-    constexpr size_t kGrain = 4u;
+    const size_t grain = (total < 16u) ? 1u : 4u;
     while (true) {
-      const size_t begin = next_job.fetch_add(kGrain, std::memory_order_relaxed);
+      const size_t begin = next_job.fetch_add(grain, std::memory_order_relaxed);
       if (begin >= total) break;
-      const size_t end = std::min(begin + kGrain, total);
+      const size_t end = std::min(begin + grain, total);
       for (size_t idx = begin; idx < end; ++idx) {
         Job &job = jobs[idx];
         const Domain::Chunk &chunk = *job.chunk;
@@ -95,6 +97,7 @@ struct ChunkRenderingStrategy::ParallelBuildPool {
           job.tiles.reserve(static_cast<size_t>(chunk.getNonEmptyCount()) * 2u);
         }
         job.patches.clear();
+        job.compiled_patches.clear();
         job.tooltips.clear();
         job.missing.clear();
 
@@ -108,6 +111,8 @@ struct ChunkRenderingStrategy::ParallelBuildPool {
               base_y + static_cast<float>(ly) * TILE_SIZE, anim_ticks,
               job.missing, job.tiles, 1.0f, &job.patches, &job.tooltips);
         });
+        compileAnimatedPatches(job.patches, anim_ticks.global_ms,
+                               !job.missing.empty(), job.compiled_patches);
       }
     }
   }
@@ -213,7 +218,7 @@ void ChunkRenderingStrategy::prewarmColdChunks(
     SDL_GPUCopyPass *copy_pass, GpuStagingRing *staging) {
   const AnimationTicks effective_ticks =
       animate_items ? anim_ticks : AnimationTicks{};
-  if (visible_chunks.size() < 16u || !tile_renderer_.canParallelPrewarm() ||
+  if (visible_chunks.size() < 4u || !tile_renderer_.canParallelPrewarm() ||
       !sprite_manager_.isAsyncEnabled()) {
     return;
   }
@@ -245,7 +250,7 @@ void ChunkRenderingStrategy::prewarmColdChunks(
       prewarm_candidates_.push_back(c);
     }
   }
-  if (prewarm_candidates_.size() < 16u) {
+  if (prewarm_candidates_.size() < 4u) {
     return;
   }
 
@@ -273,6 +278,7 @@ void ChunkRenderingStrategy::prewarmColdChunks(
     const bool uploaded =
         cache.uploadTiles(cached, job.tiles, copy_pass, staging);
     cached->animated_patches.swap(job.patches);
+    std::swap(cached->compiled_item_patches, job.compiled_patches);
     cached->creature_animated_patches.clear();
     cached->tooltip_tiles.swap(job.tooltips);
     cached->has_pending_sprites = !job.missing.empty();
@@ -338,7 +344,7 @@ ChunkRenderingStrategy::renderCached(const Domain::Chunk &chunk,
         cached->has_pending_anim_sprites &&
         cached->atlas_sprite_count != current_atlas_count;
     const bool need_item_patch =
-        ctx.animate_items && !cached->animated_patches.empty() &&
+        ctx.animate_items && !cached->compiled_item_patches.empty() &&
         (ctx.anim_ticks.global_ms != cached->last_anim_ms || pending_anim_retry);
     const bool need_creature_patch =
         ctx.animate_creatures && !cached->creature_animated_patches.empty() &&
@@ -362,8 +368,11 @@ void ChunkRenderingStrategy::generateCachedChunk(
   auto &scratch = cache.getBuildScratch();
   scratch.clear();
   scratch.reserve(static_cast<size_t>(chunk.getNonEmptyCount()) * 2u);
+  auto &raw_patches = cache.getAnimPatchBuildScratch();
+  raw_patches.clear();
 
   cached->animated_patches.clear();
+  cached->compiled_item_patches.clear();
   cached->creature_animated_patches.clear();
   cached->tooltip_tiles.clear();
 
@@ -387,7 +396,7 @@ void ChunkRenderingStrategy::generateCachedChunk(
     }
     tile_renderer_.queueChunkToTileCache(
         chunk, ctx.floor_z, base_world_px_x, base_world_px_y, effective_ticks,
-        ctx.missing_sprites, scratch, 1.0f, &cached->animated_patches,
+        ctx.missing_sprites, scratch, 1.0f, &raw_patches,
         &cached->tooltip_tiles, &cached->creature_animated_patches,
         include_selection);
   }
@@ -396,6 +405,11 @@ void ChunkRenderingStrategy::generateCachedChunk(
   const bool uploaded = cache.uploadTiles(cached, scratch, copy_pass, staging);
 
   cached->has_pending_sprites = (ctx.missing_sprites.size() > missing_before);
+  compileAnimatedPatches(raw_patches, effective_ticks.global_ms,
+                         cached->has_pending_sprites,
+                         cached->compiled_item_patches);
+  // RenderCacheEdgeCaseTests.cpp asserts !cached->animated_patches.empty().
+  cached->animated_patches.swap(raw_patches);
   cached->has_pending_anim_sprites = false;
   cached->atlas_sprite_count = sprite_manager_.getAtlasSpriteCount();
   cached->chunk_version = chunk.getContentVersion();

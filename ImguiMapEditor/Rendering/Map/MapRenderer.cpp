@@ -241,7 +241,7 @@ void MapRenderer::renderToTarget(GpuFrameContext &frame_ctx,
   {
     std::optional<Services::SpriteManager::ScopedCopyPass> copy_pass_guard;
     if (sprite_manager_ != nullptr) {
-      copy_pass_guard.emplace(*sprite_manager_, copy_pass);
+      copy_pass_guard.emplace(*sprite_manager_, copy_pass, effective_staging);
     }
     render_pipeline_.prepare(copy_pass, context);
   }

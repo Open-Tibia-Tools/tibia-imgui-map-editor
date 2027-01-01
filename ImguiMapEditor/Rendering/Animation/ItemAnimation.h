@@ -11,6 +11,8 @@ namespace Rendering {
 struct ItemAnimation {
   static int64_t euclideanModulo(int64_t a, int64_t m) noexcept;
 
+  [[nodiscard]] static bool isAsync(const Domain::ItemType &item) noexcept;
+
   static int getPhase(const Domain::ItemType &item, int64_t global_ms,
                       int tile_x, int tile_y, int tile_z);
 

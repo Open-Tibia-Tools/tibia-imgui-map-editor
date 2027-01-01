@@ -450,8 +450,10 @@ struct ScopedImGuiSdl {
     if (!staging.mapBatch(true)) {
       throw std::runtime_error("ScopedImGuiSdl: mapBatch failed");
     }
+    (void)device.beginFrameTextureUploads();
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device.handle());
     if (!cmd) {
+      device.endFrameTextureUploads();
       staging.unmapAll();
       throw std::runtime_error(
           std::string("SDL_AcquireGPUCommandBuffer failed: ") + SDL_GetError());
@@ -478,6 +480,14 @@ struct ScopedImGuiSdl {
                                          Rendering::GpuRenderTarget &target) const {
     ImGui::Render();
     SDL_GPUCommandBuffer *cmd = frame_ctx.commandBuffer();
+    if (device.hasPendingFrameTextureUploads()) {
+      frame_ctx.enqueueOverlayUpload(
+          [&device](SDL_GPUCopyPass *cp, Rendering::GpuStagingRing &) {
+            device.flushFrameTextureUploads(cp);
+          });
+    } else {
+      device.endFrameTextureUploads();
+    }
     if (!frame_ctx.flushPendingOverlayUploads()) {
       throw std::runtime_error("flushPendingOverlayUploads failed");
     }
@@ -502,6 +512,7 @@ struct ScopedImGuiSdl {
                                SDL_GetError());
     }
     frame_ctx.endFrame();
+    device.endFrameTextureUploads();
     staging.reset();
 
     std::vector<uint8_t> rgba;

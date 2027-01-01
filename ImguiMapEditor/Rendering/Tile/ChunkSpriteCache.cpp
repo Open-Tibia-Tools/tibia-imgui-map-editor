@@ -6,6 +6,7 @@
 #include <SDL3/SDL_error.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <spdlog/spdlog.h>
@@ -197,6 +198,7 @@ void ChunkSpriteCache::evictSlot(uint32_t idx, bool defer_free) {
   releaseChunkAllocation(&entry, defer_free);
   index_map_.erase(entry.key);
   entry.animated_patches.clear();
+  entry.compiled_item_patches.clear();
   entry.creature_animated_patches.clear();
   entry.tooltip_tiles.clear();
   entry.active = false;
@@ -544,6 +546,33 @@ void ChunkSpriteCache::queueSpriteIdPatch(const CachedChunk *chunk,
       .byte_offset = byte_offset,
       .new_sprite_id = new_sprite_id,
   });
+}
+
+void ChunkSpriteCache::queueInstanceRectAndSpriteIdPatch(
+    const CachedChunk *chunk, uint32_t local_instance_idx, float x, float y,
+    float w, float h, uint32_t new_sprite_id) {
+  if (!chunk || chunk->slab_index == INVALID_SLOT ||
+      chunk->slab_index >= slabs_.size() ||
+      local_instance_idx >= chunk->instance_count) {
+    return;
+  }
+
+  const uint32_t base_byte =
+      (chunk->base_instance + local_instance_idx) *
+      static_cast<uint32_t>(sizeof(TileInstance));
+
+  auto pushWord = [&](size_t field_offset, uint32_t word) {
+    pending_patches_.push_back(PendingSpriteIdPatch{
+        .slab_index = chunk->slab_index,
+        .byte_offset = base_byte + static_cast<uint32_t>(field_offset),
+        .new_sprite_id = word,
+    });
+  };
+  pushWord(offsetof(TileInstance, x), std::bit_cast<uint32_t>(x));
+  pushWord(offsetof(TileInstance, y), std::bit_cast<uint32_t>(y));
+  pushWord(offsetof(TileInstance, w), std::bit_cast<uint32_t>(w));
+  pushWord(offsetof(TileInstance, h), std::bit_cast<uint32_t>(h));
+  pushWord(offsetof(TileInstance, sprite_id), new_sprite_id);
 }
 
 bool ChunkSpriteCache::prepareSpriteIdPatches(SDL_GPUCopyPass *copy_pass,

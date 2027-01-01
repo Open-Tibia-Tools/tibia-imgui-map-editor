@@ -23,6 +23,12 @@ struct DecodedSprite {
     }
 };
 
+enum class AsyncPreviewDecodeMode : uint8_t {
+    SynchronousOnly = 0,
+    SharedSourceWorkers = 1,
+    ThreadLocalReaderWorkers = 2
+};
+
 /**
  * Unified read-only interface for sprite backing stores (.spr and Protobuf sheets).
  * Implementations must be thread-safe for concurrent worker-thread decoding.
@@ -30,6 +36,11 @@ struct DecodedSprite {
 class ISpriteSource {
 public:
     virtual ~ISpriteSource() = default;
+
+    [[nodiscard]] virtual AsyncPreviewDecodeMode
+    asyncPreviewDecodeMode() const noexcept {
+        return AsyncPreviewDecodeMode::SynchronousOnly;
+    }
 
     [[nodiscard]] virtual uint32_t getSpriteCount() const = 0;
     [[nodiscard]] virtual uint32_t getSignature() const = 0;

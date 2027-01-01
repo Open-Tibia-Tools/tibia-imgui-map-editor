@@ -490,8 +490,8 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
         MapEditor::UI::Utils::ResolveBrushPreview(lookMatch, &cd, nullptr);
     const auto prevSrv =
         MapEditor::UI::Utils::ResolveBrushPreview(srvMatch, &cd, nullptr);
-    require(prevLook.texture == nullptr && prevLook.fallbackLabel == "lookid_match" &&
-                prevSrv.texture == nullptr && prevSrv.fallbackLabel == "server_match",
+    require(!prevLook.region.isValid() && prevLook.fallbackLabel == "lookid_match" &&
+                !prevSrv.region.isValid() && prevSrv.fallbackLabel == "server_match",
             "Headless ResolveBrushPreview must return fallback label cleanly");
   }
 }

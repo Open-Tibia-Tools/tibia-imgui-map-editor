@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/UiTextureRegion.h"
 #include "Domain/Outfit.h"
 #include <cstdint>
 #include <imgui.h>
@@ -7,10 +8,6 @@
 #include <string_view>
 
 namespace MapEditor {
-
-namespace Rendering {
-class Texture;
-} // namespace Rendering
 
 namespace Services {
 class ClientDataService;
@@ -42,12 +39,12 @@ struct ColorPaletteOptions {
 void drawCheckerBackdrop(ImDrawList *dl, ImVec2 min_p, ImVec2 max_p,
                          float cell);
 
-void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
+void drawFittedTexture(ImDrawList *dl, const Core::UiTextureRegion &reg,
                        ImVec2 box_min, ImVec2 box_max, float pad,
                        const char *empty_label = "No Preview");
 
 [[nodiscard]] bool drawBrowserCard(
-    const char *id, const Rendering::Texture *tex, std::string_view caption,
+    const char *id, const Core::UiTextureRegion &reg, std::string_view caption,
     std::string_view tooltip, float card_w, float thumb_sz, bool selected,
     const SlotChromeColors *pre_resolved = nullptr);
 
@@ -66,16 +63,16 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
 [[nodiscard]] bool drawDirectionRotator(uint8_t &direction, float avail_width,
                                         const char *id_prefix = "Dir");
 
-// Resolves animated outfit/mount preview texture (including mount-only when
-// !show_outfit || lookType == 0 and show_mount && lookMount != 0).
-[[nodiscard]] Rendering::Texture *resolvePreviewTexture(
+// Resolves animated outfit/mount preview texture region (including mount-only
+// when !show_outfit || lookType == 0 and show_mount && lookMount != 0).
+[[nodiscard]] Core::UiTextureRegion resolvePreviewTexture(
     const Domain::Outfit &outfit, int dir, bool animate, int64_t elapsed_ms,
     const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager, bool show_outfit = true,
     bool show_mount = true);
 
 // Resolves a single browser card thumbnail for either an outfit or a mount.
-[[nodiscard]] Rendering::Texture *resolveBrowserCardTexture(
+[[nodiscard]] Core::UiTextureRegion resolveBrowserCardTexture(
     uint16_t entry_id, bool is_mount, bool use_mount_colors,
     const Domain::Outfit &colors_and_addons, bool animate, int64_t elapsed_ms,
     const Services::ClientDataService *client_data,
