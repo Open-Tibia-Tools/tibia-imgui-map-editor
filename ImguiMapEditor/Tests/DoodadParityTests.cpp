@@ -422,10 +422,10 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
           "parseThicknessRatio edge cases failed");
 
   Services::ClientDataService cd;
-  std::vector<Domain::ItemType> items;
-  addType(items, 2005, Domain::ItemGroup::Fluid);
-  addType(items, 2016, Domain::ItemGroup::Splash);
-  cd.setItems(std::move(items));
+  std::vector<Domain::ItemType> item_defs;
+  addType(item_defs, 2005, Domain::ItemGroup::Fluid);
+  addType(item_defs, 2016, Domain::ItemGroup::Splash);
+  cd.setItems(std::move(item_defs));
 
   pugi::xml_document doc;
   require(doc.load_string(
