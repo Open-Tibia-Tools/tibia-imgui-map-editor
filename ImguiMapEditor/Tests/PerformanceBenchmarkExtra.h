@@ -27,11 +27,14 @@ struct BenchScenarioResult {
   std::string id;
   std::string name;
   double avg_ms = 0.0;
+  double p50_ms = 0.0;
   double p95_ms = 0.0;
+  double p99_ms = 0.0;
   double max_ms = 0.0;
   double fps = 0.0;
   double avg_draws = 0.0;
   double total_ms = 0.0;
+  int frames_over_16ms = 0;
   int frames_over_33ms = 0;
   size_t atlas_layers = 0;
   size_t atlas_sprites = 0;
@@ -58,6 +61,20 @@ struct BenchExtraReport {
   size_t parity_10_f8_diff = 0;
 };
 
+struct BenchAnimMetadata {
+  size_t npc_count = 0;
+  size_t animated_npc_count = 0;
+  Domain::Position ocean_center{0, 0, 7};
+  size_t ocean_anim_ground_tiles = 0;
+  Domain::Position town_center{0, 0, 7};
+  size_t town_creatures = 0;
+};
+
+struct BenchAnimReport {
+  std::vector<BenchScenarioResult> scenarios;
+  BenchAnimMetadata metadata;
+};
+
 [[nodiscard]] BenchMemoryReport queryHostMemoryReport(
     const char *gl_renderer_str, const Services::SpriteManager *sprite_manager,
     const Rendering::RenderState *state);
@@ -69,5 +86,11 @@ BenchExtraReport runExtended10PercentBenchmarks(
     Domain::Position hotspot, int vw, int vh,
     const std::filesystem::path &golden_dir, bool save_light_golden,
     const char *gl_renderer_str);
+
+BenchAnimReport runIssue54AnimationBenchmarks(
+    Domain::ChunkedMap &map, Services::ClientDataService &client_data,
+    Services::SpriteManager &sprite_manager, Rendering::MapRenderer &renderer,
+    Rendering::RenderState &state, Services::ViewSettings &settings,
+    int vw, int vh);
 
 } // namespace MapEditor

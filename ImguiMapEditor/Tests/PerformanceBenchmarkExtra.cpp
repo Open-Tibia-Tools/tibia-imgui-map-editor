@@ -4,10 +4,13 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Core/TextureHandle.h"
+#include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Tile.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuHandles.h"
@@ -29,8 +32,12 @@
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
 #include "Tests/TestBrushModeHelper.h"
+#include "UI/Utils/ImGuiTexture.h"
+#include "UI/Utils/PreviewUtils.h"
 
 #include <SDL3/SDL_gpu.h>
+#include <imgui.h>
+#include <imgui_impl_sdlgpu3.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -38,10 +45,12 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -114,6 +123,40 @@ void readTextureRgba(Rendering::GpuDevice &device, SDL_GPUTexture *tex, int w,
   }
 }
 
+constexpr double kFrameBudget16Ms = 1000.0 / 60.0;
+
+template <typename Device>
+void beginFrameUploadsIfAvailable(Device &device) {
+  if constexpr (requires { device.beginFrameTextureUploads(); }) {
+    (void)device.beginFrameTextureUploads();
+  }
+}
+
+template <typename Device, typename FrameCtx>
+void enqueueFrameUploadsFlushIfAvailable(Device &device, FrameCtx &frame_ctx) {
+  if constexpr (requires {
+                  device.hasPendingFrameTextureUploads();
+                  device.flushFrameTextureUploads(
+                      static_cast<SDL_GPUCopyPass *>(nullptr));
+                }) {
+    if (device.hasPendingFrameTextureUploads()) {
+      frame_ctx.enqueueOverlayUpload(
+          [&device](SDL_GPUCopyPass *cp, Rendering::GpuStagingRing &) {
+            device.flushFrameTextureUploads(cp);
+          });
+    } else {
+      device.endFrameTextureUploads();
+    }
+  }
+}
+
+template <typename Device>
+void endFrameUploadsIfAvailable(Device &device) noexcept {
+  if constexpr (requires { device.endFrameTextureUploads(); }) {
+    device.endFrameTextureUploads();
+  }
+}
+
 BenchScenarioResult summarize(const std::string &id, const std::string &name,
                               std::vector<double> samples,
                               const std::vector<int> &draws) {
@@ -125,12 +168,18 @@ BenchScenarioResult summarize(const std::string &id, const std::string &name,
   st.avg_ms = st.total_ms / static_cast<double>(samples.size());
   st.fps = (st.avg_ms > 0.0) ? (1000.0 / st.avg_ms) : 0.0;
   for (double ms : samples) {
+    if (ms > kFrameBudget16Ms) ++st.frames_over_16ms;
     if (ms > 33.0) ++st.frames_over_33ms;
   }
   std::sort(samples.begin(), samples.end());
-  const size_t p95_idx =
-      static_cast<size_t>(std::floor(0.95 * (samples.size() - 1)));
-  st.p95_ms = samples[std::min(p95_idx, samples.size() - 1)];
+  auto percentile = [&samples](double q) {
+    const size_t idx =
+        static_cast<size_t>(std::floor(q * static_cast<double>(samples.size() - 1)));
+    return samples[std::min(idx, samples.size() - 1)];
+  };
+  st.p50_ms = percentile(0.50);
+  st.p95_ms = percentile(0.95);
+  st.p99_ms = percentile(0.99);
   st.max_ms = samples.back();
   if (!draws.empty()) {
     st.avg_draws =
@@ -140,12 +189,194 @@ BenchScenarioResult summarize(const std::string &id, const std::string &name,
 }
 
 void printStats(const BenchScenarioResult &st) {
-  std::cout << std::left << std::setw(42) << st.name << " avg=" << std::fixed
+  std::cout << std::left << std::setw(48) << st.name << " avg=" << std::fixed
             << std::setprecision(3) << std::setw(8) << st.avg_ms
+            << " ms p50=" << std::setw(8) << st.p50_ms
             << " ms p95=" << std::setw(8) << st.p95_ms
+            << " ms p99=" << std::setw(8) << st.p99_ms
             << " ms max=" << std::setw(8) << st.max_ms
-            << " ms fps=" << std::setprecision(1) << std::setw(8) << st.fps
+            << " ms fps=" << std::setprecision(1) << std::setw(7) << st.fps
+            << " >16ms=" << std::setw(3) << st.frames_over_16ms
+            << " >33ms=" << std::setw(3) << st.frames_over_33ms
             << " draws=" << std::setprecision(1) << st.avg_draws << "\n";
+}
+
+struct ScopedHeadlessImGui {
+  Rendering::GpuDevice &device;
+
+  ScopedHeadlessImGui(Rendering::GpuDevice &dev, int vw, int vh) : device(dev) {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(static_cast<float>(vw), static_cast<float>(vh));
+    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+
+    ImFontConfig cfg{};
+    cfg.SizePixels = 13.0f;
+    io.FontDefault = io.Fonts->AddFontDefaultVector(&cfg);
+
+    ImGui_ImplSDLGPU3_InitInfo init_info{};
+    init_info.Device = device.handle();
+    init_info.ColorTargetFormat = Rendering::GpuRenderTarget::FORMAT;
+    init_info.MSAASamples = SDL_GPU_SAMPLECOUNT_1;
+    if (!ImGui_ImplSDLGPU3_Init(&init_info)) {
+      ImGui::DestroyContext();
+      throw std::runtime_error("ImGui_ImplSDLGPU3_Init failed");
+    }
+  }
+
+  ~ScopedHeadlessImGui() {
+    if (device.isValid()) {
+      (void)device.waitForIdle();
+    }
+    ImGui_ImplSDLGPU3_Shutdown();
+    ImGui::DestroyContext();
+  }
+
+  ScopedHeadlessImGui(const ScopedHeadlessImGui &) = delete;
+  ScopedHeadlessImGui &operator=(const ScopedHeadlessImGui &) = delete;
+};
+
+int32_t floorDivChunk(int32_t coord) noexcept {
+  constexpr int32_t kSize = Domain::Chunk::SIZE;
+  return (coord >= 0) ? (coord / kSize) : ((coord - kSize + 1) / kSize);
+}
+
+struct Floor7WindowStats {
+  size_t anim_ground_tiles = 0;
+  size_t non_empty_tiles = 0;
+  size_t creature_count = 0;
+};
+
+void scanFloor7Regions(const Domain::ChunkedMap &map,
+                       const Services::ClientDataService &client_data,
+                       BenchAnimMetadata &meta) {
+  std::map<std::pair<int32_t, int32_t>, Floor7WindowStats> windows;
+  map.forEachChunk([&](const Domain::Chunk *chunk, int16_t z) {
+    if (z != 7 || !chunk || chunk->isEmpty()) return;
+    bool have_coords = false;
+    int32_t cx = 0;
+    int32_t cy = 0;
+    Floor7WindowStats chunk_stats{};
+    chunk_stats.non_empty_tiles =
+        static_cast<size_t>(chunk->getNonEmptyCount());
+    chunk_stats.creature_count =
+        static_cast<size_t>(std::max(0, chunk->getCreatureCount()));
+    chunk->forEachTile([&](const Domain::Tile *tile) {
+      if (!tile) return;
+      if (!have_coords) {
+        cx = floorDivChunk(tile->getX());
+        cy = floorDivChunk(tile->getY());
+        have_coords = true;
+      }
+      if (const Domain::Item *ground = tile->getGround()) {
+        const Domain::ItemType *ground_type =
+            ground->getType()
+                ? ground->getType()
+                : client_data.getItemTypeByServerId(ground->getServerId());
+        if (ground_type && ground_type->frames > 1) {
+          ++chunk_stats.anim_ground_tiles;
+        }
+      }
+    });
+    if (!have_coords) return;
+    for (int32_t dy = 0; dy < 4; ++dy) {
+      for (int32_t dx = 0; dx < 4; ++dx) {
+        auto &w = windows[{cx - dx, cy - dy}];
+        w.anim_ground_tiles += chunk_stats.anim_ground_tiles;
+        w.non_empty_tiles += chunk_stats.non_empty_tiles;
+        w.creature_count += chunk_stats.creature_count;
+      }
+    }
+  });
+
+  size_t best_ocean_anim = 0;
+  size_t best_ocean_non_empty = 0;
+  size_t best_town_score = 0;
+  size_t best_town_creatures = 0;
+  for (const auto &[key, st] : windows) {
+    const int32_t center_x = (key.first + 2) * Domain::Chunk::SIZE;
+    const int32_t center_y = (key.second + 2) * Domain::Chunk::SIZE;
+    if (st.anim_ground_tiles > best_ocean_anim ||
+        (st.anim_ground_tiles == best_ocean_anim &&
+         st.non_empty_tiles > best_ocean_non_empty)) {
+      best_ocean_anim = st.anim_ground_tiles;
+      best_ocean_non_empty = st.non_empty_tiles;
+      meta.ocean_center = Domain::Position(center_x, center_y, 7);
+      meta.ocean_anim_ground_tiles = st.anim_ground_tiles;
+    }
+    const size_t town_score = st.creature_count * 32u + st.non_empty_tiles;
+    if (town_score > best_town_score ||
+        (town_score == best_town_score &&
+         st.creature_count > best_town_creatures)) {
+      best_town_score = town_score;
+      best_town_creatures = st.creature_count;
+      meta.town_center = Domain::Position(center_x, center_y, 7);
+      meta.town_creatures = st.creature_count;
+    }
+  }
+}
+
+void drainAsyncSpritesLocal(Rendering::GpuDevice &device,
+                            Rendering::GpuStagingRing &staging,
+                            Services::SpriteManager &sm,
+                            Rendering::MapRenderer &renderer,
+                            const Domain::ChunkedMap &map,
+                            Rendering::RenderState &state, int vw, int vh,
+                            const Rendering::AnimationTicks &ticks) {
+  for (int iter = 0, idle = 0; iter < 500; ++iter) {
+    renderMapFrameAndWait(device, staging, renderer, map, state, vw, vh, ticks);
+    idle = (sm.processAsyncLoads() == 0) ? (idle + 1) : 0;
+    if (idle >= 16) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  renderMapFrameAndWait(device, staging, renderer, map, state, vw, vh, ticks);
+}
+
+void drawNpcPaletteWindow(const Services::ClientDataService &client_data,
+                          Services::SpriteManager &sprite_manager,
+                          const std::vector<std::string> &npc_names,
+                          size_t pool_size, size_t start_idx,
+                          int64_t elapsed_ms) {
+  constexpr int kCols = 25;
+  constexpr int kRows = 8;
+  constexpr int kSlotCount = kCols * kRows;
+  constexpr float kSlotSize = 55.0f;
+  constexpr float kSlotStep = 59.0f;
+  ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(
+      ImVec2(kCols * kSlotStep + 24.0f, kRows * kSlotStep + 40.0f),
+      ImGuiCond_Always);
+  if (ImGui::Begin("NPCs Palette", nullptr,
+                   ImGuiWindowFlags_NoSavedSettings |
+                       ImGuiWindowFlags_NoCollapse |
+                       ImGuiWindowFlags_NoResize)) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    if (pool_size > 0) {
+      for (int slot = 0; slot < kSlotCount; ++slot) {
+        const std::string &name = npc_names[(start_idx + static_cast<size_t>(slot)) % pool_size];
+        const UI::Utils::CreaturePreviewResult preview =
+            UI::Utils::GetCreaturePreview(
+                client_data, sprite_manager, name,
+                {.kind = UI::Utils::CreaturePreviewKind::Npc,
+                 .animate = true,
+                 .elapsed_ms = elapsed_ms});
+        if (!preview.texture || !preview.texture->isValid()) continue;
+        const int col = slot % kCols;
+        const int row = slot / kCols;
+        const ImVec2 p0(origin.x + static_cast<float>(col) * kSlotStep,
+                        origin.y + static_cast<float>(row) * kSlotStep);
+        const ImVec2 p1(p0.x + kSlotSize, p0.y + kSlotSize);
+        dl->AddImage(UI::toImTextureId(preview.texture->textureHandle()), p0,
+                     p1);
+      }
+    }
+    ImGui::Dummy(ImVec2(kCols * kSlotStep, kRows * kSlotStep));
+  }
+  ImGui::End();
 }
 
 uint64_t hashBytes(const std::vector<uint8_t> &buf) {
@@ -463,10 +694,13 @@ BenchExtraReport runExtended10PercentBenchmarks(
             << " draws=" << getLastDrawCalls(renderer) << "\n";
   report.scenarios.push_back(BenchScenarioResult{
       .id = "R7a", .name = "R7a Cold 10% lighting (1st frame)",
-      .avg_ms = r7a_ms, .p95_ms = r7a_ms, .max_ms = r7a_ms,
+      .avg_ms = r7a_ms, .p50_ms = r7a_ms, .p95_ms = r7a_ms, .p99_ms = r7a_ms,
+      .max_ms = r7a_ms,
       .fps = r7a_ms > 0.0 ? 1000.0 / r7a_ms : 0.0,
       .avg_draws = static_cast<double>(getLastDrawCalls(renderer)),
       .total_ms = r7a_ms,
+      .frames_over_16ms = r7a_ms > kFrameBudget16Ms ? 1 : 0,
+      .frames_over_33ms = r7a_ms > 33.0 ? 1 : 0,
   });
 
   runLoop("R7b", "R7b Steady 10% lighting (60 frames)", 60, [&](int) {});
@@ -718,6 +952,342 @@ BenchExtraReport runExtended10PercentBenchmarks(
       .atlas_sprites = report.memory.atlas_sprites,
   });
 
+  return report;
+}
+
+BenchAnimReport runIssue54AnimationBenchmarks(
+    Domain::ChunkedMap &map, Services::ClientDataService &client_data,
+    Services::SpriteManager &sprite_manager, Rendering::MapRenderer &renderer,
+    Rendering::RenderState &state, Services::ViewSettings &settings,
+    int vw, int vh) {
+  BenchAnimReport report{};
+  Rendering::GpuDevice *gpu_device = renderer.getGpuDevice();
+  Rendering::GpuPipelineCache *pipelines = renderer.getPipelineCache();
+  Rendering::GpuStagingRing *staging = renderer.getStagingRing();
+  if (!gpu_device || !pipelines || !staging) {
+    throw std::runtime_error(
+        "runIssue54AnimationBenchmarks requires initialized SDL_GPU MapRenderer");
+  }
+
+  std::cout << "\n--- Issue #54 Animation Benchmarks (" << vw << "x" << vh
+            << ", SDL_GPU fence wait per frame) ---\n";
+
+  std::vector<std::string> npc_names;
+  for (const auto &c : client_data.getCreatures()) {
+    if (!c || !c->is_npc || c->name.empty()) continue;
+    npc_names.push_back(c->name);
+  }
+  std::sort(npc_names.begin(), npc_names.end());
+  npc_names.erase(std::unique(npc_names.begin(), npc_names.end()),
+                  npc_names.end());
+  report.metadata.npc_count = npc_names.size();
+  for (const auto &name : npc_names) {
+    const Domain::Outfit resolved =
+        client_data.resolveCreatureDisplayOutfit(Domain::Outfit{}, name, true);
+    if (resolved.lookType > 0) {
+      if (const auto *outfit_data = client_data.getOutfitData(
+              static_cast<uint16_t>(resolved.lookType));
+          outfit_data && Rendering::CreatureAnimation::isAnimated(*outfit_data)) {
+        ++report.metadata.animated_npc_count;
+      }
+    }
+  }
+
+  scanFloor7Regions(map, client_data, report.metadata);
+  std::cout << "[ANIM META] npcs=" << report.metadata.npc_count
+            << " animated_npcs=" << report.metadata.animated_npc_count
+            << " ocean=(" << report.metadata.ocean_center.x << ", "
+            << report.metadata.ocean_center.y << ", "
+            << report.metadata.ocean_center.z
+            << ") anim_ground=" << report.metadata.ocean_anim_ground_tiles
+            << " town=(" << report.metadata.town_center.x << ", "
+            << report.metadata.town_center.y << ", "
+            << report.metadata.town_center.z
+            << ") creatures=" << report.metadata.town_creatures << "\n";
+
+  auto setView = [&](float cx, float cy, float zoom, int floor) {
+    settings.zoom = zoom;
+    settings.current_floor = floor;
+    renderer.setCameraPosition(cx, cy);
+    renderer.setZoom(zoom);
+    renderer.setFloor(floor);
+    renderer.setLODMode(Rendering::LODPolicy::isLodActive(zoom));
+  };
+  auto getLastDrawCalls = [](const Rendering::MapRenderer &r) {
+    return r.getSpriteBatch() ? r.getSpriteBatch()->getFrameDrawCallCount() : 0;
+  };
+
+  Rendering::GpuRenderTarget target(gpu_device->handle());
+  target.setClearColorHint(0.08f, 0.08f, 0.09f, 1.0f);
+  if (!target.resize(vw, vh)) {
+    throw std::runtime_error("A1-A5 GpuRenderTarget::resize failed");
+  }
+
+  {
+    ScopedHeadlessImGui imgui(*gpu_device, vw, vh);
+
+    auto runImGuiFrame = [&](bool with_map, float cx, float cy,
+                             const Rendering::AnimationTicks &ticks,
+                             size_t pool_size, size_t start_idx,
+                             int64_t elapsed_ms, bool draw_npcs) {
+      staging->reset();
+      if (!staging->mapBatch(true)) {
+        throw std::runtime_error("GpuStagingRing::mapBatch failed");
+      }
+      beginFrameUploadsIfAvailable(*gpu_device);
+      SDL_GPUCommandBuffer *cmd =
+          SDL_AcquireGPUCommandBuffer(gpu_device->handle());
+      if (!cmd) {
+        endFrameUploadsIfAvailable(*gpu_device);
+        staging->unmapAll();
+        throw std::runtime_error(
+            std::string("SDL_AcquireGPUCommandBuffer failed: ") +
+            SDL_GetError());
+      }
+      Rendering::GpuFrameContext frame_ctx;
+      frame_ctx.beginFrame(gpu_device->handle(), cmd, staging, target.texture(),
+                           static_cast<uint32_t>(target.getWidth()),
+                           static_cast<uint32_t>(target.getHeight()),
+                           target.format());
+      if (with_map) {
+        setView(cx, cy, 1.0f, 7);
+        renderer.render(frame_ctx, map, state, vw, vh, ticks);
+      }
+
+      ImGui_ImplSDLGPU3_NewFrame();
+      ImGuiIO &io = ImGui::GetIO();
+      io.DisplaySize = ImVec2(static_cast<float>(vw), static_cast<float>(vh));
+      io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+      io.DeltaTime = 1.0f / 60.0f;
+      ImGui::NewFrame();
+      if (with_map && renderer.getTexture() != nullptr) {
+        ImGui::GetBackgroundDrawList()->AddImage(
+            UI::toImTextureId(Core::TextureHandle::fromPtr(renderer.getTexture())),
+            ImVec2(0.0f, 0.0f),
+            ImVec2(static_cast<float>(vw), static_cast<float>(vh)));
+      }
+      if (draw_npcs) {
+        drawNpcPaletteWindow(client_data, sprite_manager, npc_names, pool_size,
+                             start_idx, elapsed_ms);
+      }
+      ImGui::Render();
+
+      enqueueFrameUploadsFlushIfAvailable(*gpu_device, frame_ctx);
+      if (!frame_ctx.flushPendingOverlayUploads()) {
+        staging->unmapAll();
+        endFrameUploadsIfAvailable(*gpu_device);
+        throw std::runtime_error("flushPendingOverlayUploads failed");
+      }
+      ImGui_ImplSDLGPU3_PrepareDrawData(ImGui::GetDrawData(), cmd);
+      const SDL_GPUColorTargetInfo ct =
+          target.makeClearColorTargetInfo(0.08f, 0.08f, 0.09f, 1.0f, true);
+      SDL_GPURenderPass *pass = frame_ctx.beginSwapchainRenderPass(ct, nullptr);
+      if (!pass) {
+        staging->unmapAll();
+        endFrameUploadsIfAvailable(*gpu_device);
+        throw std::runtime_error("beginSwapchainRenderPass failed");
+      }
+      ImGui_ImplSDLGPU3_RenderDrawData(ImGui::GetDrawData(), cmd, pass);
+      frame_ctx.endSwapchainRenderPass();
+      staging->unmapAll();
+      submitAndWait(*gpu_device, cmd);
+      frame_ctx.endFrame();
+      endFrameUploadsIfAvailable(*gpu_device);
+      if (with_map) {
+        (void)sprite_manager.processAsyncLoads();
+      }
+      gpu_device->advanceFrameAndCollectDeferred();
+      staging->reset();
+    };
+
+    // Warm up ImGui font atlas and SDL_GPU pipeline before timing starts.
+    runImGuiFrame(false, 0.0f, 0.0f, {}, 0, 0, 0, false);
+
+    // A1: Cold scroll across NPCs with Animation: Always.
+    sprite_manager.getUiSpriteFactory().clearCache();
+    (void)gpu_device->waitForIdle();
+    gpu_device->flushDeferredReleases();
+    {
+      constexpr int kFrames = 120;
+      std::vector<double> times;
+      std::vector<int> draws;
+      times.reserve(kFrames);
+      draws.reserve(kFrames);
+      const size_t pool_size = npc_names.size();
+      for (int i = 0; i < kFrames; ++i) {
+        const size_t start_idx =
+            pool_size > 0 ? (static_cast<size_t>(i) * 16u) % pool_size : 0u;
+        const int64_t elapsed_ms = 1000 + static_cast<int64_t>(i) * 35;
+        const auto s0 = Clock::now();
+        runImGuiFrame(false, 0.0f, 0.0f, {}, pool_size, start_idx, elapsed_ms,
+                      true);
+        times.push_back(elapsedMs(s0, Clock::now()));
+        draws.push_back(1);
+      }
+      const auto st = summarize(
+          "A1", "A1 Tileset NPCs Always: Cold Scroll (120f, 200 slots)",
+          std::move(times), draws);
+      printStats(st);
+      report.scenarios.push_back(st);
+    }
+
+    // A2: Multi-page scroll across up to 800 NPCs without clearing cache.
+    {
+      constexpr int kFrames = 160;
+      std::vector<double> times;
+      std::vector<int> draws;
+      times.reserve(kFrames);
+      draws.reserve(kFrames);
+      const size_t pool_size = std::min<size_t>(800u, npc_names.size());
+      for (int i = 0; i < kFrames; ++i) {
+        const size_t start_idx =
+            pool_size > 0 ? (static_cast<size_t>(i) * 24u) % pool_size : 0u;
+        const int64_t elapsed_ms = 6000 + static_cast<int64_t>(i) * 45;
+        const auto s0 = Clock::now();
+        runImGuiFrame(false, 0.0f, 0.0f, {}, pool_size, start_idx, elapsed_ms,
+                      true);
+        times.push_back(elapsedMs(s0, Clock::now()));
+        draws.push_back(1);
+      }
+      const auto st = summarize(
+          "A2", "A2 Tileset NPCs Always: Multi-Page Scroll (160f, 200 slots)",
+          std::move(times), draws);
+      printStats(st);
+      report.scenarios.push_back(st);
+    }
+
+    // Configure map animation settings matching live editor.
+    settings.animate_items = true;
+    settings.animate_creatures = true;
+    settings.show_all_floors = true;
+    settings.show_shade = true;
+    settings.show_creatures = true;
+    settings.show_spawns = true;
+    settings.show_tooltips = false;
+    settings.map_lighting_enabled = false;
+    settings.show_wall_outline = false;
+
+    const float ocean_x = static_cast<float>(report.metadata.ocean_center.x);
+    const float ocean_y = static_cast<float>(report.metadata.ocean_center.y);
+    const float town_x = static_cast<float>(report.metadata.town_center.x) - 120.0f;
+    const float town_y = static_cast<float>(report.metadata.town_center.y) - 60.0f;
+
+    // A3: Map Ocean Pan 100% (Anim ON, 120f).
+    setView(ocean_x, ocean_y, 1.0f, 7);
+    drainAsyncSpritesLocal(*gpu_device, *staging, sprite_manager, renderer, map,
+                           state, vw, vh,
+                           Rendering::AnimationTicks::calculate(1000, 1000));
+    state.chunk_cache.clear();
+    for (int w = 0; w < 2; ++w) {
+      renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh,
+                            Rendering::AnimationTicks::calculate(1000, 1000));
+      (void)sprite_manager.processAsyncLoads();
+      gpu_device->advanceFrameAndCollectDeferred();
+    }
+    {
+      constexpr int kFrames = 120;
+      std::vector<double> times;
+      std::vector<int> draws;
+      times.reserve(kFrames);
+      draws.reserve(kFrames);
+      for (int i = 0; i < kFrames; ++i) {
+        const auto ticks = Rendering::AnimationTicks::calculate(
+            1000 + static_cast<int64_t>(i) * 16,
+            1000 + static_cast<int64_t>(i) * 16);
+        setView(ocean_x + static_cast<float>(i) * 2.0f,
+                ocean_y + static_cast<float>(i) * 1.0f, 1.0f, 7);
+        const auto s0 = Clock::now();
+        renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw,
+                              vh, ticks);
+        (void)sprite_manager.processAsyncLoads();
+        gpu_device->advanceFrameAndCollectDeferred();
+        times.push_back(elapsedMs(s0, Clock::now()));
+        draws.push_back(getLastDrawCalls(renderer));
+      }
+      const auto st = summarize("A3", "A3 Map Ocean Pan 100% (Anim ON, 120f)",
+                                std::move(times), draws);
+      printStats(st);
+      report.scenarios.push_back(st);
+    }
+
+    // A4: Map Dense Town Pan 100% (Items+Creatures Anim ON, 120f).
+    setView(town_x, town_y, 1.0f, 7);
+    drainAsyncSpritesLocal(*gpu_device, *staging, sprite_manager, renderer, map,
+                           state, vw, vh,
+                           Rendering::AnimationTicks::calculate(1000, 1000));
+    state.chunk_cache.clear();
+    for (int w = 0; w < 2; ++w) {
+      renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh,
+                            Rendering::AnimationTicks::calculate(1000, 1000));
+      (void)sprite_manager.processAsyncLoads();
+      gpu_device->advanceFrameAndCollectDeferred();
+    }
+    {
+      constexpr int kFrames = 120;
+      std::vector<double> times;
+      std::vector<int> draws;
+      times.reserve(kFrames);
+      draws.reserve(kFrames);
+      for (int i = 0; i < kFrames; ++i) {
+        const auto ticks = Rendering::AnimationTicks::calculate(
+            1000 + static_cast<int64_t>(i) * 16,
+            1000 + static_cast<int64_t>(i) * 16);
+        setView(town_x + static_cast<float>(i) * 2.0f,
+                town_y + static_cast<float>(i) * 1.0f, 1.0f, 7);
+        const auto s0 = Clock::now();
+        renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw,
+                              vh, ticks);
+        (void)sprite_manager.processAsyncLoads();
+        gpu_device->advanceFrameAndCollectDeferred();
+        times.push_back(elapsedMs(s0, Clock::now()));
+        draws.push_back(getLastDrawCalls(renderer));
+      }
+      const auto st = summarize(
+          "A4", "A4 Map Dense Town Pan 100% (Items+Creatures Anim ON, 120f)",
+          std::move(times), draws);
+      printStats(st);
+      report.scenarios.push_back(st);
+    }
+
+    // A5: Full Repro (#54): unified command buffer with ocean pan + 200 NPCs.
+    setView(ocean_x, ocean_y, 1.0f, 7);
+    renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh,
+                          Rendering::AnimationTicks::calculate(1000, 1000));
+    gpu_device->advanceFrameAndCollectDeferred();
+    sprite_manager.getUiSpriteFactory().clearCache();
+    (void)gpu_device->waitForIdle();
+    gpu_device->flushDeferredReleases();
+    {
+      constexpr int kFrames = 120;
+      std::vector<double> times;
+      std::vector<int> draws;
+      times.reserve(kFrames);
+      draws.reserve(kFrames);
+      const size_t pool_size = npc_names.size();
+      for (int i = 0; i < kFrames; ++i) {
+        const auto ticks = Rendering::AnimationTicks::calculate(
+            1000 + static_cast<int64_t>(i) * 16,
+            1000 + static_cast<int64_t>(i) * 16);
+        const size_t start_idx =
+            pool_size > 0 ? (static_cast<size_t>(i) * 16u) % pool_size : 0u;
+        const int64_t elapsed_ms = 1000 + static_cast<int64_t>(i) * 35;
+        const auto s0 = Clock::now();
+        runImGuiFrame(true, ocean_x + static_cast<float>(i) * 2.0f,
+                      ocean_y + static_cast<float>(i) * 1.0f, ticks, pool_size,
+                      start_idx, elapsed_ms, true);
+        times.push_back(elapsedMs(s0, Clock::now()));
+        draws.push_back(getLastDrawCalls(renderer) + 1);
+      }
+      const auto st = summarize(
+          "A5", "A5 Full Repro (#54): Ocean 100% Pan + 200 Animated NPCs (120f)",
+          std::move(times), draws);
+      printStats(st);
+      report.scenarios.push_back(st);
+    }
+
+    (void)gpu_device->waitForIdle();
+  }
+  target.reset();
   return report;
 }
 
