@@ -8,8 +8,6 @@
 #include "Rendering/Core/GpuStagingRing.h"
 #include "Services/Map/MinimapExportService.h"
 #include "Services/ViewSettings.h"
-#include "UI/Core/Theme.h"
-#include "UI/Core/Typography.h"
 #include "UI/Utils/ImGuiTexture.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "Utils/PathUtf8.h"
@@ -365,10 +363,9 @@ void MinimapWindow::renderToolbar() {
 }
 
 void MinimapWindow::renderCanvasAndOverlays() {
-  const float footer_h = ImGui::GetTextLineHeight() + 6.0f;
   const ImVec2 avail = ImGui::GetContentRegionAvail();
   const int canvas_w = std::max(1, static_cast<int>(avail.x));
-  const int canvas_h = std::max(1, static_cast<int>(avail.y - footer_h));
+  const int canvas_h = std::max(1, static_cast<int>(avail.y));
   last_canvas_w_ = canvas_w;
   last_canvas_h_ = canvas_h;
   renderer_.setViewportSize(canvas_w, canvas_h);
@@ -422,14 +419,6 @@ void MinimapWindow::renderCanvasAndOverlays() {
 
   handleCanvasInput(canvas_pos, hovered);
   renderContextMenu();
-
-  int32_t hover_x = 0;
-  int32_t hover_y = 0;
-  if (hovered) {
-    renderer_.screenToWorld(io.MousePos.x - canvas_pos.x,
-                            io.MousePos.y - canvas_pos.y, hover_x, hover_y);
-  }
-  renderFooter(hovered, hover_x, hover_y);
 }
 
 void MinimapWindow::renderCanvasOverlays(ImDrawList *dl,
@@ -586,26 +575,6 @@ void MinimapWindow::renderContextMenu() {
     on_export_minimap_();
   }
   ImGui::EndPopup();
-}
-
-void MinimapWindow::renderFooter(bool hovered, int32_t hover_x,
-                                 int32_t hover_y) const {
-  Typography::ScopedFont small_font(Typography::Role::Small);
-  ImGui::Spacing();
-  if (hovered) {
-    ImGui::Text("X: %d  Y: %d  Z: %d", hover_x, hover_y, renderer_.getFloor());
-  } else {
-    ImGui::TextColored(SemanticColors::MutedText(), "Center: %d, %d, %d",
-                       static_cast<int32_t>(std::lround(renderer_.getCenterX())),
-                       static_cast<int32_t>(std::lround(renderer_.getCenterY())),
-                       renderer_.getFloor());
-  }
-  const std::string ratio = renderer_.getZoomRatioString();
-  const float rw = ImGui::CalcTextSize(ratio.c_str()).x;
-  ImGui::SameLine(0.0f, 0.0f);
-  const float avail_x = ImGui::GetContentRegionAvail().x;
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(8.0f, avail_x - rw));
-  ImGui::TextColored(SemanticColors::MutedText(), "%s", ratio.c_str());
 }
 
 void MinimapWindow::savePngSnapshot() {

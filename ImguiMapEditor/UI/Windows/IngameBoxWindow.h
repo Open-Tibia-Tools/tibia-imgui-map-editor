@@ -93,7 +93,7 @@ private:
     void syncPlayerWithCursor(Domain::ChunkedMap* map,
                               const Services::ClientDataService* client_data,
                               const Domain::Position& cursor_pos);
-    bool renderPreviewCanvas(Domain::ChunkedMap& map,
+    void renderPreviewCanvas(Domain::ChunkedMap& map,
                              Rendering::MapRenderer* renderer,
                              const Services::ClientDataService* client_data,
                              int client_version,
@@ -108,8 +108,6 @@ private:
                           float img_min_x, float img_min_y,
                           float disp_w, float disp_h,
                           bool image_hovered);
-    void renderStatusBar(const Domain::Position& active_pos,
-                         float avail_width) const;
 
     bool is_open_ = false;
     bool first_render_ = true;
