@@ -16,16 +16,13 @@
 #include "Services/GamePreview/PreviewPlayerSimulator.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
-#include "UI/Core/Typography.h"
 #include "UI/Utils/ImGuiTexture.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <format>
 #include <imgui.h>
 #include <optional>
 #include <spdlog/spdlog.h>
-#include <string>
 
 namespace MapEditor::UI {
 namespace {
@@ -315,19 +312,16 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
             settings.animate_items ? now_ms : 0, settings.animate_creatures ? now_ms : 0);
     }
 
-    const float status_bar_h = ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y + 8.0f;
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float canvas_w = std::max(1.0f, avail.x);
-    const float canvas_h = std::max(1.0f, avail.y - status_bar_h);
+    const float canvas_h = std::max(1.0f, avail.y);
 
-    if (renderPreviewCanvas(*map, renderer, client_data, client_version,
-                            settings, effective_ticks, canvas_w, canvas_h)) {
-        renderStatusBar(state_.player.pos, avail.x);
-    }
+    renderPreviewCanvas(*map, renderer, client_data, client_version,
+                        settings, effective_ticks, canvas_w, canvas_h);
     ImGui::End();
 }
 
-bool IngameBoxWindow::renderPreviewCanvas(
+void IngameBoxWindow::renderPreviewCanvas(
     Domain::ChunkedMap& map, Rendering::MapRenderer* renderer,
     const Services::ClientDataService* client_data, int client_version,
     Services::ViewSettings& settings,
@@ -344,7 +338,7 @@ bool IngameBoxWindow::renderPreviewCanvas(
     if (!ensureRenderer(renderer) || frame_ctx_ == nullptr ||
         frame_ctx_->commandBuffer() == nullptr) {
         ImGui::TextColored(SC::WARNING, "Initializing preview...");
-        return false;
+        return;
     }
 
     const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
@@ -387,13 +381,11 @@ bool IngameBoxWindow::renderPreviewCanvas(
                                crop, preview_rect, is_tile_covered);
         handleMouseInput(map, client_data, client_version, crop,
                          img_min.x, img_min.y, disp_w, disp_h, image_hovered);
-        ImGui::SetCursorScreenPos(ImVec2(canvas_origin.x, canvas_origin.y + canvas_h));
     } else {
         last_image_hovered_ = false;
         last_window_focused_ = false;
         ImGui::TextColored(SC::WARNING, "Initializing preview...");
     }
-    return true;
 }
 
 int IngameBoxWindow::pollKeyboardInput(bool image_hovered,
@@ -477,32 +469,6 @@ void IngameBoxWindow::handleMouseInput(Domain::ChunkedMap& map,
         const Domain::Position clicked = renderer_->screenToTile(norm_u, norm_v, state_.player.pos, crop);
         GP::PreviewPlayerSimulator::requestRmbInteract(state_, clicked, map, client_data, client_version);
     }
-}
-
-void IngameBoxWindow::renderStatusBar(const Domain::Position& active_pos,
-                                      float avail_width) const {
-    static constexpr std::array<const char*, 4> kDirLabels = {"N", "E", "S", "W"};
-    const char* dir_lbl = (state_.player.direction < kDirLabels.size())
-                              ? kDirLabels[state_.player.direction]
-                              : "S";
-    ImGui::Separator();
-    Typography::ScopedFont scoped_font(Typography::Role::Small);
-    const std::string light_str = state_.lighting_enabled
-        ? std::to_string(static_cast<int>(state_.server_light.intensity))
-        : "Off";
-
-    const int elev_px = static_cast<int>(std::lround(state_.player.current_elevation));
-    const std::string status = (avail_width >= 520.0f)
-        ? std::format("Pos: ({}, {}, {}) | Dir: {} | Elev: {}px | Light: {} | {}{}LMB: Walk | RMB: Use",
-                      active_pos.x, active_pos.y, active_pos.z, dir_lbl,
-                      elev_px, light_str,
-                      state_.sync_with_editor_camera ? "Sync | " : "",
-                      state_.player.no_clip ? "No-Clip | " : "")
-        : std::format("({}, {}, {}) | {} | Light: {}{}{}",
-                      active_pos.x, active_pos.y, active_pos.z, dir_lbl,
-                      light_str, state_.sync_with_editor_camera ? " | Sync" : "",
-                      state_.player.no_clip ? " | No-Clip" : "");
-    ImGui::TextUnformatted(status.c_str());
 }
 
 void IngameBoxWindow::setAppSettings(Services::AppSettings* app_settings, std::function<void()> on_persist) {

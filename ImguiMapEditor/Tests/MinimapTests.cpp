@@ -575,9 +575,10 @@ void testMinimapWindowCameraAndFloorSync() {
               std::abs(mm.getRenderer().getCenterY() - (jumped_y + 0.5)) < 0.01,
           "LMB jump must update main camera and re-center following minimap");
 
-  // Border click inside [0..12, 0..9] on floor 0 (300x320 FirstUseEver window
-  // puts mouse (160,190) at ~(+7.5, +11.25) tiles from canvas center).
-  mm.getRenderer().setViewCenter(-5.5, -9.5);
+  // Border click inside [0..12, 0..9] on floor 0 (with the full-height canvas
+  // in the 300x320 FirstUseEver window, mouse (160,190) lands slightly SE of
+  // canvas center).
+  mm.getRenderer().setViewCenter(0.0, 0.0);
   mm.getRenderer().setFloor(0);
   io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
   renderFrame();

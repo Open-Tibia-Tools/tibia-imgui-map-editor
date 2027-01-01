@@ -98,7 +98,6 @@ private:
   void renderCanvasOverlays(ImDrawList *dl, ImVec2 canvas_pos) const;
   void handleCanvasInput(ImVec2 canvas_pos, bool hovered);
   void renderContextMenu();
-  void renderFooter(bool hovered, int32_t hover_x, int32_t hover_y) const;
   void savePngSnapshot();
   void recenterOnMainCamera();
   void enableFollowAndRecenter();
