@@ -64,7 +64,7 @@ public:
     uint64_t session_id = 0;
 
     Services::ClipboardService *clipboard = nullptr;
-    Services::ClientDataService *client_data = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     Services::ViewSettings *view_settings = nullptr;
     Services::Properties::PropertyUniquenessIndex *uniqueness_index = nullptr;
     Brushes::BrushController *brush_controller = nullptr;

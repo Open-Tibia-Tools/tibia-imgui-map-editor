@@ -43,7 +43,7 @@ namespace TileStackActionDispatcher {
 struct Context {
   Core::IMapDocumentView *document = nullptr;
   Core::ISessionHistoryView *history = nullptr;
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   const Brushes::BrushRegistry *brushes = nullptr;
   Brushes::BrushRegistry *mutable_brushes = nullptr;
   const Brushes::BrushController *brush_controller = nullptr;

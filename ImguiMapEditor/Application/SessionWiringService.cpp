@@ -131,7 +131,7 @@ AppLogic::EditorSession *SessionWiringService::wireResources(
       spdlog::info("[SessionWiringService] Step 6: Updating "
                    "MapOperationHandler existing resources");
       map_operations->setExistingResources(
-          ctx_.version_manager->getClientData(),
+          ctx_.version_manager->getMutableClientData(),
           ctx_.version_manager->getSpriteManager());
     }
   } else {
@@ -296,7 +296,7 @@ void SessionWiringService::handleTabSessionSwitch(
     Core::ICanvasModeService &mode_service,
     UI::PaletteWindowManager *palette_window_manager,
     Rendering::RenderingManager *rendering_manager,
-    Services::ClientDataService *client_data) {
+    const Services::ClientDataService *client_data) {
   if (old_session && old_session != new_session) {
     auto &saved = old_session->getMapBrushState();
     saved = {};

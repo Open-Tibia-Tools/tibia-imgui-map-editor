@@ -49,7 +49,7 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
       .find_item_dialog = ctx.find_item_dialog,
       .document = ctx.document,
       .history = ctx.history,
-      .const_client_data = ctx.client_data,
+      .client_data = ctx.client_data,
       .brushes = ctx.brushes,
       .uniqueness_index = ctx.uniqueness_index,
       .show_notifications = ctx.show_notifications,
@@ -102,8 +102,6 @@ void EntityPropertiesController::bindSessionFromProcess(
       .document = ctx.document ? ctx.document : bound_.document,
       .history = ctx.history ? ctx.history : bound_.history,
       .client_data = ctx.client_data ? ctx.client_data : bound_.client_data,
-      .const_client_data =
-          ctx.client_data ? ctx.client_data : bound_.const_client_data,
       .brushes = ctx.brushes ? ctx.brushes : bound_.brushes,
       .uniqueness_index =
           ctx.uniqueness_index ? ctx.uniqueness_index : bound_.uniqueness_index,
@@ -138,8 +136,7 @@ EntityPropertiesController::buildBoundModelContext() const noexcept {
       bound_.document ? bound_.document->getMap() : nullptr;
   return {
       .map = map,
-      .client_data =
-          bound_.client_data ? bound_.client_data : bound_.const_client_data,
+      .client_data = bound_.client_data,
       .brushes = bound_.brushes,
       .validation_options =
           {.warn_duplicate_door_id = bound_.warn_duplicate_door_id,

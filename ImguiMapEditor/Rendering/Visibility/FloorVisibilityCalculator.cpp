@@ -47,7 +47,7 @@ enum class ClientStackPriority : int {
 
 } // namespace
 
-FloorVisibilityCalculator::FloorVisibilityCalculator(Services::ClientDataService* client_data)
+FloorVisibilityCalculator::FloorVisibilityCalculator(const Services::ClientDataService* client_data)
     : client_data_(client_data)
 {
 }

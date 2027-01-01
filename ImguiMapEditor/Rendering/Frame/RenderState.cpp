@@ -7,7 +7,7 @@
 
 namespace MapEditor::Rendering {
 
-RenderState::RenderState(Services::ClientDataService* client_data) {
+RenderState::RenderState(const Services::ClientDataService* client_data) {
     light_manager = std::make_unique<LightManager>(client_data);
 }
 

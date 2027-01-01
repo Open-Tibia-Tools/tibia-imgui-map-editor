@@ -87,7 +87,7 @@ findWallBrushForItem(const Brushes::BrushRegistry *registry, uint16_t sid) {
   if (!registry) {
     return nullptr;
   }
-  for (Brushes::IBrush *brush : registry->getBrushesForItem(sid)) {
+  for (const Brushes::IBrush *brush : registry->getBrushesForItem(sid)) {
     if (brush && brush->getType() == Brushes::BrushType::Wall) {
       if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(brush)) {
         return wb;
@@ -113,7 +113,7 @@ VisualCategory MagicWandVisualMatcher::classifyItem(
   if (registry) {
     bool has_wall_deco = false;
     bool has_object_brush = false;
-    for (Brushes::IBrush *brush : registry->getBrushesForItem(sid)) {
+    for (const Brushes::IBrush *brush : registry->getBrushesForItem(sid)) {
       if (!brush) {
         continue;
       }
@@ -356,7 +356,7 @@ void MagicWandVisualMatcher::initialize(
     float best_score = threshold_;
     Rendering::SpriteVisualSignature best_sig;
     const Brushes::WallBrush *best_wb = nullptr;
-    for (Brushes::IBrush *brush : registry_->getAllBrushes()) {
+    for (const Brushes::IBrush *brush : registry_->getAllBrushes()) {
       if (!brush || brush->getType() != Brushes::BrushType::Wall) continue;
       const auto *wb = Brushes::asBrush<Brushes::WallBrush>(brush);
       if (!wb) continue;
@@ -436,7 +436,7 @@ bool MagicWandVisualMatcher::matchesItem(const Domain::Item *item,
   }
 
   if (cat == VisualCategory::Ground && registry_) {
-    for (Brushes::IBrush *brush : registry_->getBrushesForItem(sid)) {
+    for (const Brushes::IBrush *brush : registry_->getBrushesForItem(sid)) {
       if (!brush || brush->getType() != Brushes::BrushType::Ground) continue;
       const auto *cand_gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
       if (!cand_gb) continue;
@@ -472,7 +472,7 @@ bool MagicWandVisualMatcher::matchesGroundBorderItem(
     ground_border_item_cache_.tryEmplace(key, false);
     return false;
   }
-  for (Brushes::IBrush *brush : registry_->getBrushesForItem(sid)) {
+  for (const Brushes::IBrush *brush : registry_->getBrushesForItem(sid)) {
     if (!brush || brush->getType() != Brushes::BrushType::Ground) continue;
     const auto *cand_gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
     if (cand_gb && cand_gb->isBorderItem(sid) && matchesGroundBrush(cand_gb)) {

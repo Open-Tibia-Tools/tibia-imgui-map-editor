@@ -387,7 +387,7 @@ void MapLoadingService::setZoneCodecRegistry(
 
 MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
     const Domain::NewMapConfig &config,
-    Services::ClientDataService *existing_client_data,
+    const Services::ClientDataService *existing_client_data,
     Services::SpriteManager *existing_sprite_manager) const {
   return new_map_factory_.createWithExistingClientData(
       config, existing_client_data, existing_sprite_manager);
@@ -697,7 +697,7 @@ MapLoadingService::SecMapOutput MapLoadingService::runSecMapWorker(
 MapLoadingResult MapLoadingService::commitSecMapOutput(
     const SecLoadPlan &plan, SecMapOutput map_output,
     ClientDataLoadOutput committed_client,
-    Services::ClientDataService *existing_client_data) const {
+    const Services::ClientDataService *existing_client_data) const {
   MapLoadingResult result;
   if (map_output.cancelled || !map_output.success || !map_output.map) {
     if (committed_client.client_data) {
@@ -742,7 +742,7 @@ bool MapLoadingService::startSecLoad(
     Core::UserFeedback::IOperationRunner &runner,
     Core::ScopedOwnerToken owner_token,
     Core::UserFeedback::IFeedbackSink *feedback_sink, SecLoadPlan plan,
-    Services::ClientDataService *existing_client_data,
+    const Services::ClientDataService *existing_client_data,
     std::function<void(MapLoadingResult)> on_finished) const {
   if (!plan.ok) {
     if (owner_token.isAlive() && on_finished) {

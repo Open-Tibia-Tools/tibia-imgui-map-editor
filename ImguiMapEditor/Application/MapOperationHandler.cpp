@@ -445,7 +445,7 @@ void MapOperationHandler::handleOpenSecMapDirect(
     }
   }
 
-  Services::ClientDataService *reused_cd =
+  const Services::ClientDataService *reused_cd =
       reuse_existing ? existing_client_data_ : nullptr;
   auto plan =
       loading_service_->prepareSecPlan(sec_folder, target_index, reused_cd);

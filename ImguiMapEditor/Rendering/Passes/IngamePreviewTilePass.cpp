@@ -51,7 +51,7 @@ bool tileAboveHasTranslucentLight(
 
 IngamePreviewTilePass::IngamePreviewTilePass(
     SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     const FloorVisibilityCalculator &floor_calculator,
     Services::ViewSettings clean_settings)
     : sprite_manager_(sprite_manager), client_data_(client_data),

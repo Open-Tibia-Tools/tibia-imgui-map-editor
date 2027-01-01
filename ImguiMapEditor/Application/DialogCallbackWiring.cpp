@@ -165,7 +165,7 @@ void wireSetOutfitDialog(const AppWiringContext &ctx) {
   ingame_box->setOpenSetOutfitCallback(
       [d = set_outfit](
           const Domain::PreviewPlayerProfile &cur,
-          Services::ClientDataService * /*cd*/,
+          const Services::ClientDataService * /*cd*/,
           Services::SpriteManager * /*sm*/,
           std::function<void(const Domain::PreviewPlayerProfile &)> on_apply) {
         d->open(cur, std::move(on_apply));

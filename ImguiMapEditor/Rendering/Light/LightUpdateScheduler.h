@@ -40,7 +40,7 @@ public:
   static constexpr size_t MAX_QUEUED_DIRTY_SOURCES = 4096u;
 
   explicit LightUpdateScheduler(
-      Services::ClientDataService *client_data = nullptr);
+      const Services::ClientDataService *client_data = nullptr);
   ~LightUpdateScheduler();
 
   LightUpdateScheduler(const LightUpdateScheduler &) = delete;
@@ -106,7 +106,7 @@ private:
   void markDirtyChunkRect(int32_t min_cx, int32_t min_cy, int32_t max_cx,
                           int32_t max_cy) noexcept;
 
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   std::unique_ptr<LightWorkerPool> worker_pool_;
 
   std::vector<LightGatherer::ColdSourceJob> source_jobs_scratch_;

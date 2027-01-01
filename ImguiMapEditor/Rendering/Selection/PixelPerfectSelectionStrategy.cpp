@@ -18,7 +18,7 @@ namespace MapEditor::Rendering {
 using namespace Domain::Selection;
 
 PixelPerfectSelectionStrategy::PixelPerfectSelectionStrategy(
-    Services::ClientDataService *client_data)
+    const Services::ClientDataService *client_data)
     : client_data_(client_data) {}
 
 int PixelPerfectSelectionStrategy::computeSearchRange(

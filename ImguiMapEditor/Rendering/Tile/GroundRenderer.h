@@ -36,7 +36,7 @@ public:
   static constexpr float TILE_SIZE = 32.0f;
 
   GroundRenderer(ItemRenderer &item_renderer,
-                 Services::ClientDataService *client_data);
+                 const Services::ClientDataService *client_data);
 
   /**
    * Set secondary client provider for cross-version item lookup.
@@ -79,7 +79,7 @@ public:
 
 private:
   ItemRenderer &item_renderer_;
-  Services::ClientDataService *client_data_;
+  const Services::ClientDataService *client_data_;
   Services::SecondaryClientHandle secondary_client_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 };
