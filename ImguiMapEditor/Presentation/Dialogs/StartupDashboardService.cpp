@@ -291,9 +291,7 @@ UI::SelectedMapInfo StartupDashboardService::buildSelectedMapInfo(
   const uint32_t client_version_id = ver.client_version_minor;
   const auto data_root = registry.getStoragePaths().getBundledDataDir();
   const bool is_proto_map =
-      IO::MapFormatDetector::isHeaderProtobufMap(path, otbm_result) ||
-      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
-          ver.otbm_version, ver.client_version_major, ver.client_version_minor);
+      IO::MapFormatDetector::isHeaderProtobufMap(path, otbm_result);
   const Domain::ClientVersion *matched_client = nullptr;
   if (is_proto_map) {
     matched_client = findBestProtobufClient(registry, data_root);
@@ -366,12 +364,16 @@ const Domain::ClientVersion *StartupDashboardService::autoMatchClient(
   const bool is_sec = std::filesystem::is_directory(map_path, ec);
   const auto data_root = registry_.getStoragePaths().getBundledDataDir();
 
+  const bool unambiguous_proto_header =
+      map_info.otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V5) ||
+      map_info.items_major_version >= 4u ||
+      (map_info.otbm_version >= Domain::toRawOtbmVersion(Domain::OtbmVersion::V3) &&
+       map_info.items_major_version == 0u &&
+       map_info.items_minor_version == 0u);
   const bool is_proto_map =
       map_info.valid && !is_sec &&
-      (IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
-           map_info.otbm_version, map_info.items_major_version,
-           map_info.items_minor_version) ||
-       !map_info.npc_file.empty() || !map_info.zone_file.empty() ||
+      (unambiguous_proto_header || !map_info.npc_file.empty() ||
+       !map_info.zone_file.empty() ||
        map_info.spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc);
 
   if (is_proto_map) {

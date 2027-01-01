@@ -23,7 +23,7 @@ ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
     uint32_t color,
     const ::MapEditor::Brushes::IBrushSettings *brushSettings,
     bool singleTileOnly, Core::TileIndicatorType indicator,
-    const Brushes::IBrush *brush, const Domain::ChunkedMap *map)
+    const ::MapEditor::Brushes::IBrush *brush, const Domain::ChunkedMap *map)
     : color_(color), brushSettings_(brushSettings),
       singleTileOnly_(singleTileOnly), indicator_(indicator),
       brush_(brush), map_(map) {
@@ -31,8 +31,8 @@ ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
 }
 
 uint32_t ZoneBrushPreviewProvider::resolveActiveColor() const {
-  if (brush_ && brush_->getType() == Brushes::BrushType::Zone) {
-    if (const auto *zoneBrush = Brushes::asBrush<Brushes::ZoneBrush>(brush_)) {
+  if (brush_ && brush_->getType() == ::MapEditor::Brushes::BrushType::Zone) {
+    if (const auto *zoneBrush = ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::ZoneBrush>(brush_)) {
       const uint16_t zid = zoneBrush->getZoneId();
       if (zid == 0) {
         return kClearZoneColor;
@@ -207,21 +207,21 @@ ZoneBrushPreviewProvider::resolveValidityMode() const {
     return ValidityMode::AllValid;
   }
   const auto brushType = brush_->getType();
-  if (brushType == Brushes::BrushType::House) {
+  if (brushType == ::MapEditor::Brushes::BrushType::House) {
     return brush_->canDraw(*map_, anchor_) ? ValidityMode::AllValid
                                            : ValidityMode::AllInvalid;
   }
-  if (brushType == Brushes::BrushType::Flag) {
+  if (brushType == ::MapEditor::Brushes::BrushType::Flag) {
     return ValidityMode::PerTileGround;
   }
-  if (brushType == Brushes::BrushType::Zone) {
+  if (brushType == ::MapEditor::Brushes::BrushType::Zone) {
     const auto &sys = map_->getFormatProfile().zone_system_id;
     if (sys.empty()) {
       return ValidityMode::AllInvalid;
     }
     if (sys == Domain::ZoneSystems::kCanary) {
       const auto *store = map_->getCanaryZoneStore();
-      const auto *zb = Brushes::asBrush<Brushes::ZoneBrush>(brush_);
+      const auto *zb = ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::ZoneBrush>(brush_);
       const uint16_t zid = zb ? zb->getZoneId() : 0u;
       if (!store || zid == 0u || !store->getZones().contains(zid)) {
         return ValidityMode::AllInvalid;

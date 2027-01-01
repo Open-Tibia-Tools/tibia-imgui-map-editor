@@ -23,7 +23,7 @@
 namespace MapEditor::AppLogic {
 namespace {
 
-bool isFilePresent(const std::filesystem::path &p) {
+bool isSyncFilePresent(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::exists(p, ec) && !ec &&
          !std::filesystem::is_directory(p, ec) && !ec;
@@ -166,7 +166,7 @@ void MapClientDataSynchronizer::populateMaterialsOnWorker(
     worker_output.error = "Client loading cancelled";
     return;
   }
-  worker_output.client_data->getMutableItemDefinitionStore().sealCatalog();
+  worker_output.client_data->sealCatalog();
   worker_output.materials_populated = true;
   if (progress) {
     progress(100, "Materials ready");
@@ -193,10 +193,10 @@ void MapClientDataSynchronizer::syncBrushAndCreatureBindings(
   const auto bundled_preview_toml =
       storage_paths.findBundledPreviewItemsToml();
   bool loaded_base_toml = false;
-  if (isFilePresent(bundled_preview_toml)) {
+  if (isSyncFilePresent(bundled_preview_toml)) {
     loaded_base_toml = client_data.loadPreviewItemsToml(bundled_preview_toml);
   }
-  if (isFilePresent(user_preview_toml)) {
+  if (isSyncFilePresent(user_preview_toml)) {
     (void)client_data.loadPreviewItemsToml(
         user_preview_toml, /*layer_on_existing=*/loaded_base_toml);
   } else if (!loaded_base_toml) {
@@ -323,7 +323,7 @@ ClientDataLoadOutput MapClientDataSynchronizer::commitWorkerOutput(
     (void)loadMaterialsAndOverrides(*client_data, version_info, worker_output,
                                     /*precleared=*/false, {}, {});
     syncBrushAndCreatureBindings(*client_data);
-    client_data->getMutableItemDefinitionStore().sealCatalog();
+    client_data->sealCatalog();
   }
 
   // Sprite streaming initializes cleanly here; GPU atlas & LUT attach on

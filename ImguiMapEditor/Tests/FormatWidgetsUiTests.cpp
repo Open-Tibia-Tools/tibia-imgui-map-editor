@@ -28,6 +28,7 @@
 #include "UI/Widgets/MapFormatOptionsWidget.h"
 #include "UI/Widgets/Properties/ItemPropertySections.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -369,7 +370,6 @@ void testFluidMappingAndPodiumSectionParity() {
     pod.name = "podium of renown";
     pod.item_type = ItemTypeEnum::Podium;
     fx.addItemTypeIfMissing(std::move(pod));
-    fx.cd.rebuildItemIndexes();
   }
 
   // P0-07: inputFluidType renders cleanly under TFS, Canary, and SRV dialects
@@ -716,7 +716,7 @@ void testUiUtilsPatternAClusterHelpers() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(FormatWidgetsUiTests) {
   try {
     testMapFormatOptionsWidgetLogicAndRender();
     testNewMapPanelAndDialogFlow();

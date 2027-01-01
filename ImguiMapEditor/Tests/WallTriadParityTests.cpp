@@ -1,3 +1,4 @@
+#include "Tests/TestEntry.h"
 #include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
@@ -402,7 +403,7 @@ void testDoorIdCleanupSwitchGuardAndPreview() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(WallTriadParityTests) {
   try {
     testP0RebuildPreservesAltAndRealignsDoors();
     testP0InGameDoorToggleMapping();

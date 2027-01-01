@@ -14,7 +14,7 @@ namespace MapEditor::Services::Preview {
 CreaturePreviewProvider::CreaturePreviewProvider(
     const std::string &creatureName,
     const ::MapEditor::Brushes::IBrushSettings *brushSettings,
-    uint8_t direction, const Brushes::CreatureBrush *brush,
+    uint8_t direction, const ::MapEditor::Brushes::CreatureBrush *brush,
     const Domain::ChunkedMap *map)
     : creatureName_(creatureName), brushSettings_(brushSettings),
       brush_(brush), map_(map), direction_(direction),
@@ -56,7 +56,7 @@ void CreaturePreviewProvider::updateCursorPosition(
 }
 
 void CreaturePreviewProvider::updateModifiers(uint32_t modifiers) {
-  const uint32_t relevant = modifiers & Brushes::Modifiers::Ctrl;
+  const uint32_t relevant = modifiers & ::MapEditor::Brushes::Modifiers::Ctrl;
   if (relevant != modifiers_) {
     modifiers_ = relevant;
     needsRegen_ = true;
@@ -89,7 +89,7 @@ void CreaturePreviewProvider::buildPreview() {
       brush_ ? static_cast<uint8_t>(brush_->getVariation()) : direction_;
   lastDirection_ = effectiveDirection;
 
-  if ((modifiers_ & Brushes::Modifiers::Ctrl) != 0) {
+  if ((modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0) {
     PreviewTileData tile(0, 0, 0);
     tile.zone_color = kCtrlEraseFootprintColor;
     tile.is_erase_footprint = true;

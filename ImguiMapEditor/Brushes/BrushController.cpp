@@ -4,6 +4,7 @@
 #include "Brushes/BrushTileResolver.h"
 #include "Brushes/TileActionOps.h"
 #include "Brushes/Core/IBrushSettings.h"
+#include "Domain/ChunkedMap.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {
@@ -41,7 +42,7 @@ BrushController::~BrushController() noexcept {
 
 void BrushController::initialize(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *historyManager,
-    Domain::IClientDataProvider *clientData, uint64_t sessionId) {
+    const Domain::IClientDataProvider *clientData, uint64_t sessionId) {
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
@@ -62,6 +63,10 @@ void BrushController::initialize(
 
 void BrushController::setBrushRegistry(BrushRegistry *registry) {
   selection_.setBrushRegistry(registry);
+}
+
+bool BrushController::mapUsesSplitSpawns() const noexcept {
+  return map_ && map_->getFormatProfile().usesSplitSpawns();
 }
 
 void BrushController::setBrushSettingsService(
@@ -90,7 +95,7 @@ IBrush *BrushController::resolveMutableBrush(const IBrush *brush) noexcept {
   }
   if (auto *registry = selection_.getRegistry()) {
     if (const BrushId id = registry->getBrushId(brush); id != InvalidBrushId) {
-      return registry->getMutableBrush(id);
+      return registry->getBrushById(id);
     }
   }
   return nullptr;
@@ -130,7 +135,7 @@ BrushCandidateList BrushController::resolveBrushesFromTile(
       tile, mode, preferredItem);
 }
 
-std::vector<IBrush *> BrushController::resolveGroundBrushesFromTile(
+std::vector<const IBrush *> BrushController::resolveGroundBrushesFromTile(
     const Domain::Tile &tile, const Domain::Item *preferredItem) const {
   return BrushTileResolver::resolveGroundBrushesFromTile(
       selection_.getRegistry(), tile, preferredItem);

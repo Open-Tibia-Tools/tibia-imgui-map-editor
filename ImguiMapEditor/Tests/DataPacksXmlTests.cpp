@@ -18,6 +18,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionPersistence.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -242,7 +243,7 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
       bool mossy2Adjacent = false;
       const auto mossy1Id = brushes.getBrushId(mossy1);
       const auto mossy2Id = brushes.getBrushId(mossy2);
-      for (const auto &ts : tilesets.getAllTilesets()) {
+      for (const auto *ts : tilesets.getAllTilesets()) {
         if (!ts) continue;
         const auto tsBrushIds = ts->getBrushIds();
         for (size_t bi = 0; bi + 1 < tsBrushIds.size(); ++bi) {
@@ -598,7 +599,7 @@ void testCarpetAndTableDataPackParity(const fs::path &dataRoot) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DataPacksXmlTests) {
   try {
     const fs::path sourceDir(DATA_PACKS_TESTS_SOURCE_DIR);
     const fs::path dataRoot = sourceDir.parent_path() / "data";

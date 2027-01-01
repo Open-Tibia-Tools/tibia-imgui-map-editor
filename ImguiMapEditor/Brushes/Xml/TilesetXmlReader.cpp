@@ -12,6 +12,7 @@
 #include "Utils/PathUtf8.h"
 #include <cstdint>
 #include <memory>
+#include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 #include <system_error>
 #include <unordered_set>
@@ -302,7 +303,7 @@ void TilesetXmlReader::parseItemEntry(const pugi::xml_node &child,
   }
 
   const bool validateItems =
-      item_definitions_ && !item_definitions_->getItemTypes().empty();
+      item_definitions_ && item_definitions_->getItemCount() > 0;
 
   if (fromAttr) {
     const auto parsedFrom =

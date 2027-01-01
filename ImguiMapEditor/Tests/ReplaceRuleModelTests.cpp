@@ -2,6 +2,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/RuleModel.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <cstdint>
@@ -466,7 +467,7 @@ void testMultiItemExternalDropSemantics() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ReplaceRuleModelTests) {
   try {
     testMappingsAndExpandRuleGroups();
     testSourceUniquenessDropsAndMoveCell();

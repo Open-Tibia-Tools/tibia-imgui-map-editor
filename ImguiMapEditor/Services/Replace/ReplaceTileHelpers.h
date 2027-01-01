@@ -156,21 +156,18 @@ size_t removeFromContainerTree(Domain::Item &root,
   while (!dfs_stack.empty()) {
     Domain::Item *curr = dfs_stack.back();
     dfs_stack.pop_back();
-    auto &children = curr->mutableContainerItems();
-    for (size_t i = 0; i < children.size();) {
-      Domain::Item *child = children[i].get();
-      if (child != nullptr && child->getInstanceId() != 0ULL &&
-          remove_ids.contains(child->getInstanceId())) {
-        on_before_erase();
-        children.erase(children.begin() + static_cast<ptrdiff_t>(i));
-        ++removed;
-      } else {
-        if (child != nullptr && child->isContainer()) {
-          dfs_stack.push_back(child);
-        }
-        ++i;
-      }
-    }
+    removed += curr->eraseContainerItemsIf(
+        [&](const std::unique_ptr<Domain::Item> &child) {
+          if (child != nullptr && child->getInstanceId() != 0ULL &&
+              remove_ids.contains(child->getInstanceId())) {
+            on_before_erase();
+            return true;
+          }
+          if (child != nullptr && child->isContainer()) {
+            dfs_stack.push_back(child.get());
+          }
+          return false;
+        });
   }
   return removed;
 }

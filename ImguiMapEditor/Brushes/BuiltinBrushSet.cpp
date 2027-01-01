@@ -113,47 +113,22 @@ IBrush *BuiltinBrushSet::findMutable(const IBrush *brush) noexcept {
   return found;
 }
 
-DoorBrush *BuiltinBrushSet::getDoorBrushForType(DoorType type) const noexcept {
-  switch (type) {
-  case DoorType::Normal:
-    return normalDoorBrush_.get();
-  case DoorType::NormalAlt:
-    return normalAltDoorBrush_ ? normalAltDoorBrush_.get()
-                               : normalDoorBrush_.get();
-  case DoorType::Locked:
-    return lockedDoorBrush_.get();
-  case DoorType::Quest:
-    return questDoorBrush_.get();
-  case DoorType::Magic:
-    return magicDoorBrush_.get();
-  case DoorType::Archway:
-    return archwayBrush_.get();
-  case DoorType::Window:
-    return windowBrush_.get();
-  case DoorType::HatchWindow:
-    return hatchWindowBrush_ ? hatchWindowBrush_.get() : windowBrush_.get();
-  case DoorType::Undefined:
-    return nullptr;
-  }
-  return nullptr;
+DoorBrush *BuiltinBrushSet::getDoorBrushForType(DoorType type) noexcept {
+  return getDoorBrushForTypeImpl(*this, type);
+}
+
+const DoorBrush *
+BuiltinBrushSet::getDoorBrushForType(DoorType type) const noexcept {
+  return getDoorBrushForTypeImpl(*this, type);
 }
 
 FlagBrush *BuiltinBrushSet::getFlagBrush(Domain::TileFlag flag) noexcept {
-  switch (flag) {
-  case Domain::TileFlag::ProtectionZone:
-    return &pzBrush_;
-  case Domain::TileFlag::NoPvp:
-    return &noPvpBrush_;
-  case Domain::TileFlag::NoLogout:
-    return &noLogoutBrush_;
-  case Domain::TileFlag::PvpZone:
-    return &pvpZoneBrush_;
-  case Domain::TileFlag::Deprecated:
-  case Domain::TileFlag::Refresh:
-  case Domain::TileFlag::None:
-    return nullptr;
-  }
-  return nullptr;
+  return getFlagBrushImpl(*this, flag);
+}
+
+const FlagBrush *
+BuiltinBrushSet::getFlagBrush(Domain::TileFlag flag) const noexcept {
+  return getFlagBrushImpl(*this, flag);
 }
 
 void BuiltinBrushSet::resetMapScopedValues() {

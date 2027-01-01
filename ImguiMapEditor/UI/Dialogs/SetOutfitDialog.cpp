@@ -56,7 +56,7 @@ void SetOutfitDialog::close() {
   on_apply_ = nullptr;
 }
 
-void SetOutfitDialog::render(Services::ClientDataService *client_data,
+void SetOutfitDialog::render(const Services::ClientDataService *client_data,
                              Services::SpriteManager *sprite_manager,
                              bool read_only) {
   if (!is_open_) {

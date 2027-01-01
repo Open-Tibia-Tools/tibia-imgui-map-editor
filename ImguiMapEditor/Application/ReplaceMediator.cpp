@@ -319,7 +319,7 @@ void ReplaceMediator::syncPreviewFromController() const {
 
 void ReplaceMediator::syncPreviewOverlay(
     AppLogic::EditorSession *session,
-    Services::ClientDataService *client_data) {
+    const Services::ClientDataService *client_data) {
   if (!session || !client_data || !ctx_.replace_controller) {
     if (ctx_.map_panel) {
       ctx_.map_panel->setReplacePreview(nullptr, false);
@@ -333,7 +333,8 @@ void ReplaceMediator::syncPreviewOverlay(
 }
 
 void ReplaceMediator::renderEditorWindow(
-    AppLogic::EditorSession *session, Services::ClientDataService *client_data,
+    AppLogic::EditorSession *session,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager, bool read_only) {
   if (!ctx_.replace_dialog || !ctx_.replace_controller) {
     syncCanvasHotkeyBlock();
@@ -465,7 +466,7 @@ void ReplaceMediator::renderEditorWindow(
 }
 
 void ReplaceMediator::renderModals(AppLogic::EditorSession *session,
-                                   Services::ClientDataService * /*client_data*/,
+                                   const Services::ClientDataService * /*client_data*/,
                                    Services::SpriteManager * /*sprite_manager*/,
                                    bool read_only) {
   if (!read_only) {

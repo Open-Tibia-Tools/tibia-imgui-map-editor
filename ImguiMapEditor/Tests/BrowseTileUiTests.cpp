@@ -20,6 +20,7 @@
 #include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Windows/BrowseTile/BrowseTileFrameChrome.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -75,7 +76,6 @@ void addBrowseTileCatalogItems(PropertiesTestFixture &fx) {
   add(4444, "ceremonial ornate golden dragon trophy", [](ItemType &) {});
   add(35973, "podium of renown",
       [](ItemType &t) { t.item_type = ItemTypeEnum::Podium; });
-  fx.cd.rebuildItemIndexes();
 }
 
 void testLifecycleDeferredSelectionAndCommitOnDeactivate() {
@@ -598,7 +598,7 @@ void testControllerSyncWarningSurfacingAndMidFrameDelete() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrowseTileUiTests) {
   try {
     testLifecycleDeferredSelectionAndCommitOnDeactivate();
     testAdaptiveLayoutHeaderControlsCtaAndClippedTooltip();

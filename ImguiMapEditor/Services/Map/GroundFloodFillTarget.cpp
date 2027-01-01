@@ -94,7 +94,7 @@ const Brushes::GroundBrush *resolveBorderItemToGroundBrush(
   if (activeBrush.isBorderItem(sid)) return nullptr;
   // 3. Registry owners: prefer name match (e.g. "grass" over "grass pitfall").
   const Brushes::GroundBrush *firstCandidate = nullptr;
-  for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(sid)) {
+  for (const Brushes::IBrush *b : registry.getRegisteredBrushesForItem(sid)) {
     if (b == &activeBrush) continue;
     const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
     if (!gb || !gb->isBorderItem(sid)) continue;
@@ -186,7 +186,7 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
   const uint16_t groundId = static_cast<uint16_t>(ground->getServerId());
 
   // Pass 1: Direct ground items including chance="0" variants (e.g. 470, 8315..8322).
-  for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(groundId)) {
+  for (const Brushes::IBrush *b : registry.getRegisteredBrushesForItem(groundId)) {
     if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
         gb && groundBrushHasGroundItemId(*gb, groundId)) return gb;
   }
@@ -196,7 +196,7 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
   const Domain::Position &pos = tile.getPosition();
   const Brushes::GroundBrush *nameMatch = nullptr;
   const Brushes::GroundBrush *firstBorderMatch = nullptr;
-  for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(groundId)) {
+  for (const Brushes::IBrush *b : registry.getRegisteredBrushesForItem(groundId)) {
     const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
     if (!gb || !gb->isBorderItem(groundId)) continue;
     for (int32_t dy = -1; dy <= 1; ++dy) {

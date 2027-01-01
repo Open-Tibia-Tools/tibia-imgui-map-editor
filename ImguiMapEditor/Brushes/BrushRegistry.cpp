@@ -36,9 +36,9 @@ void eraseMapValuesMatching(auto &map, const IBrush *brush) {
                 [brush](const auto &entry) { return entry.second == brush; });
 }
 
-template <typename Key>
+template <typename Ptr, typename Key>
 void appendOwnedBrushes(
-    std::vector<IBrush *> &out,
+    std::vector<Ptr> &out,
     const std::map<Key, std::unique_ptr<IBrush>> &brushes) {
   for (const auto &[_, brush] : brushes) {
     if (brush) out.push_back(brush.get());
@@ -241,7 +241,21 @@ void BrushRegistry::unregisterExternalBrush(IBrush *brush) {
   ++named_brush_epoch_;
 }
 
-IBrush *BrushRegistry::getBrush(const std::string &name) const {
+IBrush *BrushRegistry::getBrush(const std::string &name) {
+  const auto normalizedName = normalizeKey(name);
+  if (const auto it = named_brushes_.find(normalizedName);
+      it != named_brushes_.end()) {
+    return it->second.get();
+  }
+  if (const auto extIt = external_brushes_by_name_.find(normalizedName);
+      extIt != external_brushes_by_name_.end()) {
+    return extIt->second;
+  }
+  const auto phIt = placeholder_brushes_.find(normalizedName);
+  return phIt != placeholder_brushes_.end() ? phIt->second.get() : nullptr;
+}
+
+const IBrush *BrushRegistry::getBrush(const std::string &name) const {
   const auto normalizedName = normalizeKey(name);
   if (const auto it = named_brushes_.find(normalizedName);
       it != named_brushes_.end()) {
@@ -285,7 +299,7 @@ IBrush *BrushRegistry::getOrCreatePlaceholderBrush(const std::string &name) {
 }
 
 void BrushRegistry::setClientDataService(
-    Domain::IClientDataProvider *clientData) {
+    const Domain::IClientDataProvider *clientData) {
   clientData_ = clientData;
   for (auto &[itemId, brush] : raw_brushes_) {
     if (brush && brush->getType() == BrushType::Raw) {
@@ -395,7 +409,7 @@ void BrushRegistry::registerCreatureBinding(std::string_view creatureName,
 }
 
 IBrush *BrushRegistry::getBrushForCreature(std::string_view creatureName,
-                                           bool isNpc) const {
+                                           bool isNpc) {
   if (creatureName.empty()) return nullptr;
   const std::string key = normalizeKey(creatureName);
   const auto &bindings = isNpc ? npc_creature_bindings_ : creature_bindings_;
@@ -407,9 +421,29 @@ IBrush *BrushRegistry::getBrushForCreature(std::string_view creatureName,
   return it != owned.end() ? it->second.get() : nullptr;
 }
 
-IBrush *BrushRegistry::getBrushForCreatureAny(
-    std::string_view creatureName) const {
+const IBrush *BrushRegistry::getBrushForCreature(std::string_view creatureName,
+                                                 bool isNpc) const {
+  if (creatureName.empty()) return nullptr;
+  const std::string key = normalizeKey(creatureName);
+  const auto &bindings = isNpc ? npc_creature_bindings_ : creature_bindings_;
+  if (const auto it = bindings.find(key); it != bindings.end()) {
+    return it->second;
+  }
+  const auto &owned = isNpc ? npc_brushes_ : monster_brushes_;
+  const auto it = owned.find(key);
+  return it != owned.end() ? it->second.get() : nullptr;
+}
+
+IBrush *BrushRegistry::getBrushForCreatureAny(std::string_view creatureName) {
   if (auto *monster = getBrushForCreature(creatureName, false)) return monster;
+  return getBrushForCreature(creatureName, true);
+}
+
+const IBrush *BrushRegistry::getBrushForCreatureAny(
+    std::string_view creatureName) const {
+  if (const auto *monster = getBrushForCreature(creatureName, false)) {
+    return monster;
+  }
   return getBrushForCreature(creatureName, true);
 }
 
@@ -436,7 +470,7 @@ IBrush *BrushRegistry::upsertCreatureBrush(std::string_view creatureName,
   return ptr;
 }
 
-IBrush *BrushRegistry::getBrushForItem(uint16_t itemId) const {
+IBrush *BrushRegistry::getBrushForItem(uint16_t itemId) {
   if (const auto it = item_bindings_.find(itemId); it != item_bindings_.end()) {
     return it->second;
   }
@@ -444,7 +478,15 @@ IBrush *BrushRegistry::getBrushForItem(uint16_t itemId) const {
   return rawIt != raw_brushes_.end() ? rawIt->second.get() : nullptr;
 }
 
-std::vector<IBrush *> BrushRegistry::getBrushesForItem(uint16_t itemId) const {
+const IBrush *BrushRegistry::getBrushForItem(uint16_t itemId) const {
+  if (const auto it = item_bindings_.find(itemId); it != item_bindings_.end()) {
+    return it->second;
+  }
+  const auto rawIt = raw_brushes_.find(itemId);
+  return rawIt != raw_brushes_.end() ? rawIt->second.get() : nullptr;
+}
+
+std::vector<IBrush *> BrushRegistry::getBrushesForItem(uint16_t itemId) {
   if (const auto it = item_bindings_all_.find(itemId);
       it != item_bindings_all_.end()) {
     return it->second;
@@ -454,12 +496,33 @@ std::vector<IBrush *> BrushRegistry::getBrushesForItem(uint16_t itemId) const {
                                      : std::vector<IBrush *>{};
 }
 
+std::vector<const IBrush *>
+BrushRegistry::getBrushesForItem(uint16_t itemId) const {
+  if (const auto it = item_bindings_all_.find(itemId);
+      it != item_bindings_all_.end()) {
+    return {it->second.begin(), it->second.end()};
+  }
+  const auto rawIt = raw_brushes_.find(itemId);
+  return rawIt != raw_brushes_.end()
+             ? std::vector<const IBrush *>{rawIt->second.get()}
+             : std::vector<const IBrush *>{};
+}
+
 std::span<IBrush *const>
-BrushRegistry::getRegisteredBrushesForItem(uint16_t itemId) const noexcept {
+BrushRegistry::getRegisteredBrushesForItem(uint16_t itemId) noexcept {
   const auto it = item_bindings_all_.find(itemId);
   return it != item_bindings_all_.end()
              ? std::span<IBrush *const>{it->second.data(), it->second.size()}
              : std::span<IBrush *const>{};
+}
+
+std::span<const IBrush *const>
+BrushRegistry::getRegisteredBrushesForItem(uint16_t itemId) const noexcept {
+  const auto it = item_bindings_all_.find(itemId);
+  return it != item_bindings_all_.end()
+             ? std::span<const IBrush *const>{it->second.data(),
+                                              it->second.size()}
+             : std::span<const IBrush *const>{};
 }
 
 BrushId BrushRegistry::getBrushId(const IBrush *brush) const {
@@ -468,7 +531,13 @@ BrushId BrushRegistry::getBrushId(const IBrush *brush) const {
   return it != brush_ids_.end() ? it->second : InvalidBrushId;
 }
 
-IBrush *BrushRegistry::getBrushById(BrushId brushId) const {
+IBrush *BrushRegistry::getBrushById(BrushId brushId) {
+  if (brushId == InvalidBrushId) return nullptr;
+  const auto it = brushes_by_id_.find(brushId);
+  return it != brushes_by_id_.end() ? it->second : nullptr;
+}
+
+const IBrush *BrushRegistry::getBrushById(BrushId brushId) const {
   if (brushId == InvalidBrushId) return nullptr;
   const auto it = brushes_by_id_.find(brushId);
   return it != brushes_by_id_.end() ? it->second : nullptr;
@@ -492,11 +561,22 @@ void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {
   border_metadata_.registerBorderBrush(id, rawPtr);
 }
 
-std::vector<GroundBrush *> BrushRegistry::getGroundBrushesUsingBorder(
-    uint32_t borderId, uint16_t fallbackServerId) const {
+std::vector<GroundBrush *>
+BrushRegistry::getGroundBrushesUsingBorder(uint32_t borderId,
+                                           uint16_t fallbackServerId) {
   std::vector<IBrush *> candidates;
   candidates.reserve(named_brushes_.size());
-  appendOwnedBrushes(candidates, named_brushes_);
+  appendOwnedBrushes<IBrush *>(candidates, named_brushes_);
+  return border_metadata_.getGroundBrushesUsingBorder(
+      borderId, fallbackServerId, candidates);
+}
+
+std::vector<const GroundBrush *>
+BrushRegistry::getGroundBrushesUsingBorder(uint32_t borderId,
+                                           uint16_t fallbackServerId) const {
+  std::vector<const IBrush *> candidates;
+  candidates.reserve(named_brushes_.size());
+  appendOwnedBrushes<const IBrush *>(candidates, named_brushes_);
   return border_metadata_.getGroundBrushesUsingBorder(
       borderId, fallbackServerId, candidates);
 }
@@ -548,28 +628,53 @@ void BrushRegistry::clearMaterials() {
   ++named_brush_epoch_;
 }
 
-std::vector<IBrush *> BrushRegistry::getAllBrushes() const {
+std::vector<IBrush *> BrushRegistry::getAllBrushes() {
   std::vector<IBrush *> result;
   result.reserve(named_brushes_.size() + monster_brushes_.size() +
                  npc_brushes_.size() + raw_brushes_.size() +
                  external_brushes_.size());
-  appendOwnedBrushes(result, named_brushes_);
-  appendOwnedBrushes(result, monster_brushes_);
-  appendOwnedBrushes(result, npc_brushes_);
-  appendOwnedBrushes(result, raw_brushes_);
+  appendOwnedBrushes<IBrush *>(result, named_brushes_);
+  appendOwnedBrushes<IBrush *>(result, monster_brushes_);
+  appendOwnedBrushes<IBrush *>(result, npc_brushes_);
+  appendOwnedBrushes<IBrush *>(result, raw_brushes_);
   for (auto *brush : external_brushes_) {
     if (brush) result.push_back(brush);
   }
   return result;
 }
 
-std::vector<IBrush *> BrushRegistry::getNamedBrushes() const {
+std::vector<const IBrush *> BrushRegistry::getAllBrushes() const {
+  std::vector<const IBrush *> result;
+  result.reserve(named_brushes_.size() + monster_brushes_.size() +
+                 npc_brushes_.size() + raw_brushes_.size() +
+                 external_brushes_.size());
+  appendOwnedBrushes<const IBrush *>(result, named_brushes_);
+  appendOwnedBrushes<const IBrush *>(result, monster_brushes_);
+  appendOwnedBrushes<const IBrush *>(result, npc_brushes_);
+  appendOwnedBrushes<const IBrush *>(result, raw_brushes_);
+  for (const auto *brush : external_brushes_) {
+    if (brush) result.push_back(brush);
+  }
+  return result;
+}
+
+std::vector<IBrush *> BrushRegistry::getNamedBrushes() {
   std::vector<IBrush *> result;
   result.reserve(named_brushes_.size() + monster_brushes_.size() +
                  npc_brushes_.size());
-  appendOwnedBrushes(result, named_brushes_);
-  appendOwnedBrushes(result, monster_brushes_);
-  appendOwnedBrushes(result, npc_brushes_);
+  appendOwnedBrushes<IBrush *>(result, named_brushes_);
+  appendOwnedBrushes<IBrush *>(result, monster_brushes_);
+  appendOwnedBrushes<IBrush *>(result, npc_brushes_);
+  return result;
+}
+
+std::vector<const IBrush *> BrushRegistry::getNamedBrushes() const {
+  std::vector<const IBrush *> result;
+  result.reserve(named_brushes_.size() + monster_brushes_.size() +
+                 npc_brushes_.size());
+  appendOwnedBrushes<const IBrush *>(result, named_brushes_);
+  appendOwnedBrushes<const IBrush *>(result, monster_brushes_);
+  appendOwnedBrushes<const IBrush *>(result, npc_brushes_);
   return result;
 }
 

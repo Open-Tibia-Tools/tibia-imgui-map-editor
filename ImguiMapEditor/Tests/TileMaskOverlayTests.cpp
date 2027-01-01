@@ -4,6 +4,7 @@
 #include "Domain/Spatial/ChunkTileMask.h"
 #include "Rendering/Overlays/TileMaskGpuBuffer.h"
 #include "Rendering/Overlays/TileMaskOverlayRenderer.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -372,7 +373,7 @@ void testClassicVsModernAndIncrementalUpdate(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TileMaskOverlayTests) {
   try {
     GpuHarness gpu;
     Rendering::TileMaskOverlayRenderer renderer;

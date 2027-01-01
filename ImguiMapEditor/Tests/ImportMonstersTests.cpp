@@ -17,6 +17,7 @@
 #include "Tests/ImportMonstersMergeCases.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <chrono>
 #include <exception>
@@ -711,7 +712,7 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ImportMonstersTests) {
   try {
     TestHarness::ScopedTempDir temp("import_monsters_tests");
     testReplaceAllAndUndoRedo(temp.path);

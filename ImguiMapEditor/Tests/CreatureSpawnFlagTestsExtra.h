@@ -4,11 +4,13 @@
 #include "Presentation/Overlays/OutfitOverlay.h"
 #include "Presentation/Overlays/PreviewMultiCellLayout.h"
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
 #include <cmath>
+#include <toml++/toml.hpp>
 #include <utility>
 
 namespace CreatureSpawnFlagTestParts {
@@ -626,8 +628,8 @@ void testCreaturePreviewParityAndOcclusion(
     addMapItem(302); // Technical -> ignored when techReg supplied
 
     Services::ConfigService techCfg;
-    techCfg.setArray("technical_items.invisible_walls.server_ids", toml::array{302});
-    techCfg.setArray("technical_items.invisible_walls.client_ids", toml::array{});
+    setConfigArray(techCfg, "technical_items.invisible_walls.server_ids", toml::array{302});
+    setConfigArray(techCfg, "technical_items.invisible_walls.client_ids", toml::array{});
     Services::TechnicalItemRegistry techReg;
     techReg.loadFromConfig(techCfg);
     require(Services::Preview::computeMapTileElevationPx(&map, pos, &cd,

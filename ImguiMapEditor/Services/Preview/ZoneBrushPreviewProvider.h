@@ -28,7 +28,7 @@ public:
       const ::MapEditor::Brushes::IBrushSettings *brushSettings,
       bool singleTileOnly = false,
       Core::TileIndicatorType indicator = Core::TileIndicatorType::None,
-      const Brushes::IBrush *brush = nullptr,
+      const ::MapEditor::Brushes::IBrush *brush = nullptr,
       const Domain::ChunkedMap *map = nullptr);
 
   // IPreviewProvider interface
@@ -57,7 +57,7 @@ private:
   const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
   bool singleTileOnly_ = false;
   Core::TileIndicatorType indicator_ = Core::TileIndicatorType::None;
-  const Brushes::IBrush *brush_ = nullptr;
+  const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   bool hasCursor_ = false;
   Domain::Position anchor_{0, 0, 0};

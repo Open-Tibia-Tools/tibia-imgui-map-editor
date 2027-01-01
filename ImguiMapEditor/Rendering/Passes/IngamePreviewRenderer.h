@@ -67,7 +67,7 @@ public:
   IngamePreviewRenderer(GpuDevice &device, GpuPipelineCache &pipelines,
                         GpuStagingRing &staging, SpriteBatch &sprite_batch,
                         Services::SpriteManager &sprite_manager,
-                        Services::ClientDataService *client_data);
+                        const Services::ClientDataService *client_data);
   ~IngamePreviewRenderer();
 
   IngamePreviewRenderer(const IngamePreviewRenderer &) = delete;

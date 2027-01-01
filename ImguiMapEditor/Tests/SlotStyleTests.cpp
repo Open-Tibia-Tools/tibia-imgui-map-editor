@@ -20,6 +20,7 @@
 #include "UI/Widgets/PaletteTooltipPainter.h"
 #include "UI/Widgets/Search/SearchResultCardRenderer.h"
 #include "UI/Widgets/Search/SearchSlotBadges.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <chrono>
@@ -704,7 +705,7 @@ void testPreferencesDialogSlotStyleToggle() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SlotStyleTests) {
   try {
     testSlotStyleStringRoundTrip();
     testAppSettingsAndRegistryPersistence();

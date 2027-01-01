@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/Map/Fill/GroundFillStrategy.h"
 #include <array>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <fstream>
 #include <memory>
 #include <set>
+#include <toml++/toml.hpp>
 #include <vector>
 
 namespace {
@@ -370,16 +372,19 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
         makeDef(1025, ItemGroup::None, ItemFlag::Unpassable | ItemFlag::BlockMissiles, 2),
         makeDef(1026, ItemGroup::None, ItemFlag::Unpassable | ItemFlag::BlockMissiles, 3),
     });
-    auto *techItem = const_cast<ItemType *>(cd.getItemTypeByServerId(459));
-    techItem->width = 2;
-    techItem->height = 2;
+    require(cd.getMutableItemDefinitionStore().updateItemByServerId(
+                459, [](ItemType &techItem) {
+                  techItem.width = 2;
+                  techItem.height = 2;
+                }),
+            "Expected item 459 in regression catalog");
     TechnicalItemRegistry tech;
     {
       ConfigService techCfg;
-      techCfg.setArray("technical_items.invisible_walls.server_ids",
-                       toml::array{459});
-      techCfg.setArray("technical_items.invisible_walls.client_ids",
-                       toml::array{459});
+      setConfigArray(techCfg, "technical_items.invisible_walls.server_ids",
+                     toml::array{459});
+      setConfigArray(techCfg, "technical_items.invisible_walls.client_ids",
+                     toml::array{459});
       tech.loadFromConfig(techCfg);
     }
     auto *occMapTile = map.getOrCreateTile({11, 11, 7});

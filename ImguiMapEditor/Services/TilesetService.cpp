@@ -100,7 +100,7 @@ void logDoodadDataDiagnostics(const ::MapEditor::Brushes::BrushRegistry &registr
 
 } // namespace
 
-TilesetService::TilesetService(MapEditor::Brushes::BrushRegistry &brushRegistry)
+TilesetService::TilesetService(::MapEditor::Brushes::BrushRegistry &brushRegistry)
     : brushRegistry_(brushRegistry) {}
 
 TilesetService::~TilesetService() = default;
@@ -115,7 +115,7 @@ void TilesetService::clear() {
 }
 
 bool TilesetService::loadTilesets(const std::filesystem::path &dataPath,
-                                  ClientDataService *targetClientData) {
+                                  const ClientDataService *targetClientData) {
   // Look for tileset XML files in the data directory
   std::filesystem::path tilesetsPath = dataPath / "tilesets";
 
@@ -126,7 +126,7 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath,
     return false;
   }
 
-  ClientDataService *effectiveClientData =
+  const ClientDataService *effectiveClientData =
       targetClientData ? targetClientData : clientData_;
   // Pass owned tilesetRegistry_ to reader
   ::MapEditor::Brushes::Xml::TilesetXmlReader reader(
@@ -151,7 +151,7 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath,
 
   spdlog::info("[TilesetService] Loaded {} tileset files", loadedCount);
   spdlog::info("[TilesetService] Total tilesets in registry: {}",
-               tilesetRegistry_.getAllTilesets().size());
+               tilesetRegistry_.size());
 
   loaded_ = loadedCount > 0;
   if (loaded_) {
@@ -389,7 +389,8 @@ TilesetService::ensureCreatureTileset(std::string_view tilesetName) {
 }
 
 size_t TilesetService::syncUnassignedCreatureBrushes(
-    const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures) {
+    const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures,
+    bool splitCreatures) {
   if (creatures.empty()) {
     return 0;
   }
@@ -417,7 +418,7 @@ size_t TilesetService::syncUnassignedCreatureBrushes(
     if (!creature || creature->name.empty()) {
       continue;
     }
-    Brushes::IBrush *brush = brushRegistry_.upsertCreatureBrush(
+    ::MapEditor::Brushes::IBrush *brush = brushRegistry_.upsertCreatureBrush(
         creature->name, creature->outfit, creature->is_npc);
     if (!brush) {
       continue;
@@ -434,8 +435,10 @@ size_t TilesetService::syncUnassignedCreatureBrushes(
     const std::string_view targetName =
         (!creature->standard || creature->missing)
             ? std::string_view("Imported")
-            : (creature->is_npc ? std::string_view("NPCs")
-                                : std::string_view("Monsters"));
+            : (splitCreatures
+                   ? (creature->is_npc ? std::string_view("NPCs")
+                                       : std::string_view("Monsters"))
+                   : std::string_view("Others"));
     if (auto *target = ensureCreatureTileset(targetName)) {
       if (!target->containsBrushId(brushId)) {
         target->addBrushId(brushId);

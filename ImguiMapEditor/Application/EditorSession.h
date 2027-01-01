@@ -1,12 +1,12 @@
 #pragma once
 #include "Core/IEditorSessionView.h"
+#include "Core/SessionId.h"
 #include "Domain/CopyBuffer.h"
 #include "Domain/GamePreviewState.h"
 #include "Domain/MapBrushSessionState.h"
 #include "Domain/MapInstance.h"
 #include "Domain/MinimapViewState.h"
 #include "Domain/Search/SearchSessionState.h"
-#include "Rendering/Frame/RenderingManager.h" // For SessionID
 #include "Services/Preview/PreviewService.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Search/SearchResultLiveTracker.h"
@@ -43,11 +43,11 @@ namespace AppLogic {
  */
 class EditorSession : public Core::IEditorSessionView {
 public:
-  using SessionID = MapEditor::Rendering::RenderingManager::SessionID;
+  using SessionID = MapEditor::Core::SessionID;
 
   explicit EditorSession(std::unique_ptr<Domain::MapInstance> document,
                          SessionID session_id,
-                         Services::ClientDataService *client_data = nullptr);
+                         const Services::ClientDataService *client_data = nullptr);
   ~EditorSession() override;
 
   // Non-copyable, movable
@@ -70,7 +70,7 @@ public:
   }
 
   // Non-owning service / settings accessors
-  Services::ClientDataService *getClientData() const override {
+  const Services::ClientDataService *getClientData() const override {
     return client_data_;
   }
   void setSelectionSettings(const Domain::SelectionSettings *settings) noexcept {
@@ -281,7 +281,7 @@ public:
 private:
   std::unique_ptr<Domain::MapInstance> document_;
   std::unique_ptr<Services::Selection::SelectionService> selection_service_;
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   const Domain::SelectionSettings *selection_settings_ = nullptr;
   const Services::ViewSettings *view_settings_ = nullptr;
   Brushes::BrushSystem *brush_system_ = nullptr;

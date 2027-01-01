@@ -17,9 +17,9 @@
 
 namespace MapEditor::Services::Search {
 
-using Brushes::BrushRegistry;
-using Brushes::BrushType;
-using Brushes::IBrush;
+using ::MapEditor::Brushes::BrushRegistry;
+using ::MapEditor::Brushes::BrushType;
+using ::MapEditor::Brushes::IBrush;
 using Domain::Chunk;
 using Domain::ChunkedMap;
 using Domain::Item;

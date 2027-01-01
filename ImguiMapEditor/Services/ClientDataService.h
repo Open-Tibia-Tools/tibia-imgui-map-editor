@@ -4,17 +4,15 @@
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/CreatureType.h"
-#include "Domain/FluidColorMap.h"
+#include "Domain/FluidMapping.h"
 #include "Domain/IClientDataProvider.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/MountDefinition.h"
 #include "Domain/PreviewInteractionRules.h"
 #include "IO/ISpriteSource.h"
+#include "IO/Loader/SourceFragments.h"
 #include "IO/OtbReader.h"
-#include "IO/Protobuf/ProtobufSpriteStore.h"
-#include "IO/Readers/DatReaderBase.h"
-#include "IO/SprReader.h"
 #include "Services/ClientCreatureRegistry.h"
 #include "Services/GamePreview/PreviewInteractionCatalog.h"
 
@@ -30,6 +28,11 @@
 #include <vector>
 
 namespace MapEditor {
+namespace IO {
+class ProtobufSpriteStore;
+class SprReader;
+struct DatResult;
+} // namespace IO
 namespace Services {
 
 class TechnicalItemRegistry;
@@ -68,8 +71,8 @@ using LoadProgressCallback = std::function<void(int percent, const std::string& 
  */
 class ClientDataService : public Domain::IClientDataProvider {
 public:
-    ClientDataService() = default;
-    ~ClientDataService() override = default;
+    ClientDataService();
+    ~ClientDataService() override;
 
     // Non-copyable
     ClientDataService(const ClientDataService&) = delete;
@@ -122,7 +125,9 @@ public:
     bool isLoaded() const { return loaded_; }
     uint32_t getClientVersion() const { return client_version_; }
     int getClientVersionNumber() const { return static_cast<int>(client_version_); }
-    bool hasServerIdSupport() const { return max_server_id_ > 0; }
+    [[nodiscard]] bool hasServerIdSupport() const noexcept {
+        return item_store_.getMaxServerId() > 0;
+    }
     Domain::ItemDataSource getDataSource() const { return data_source_; }
     void setDataSource(Domain::ItemDataSource data_source) noexcept { data_source_ = data_source; }
 
@@ -215,7 +220,7 @@ public:
     const IO::ClientItem* getOutfitData(uint32_t lookType) const {
         return creature_registry_.getOutfitData(lookType);
     }
-    const std::unordered_map<uint16_t, IO::ClientItem>& getOutfits() const {
+    [[nodiscard]] const std::vector<IO::ClientItem>& getOutfits() const noexcept {
         return creature_registry_.getOutfits();
     }
     size_t getOutfitCount() const { return creature_registry_.getOutfitCount(); }
@@ -223,25 +228,26 @@ public:
     /**
      * Get legacy SPR reader (nullptr for Protobuf clients).
      */
-    std::shared_ptr<IO::SprReader> getSpriteReader() { return spr_reader_; }
-    const std::shared_ptr<IO::SprReader> getSpriteReader() const { return spr_reader_; }
+    [[nodiscard]] std::shared_ptr<IO::SprReader> getSpriteReader() const noexcept {
+        return spr_reader_;
+    }
 
     /**
      * Get unified sprite source (SprReader for legacy clients, ProtobufSpriteStore for Protobuf).
      */
-    std::shared_ptr<IO::ISpriteSource> getSpriteSource() { return sprite_source_; }
-    const std::shared_ptr<IO::ISpriteSource> getSpriteSource() const { return sprite_source_; }
-
-    const std::vector<Domain::ItemType>& getItemTypes() const { return item_store_.getItemTypes(); }
-    std::vector<Domain::ItemType>& getItemTypes() { return item_store_.getItemTypes(); }
-    void rebuildItemIndexes() {
-        item_store_.rebuildIndexes();
-        rebuildPreviewInteractions();
-        ++catalog_epoch_;
+    [[nodiscard]] std::shared_ptr<IO::ISpriteSource> getSpriteSource() const noexcept {
+        return sprite_source_;
     }
 
-    uint32_t getMaxServerId() const { return max_server_id_; }
-    uint32_t getMaxClientId() const { return max_client_id_; }
+    [[nodiscard]] size_t getItemCount() const noexcept { return item_store_.getItemCount(); }
+    [[nodiscard]] const std::vector<Domain::ItemType>& getItemTypes() const noexcept {
+        return item_store_.getItemTypes();
+    }
+    void setItems(std::vector<Domain::ItemType> items);
+    void sealCatalog();
+
+    [[nodiscard]] uint32_t getMaxServerId() const noexcept { return item_store_.getMaxServerId(); }
+    [[nodiscard]] uint32_t getMaxClientId() const noexcept { return item_store_.getMaxClientId(); }
 
     const std::vector<std::unique_ptr<Domain::CreatureType>>& getCreatures() const {
         return creature_registry_.getCreatures();
@@ -261,8 +267,6 @@ private:
 
     bool loaded_ = false;
     uint32_t client_version_ = 0;
-    uint32_t max_server_id_ = 0;
-    uint32_t max_client_id_ = 0;
     uint64_t catalog_epoch_ = 0;
     Domain::ItemDataSource data_source_ = Domain::ItemDataSource::OTB;
     std::optional<Domain::FluidMapping> detected_fluid_mapping_;

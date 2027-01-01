@@ -22,6 +22,7 @@
 #include "Services/Map/GroundFloodFill.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -530,7 +531,7 @@ void testGroundBucketBorderChainingAndShoreline() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BucketFillParityAndBorderTests) {
   try {
     testGroundFloodFillParityRadiusAndExplicitMask();
     testCustomFillStrategyMoveAndCopyParity();

@@ -34,7 +34,6 @@ using Services::Preview::ActiveStrokeDiffTracker;
 using Services::Preview::ActiveStrokeTile;
 using Services::Preview::PreviewItemRole;
 
-constexpr float kTileSize = Config::Rendering::TILE_SIZE;
 constexpr int kMaxSpriteOverhangPx = 128;
 
 [[nodiscard]] constexpr int32_t floorDivTilePx(int32_t world_px) noexcept {

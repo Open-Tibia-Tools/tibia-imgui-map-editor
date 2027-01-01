@@ -3,7 +3,7 @@
     Fast MSVC-aware incremental build & CTest wrapper for Tibia Map Editor.
 .EXAMPLE
     .\tools\build.ps1 TibiaMapEditorCore
-    .\tools\build.ps1 SelectionServiceTests -Test
+    .\tools\build.ps1 BrushSmoke -Test
     .\tools\build.ps1 -AllTests -Headless -Test
     .\tools\build.ps1 -App
 #>
@@ -44,29 +44,36 @@ $localBin = Join-Path $env:USERPROFILE ".local\bin"
 if ((Test-Path $localBin) -and (($env:PATH -split ';') -notcontains $localBin)) {
     $env:PATH = "$localBin;$env:PATH"
 }
-if (-not $env:CCACHE_DIR) {
-    $env:CCACHE_DIR = Join-Path $env:LOCALAPPDATA "tme-cache\ccache"
-}
-$env:CCACHE_BASEDIR = Split-Path $RepoRoot -Parent
-$env:CCACHE_NOHASHDIR = "1"
-$env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
-$env:CCACHE_COMPILERCHECK = "content"
-$rulesNinja = Join-Path $BuildPath "CMakeFiles\rules.ninja"
-$msvcDepPrefix = $null
-if (Test-Path $rulesNinja) {
-    foreach ($line in Get-Content -LiteralPath $rulesNinja -TotalCount 40) {
-        if ($line -match '^\s*msvc_deps_prefix\s*=\s*(.+?)\s*$') {
-            $msvcDepPrefix = $Matches[1].Trim()
-            break
+if ($env:TME_NO_CCACHE -eq "1") {
+    $env:CCACHE_DISABLE = "1"
+} elseif ($env:CCACHE_DISABLE -ne "1") {
+    if (-not $env:CCACHE_DIR) {
+        $sharedCache = if ($env:TME_SHARED_CACHE) { $env:TME_SHARED_CACHE } else { Join-Path $env:LOCALAPPDATA "tme-cache" }
+        $env:CCACHE_DIR = Join-Path $sharedCache "ccache"
+    }
+    $env:CCACHE_BASEDIR = $RepoRoot
+    $env:CCACHE_NOHASHDIR = "1"
+    $env:CCACHE_COMPRESS = "1"
+    $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
+    $env:CCACHE_COMPILERCHECK = "content"
+    if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = "10G" }
+    $rulesNinja = Join-Path $BuildPath "CMakeFiles\rules.ninja"
+    $msvcDepPrefix = $null
+    if (Test-Path $rulesNinja) {
+        foreach ($line in Get-Content -LiteralPath $rulesNinja -TotalCount 40) {
+            if ($line -match '^\s*msvc_deps_prefix\s*=\s*(.+?)\s*$') {
+                $msvcDepPrefix = $Matches[1].Trim()
+                break
+            }
         }
     }
-}
-if ($msvcDepPrefix) {
-    $env:CCACHE_MSVC_DEP_PREFIX = $msvcDepPrefix
-    $env:CCACHE_DEPEND = "1"
-} else {
-    Remove-Item Env:CCACHE_MSVC_DEP_PREFIX -ErrorAction SilentlyContinue
-    Remove-Item Env:CCACHE_DEPEND -ErrorAction SilentlyContinue
+    if ($msvcDepPrefix) {
+        $env:CCACHE_MSVC_DEP_PREFIX = $msvcDepPrefix
+        $env:CCACHE_DEPEND = "1"
+    } else {
+        Remove-Item Env:CCACHE_MSVC_DEP_PREFIX -ErrorAction SilentlyContinue
+        Remove-Item Env:CCACHE_DEPEND -ErrorAction SilentlyContinue
+    }
 }
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -98,11 +105,25 @@ $addUnique = {
 if ($Core) { & $addUnique "TibiaMapEditorCore" }
 if ($App) { & $addUnique "TibiaMapEditor" }
 if ($AllTests) {
-    $showArgs = @("--test-dir", $BuildPath, "--show-only=json-v1")
-    if ($Headless) { $showArgs += @("-LE", "gpu") }
-    $testsJson = & ctest @showArgs | ConvertFrom-Json
-    foreach ($t in $testsJson.tests) {
-        & $addUnique $t.name
+    $ninjaTargets = & ninja -C $BuildPath -t targets all 2>$null
+    $runnerCandidates = if ($Headless) {
+        @("TmeEngineTestsRunner", "TmeCoreTestsRunner")
+    } else {
+        @("TmeEngineTestsRunner", "TmeEngineGpuTestsRunner", "TmeCoreTestsRunner", "TmeCoreGpuTestsRunner")
+    }
+    $matchedRunners = @($runnerCandidates | Where-Object {
+        $runner = $_
+        $ninjaTargets | Where-Object { $_ -match "^$([regex]::Escape($runner))(\.exe)?:" }
+    })
+    if ($matchedRunners.Count -gt 0) {
+        foreach ($r in $matchedRunners) { & $addUnique $r }
+    } else {
+        $showArgs = @("--test-dir", $BuildPath, "--show-only=json-v1")
+        if ($Headless) { $showArgs += @("-LE", "gpu") }
+        $testsJson = & ctest @showArgs | ConvertFrom-Json
+        foreach ($t in $testsJson.tests) {
+            & $addUnique $t.name
+        }
     }
 }
 foreach ($t in $Targets) {
@@ -132,9 +153,16 @@ $parallelArg = if ($effectiveJobs -gt 0) { "--parallel $effectiveJobs" } else { 
 
 $targetArgs = ($targetList | ForEach-Object { $_ }) -join " "
 Write-Host "Building: $targetArgs ($parallelArg)"
-$cmd = "call `"$vcvars`" x64 >nul && cmake --build `"$BuildPath`" --target $targetArgs $parallelArg"
-cmd /c $cmd
-$buildExit = $LASTEXITCODE
+$tmpCmd = Join-Path ([System.IO.Path]::GetTempPath()) ("tme_build_" + [guid]::NewGuid().ToString("N") + ".cmd")
+$buildExit = 1
+try {
+    $cmdBody = "@echo off`r`nchcp 65001 >nul`r`ncall `"$vcvars`" x64 >nul || exit /b %ERRORLEVEL%`r`ncmake --build `"$BuildPath`" --target $targetArgs $parallelArg`r`n"
+    [System.IO.File]::WriteAllText($tmpCmd, $cmdBody, [System.Text.UTF8Encoding]::new($false))
+    & cmd.exe /d /c $tmpCmd
+    $buildExit = $LASTEXITCODE
+} finally {
+    Remove-Item -LiteralPath $tmpCmd -Force -ErrorAction SilentlyContinue
+}
 if ($buildExit -ne 0) { exit $buildExit }
 
 $ccSrc = Join-Path $BuildPath "compile_commands.json"
@@ -170,7 +198,8 @@ $ctestExit = 0
 if ($Test) {
     $ctestArgs = @("--test-dir", $BuildPath, "--output-on-failure")
     if ($Headless) { $ctestArgs += @("-LE", "gpu") }
-    $onlyTests = @($targetList | Where-Object { $_ -ine "TibiaMapEditorCore" -and $_ -ine "TibiaMapEditor" })
+    $nonTests = @("TibiaMapEditorCore", "TibiaMapEditor", "TmeEngineTestsRunner", "TmeEngineGpuTestsRunner", "TmeCoreTestsRunner", "TmeCoreGpuTestsRunner")
+    $onlyTests = @($targetList | Where-Object { $nonTests -notcontains $_ })
     if ($TestFilter) {
         $ctestArgs += @("-R", $TestFilter)
     } elseif (-not $AllTests -and $onlyTests.Count -gt 0) {

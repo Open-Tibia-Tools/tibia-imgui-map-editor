@@ -13,6 +13,7 @@
 #include "Services/Preview/IPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/TilesetService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -114,7 +115,7 @@ bool containsPosition(const std::vector<MapEditor::Domain::Position> &positions,
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DoodadPreviewSmoke) {
   try {
     const fs::path sourceRoot = DOODAD_SMOKE_SOURCE_DIR;
     const fs::path dataPath = sourceRoot.parent_path() / "data" / "1098";

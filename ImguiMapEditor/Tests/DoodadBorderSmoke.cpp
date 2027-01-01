@@ -11,8 +11,10 @@
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
+#include <vector>
 #include <stdexcept>
 #include <string>
 
@@ -36,7 +38,7 @@ bool tileContains(const Domain::Tile *tile, uint16_t itemId) {
   return false;
 }
 
-void registerItemType(Services::ClientDataService &cd, uint16_t id,
+void registerItemType(std::vector<Domain::ItemType> &items, uint16_t id,
                       Domain::ItemGroup group, bool isWall = false) {
   Domain::ItemType t;
   t.server_id = id;
@@ -46,22 +48,23 @@ void registerItemType(Services::ClientDataService &cd, uint16_t id,
     t.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
     t.always_on_top_order = 2;
   }
-  cd.getItemTypes().push_back(std::move(t));
+  items.push_back(std::move(t));
 }
 
 void setupTypes(Services::ClientDataService &cd) {
-  registerItemType(cd, 100, Domain::ItemGroup::Ground);
-  registerItemType(cd, 101, Domain::ItemGroup::Ground);
-  registerItemType(cd, 150, Domain::ItemGroup::None);
-  registerItemType(cd, 200, Domain::ItemGroup::None, true);
-  registerItemType(cd, 201, Domain::ItemGroup::None, true);
-  registerItemType(cd, 202, Domain::ItemGroup::None, true);
-  registerItemType(cd, 250, Domain::ItemGroup::None, true);
-  registerItemType(cd, 300, Domain::ItemGroup::None);
-  registerItemType(cd, 301, Domain::ItemGroup::None);
-  registerItemType(cd, 400, Domain::ItemGroup::None);
-  registerItemType(cd, 500, Domain::ItemGroup::None, true);
-  cd.rebuildItemIndexes();
+  std::vector<Domain::ItemType> items;
+  registerItemType(items, 100, Domain::ItemGroup::Ground);
+  registerItemType(items, 101, Domain::ItemGroup::Ground);
+  registerItemType(items, 150, Domain::ItemGroup::None);
+  registerItemType(items, 200, Domain::ItemGroup::None, true);
+  registerItemType(items, 201, Domain::ItemGroup::None, true);
+  registerItemType(items, 202, Domain::ItemGroup::None, true);
+  registerItemType(items, 250, Domain::ItemGroup::None, true);
+  registerItemType(items, 300, Domain::ItemGroup::None);
+  registerItemType(items, 301, Domain::ItemGroup::None);
+  registerItemType(items, 400, Domain::ItemGroup::None);
+  registerItemType(items, 500, Domain::ItemGroup::None, true);
+  cd.setItems(std::move(items));
 }
 
 void testGroundAndWallRebuildSkipTableAndDeco() {
@@ -290,7 +293,7 @@ void testDuplicateWallCleanupAndRemoveOptionalBorder() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DoodadBorderSmoke) {
   try {
     testGroundAndWallRebuildSkipTableAndDeco();
     testDuplicateWallCleanupAndRemoveOptionalBorder();

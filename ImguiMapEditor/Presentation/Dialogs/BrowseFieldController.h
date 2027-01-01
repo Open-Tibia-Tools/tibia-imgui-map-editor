@@ -60,7 +60,7 @@ public:
     UI::BrowseFieldDialog *dialog = nullptr;
     Core::IMapDocumentView *document = nullptr;
     Core::ISessionHistoryView *history = nullptr;
-    Services::ClientDataService *client_data = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;
     Brushes::BrushRegistry *mutable_brushes = nullptr;

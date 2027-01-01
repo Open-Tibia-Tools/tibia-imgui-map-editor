@@ -21,6 +21,7 @@
 #include "Services/ClientDataService.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <iostream>
@@ -370,14 +371,12 @@ void testCancelledBrushStrokeLeavesCleanMapClean() {
     grass.server_id = 100u;
     grass.client_id = 100u;
     grass.group = ItemGroup::Ground;
-    cd.getItemTypes().push_back(grass);
 
     ItemType stone;
     stone.server_id = 500u;
     stone.client_id = 500u;
     stone.group = ItemGroup::None;
-    cd.getItemTypes().push_back(stone);
-    cd.rebuildItemIndexes();
+    cd.setItems({grass, stone});
   }
 
   Brushes::BrushRegistry reg;
@@ -558,7 +557,7 @@ void testEmptyDescriptionUndoRedoBoundsAndProfileCallbacks() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(HistorySavePointTests) {
   try {
     testEditUndoRedoAndMidStackSavePoint();
     testRedoTailTruncationInvalidatesSavePoint();

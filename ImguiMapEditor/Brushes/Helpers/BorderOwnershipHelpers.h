@@ -17,6 +17,7 @@
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Item.h"
 #include <cstdint>
+#include <type_traits>
 
 namespace MapEditor::Brushes::Helpers {
 
@@ -35,9 +36,12 @@ tryGetServerId16(const Domain::Item *item) noexcept {
 
 namespace Detail {
 
-[[nodiscard]] inline IBrush *
+template <typename RegistryT>
+[[nodiscard]] inline auto
 resolveNonRawOwnerMutable(const Domain::Item *item,
-                          const BrushRegistry &registry) noexcept {
+                          RegistryT &registry) noexcept
+    -> std::conditional_t<std::is_const_v<RegistryT>, const IBrush *,
+                          IBrush *> {
   if (!item) {
     return nullptr;
   }
@@ -45,29 +49,31 @@ resolveNonRawOwnerMutable(const Domain::Item *item,
   if (ownerId == InvalidBrushId) {
     return nullptr;
   }
-  IBrush *owner = registry.getBrushById(ownerId);
+  auto *owner = registry.getBrushById(ownerId);
   if (!owner || owner->getType() == BrushType::Raw) {
     return nullptr;
   }
   return owner;
 }
 
-[[nodiscard]] inline IBrush *
-resolveAlignedBrushForItemImpl(const Domain::Item *item,
-                               const BrushRegistry &registry,
-                               BrushType expectedType) noexcept {
+template <typename RegistryT>
+[[nodiscard]] inline auto
+resolveAlignedBrushForItemImpl(const Domain::Item *item, RegistryT &registry,
+                               BrushType expectedType) noexcept
+    -> std::conditional_t<std::is_const_v<RegistryT>, const IBrush *,
+                          IBrush *> {
   const uint16_t sid = tryGetServerId16(item);
   if (sid == 0) {
     return nullptr;
   }
-  if (IBrush *owner = resolveNonRawOwnerMutable(item, registry)) {
+  if (auto *owner = resolveNonRawOwnerMutable(item, registry)) {
     return owner->getType() == expectedType ? owner : nullptr;
   }
   if (expectedType == BrushType::Carpet &&
       registry.isRegisteredBorderItem(sid)) {
     return nullptr;
   }
-  for (IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
+  for (auto *brush : registry.getRegisteredBrushesForItem(sid)) {
     if (brush && brush->getType() == expectedType) {
       return brush;
     }

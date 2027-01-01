@@ -4,6 +4,7 @@
 #include "Tests/GpuTestContext.h"
 #include "UI/Utils/IconTextureCache.h"
 #include "UI/Utils/ImGuiTexture.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
@@ -173,7 +174,7 @@ void testPNGIconCacheLoading() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrushSettingsTests) {
   try {
     testPNGIconCacheLoading();
     std::cout << "All BrushSettings GPU tests passed successfully!"

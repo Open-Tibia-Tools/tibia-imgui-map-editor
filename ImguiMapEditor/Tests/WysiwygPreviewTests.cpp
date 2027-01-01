@@ -34,6 +34,7 @@
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
 #include "Tests/TestImGuiHarness.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -919,7 +920,7 @@ void testLowZoomPreviewPreservesTilesAndOverlayPasses() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(WysiwygPreviewTests) {
   try {
     testSnapshotTileAndTranslucentVsSolid();
     testAutoborderDoomedGhostsAndAlignedMorphs();

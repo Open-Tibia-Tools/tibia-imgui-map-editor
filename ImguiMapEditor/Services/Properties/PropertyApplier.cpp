@@ -277,10 +277,13 @@ PropertyApplyResult addContainerItem(
   return commitSingleTile(
       map, history, nullptr, *tile, pos, "Add container item", ActionType::Properties, [&] {
         tile->addContainerItem(*container, std::move(child));
-        auto &children = container->mutableContainerItems();
-        if (insert_index.has_value() && *insert_index + 1u < children.size()) {
-          std::rotate(children.begin() + static_cast<std::ptrdiff_t>(*insert_index),
-                      children.end() - 1, children.end());
+        const size_t size = container->getContainerItems().size();
+        if (insert_index.has_value() && size >= 2u &&
+            *insert_index < size - 1u) {
+          const size_t last_idx = size - 1u;
+          if (auto moved = container->removeContainerItem(last_idx)) {
+            container->insertContainerItem(*insert_index, std::move(moved));
+          }
         }
         return true;
       });
@@ -301,8 +304,7 @@ PropertyApplyResult removeContainerItem(
 
   return commitSingleTile(
       map, history, nullptr, *tile, pos, "Remove container item", ActionType::Properties, [&] {
-        auto &children = container->mutableContainerItems();
-        children.erase(children.begin() + static_cast<std::ptrdiff_t>(child_index));
+        (void)container->removeContainerItem(child_index);
         return true;
       });
 }
@@ -342,12 +344,8 @@ PropertyApplyResult moveContainerItem(
 
   return commitSingleTile(
       map, history, nullptr, *tile, pos, "Move container item", ActionType::Properties, [&] {
-        auto &src_children = src->mutableContainerItems();
-        auto moved = std::move(src_children[src_index]);
-        src_children.erase(src_children.begin() + static_cast<std::ptrdiff_t>(src_index));
-        auto &dst_children = dst->mutableContainerItems();
-        dst_children.insert(dst_children.begin() + static_cast<std::ptrdiff_t>(final_dst),
-                            std::move(moved));
+        auto moved = src->removeContainerItem(src_index);
+        dst->insertContainerItem(final_dst, std::move(moved));
         return true;
       });
 }
@@ -371,11 +369,8 @@ PropertyApplyResult applyContainerSessionCommit(
 
   return commitSingleTile(
       map, history, nullptr, *tile, pos, "Edit container properties", ActionType::Properties, [&] {
-        std::vector<std::unique_ptr<Domain::Item>> new_children;
-        if (cloned_root->isContainer()) {
-          new_children = std::move(cloned_root->mutableContainerItems());
-          cloned_root->clearContainerItems();
-        }
+        std::vector<std::unique_ptr<Domain::Item>> new_children =
+            cloned_root->takeContainerItems();
         const uint64_t saved_root_id = live_root->getInstanceId();
         *live_root = *cloned_root;
         live_root->setInstanceId(saved_root_id);

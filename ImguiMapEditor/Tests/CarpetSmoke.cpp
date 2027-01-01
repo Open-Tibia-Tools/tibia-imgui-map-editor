@@ -36,6 +36,7 @@
 #include "Services/Brushes/CarpetLookupService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/TilesetService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -331,7 +332,7 @@ void requireUndoRedoRoundTrip(
 
 #include "CarpetCoreCases.h"
 
-int main() {
+TME_TEST_MAIN(CarpetSmoke) {
   try {
     const fs::path sourceRoot = CARPET_SMOKE_SOURCE_DIR;
     const fs::path dataPath = sourceRoot.parent_path() / "data" / "1098";

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <optional>
 #include "Core/BrushId.h"
@@ -208,9 +210,56 @@ public:
     // ========== Container Support ==========
     
     void addContainerItem(std::unique_ptr<Item> item);
+    void insertContainerItem(size_t index, std::unique_ptr<Item> item);
+    std::unique_ptr<Item> removeContainerItem(size_t index) noexcept;
+    [[nodiscard]] std::vector<std::unique_ptr<Item>> takeContainerItems() noexcept;
     void clearContainerItems() noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<Item>>& getContainerItems() const;
-    [[nodiscard]] std::vector<std::unique_ptr<Item>>& mutableContainerItems();
+    [[nodiscard]] Item* getMutableContainerItem(size_t index) noexcept;
+
+    template <typename Pred>
+    size_t eraseContainerItemsIf(Pred&& pred) {
+        if (!extended_) {
+            return 0u;
+        }
+        auto& items = extended_->container_items;
+        if (items.empty()) {
+            releaseExtendedIfEmpty();
+            return 0u;
+        }
+        size_t write_idx = 0u;
+        size_t removed = 0u;
+        for (size_t read_idx = 0u; read_idx < items.size(); ++read_idx) {
+            const std::unique_ptr<Item>& slot = items[read_idx];
+            if (pred(slot)) {
+                ++removed;
+                continue;
+            }
+            if (write_idx != read_idx) {
+                items[write_idx] = std::move(items[read_idx]);
+            }
+            ++write_idx;
+        }
+        if (write_idx < items.size()) {
+            items.erase(items.begin() + static_cast<std::ptrdiff_t>(write_idx),
+                        items.end());
+            releaseExtendedIfEmpty();
+        }
+        return removed;
+    }
+
+    template <typename Fn>
+    void forEachMutableContainerItem(Fn&& fn) {
+        if (!extended_) {
+            return;
+        }
+        for (auto& child : extended_->container_items) {
+            if (child) {
+                fn(*child);
+            }
+        }
+    }
+
     bool isContainer() const { return extended_ && !extended_->container_items.empty(); }
     
     // ========== Utility ==========

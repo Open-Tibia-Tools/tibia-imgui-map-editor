@@ -22,9 +22,12 @@
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Presentation/Overlays/OverlayManager.h"
 #include "Services/AppSettings.h"
+#include "Services/ClientVersionRegistry.h"
+#include "Services/Properties/MapPropertyService.h"
 #include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/ViewSettings.h"
+#include "Tests/MockFileDialogService.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Dialogs/Properties/BrowseFieldDialog.h"
@@ -35,11 +38,14 @@
 #include "UI/Panels/MapPropertiesPanel.h"
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
+#include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <iostream>
@@ -47,6 +53,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -237,7 +244,6 @@ void testMapContextActionDispatcher() {
   border.flags = ItemFlag::AlwaysOnBottom;
   border.always_on_top_order = 1;
   fx.addItemTypeIfMissing(std::move(border));
-  fx.cd.rebuildItemIndexes();
 
   ChunkedMap map;
   map.createNew(32, 32, 1098);
@@ -446,16 +452,36 @@ void testMapPropertiesDialogAndController() {
   ImGuiWindow *left_w = findWindowByLeaf("##MapPropsLeft");
   ImGuiWindow *right_w = findWindowByLeaf("##MapPropsRight");
   setInputTextValue(left_w, left_w->GetID("##housefile"), "new-house.xml", stepDlg);
+  setInputTextValue(left_w, left_w->GetID("##spawnfile"), "new-spawn.xml", stepDlg);
   setInputTextValue(left_w, left_w->GetID("##waypointfile"), "new-wp.xml", stepDlg);
   setInputTextValue(right_w, right_w->GetID("##desc"), "Updated description", stepDlg);
   pressKey(stepDlg, ImGuiKey_Enter);
 
-  require(!ctrl.isOpen() && doc.isModified() && doc.canUndo() &&
-              otbm_map.getDescriptions() == std::vector<std::string>({"Updated description", "Extra OTBM metadata"}) &&
-              otbm_map.getHouseFile() == "new-house.xml" && otbm_map.getWaypointFile() == "new-wp.xml" &&
-              !doc.undo().empty() && otbm_map.getDescriptions()[0] == "Primary desc" &&
-              otbm_map.getHouseFile() == "old-house.xml",
-          "MapPropertiesController commits preserving descriptions_[1..N] and undoes cleanly");
+  require(!ctrl.isOpen(), "ctrl closes on Enter");
+  require(doc.isModified(), "doc marked modified on Enter");
+  require(doc.canUndo(), "doc canUndo after commit");
+  require(otbm_map.getDescriptions() ==
+              std::vector<std::string>(
+                  {"Updated description", "Extra OTBM metadata"}),
+          "descriptions_[1..N] preserved on commit");
+  require(otbm_map.getHouseFile() == "new-house.xml",
+          "house_file committed: " + otbm_map.getHouseFile());
+  require(otbm_map.getSpawnFile() == "new-spawn.xml",
+          "spawn_file committed: " + otbm_map.getSpawnFile());
+  require(otbm_map.getWaypointFile().empty(),
+          "disabled V3 waypoint_file must stay empty, got: " +
+              otbm_map.getWaypointFile());
+  require(!doc.undo().empty(), "undo succeeds");
+  require(otbm_map.getDescriptions()[0] == "Primary desc" &&
+              otbm_map.getHouseFile() == "old-house.xml" &&
+              otbm_map.getSpawnFile().empty() &&
+              otbm_map.getWaypointFile().empty(),
+          "undo restores descriptions and sidecars");
+  require(!doc.redo().empty(), "redo succeeds");
+  require(otbm_map.getHouseFile() == "new-house.xml" &&
+              otbm_map.getSpawnFile() == "new-spawn.xml" &&
+              otbm_map.getWaypointFile().empty(),
+          "redo reapplies sidecars leaving V3 waypoint empty");
 
   ChunkedMap sec_map; sec_map.createNew(64, 64, 770);
   sec_map.setFormatProfile(MapFormatProfile{.container_format = MapContainerFormat::Sec});
@@ -474,16 +500,32 @@ void testMapPropertiesFormatWorkflowAndO1Checks() {
   ItemType podium_type{}; podium_type.server_id = podium_type.client_id = 35100;
   podium_type.name = "podium of renown"; podium_type.item_type = ItemTypeEnum::Podium;
   fx.addItemTypeIfMissing(std::move(podium_type));
-  fx.cd.rebuildItemIndexes();
 
-  // 1. Sidecar dimming: TFS Unified/TFS Zones vs Canary Split + Canary Zones
+  // 1. Sidecar dimming: TFS Unified/TFS Zones vs Canary Split + Canary Zones & OTBM waypoint rules
   MapPropertyEdit tfs_edit{.server_family = ServerFamily::Tfs,
+                           .otbm_version = OtbmVersion::V3,
                            .spawn_mode = SpawnStorageMode::Unified};
   const auto tfs_avail = MapPropertiesPanel::computeSidecarAvailability(tfs_edit);
   require(tfs_avail.house_enabled && tfs_avail.spawn_enabled &&
               !tfs_avail.monster_enabled && !tfs_avail.npc_enabled &&
-              !tfs_avail.zone_enabled && tfs_avail.waypoint_enabled,
-          "TFS Unified disables -monster.xml, -npc.xml, and -zones.xml");
+              !tfs_avail.zone_enabled && !tfs_avail.waypoint_enabled,
+          "TFS V3 Unified disables -monster.xml, -npc.xml, -zones.xml, and embedded waypoint sidecar");
+
+  MapPropertyEdit v2_edit{.server_family = ServerFamily::Tfs,
+                          .otbm_version = OtbmVersion::V2,
+                          .spawn_mode = SpawnStorageMode::Unified};
+  require(MapPropertiesPanel::computeSidecarAvailability(v2_edit).waypoint_enabled,
+          "OTBM V2 enables external waypoint sidecar");
+
+  MapPropertyEdit v3_wp_edit{.server_family = ServerFamily::Tfs,
+                             .otbm_version = OtbmVersion::V3,
+                             .spawn_mode = SpawnStorageMode::Unified};
+  v3_wp_edit.waypoint_file = "legacy-wp.xml";
+  require(MapPropertiesPanel::computeSidecarAvailability(v3_wp_edit, nullptr, false).waypoint_enabled,
+          "OTBM V3 enables waypoint sidecar when waypoint_file is non-empty");
+  v3_wp_edit.waypoint_file.clear();
+  require(MapPropertiesPanel::computeSidecarAvailability(v3_wp_edit, nullptr, true).waypoint_enabled,
+          "OTBM V3 keeps waypoint sidecar enabled when existing baseline sidecar was present even after clearing");
 
   tfs_edit.zone_system_id = std::string(ZoneSystems::kTfs);
   tfs_edit.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
@@ -493,13 +535,14 @@ void testMapPropertiesFormatWorkflowAndO1Checks() {
 
   {
     MapPropertyEdit proto_edit{.server_family = ServerFamily::Canary,
+                               .otbm_version = OtbmVersion::V5,
                                .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
                                .zone_system_id = std::string(ZoneSystems::kCanary)};
     const auto proto_avail = MapPropertiesPanel::computeSidecarAvailability(proto_edit);
     require(proto_avail.house_enabled && !proto_avail.spawn_enabled &&
                 proto_avail.monster_enabled && proto_avail.npc_enabled &&
-                proto_avail.zone_enabled && proto_avail.waypoint_enabled,
-            "Canary Split + Canary Zones enables -monster.xml, -npc.xml, and -zones.xml");
+                proto_avail.zone_enabled && !proto_avail.waypoint_enabled,
+            "Canary V5 Split + Canary Zones enables -monster.xml, -npc.xml, -zones.xml and disables embedded waypoint sidecar");
     proto_edit.zone_system_id.clear();
     require(!MapPropertiesPanel::computeSidecarAvailability(proto_edit).zone_enabled,
             "Canary with No Zones disables -zones.xml");
@@ -723,15 +766,233 @@ void testMapPropertiesFormatWorkflowAndO1Checks() {
   live_ctrl.cancel(&dlg);
 }
 
+struct ScopedTempDir {
+  std::filesystem::path path;
+  explicit ScopedTempDir(const std::filesystem::path &p) : path(p) {
+    std::error_code ec;
+    std::filesystem::create_directories(path, ec);
+  }
+  ~ScopedTempDir() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+};
+
+struct RecordingFeedbackSink final : public Core::UserFeedback::IFeedbackSink {
+  std::vector<Core::UserFeedback::AlertRequest> alerts;
+  std::vector<Core::UserFeedback::StatusNotice> statuses;
+  void postStatus(Core::UserFeedback::StatusNotice n) override {
+    statuses.push_back(std::move(n));
+  }
+  void postAlert(Core::UserFeedback::AlertRequest r) override {
+    alerts.push_back(std::move(r));
+  }
+  void requestChoice(Core::UserFeedback::ChoiceRequest) override {}
+  void postWarnings(Core::UserFeedback::WarningsReportRequest) override {}
+  void cancelForSession(uint64_t) override {}
+};
+
+void testMapPropertiesSidecarBrowseAndMetadataFallback() {
+  ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
+  ScopedTempDir tmp(std::filesystem::temp_directory_path() /
+                    "tme_map_props_sidecar_browse_test");
+  std::error_code ec;
+  const std::filesystem::path map_dir = tmp.path / "world";
+  const std::filesystem::path sub_dir = map_dir / "sub";
+  std::filesystem::create_directories(sub_dir, ec);
+  require(!ec, "create temp map and sub directories");
+  const std::filesystem::path map_file = map_dir / "world.otbm";
+
+  auto browseBtnId = [](ImGuiWindow *win, const char *id) {
+    return ImHashStr(ICON_FA_FOLDER_OPEN, 0, win->GetID(id));
+  };
+
+  // Unsaved map helper check
+  std::string unsaved_err;
+  const auto unsaved_rel =
+      MapPropertiesController::resolvePickedSidecarRelativePath(
+          {}, tmp.path / "any" / "leaf-house.xml", &unsaved_err);
+  require(unsaved_rel == std::optional<std::string>("leaf-house.xml"),
+          "unsaved map resolves picked sidecar to leaf filename");
+
+  // 1. Saved TFS V3 map: browse house & spawn (including subfolder), reject out-of-dir, commit + undo/redo
+  ChunkedMap tfs_map;
+  tfs_map.createNew(64, 64, 1098, toRawOtbmVersion(OtbmVersion::V3), 3, 57);
+  tfs_map.setFilename(MapEditor::Utils::fromUtf8Path(map_file));
+  MockDocumentSession tfs_doc(tfs_map);
+  TestSupport::MockFileDialogService fd;
+  RecordingFeedbackSink feedback;
+
+  MapPropertiesDialog dlg;
+  MapPropertiesController ctrl;
+  ctrl.setFileDialogService(&fd);
+  ctrl.setFeedbackSink(&feedback);
+  require(ctrl.open({.dialog = &dlg,
+                     .map = &tfs_map,
+                     .session_id = 44,
+                     .document = &tfs_doc,
+                     .history = &tfs_doc,
+                     .feedback = &feedback}),
+          "open saved TFS map for sidecar browse");
+  auto stepTfs = [&]() {
+    runImGuiFrame([&]() {
+      ctrl.processFrame({.dialog = &dlg,
+                         .document = &tfs_doc,
+                         .history = &tfs_doc,
+                         .active_session_id = 44,
+                         .show_notifications = false,
+                         .feedback = &feedback});
+    });
+  };
+  stepTfs();
+
+  ImGuiWindow *left_w = findWindowByLeaf("##MapPropsLeft");
+  require(left_w != nullptr, "MapPropsLeft exists for TFS browse test");
+
+  fd.setNextOpenPath(map_dir / "custom-house.xml");
+  activateItem(left_w, browseBtnId(left_w, "##browse_house"), stepTfs);
+  fd.drainMainThreadCallbacks();
+  stepTfs();
+  require(fd.open_dialog_calls == 1 &&
+              dlg.getEdit().house_file == "custom-house.xml",
+          "browse_house sets safe relative filename");
+
+  fd.setNextOpenPath(sub_dir / "custom-spawn.xml");
+  activateItem(left_w, browseBtnId(left_w, "##browse_spawn"), stepTfs);
+  fd.drainMainThreadCallbacks();
+  stepTfs();
+  require(fd.open_dialog_calls == 2 &&
+              dlg.getEdit().spawn_file == "sub/custom-spawn.xml",
+          "browse_spawn sets safe relative subfolder path with forward slashes");
+
+  // Reject out-of-directory XML file and preserve existing house_file
+  fd.setNextOpenPath(tmp.path / "outside.xml");
+  activateItem(left_w, browseBtnId(left_w, "##browse_house"), stepTfs);
+  fd.drainMainThreadCallbacks();
+  stepTfs();
+  require(fd.open_dialog_calls == 3 &&
+              dlg.getEdit().house_file == "custom-house.xml" &&
+              feedback.alerts.size() == 1u &&
+              feedback.alerts.front().severity ==
+                  Core::UserFeedback::Severity::Warning &&
+              feedback.alerts.front().title == "Invalid Sidecar Location",
+          "out-of-directory XML sidecar is rejected with warning alert and preserves house_file");
+
+  pressKey(stepTfs, ImGuiKey_Enter);
+  require(!ctrl.isOpen() &&
+              tfs_map.getHouseFile() == "custom-house.xml" &&
+              tfs_map.getSpawnFile() == "sub/custom-spawn.xml" &&
+              !tfs_doc.undo().empty() &&
+              tfs_map.getHouseFile().empty() &&
+              tfs_map.getSpawnFile().empty() &&
+              !tfs_doc.redo().empty() &&
+              tfs_map.getHouseFile() == "custom-house.xml" &&
+              tfs_map.getSpawnFile() == "sub/custom-spawn.xml",
+          "browsed TFS sidecar paths commit and undo/redo cleanly");
+
+  // 2. Saved Canary V5 Split + Canary Zones map: browse monster, npc, zone
+  ChunkedMap canary_map;
+  canary_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 0, 0);
+  canary_map.setFilename(MapEditor::Utils::fromUtf8Path(map_file));
+  canary_map.setFormatProfile(MapFormatProfile{
+      .server_family = ServerFamily::Canary,
+      .otbm_version = OtbmVersion::V5,
+      .spawn_mode = SpawnStorageMode::SplitMonsterNpc,
+      .spawn_codec_id = std::string(SpawnCodecs::kCanarySplit),
+      .zone_system_id = std::string(ZoneSystems::kCanary),
+      .fluid_mapping = FluidMapping::Canary});
+  MockDocumentSession canary_doc(canary_map);
+  TestSupport::MockFileDialogService cfd;
+  MapPropertiesController cctrl;
+  cctrl.setFileDialogService(&cfd);
+  require(cctrl.open({.dialog = &dlg,
+                      .map = &canary_map,
+                      .session_id = 55,
+                      .document = &canary_doc,
+                      .history = &canary_doc}),
+          "open saved Canary map for sidecar browse");
+  auto stepCanary = [&]() {
+    runImGuiFrame([&]() {
+      cctrl.processFrame({.dialog = &dlg,
+                          .document = &canary_doc,
+                          .history = &canary_doc,
+                          .active_session_id = 55,
+                          .show_notifications = false});
+    });
+  };
+  stepCanary();
+  left_w = findWindowByLeaf("##MapPropsLeft");
+  require(left_w != nullptr, "MapPropsLeft exists for Canary browse test");
+
+  cfd.setNextOpenPath(map_dir / "custom-monster.xml");
+  activateItem(left_w, browseBtnId(left_w, "##browse_monster"), stepCanary);
+  cfd.drainMainThreadCallbacks();
+  stepCanary();
+  cfd.setNextOpenPath(sub_dir / "custom-npc.xml");
+  activateItem(left_w, browseBtnId(left_w, "##browse_npc"), stepCanary);
+  cfd.drainMainThreadCallbacks();
+  stepCanary();
+  cfd.setNextOpenPath(sub_dir / "custom-zones.xml");
+  activateItem(left_w, browseBtnId(left_w, "##browse_zone"), stepCanary);
+  cfd.drainMainThreadCallbacks();
+  stepCanary();
+
+  require(dlg.getEdit().monster_file == "custom-monster.xml" &&
+              dlg.getEdit().npc_file == "sub/custom-npc.xml" &&
+              dlg.getEdit().zone_file == "sub/custom-zones.xml",
+          "Canary Split + Zones browse buttons populate monster, npc, and zone sidecars");
+  pressKey(stepCanary, ImGuiKey_Enter);
+  require(!cctrl.isOpen() &&
+              canary_map.getMonsterFile() == "custom-monster.xml" &&
+              canary_map.getNpcFile() == "sub/custom-npc.xml" &&
+              canary_map.getZoneFile() == "sub/custom-zones.xml" &&
+              !canary_doc.undo().empty() &&
+              canary_map.getMonsterFile().empty() &&
+              canary_map.getNpcFile().empty() &&
+              canary_map.getZoneFile().empty() &&
+              !canary_doc.redo().empty() &&
+              canary_map.getMonsterFile() == "custom-monster.xml" &&
+              canary_map.getNpcFile() == "sub/custom-npc.xml" &&
+              canary_map.getZoneFile() == "sub/custom-zones.xml",
+          "browsed Canary sidecars commit and undo/redo cleanly");
+
+  // 3. readMapMetadata Client Version fallback on OTBM V5 items 0.0
+  Services::ClientVersionRegistry reg;
+  ClientVersion reg_cv(1u, 1525u, "Canary 15.25", 4u);
+  reg_cv.setDataSource(ItemDataSource::Protobuf);
+  reg_cv.setOtbMajor(4u);
+  reg.addClient(reg_cv);
+
+  ClientVersion active_cv(2u, 1525u, "Active Proto 15.25", 4u);
+  active_cv.setDataSource(ItemDataSource::Protobuf);
+  active_cv.setOtbMajor(4u);
+
+  const auto unknown_meta = MapPropertyService::readMapMetadata(canary_map);
+  require(unknown_meta.client_version_name == "Unknown (v1525)",
+          "readMapMetadata formats Unknown (v1525) when no registry or active client exists");
+
+  const auto reg_fallback_meta =
+      MapPropertyService::readMapMetadata(canary_map, &reg);
+  require(reg_fallback_meta.client_version_name == "Canary 15.25 (1525)",
+          "readMapMetadata falls back to findBestByVersion when items are 0.0");
+
+  const auto active_fallback_meta =
+      MapPropertyService::readMapMetadata(canary_map, &reg, &active_cv);
+  require(active_fallback_meta.client_version_name ==
+              "Active Proto 15.25 (1525)",
+          "readMapMetadata falls back to active_client when findBestMatch returns null");
+}
+
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MapPropertiesAndContextUiTests) {
   try {
     testTeleportPreviewWidgetAndOverlay();
     testMapContextActionDispatcher();
     testEditorSessionUidIndexAndMapInputHooks();
     testMapPropertiesDialogAndController();
     testMapPropertiesFormatWorkflowAndO1Checks();
+    testMapPropertiesSidecarBrowseAndMetadataFallback();
     std::cout << "MapPropertiesAndContextUiTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

@@ -21,7 +21,7 @@ TilesetGridWidget::TilesetGridWidget() = default;
 TilesetGridWidget::~TilesetGridWidget() = default;
 
 void TilesetGridWidget::initialize(
-    Services::ClientDataService *clientData,
+    const Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager,
     Brushes::BrushController *brushController,
     Domain::Tileset::TilesetRegistry & /*tilesetRegistry*/,
@@ -41,7 +41,7 @@ void TilesetGridWidget::initialize(
 }
 
 void TilesetGridWidget::bindStandaloneContext(
-    Services::ClientDataService *clientData,
+    const Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager,
     Brushes::BrushController *brushController,
     Services::AppSettings *appSettings,

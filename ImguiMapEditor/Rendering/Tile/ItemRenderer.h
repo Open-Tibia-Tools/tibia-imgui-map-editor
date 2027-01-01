@@ -34,6 +34,25 @@ namespace Rendering {
 
 class CreatureRenderer;
 
+struct ItemRenderParams {
+  bool tile_has_hook_south = false;
+  bool tile_has_hook_east = false;
+  bool check_tooltips = false;
+  bool *out_has_tooltip = nullptr;
+  const TileRenderMeta *tile_meta = nullptr;
+  bool animate_podium_outfits = false;
+};
+
+struct ItemDrawOptions {
+  uint32_t sprite_id_offset = 0;
+  bool tile_has_hook_south = false;
+  bool tile_has_hook_east = false;
+  uint32_t render_flags = 0;
+  uint32_t house_id = 0;
+  bool animate_podium_outfits = false;
+  bool clamp_empty_splash_to_water = false;
+};
+
 /**
  * Handles item sprite rendering with stacking, patterns, and animation.
  *
@@ -52,24 +71,8 @@ public:
     uint32_t stack_index = 0;
   };
 
-  struct ItemRenderParams {
-    bool tile_has_hook_south = false;
-    bool tile_has_hook_east = false;
-    bool check_tooltips = false;
-    bool *out_has_tooltip = nullptr;
-    const TileRenderMeta *tile_meta = nullptr;
-    bool animate_podium_outfits = false;
-  };
-
-  struct ItemDrawOptions {
-    uint32_t sprite_id_offset = 0;
-    bool tile_has_hook_south = false;
-    bool tile_has_hook_east = false;
-    uint32_t render_flags = 0;
-    uint32_t house_id = 0;
-    bool animate_podium_outfits = false;
-    bool clamp_empty_splash_to_water = false;
-  };
+  using ItemRenderParams = Rendering::ItemRenderParams;
+  using ItemDrawOptions = Rendering::ItemDrawOptions;
 
   // NOTE: client_data is const - read-only access for item type lookup
   ItemRenderer(SpriteEmitter &emitter, Services::SpriteManager &sprites,

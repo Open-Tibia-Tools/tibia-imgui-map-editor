@@ -12,6 +12,7 @@
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Widgets/Properties/ContainerGridWidget.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <imgui.h>
@@ -586,7 +587,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
           "clean container must auto-reload external changes without prompt");
 
   ctrl.getItemEditMutable().action_id = 777;
-  t_a->getItem(0)->mutableContainerItems()[0]->setActionId(333);
+  t_a->getItem(0)->getMutableContainerItem(0)->setActionId(333);
   doc.bumpEpoch();
   step();
   require(isModalOpenWithTitle("External Container Changes") &&
@@ -684,7 +685,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ContainerPropertiesUiTests) {
   try {
     testControllerPickupableEnforcement();
     testFe5TibiaContainerStackRollbackAndAtomicCommit();

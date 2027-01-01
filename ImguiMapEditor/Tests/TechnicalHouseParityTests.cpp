@@ -33,6 +33,7 @@
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/IPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -678,7 +679,7 @@ void testMapMergeZeroTilesLeavesDocumentClean(const Fixtures &fx) {
 }
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TechnicalHouseParityTests) {
   try {
     Fixtures fx;
     testHouseBrushParity(fx);

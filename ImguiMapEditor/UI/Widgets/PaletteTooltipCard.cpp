@@ -266,7 +266,7 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
   const int tileSize =
       Services::normalizePaletteTooltipTileSize(params.tileSize);
   const size_t clientItemCount =
-      params.clientData ? params.clientData->getItemTypes().size() : 0u;
+      params.clientData ? params.clientData->getItemCount() : 0u;
   const Services::UiSpriteFactory *spriteFactory =
       params.spriteManager ? &params.spriteManager->getUiSpriteFactory()
                            : nullptr;

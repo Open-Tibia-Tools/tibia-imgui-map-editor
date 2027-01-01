@@ -2,7 +2,10 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Tileset/TilesetEntry.h"
+#include "Services/ClientDataService.h"
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
@@ -14,6 +17,20 @@ namespace {
 
 constexpr const char *kDisabledBucketTooltip =
     "Brush type selector is disabled while 'Filter all' search is active";
+
+[[nodiscard]] bool
+shouldSplitCreatures(const HardcodedPaletteContext &ctx) noexcept {
+  if (ctx.map != nullptr) {
+    const auto &profile = ctx.map->getFormatProfile();
+    return Domain::isProtobufServerFamily(profile.server_family) &&
+           profile.usesSplitSpawns();
+  }
+  if (ctx.clientData != nullptr) {
+    return Domain::isProtobufServerFamily(
+        Domain::inferServerFamily(ctx.clientData->getDataSource()));
+  }
+  return false;
+}
 
 } // namespace
 
@@ -29,6 +46,7 @@ void AllBrushesPaletteView::onSessionUnbound() {
   cachedNamedEpoch_ = 0;
   cachedAssignedPtr_ = nullptr;
   cachedAssignedVersion_ = 0;
+  cachedSplitCreatures_ = false;
   syncedActiveBrush_ = nullptr;
   gridWidget_.setCrossPaletteBrushes({}, 0);
   gridWidget_.setTileset(nullptr);
@@ -65,10 +83,12 @@ void AllBrushesPaletteView::rebuildIfNeeded(
     const HardcodedPaletteContext &ctx) {
   const auto *reg = ctx.brushRegistry;
   const uint64_t namedEpoch = reg ? reg->getNamedBrushEpoch() : 0u;
+  const bool splitCreatures = shouldSplitCreatures(ctx);
   if (reg == cachedRegistry_ && namedEpoch == cachedNamedEpoch_ &&
       ctx.assignedTilesetBrushes == cachedAssignedPtr_ &&
       ctx.assignedTilesetBrushesVersion == cachedAssignedVersion_ &&
-      unassignedOnly_ == cachedUnassignedOnly_) {
+      unassignedOnly_ == cachedUnassignedOnly_ &&
+      splitCreatures == cachedSplitCreatures_) {
     return;
   }
 
@@ -77,9 +97,10 @@ void AllBrushesPaletteView::rebuildIfNeeded(
   cachedAssignedPtr_ = ctx.assignedTilesetBrushes;
   cachedAssignedVersion_ = ctx.assignedTilesetBrushesVersion;
   cachedUnassignedOnly_ = unassignedOnly_;
+  cachedSplitCreatures_ = splitCreatures;
 
   catalog_ = buildAllBrushesCatalog(reg, ctx.assignedTilesetBrushes,
-                                    unassignedOnly_);
+                                    unassignedOnly_, splitCreatures);
   ++catalogVersion_;
 
   gridWidget_.setCrossPaletteBrushes(catalog_.crossEntries, catalogVersion_);

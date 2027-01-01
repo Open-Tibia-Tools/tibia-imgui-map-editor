@@ -41,7 +41,7 @@ public:
 
   MapEditor::Domain::ChunkedMap *getMap() override { return &map_; }
   const MapEditor::Domain::ChunkedMap *getMap() const override { return &map_; }
-  MapEditor::Services::ClientDataService *getClientData() const override {
+  const MapEditor::Services::ClientDataService *getClientData() const override {
     return client_;
   }
   const MapEditor::Services::ViewSettings *getViewSettings() const noexcept override {
@@ -138,13 +138,14 @@ struct PropertiesTestFixture {
   PropertiesTestFixture() {
     using namespace MapEditor::Domain;
     using namespace MapEditor::Brushes;
+    std::vector<ItemType> items;
     auto add = [&](uint16_t sid, const char *name, auto &&cfg) {
       ItemType t;
       t.server_id = sid;
       t.client_id = sid;
       t.name = name;
       cfg(t);
-      cd.getItemTypes().push_back(std::move(t));
+      items.push_back(std::move(t));
     };
 
     add(100, "grass", [](ItemType &t) { t.group = ItemGroup::Ground; });
@@ -185,7 +186,7 @@ struct PropertiesTestFixture {
       t.flags = ItemFlag::CanReadText | ItemFlag::CanWriteText | ItemFlag::Pickupable;
       t.maxTextLen = 16;
     });
-    cd.rebuildItemIndexes();
+    cd.setItems(std::move(items));
 
     brushes.setClientDataService(&cd);
     auto wall = std::make_unique<WallBrush>("wood_wall", 1209, brushes);
@@ -206,7 +207,7 @@ struct PropertiesTestFixture {
 
   void addItemTypeIfMissing(MapEditor::Domain::ItemType type) {
     if (!cd.getItemTypeByServerId(type.server_id)) {
-      cd.getItemTypes().push_back(std::move(type));
+      cd.getMutableItemDefinitionStore().upsertItem(std::move(type));
     }
   }
 

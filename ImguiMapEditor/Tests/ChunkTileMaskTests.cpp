@@ -1,5 +1,6 @@
 #include "Core/RenderLodPolicy.h"
 #include "Domain/Spatial/ChunkTileMask.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -368,7 +369,7 @@ void testRenderLodPolicyThresholds() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ChunkTileMaskTests) {
   try {
     testPackUnpackAndPointOps();
     testStampRowSpanMultiChunkAndNegative();

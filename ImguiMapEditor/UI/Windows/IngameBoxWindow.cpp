@@ -137,7 +137,7 @@ bool IngameBoxWindow::ensureRenderer(Rendering::MapRenderer* renderer) {
         staging_ring_ ? staging_ring_ : (renderer ? renderer->getStagingRing() : nullptr);
     Services::SpriteManager* eff_sprite_manager =
         renderer ? renderer->getSpriteManager() : nullptr;
-    Services::ClientDataService* eff_client_data =
+    const Services::ClientDataService* eff_client_data =
         renderer ? renderer->getClientData() : nullptr;
 
     if (!renderer_ || current_map_renderer_ != renderer ||
@@ -197,7 +197,7 @@ void IngameBoxWindow::openOutfitDialog(Rendering::MapRenderer* renderer) {
 }
 
 void IngameBoxWindow::syncPlayerWithCursor(
-    Domain::ChunkedMap* map, Services::ClientDataService* client_data,
+    Domain::ChunkedMap* map, const Services::ClientDataService* client_data,
     const Domain::Position& cursor_pos) {
     const Domain::Position clamped_cursor{
         cursor_pos.x, cursor_pos.y,
@@ -280,7 +280,7 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     }
     ImGui::Separator();
 
-    Services::ClientDataService* client_data = renderer ? renderer->getClientData() : nullptr;
+    const Services::ClientDataService* client_data = renderer ? renderer->getClientData() : nullptr;
     syncPlayerWithCursor(map, client_data, cursor_pos);
 
     if (!map || !renderer) {
@@ -329,7 +329,7 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
 
 bool IngameBoxWindow::renderPreviewCanvas(
     Domain::ChunkedMap& map, Rendering::MapRenderer* renderer,
-    Services::ClientDataService* client_data, int client_version,
+    const Services::ClientDataService* client_data, int client_version,
     Services::ViewSettings& settings,
     const Rendering::AnimationTicks& effective_ticks,
     float canvas_w, float canvas_h) {
@@ -456,7 +456,7 @@ int IngameBoxWindow::pollKeyboardInput(bool image_hovered,
 }
 
 void IngameBoxWindow::handleMouseInput(Domain::ChunkedMap& map,
-                                       Services::ClientDataService* client_data,
+                                       const Services::ClientDataService* client_data,
                                        int client_version,
                                        const Rendering::FramebufferCrop& crop,
                                        float img_min_x, float img_min_y,

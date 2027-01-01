@@ -7,6 +7,7 @@
 #include "Rendering/Overlays/SilhouetteMaskTexture.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -239,7 +240,7 @@ void testOverlayAtlasBatch(GpuHarness &gpu) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SilhouetteOverlayGlTests) {
   try {
     GpuHarness gpu;
     testSilhouetteOverlayRenderer(gpu);

@@ -29,7 +29,7 @@ const Domain::ItemType *resolveTypeById(const BrushRegistry &registry,
   return cd ? cd->getItemTypeByServerId(itemId) : nullptr;
 }
 
-void setItemIdPreservingOwner(const BrushRegistry &registry, Domain::Tile &tile,
+void replaceBorderItemIdPreservingOwner(const BrushRegistry &registry, Domain::Tile &tile,
                               Domain::Item *item, uint16_t itemId) {
   if (!item || itemId == 0) {
     return;
@@ -248,10 +248,10 @@ void applyMatchedToGround(const BrushRegistry &registry, Domain::Tile &tile,
         static_cast<uint16_t>(replaceActions[*actionIdx].withId);
     const auto *withType = resolveTypeById(registry, withId);
     if (withType && withType->isGround()) {
-      setItemIdPreservingOwner(registry, tile, ground, withId);
+      replaceBorderItemIdPreservingOwner(registry, tile, ground, withId);
     } else {
       if (groundBaseId != 0) {
-        setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
+        replaceBorderItemIdPreservingOwner(registry, tile, ground, groundBaseId);
       } else if (GroundBrush::isStandaloneGroundBorder(registry, ground)) {
         tile.removeGround();
         tile.setGroundBrushId(InvalidBrushId);
@@ -265,7 +265,7 @@ void applyMatchedToGround(const BrushRegistry &registry, Domain::Tile &tile,
 
   if (sc.isDeleteAll() || !sc.keepBorder()) {
     if (groundBaseId != 0) {
-      setItemIdPreservingOwner(registry, tile, ground, groundBaseId);
+      replaceBorderItemIdPreservingOwner(registry, tile, ground, groundBaseId);
     } else if (GroundBrush::isStandaloneGroundBorder(registry, ground)) {
       tile.removeGround();
       tile.setGroundBrushId(InvalidBrushId);
@@ -295,7 +295,7 @@ void applyMatchedToStackedItems(const BrushRegistry &registry,
     if (const auto actionIdx =
             findUnusedReplaceAction(sc, actionConsumed, sid)) {
       const auto oldTier = Domain::getItemStackTier(item->getType());
-      setItemIdPreservingOwner(
+      replaceBorderItemIdPreservingOwner(
           registry, tile, item,
           static_cast<uint16_t>(replaceActions[*actionIdx].withId));
       item->setOwnerBrushId(ownerBrushId);

@@ -143,7 +143,7 @@ using SearchResultsPanelAction =
  */
 struct SearchResultsPanelRenderContext {
   Domain::Search::SearchSessionState *state = nullptr;
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   uint64_t current_mutation_epoch = 0;

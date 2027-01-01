@@ -1,8 +1,12 @@
 #include "Services/ClientDataService.h"
 
+#include "Domain/FluidColorMap.h"
 #include "IO/ItemXmlReader.h"
 #include "IO/PreviewInteractionsTomlReader.h"
+#include "IO/Protobuf/ProtobufSpriteStore.h"
+#include "IO/Readers/DatReaderBase.h"
 #include "IO/Readers/DatReaderFactory.h"
+#include "IO/SprReader.h"
 #include "IO/SrvReader.h"
 #include "Services/ClientProtobufLoader.h"
 #include "Services/ItemDefinitionResolver.h"
@@ -23,7 +27,7 @@ namespace Services {
 
 namespace {
 
-[[nodiscard]] bool isRegularFile(const std::filesystem::path &p) {
+[[nodiscard]] bool isRegularClientAssetFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::is_regular_file(p, ec);
 }
@@ -36,7 +40,7 @@ namespace {
   // When an explicit filename is configured (e.g. "custom.dat"), match ONLY
   // that filename (case-insensitive) and fail closed if missing.
   if (!configured_name.empty()) {
-    if (isRegularFile(configured_path)) {
+    if (isRegularClientAssetFile(configured_path)) {
       return configured_path;
     }
     const auto base_dir = !configured_path.empty() ? configured_path.parent_path()
@@ -52,7 +56,7 @@ namespace {
     }
     if (!client_path.empty()) {
       const auto rel = client_path / configured_rel;
-      if (isRegularFile(rel)) {
+      if (isRegularClientAssetFile(rel)) {
         return rel;
       }
       if (auto ci = Utils::findFileInDirIgnoreCase(
@@ -65,7 +69,7 @@ namespace {
                                    : configured_path;
   }
 
-  if (isRegularFile(configured_path)) {
+  if (isRegularClientAssetFile(configured_path)) {
     return configured_path;
   }
   if (auto found = Utils::findFileInDirIgnoreCase(client_path, default_filename);
@@ -177,6 +181,9 @@ void updateFluidMappingFromXml(
 
 } // namespace
 
+ClientDataService::ClientDataService() = default;
+ClientDataService::~ClientDataService() = default;
+
 bool ClientDataService::usesServerIdSpace() const noexcept {
   return ItemDefinitionResolver::idSpaceForSource(data_source_)
       .uses_server_id_space;
@@ -245,8 +252,6 @@ void ClientDataService::indexFragmentsAndStore(
   auto resolved_items =
       ItemDefinitionResolver::resolve(data_source, server_items, dat_result);
   item_store_.setItems(std::move(resolved_items));
-  max_server_id_ = item_store_.getMaxServerId();
-  max_client_id_ = item_store_.getMaxClientId();
 
   creature_registry_.setOutfits(dat_result.outfits);
   ++catalog_epoch_;
@@ -459,63 +464,79 @@ bool ClientDataService::loadItemData(
        Domain::ItemDefPrecedence::CanaryProtobuf);
   const bool client_id_authoritative = usesClientIdAsItemId();
   std::unordered_set<uint32_t> seen_xml_server_ids;
-  auto &items = item_store_.getItemTypes();
-  for (const auto &xml_fragment : xml_result.items) {
-    if (xml_fragment.server_id == 0 && xml_fragment.client_id.has_value()) {
-      const auto matching_server_ids =
-          item_store_.findAllByClientId(*xml_fragment.client_id);
-      for (const uint32_t sid : matching_server_ids) {
-        if (!seen_xml_server_ids.insert(sid).second) {
-          ++duplicate_xml_ids;
-          continue;
-        }
-        if (auto *match_item = item_store_.getItemTypeByServerId(sid)) {
-          ItemDefinitionResolver::mergeXmlOverride(*match_item, xml_fragment,
-                                                   alias_allow_pickupable);
-          ++merged_count;
-        }
-      }
-      continue;
-    }
-    if (xml_fragment.server_id != 0 &&
-        !seen_xml_server_ids.insert(xml_fragment.server_id).second) {
-      ++duplicate_xml_ids;
-      continue;
-    }
-    auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
-    if (!item) continue;
-    if (xml_fragment.server_id != 0 && xml_fragment.client_id.has_value()) {
-      const auto dat_it = client_item_fragment_index_.find(xml_fragment.client_id.value());
-      if (dat_it != client_item_fragment_index_.end()) {
-        const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
-        if (server_it != server_item_fragment_index_.end()) {
-          auto server_fragment = server_item_fragments_[server_it->second];
-          server_fragment.client_id = xml_fragment.client_id.value();
-
-          IO::DatResult remap_dat;
-          remap_dat.items.push_back(client_item_fragments_[dat_it->second]);
-          auto remapped = ItemDefinitionResolver::resolve(
-              data_source_, std::vector<IO::ServerItemFragment>{server_fragment}, remap_dat);
-          if (!remapped.empty()) {
-            *item = std::move(remapped.front());
+  item_store_.mutateBatch(
+      [&](Domain::ItemDefinitionStore::BatchEditor &editor) {
+        for (const auto &xml_fragment : xml_result.items) {
+          if (xml_fragment.server_id == 0 &&
+              xml_fragment.client_id.has_value()) {
+            const auto matching_server_ids =
+                editor.findAllByClientId(*xml_fragment.client_id);
+            for (const uint32_t sid : matching_server_ids) {
+              if (!seen_xml_server_ids.insert(sid).second) {
+                ++duplicate_xml_ids;
+                continue;
+              }
+              if (editor.updateByServerId(
+                      sid, [&](Domain::ItemType &match_item) {
+                        ItemDefinitionResolver::mergeXmlOverride(
+                            match_item, xml_fragment, alias_allow_pickupable);
+                      })) {
+                ++merged_count;
+              }
+            }
+            continue;
           }
-        } else if (client_id_authoritative) {
-          ItemDefinitionResolver::applyDatVisualsOnly(
-              *item, client_item_fragments_[dat_it->second],
-              DatVisualOverwriteMode::ReplaceVisuals);
-        }
-      }
-    }
-    ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment,
-                                             alias_allow_pickupable);
-    ++merged_count;
-  }
+          if (xml_fragment.server_id != 0 &&
+              !seen_xml_server_ids.insert(xml_fragment.server_id).second) {
+            ++duplicate_xml_ids;
+            continue;
+          }
+          if (editor.updateByServerId(
+                  xml_fragment.server_id, [&](Domain::ItemType &item) {
+                    if (xml_fragment.server_id != 0 &&
+                        xml_fragment.client_id.has_value()) {
+                      const auto dat_it = client_item_fragment_index_.find(
+                          xml_fragment.client_id.value());
+                      if (dat_it != client_item_fragment_index_.end()) {
+                        const auto server_it = server_item_fragment_index_.find(
+                            xml_fragment.server_id);
+                        if (server_it != server_item_fragment_index_.end()) {
+                          auto server_fragment =
+                              server_item_fragments_[server_it->second];
+                          server_fragment.client_id =
+                              xml_fragment.client_id.value();
 
-  ItemDefinitionResolver::normalizeResolvedItemTypes(items);
-  item_store_.rebuildIndexes();
+                          IO::DatResult remap_dat;
+                          remap_dat.items.push_back(
+                              client_item_fragments_[dat_it->second]);
+                          auto remapped = ItemDefinitionResolver::resolve(
+                              data_source_,
+                              std::vector<IO::ServerItemFragment>{
+                                  server_fragment},
+                              remap_dat);
+                          if (!remapped.empty()) {
+                            item = std::move(remapped.front());
+                          }
+                        } else if (client_id_authoritative) {
+                          ItemDefinitionResolver::applyDatVisualsOnly(
+                              item, client_item_fragments_[dat_it->second],
+                              DatVisualOverwriteMode::ReplaceVisuals);
+                        }
+                      }
+                    }
+                    ItemDefinitionResolver::mergeXmlOverride(
+                        item, xml_fragment, alias_allow_pickupable);
+                  })) {
+            ++merged_count;
+          }
+        }
+
+        editor.forEach([](Domain::ItemType &item) {
+          ItemDefinitionResolver::normalizeResolvedItemType(item);
+        });
+      });
+
   rebuildPreviewInteractions();
-  max_server_id_ = item_store_.getMaxServerId();
-  max_client_id_ = item_store_.getMaxClientId();
   ++catalog_epoch_;
 
   if (duplicate_xml_ids > 0u) {
@@ -525,6 +546,22 @@ bool ClientDataService::loadItemData(
   spdlog::info("Loaded {} items from XML, merged {} with existing types",
                xml_result.items_loaded, merged_count);
   return true;
+}
+
+void ClientDataService::setItems(std::vector<Domain::ItemType> items) {
+  item_store_.setItems(std::move(items));
+  rebuildPreviewInteractions();
+  ++catalog_epoch_;
+}
+
+void ClientDataService::sealCatalog() {
+  item_store_.sealCatalog();
+  server_item_fragments_.clear();
+  server_item_fragments_.shrink_to_fit();
+  std::unordered_map<uint32_t, size_t>().swap(server_item_fragment_index_);
+  client_item_fragments_.clear();
+  client_item_fragments_.shrink_to_fit();
+  std::unordered_map<uint32_t, size_t>().swap(client_item_fragment_index_);
 }
 
 void ClientDataService::clear() {
@@ -538,8 +575,6 @@ void ClientDataService::clear() {
   client_item_fragment_index_.clear();
   data_source_ = Domain::ItemDataSource::OTB;
   detected_fluid_mapping_.reset();
-  max_server_id_ = 0;
-  max_client_id_ = 0;
 
   creature_registry_.clear();
   sprite_source_.reset();

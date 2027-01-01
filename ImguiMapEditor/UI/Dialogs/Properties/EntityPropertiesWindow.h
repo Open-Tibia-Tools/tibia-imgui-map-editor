@@ -52,7 +52,7 @@ public:
     Services::Properties::PropertyTargetKind kind =
         Services::Properties::PropertyTargetKind::None;
     const Domain::ChunkedMap *map = nullptr;
-    Services::ClientDataService *client_data = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;
     const Brushes::BrushController *brush_controller = nullptr;

@@ -45,7 +45,7 @@ public:
   TeleportPreviewRenderer(GpuDevice &device, GpuPipelineCache &pipelines,
                           GpuStagingRing &staging, SpriteBatch &sprite_batch,
                           Services::SpriteManager &sprite_manager,
-                          Services::ClientDataService *client_data);
+                          const Services::ClientDataService *client_data);
   ~TeleportPreviewRenderer();
 
   TeleportPreviewRenderer(const TeleportPreviewRenderer &) = delete;
@@ -116,7 +116,7 @@ private:
   GpuStagingRing &staging_;
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
 
   std::unique_ptr<IngamePreviewRenderer> game_renderer_;
   GpuRenderTarget game_target_;

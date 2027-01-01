@@ -36,6 +36,9 @@ public:
                   bool horizontal) override;
   bool jumpToBrush(const HardcodedPaletteContext &ctx,
                    const Brushes::IBrush *brush) override;
+  [[nodiscard]] std::string_view selectedBucketName() const noexcept {
+    return selectedBucketName_;
+  }
 
 private:
   void syncGridWidgetContext(const HardcodedPaletteContext &ctx);
@@ -64,6 +67,7 @@ private:
       nullptr;
   uint64_t cachedAssignedVersion_ = 0;
   bool cachedUnassignedOnly_ = false;
+  bool cachedSplitCreatures_ = false;
 
   const Brushes::IBrush *syncedActiveBrush_ = nullptr;
 };

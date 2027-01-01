@@ -48,7 +48,7 @@ class ISelectionDataProvider;
  */
 class MapRenderer {
 public:
-  MapRenderer(Services::ClientDataService *client_data,
+  MapRenderer(const Services::ClientDataService *client_data,
               Services::SpriteManager *sprite_manager);
   ~MapRenderer();
 
@@ -131,7 +131,7 @@ public:
   }
 
   // Services Access
-  Services::ClientDataService *getClientData() const { return client_data_; }
+  const Services::ClientDataService *getClientData() const { return client_data_; }
   Services::SpriteManager *getSpriteManager() const { return sprite_manager_; }
 
   OverlaySpriteCache *getOverlaySpriteCache() {
@@ -147,7 +147,7 @@ public:
 private:
   void syncViewSettings();
 
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   const Domain::ClientVersion *client_version_ = nullptr;

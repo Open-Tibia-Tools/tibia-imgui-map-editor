@@ -37,6 +37,7 @@
 #include "Tests/BrushCoreOwnershipTests.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
+#include "Tests/TestEntry.h"
 
 namespace fs = std::filesystem;
 
@@ -544,7 +545,7 @@ void testOptionalSubtypeItemCreationAndRawPreview() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrushCoreTests) {
   try {
     testBrushSettingsServiceSizeAndFootprints();
     testVisibilityHelpers();

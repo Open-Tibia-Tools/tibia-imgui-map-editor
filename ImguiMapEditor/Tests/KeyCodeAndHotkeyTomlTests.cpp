@@ -1,5 +1,6 @@
 #include "Application/MapTabManager.h"
 #include "Controllers/HotkeyController.h"
+#include "Core/KeyCodeMagicEnum.h"
 #include "Core/KeyCodes.h"
 #include "Domain/HotkeyActionIds.h"
 #include "IO/HotkeyTomlReader.h"
@@ -10,6 +11,7 @@
 #include "UI/Core/ImGuiKeyMap.h"
 #include "UI/Widgets/HotkeyEditorModal.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include "Tests/TestEntry.h"
 
 #include <filesystem>
 #include <fstream>
@@ -451,7 +453,7 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(KeyCodeAndHotkeyTomlTests) {
   try {
     testKeyCodeAndMagicEnumRoundtrip();
     testHotkeyTomlRoundtrip();

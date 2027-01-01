@@ -24,6 +24,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
 #include "WallOcclusionOtbmTest.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -202,8 +203,7 @@ void runAllTests() {
   cup_t.server_id = 2001; cup_t.client_id = 2001; cup_t.sprite_ids = {14};
   parcel_t.server_id = 2595; parcel_t.client_id = 2595; parcel_t.sprite_ids = {15};
 
-  cd.getItemTypes() = {ground_t, rail_h, rail_v, wall_bot, cup_t, parcel_t};
-  cd.rebuildItemIndexes();
+  cd.setItems({ground_t, rail_h, rail_v, wall_bot, cup_t, parcel_t});
 
   IO::ClientItem rider_dat;
   rider_dat.id = 128;
@@ -513,7 +513,7 @@ void runAllTests() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(WallOcclusionGlTests) {
   try {
     runAllTests();
     std::cout << "All WallOcclusionGlTests passed.\n";

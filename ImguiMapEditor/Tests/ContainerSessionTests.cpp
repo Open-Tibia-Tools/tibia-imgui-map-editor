@@ -15,6 +15,7 @@
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Properties/PropertyValidator.h"
 #include "Tests/PropertiesServiceTestFixture.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -479,7 +480,7 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
   t_other->addItem(cat.makeItem(200));
   require(!div_sess.hasUnacknowledgedExternalDivergence(map),
           "unrelated tile mutation must not trigger unacknowledged external divergence");
-  live_bp->mutableContainerItems()[0]->setActionId(777);
+  live_bp->getMutableContainerItem(0)->setActionId(777);
   require(div_sess.hasUnacknowledgedExternalDivergence(map),
           "second external mutation on the container itself must re-trigger unacknowledged divergence");
 
@@ -488,14 +489,14 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
               !div_sess.hasUnacknowledgedExternalDivergence(map),
           "reloadSessionPreservingSelection resets external divergence snapshots");
 
-  live_bp->mutableContainerItems()[1]->setActionId(444);
+  live_bp->getMutableContainerItem(1)->setActionId(444);
   require(div_sess.hasUnacknowledgedExternalDivergence(map),
           "hasUnacknowledgedExternalDivergence must detect external child attribute edit");
   require(div_sess.open(map, p_cont, root_id, &cat.store) &&
               !div_sess.hasUnacknowledgedExternalDivergence(map),
           "re-opening resets snapshot after external edit");
 
-  live_bp->mutableContainerItems().pop_back();
+  live_bp->removeContainerItem(live_bp->getContainerItems().size() - 1u);
   require(div_sess.hasUnacknowledgedExternalDivergence(map),
           "hasUnacknowledgedExternalDivergence must detect external child removal");
 
@@ -511,7 +512,7 @@ void testSubtreeUidExclusionExternalDivergenceAndSessionActions(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ContainerSessionTests) {
   try {
     PropertyServiceCatalog catalog;
     testContainerSessionStackAndAtomicCommit(catalog);

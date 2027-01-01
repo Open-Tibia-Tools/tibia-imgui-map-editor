@@ -20,8 +20,11 @@ vcpkg is automatically integrated via CMake's manifest mode (`ImguiMapEditor/vcp
 From the repository root:
 
 ```powershell
-# Full x64 Release configure + build (outputs to build-ninja/TibiaMapEditor.exe)
+# Fast dev x64 Release configure + build (app-only, IPO=OFF, shared %LOCALAPPDATA%\tme-cache, ccache, lld-link)
 .\build_ninja.bat
+
+# Full x64 Release build (all tests + benchmarks, IPO=ON, uncached)
+.\build_ninja.bat --full
 
 # Fast incremental builds & CTest runs (loads vcvarsall.bat automatically)
 .\tools\build.ps1 TibiaMapEditorCore
@@ -37,7 +40,9 @@ CMake auto-detects vcpkg via `VCPKG_ROOT` or common install locations (`C:/vcpkg
 ```powershell
 cd ImguiMapEditor
 
-# Configure & build via Ninja presets
+# Configure & build via Ninja presets (use x64-Dev / build-dev for fast app-only builds)
+cmake --preset x64-Dev
+cmake --build --preset build-dev
 cmake --preset x64-Release-Fast
 cmake --build --preset build-release-fast
 
@@ -70,7 +75,15 @@ cmake -S ImguiMapEditor -B ImguiMapEditor/build -G Ninja \
 cmake --build ImguiMapEditor/build --parallel
 ```
 
-Pass `-DTME_ENABLE_ARCH_OPTIMIZATIONS=ON` for local host-tuned optimized builds. `TME_UNITY_BUILD` remains an opt-in experiment (`OFF` by default).
+Pass `-DTME_ENABLE_ARCH_OPTIMIZATIONS=ON` for local host-tuned optimized builds. Key build options:
+
+- `TME_USE_LLD=ON`: use `lld-link` / `ld.lld` when available.
+- `TME_CONSOLIDATE_TESTS=ON`: link tests via `Tests/TestEntry.h` (`TME_TEST_MAIN(<Name>)`) into 4 runners (`TmeEngineTestsRunner`, `TmeEngineGpuTestsRunner`, `TmeCoreTestsRunner`, `TmeCoreGpuTestsRunner`) with per-test aliases and `ENGINE_ONLY` support (`OFF` builds standalone executables).
+- `TME_BUILD_GPU_TESTS=ON`: enable `gpu`-labeled tests (set `OFF` for headless-only sanitizer builds).
+- `TME_EXCLUDE_TESTS_FROM_ALL=OFF`: set `ON` for app-only dev builds (`x64-Dev`, default `build_ninja.bat`).
+- `TME_UNITY_BUILD=OFF`: opt-in Unity build experiment.
+
+Asset syncing (`TibiaMapEditorAssets`) uses `tools/sync_assets.py` (stat-cached, preserves mtimes).
 
 ---
 

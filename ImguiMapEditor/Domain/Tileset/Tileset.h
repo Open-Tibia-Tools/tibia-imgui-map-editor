@@ -43,11 +43,14 @@ public:
   const std::vector<TilesetEntry> &getEntries() const { return entries_; }
 
   /**
-   * @brief Gets mutable access to entries for reordering operations.
+   * @brief Replaces all entries and optionally marks the tileset dirty.
    */
-  std::vector<TilesetEntry> &getEntriesMutable() {
-    dirty_ = true;
-    return entries_;
+  void replaceEntries(std::vector<TilesetEntry> entries,
+                      bool markDirty = true) {
+    entries_ = std::move(entries);
+    if (markDirty) {
+      dirty_ = true;
+    }
   }
 
   /**

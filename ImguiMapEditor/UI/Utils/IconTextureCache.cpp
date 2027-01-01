@@ -172,12 +172,14 @@ void IconTextureCache::loadAll(const std::string &assetsDir,
       "rectangular_2", "rectangular_3", "rectangular_4", "rectangular_5",
       "rectangular_6", "rectangular_7"};
 
-  const std::filesystem::path requestedDir = Utils::toUtf8Path(assetsDir);
+  const std::filesystem::path requestedDir =
+      ::MapEditor::Utils::toUtf8Path(assetsDir);
   const std::vector<std::filesystem::path> fallbackDirs =
       buildAssetDirCandidates(requestedDir, storage_paths);
   const std::filesystem::path resolvedDir =
       resolveAssetsDirectory(requestedDir, fallbackDirs);
-  const std::string resolvedDirUtf8 = Utils::fromUtf8Path(resolvedDir);
+  const std::string resolvedDirUtf8 =
+      ::MapEditor::Utils::fromUtf8Path(resolvedDir);
   spdlog::info("[IconTextureCache] Loading assets from: {}", resolvedDirUtf8);
 
   if (!device || !device->isValid()) {
@@ -217,7 +219,7 @@ void IconTextureCache::loadAll(const std::string &assetsDir,
       return;
     }
 
-    auto loaded = Utils::loadRgbaImageFromFile(iconPath);
+    auto loaded = ::MapEditor::Utils::loadRgbaImageFromFile(iconPath);
 
     if (!loaded.ok()) {
       if (required) {

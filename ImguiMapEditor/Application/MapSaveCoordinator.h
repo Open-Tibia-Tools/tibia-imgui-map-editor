@@ -59,7 +59,7 @@ public:
                       const Domain::ClientVersion *selected_client,
                       Domain::MapFormatProfile *out_profile = nullptr) const;
 
-  void setClientData(Services::ClientDataService *client_data) noexcept {
+  void setClientData(const Services::ClientDataService *client_data) noexcept {
     client_data_ = client_data;
   }
   void setClientVersionManager(ClientVersionManager *version_manager) noexcept {
@@ -114,7 +114,7 @@ private:
   const MapLoadingService &loading_service_;
   Core::UserFeedback::IOperationRunner &operation_runner_;
 
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   ClientVersionManager *version_manager_ = nullptr;
   const Services::AppSettings *app_settings_ = nullptr;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;

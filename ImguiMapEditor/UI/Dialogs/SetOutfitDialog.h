@@ -22,7 +22,7 @@ public:
   void open(const Domain::PreviewPlayerProfile &current,
             ApplyCallback on_apply);
   void close();
-  void render(Services::ClientDataService *client_data,
+  void render(const Services::ClientDataService *client_data,
               Services::SpriteManager *sprite_manager,
               bool read_only = false);
   void setAppSettings(Services::AppSettings *app_settings) noexcept {

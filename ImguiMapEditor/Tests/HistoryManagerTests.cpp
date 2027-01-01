@@ -7,6 +7,7 @@
 #include "Domain/Selection/ISelectionSnapshotProvider.h"
 #include "Domain/Spatial/ChunkTileMask.h"
 #include "Domain/Tile.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -386,7 +387,7 @@ void testDirectRollbackAndZeroDomDiffSummary() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(HistoryManagerTests) {
   try {
     testUndoRedoDeduplicationAndItemStore();
     testCancelNoOpNeighborsAndSelection();

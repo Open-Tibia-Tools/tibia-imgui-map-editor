@@ -40,6 +40,7 @@
 #include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Map/MapViewCamera.h"
+#include "Tests/TestEntry.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -714,7 +715,7 @@ void testSpawnLabelOverlayFloorFiltering() {
 
 #include "CreatureSpawnFlagTestsExtra.h"
 
-int main() {
+TME_TEST_MAIN(CreatureSpawnFlagTests) {
   try {
     using namespace MapEditor;
     Domain::ItemType groundType{};

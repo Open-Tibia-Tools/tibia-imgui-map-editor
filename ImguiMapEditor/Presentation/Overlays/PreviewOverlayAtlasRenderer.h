@@ -50,7 +50,7 @@ class PreviewOverlayAtlasRenderer {
 public:
   struct RenderContext {
     ImDrawList *drawList = nullptr;
-    Services::ClientDataService *clientData = nullptr;
+    const Services::ClientDataService *clientData = nullptr;
     Services::SpriteManager *spriteManager = nullptr;
     Rendering::OverlaySpriteCache *spriteCache = nullptr;
     const Services::TechnicalItemRegistry *technicalItems = nullptr;

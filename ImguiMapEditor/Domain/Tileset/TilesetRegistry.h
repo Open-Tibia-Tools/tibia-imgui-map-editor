@@ -74,16 +74,53 @@ public:
     tilesetsBySourceKey_.clear();
   }
 
-  const std::vector<std::unique_ptr<Tileset>> &getAllTilesets() const {
-    return tilesets_;
+  [[nodiscard]] std::vector<Tileset *> getAllTilesets() {
+    std::vector<Tileset *> result;
+    result.reserve(tilesets_.size());
+    for (const auto &tileset : tilesets_) {
+      if (tileset) {
+        result.push_back(tileset.get());
+      }
+    }
+    return result;
   }
 
-  Tileset *getTileset(const std::string &name) const {
+  [[nodiscard]] std::vector<const Tileset *> getAllTilesets() const {
+    std::vector<const Tileset *> result;
+    result.reserve(tilesets_.size());
+    for (const auto &tileset : tilesets_) {
+      if (tileset) {
+        result.push_back(tileset.get());
+      }
+    }
+    return result;
+  }
+
+  [[nodiscard]] Tileset *getTileset(const std::string &name) {
     const auto it = tilesetsByName_.find(name);
     return it != tilesetsByName_.end() ? it->second : nullptr;
   }
 
-  Tileset *getTilesetBySourceFile(const std::filesystem::path &path) const {
+  [[nodiscard]] const Tileset *getTileset(const std::string &name) const {
+    const auto it = tilesetsByName_.find(name);
+    return it != tilesetsByName_.end() ? it->second : nullptr;
+  }
+
+  [[nodiscard]] Tileset *
+  getTilesetBySourceFile(const std::filesystem::path &path) {
+    if (path.empty()) {
+      return nullptr;
+    }
+    const std::string target_key = Utils::lexicalPathKey(path);
+    if (target_key.empty()) {
+      return nullptr;
+    }
+    const auto it = tilesetsBySourceKey_.find(target_key);
+    return it != tilesetsBySourceKey_.end() ? it->second : nullptr;
+  }
+
+  [[nodiscard]] const Tileset *
+  getTilesetBySourceFile(const std::filesystem::path &path) const {
     if (path.empty()) {
       return nullptr;
     }

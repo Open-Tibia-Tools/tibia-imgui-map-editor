@@ -1,3 +1,4 @@
+#include "Tests/TestEntry.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
@@ -665,7 +666,7 @@ void testPersistenceAndV5Toml() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ServerFormatRulesTests) {
   try {
     testOtbmVersionV5AndHelpers();
     testResolveFormatRulesMatrix();

@@ -126,14 +126,12 @@ inline void testFixAllSafeMismatchedCachedMapGuard() {
     g.server_id = 100;
     g.client_id = 100;
     g.group = ItemGroup::Ground;
-    cd.getItemTypes().push_back(std::move(g));
 
     ItemType dep;
     dep.server_id = 204;
     dep.client_id = 204;
     dep.group = ItemGroup::Deprecated;
-    cd.getItemTypes().push_back(std::move(dep));
-    cd.rebuildItemIndexes();
+    cd.setItems({std::move(g), std::move(dep)});
   }
   const auto *store = &cd.getItemDefinitionStore();
   const uint64_t epoch = cd.getCatalogEpoch();

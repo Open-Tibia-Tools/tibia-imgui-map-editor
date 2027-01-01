@@ -75,7 +75,7 @@ makeTextureIcon(const Rendering::Texture *texture,
 }
 
 [[nodiscard]] Utils::MenuVisualIcon resolveItemVisualIcon(
-    uint16_t server_id, Services::ClientDataService *client_data,
+    uint16_t server_id, const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
     const Services::TechnicalItemRegistry *tech_items,
     const char *fallback_glyph) {
@@ -155,7 +155,7 @@ Utils::MenuVisualIcon MapContextBrushMenuSection::resolveCandidateIcon(
     const BrushCandidate &candidate, Brushes::BrushPickMode mode,
     const char *fallback_glyph, const BrushVisualIconContext &ctx) {
   const auto &sel = candidate.selection;
-  auto *client_data = ctx.document ? ctx.document->getClientData() : nullptr;
+  const auto *client_data = ctx.document ? ctx.document->getClientData() : nullptr;
 
   if (mode == Brushes::BrushPickMode::Raw || sel.rawItemId.has_value()) {
     const uint16_t sid = sel.rawItemId.value_or(sel.previewItemId.value_or(0u));

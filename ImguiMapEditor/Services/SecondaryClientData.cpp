@@ -113,7 +113,7 @@ SecondaryClientResult SecondaryClientData::loadProtobufFromFolder(
     sprite_source_ = std::move(store);
     spr_reader_.reset();
     result.sprite_count = static_cast<size_t>(sprite_source_->getSpriteCount());
-    result.item_count = item_store_.getItemTypes().size();
+    result.item_count = item_store_.getItemCount();
     result.client_version = proto_version;
     client_version_ = proto_version;
     folder_path_ = folder_path;
@@ -326,7 +326,7 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         is_srv ? Domain::ItemDataSource::SRV : Domain::ItemDataSource::OTB,
         server_items, dat_result));
 
-    result.item_count = item_store_.getItemTypes().size();
+    result.item_count = item_store_.getItemCount();
     client_version_ = detected_version;
     folder_path_ = folder_path;
     loaded_ = true;

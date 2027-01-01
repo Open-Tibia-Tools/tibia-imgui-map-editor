@@ -20,7 +20,7 @@
 namespace MapEditor::Rendering {
 namespace {
 
-constexpr float kTileSizeF = Config::Rendering::TILE_SIZE;
+constexpr float kPreviewTileSizeF = Config::Rendering::TILE_SIZE;
 constexpr float kMaxElevation = Config::Rendering::MAX_TILE_ELEVATION;
 
 bool tileAboveHasTranslucentLight(
@@ -51,7 +51,7 @@ bool tileAboveHasTranslucentLight(
 
 IngamePreviewTilePass::IngamePreviewTilePass(
     SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     const FloorVisibilityCalculator &floor_calculator,
     Services::ViewSettings clean_settings)
     : sprite_manager_(sprite_manager), client_data_(client_data),
@@ -106,14 +106,14 @@ Domain::Position IngamePreviewTilePass::computeWalkingTile(
   }
 
   // Match OTClient v8 Creature::updateWalkingTile (creature.cpp:540-570).
-  const float br_x = kTileSizeF + (player.walk_offset_x - disp_x) + (kTileSizeF - 1.0f);
-  const float br_y = kTileSizeF + (player.walk_offset_y - disp_y) + (kTileSizeF - 1.0f);
+  const float br_x = kPreviewTileSizeF + (player.walk_offset_x - disp_x) + (kPreviewTileSizeF - 1.0f);
+  const float br_y = kPreviewTileSizeF + (player.walk_offset_y - disp_y) + (kPreviewTileSizeF - 1.0f);
   for (int xi = -1; xi <= 1; ++xi) {
-    const float rx0 = static_cast<float>(xi + 1) * kTileSizeF;
-    if (br_x < rx0 || br_x >= rx0 + kTileSizeF) continue;
+    const float rx0 = static_cast<float>(xi + 1) * kPreviewTileSizeF;
+    if (br_x < rx0 || br_x >= rx0 + kPreviewTileSizeF) continue;
     for (int yi = -1; yi <= 1; ++yi) {
-      const float ry0 = static_cast<float>(yi + 1) * kTileSizeF;
-      if (br_y >= ry0 && br_y < ry0 + kTileSizeF) {
+      const float ry0 = static_cast<float>(yi + 1) * kPreviewTileSizeF;
+      if (br_y >= ry0 && br_y < ry0 + kPreviewTileSizeF) {
         return Domain::Position{player.pos.x + xi, player.pos.y + yi, player.pos.z};
       }
     }
@@ -128,7 +128,7 @@ void IngamePreviewTilePass::emitPreviewItem(
     bool animate_podium_outfits, float *elev_out) {
   if (collect_lighting) recordItemLight(entry.type, px, py, elev_out ? *elev_out : 0.0f);
   preview_item_renderer_.queueWithColor(
-      entry.type, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
+      entry.type, px, py, kPreviewTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
       1.0f, 1.0f, 1.0f, tile_alpha, elev_out, entry.item,
       ItemRenderer::ItemDrawOptions{
           .tile_has_hook_south = hook_south,
@@ -146,11 +146,11 @@ void IngamePreviewTilePass::emitPlayerAtFloor(
   const float p_px =
       static_cast<float>(params.virtual_center_x + (state.player.pos.x - params.cam_x) -
                          z_shift) *
-      kTileSizeF;
+      kPreviewTileSizeF;
   const float p_py =
       static_cast<float>(params.virtual_center_y + (state.player.pos.y - params.cam_y) -
                          z_shift) *
-      kTileSizeF;
+      kPreviewTileSizeF;
   drawPlayer(state.player, p_px, p_py, alpha, anim_ticks,
              params.collect_lighting, state.server_light);
 }
@@ -171,8 +171,8 @@ void IngamePreviewTilePass::renderGroundPass(
       const int gy = diag - gx;
       const int tx = params.cam_x + z_shift + (gx - params.virtual_center_x);
       const int ty = params.cam_y + z_shift + (gy - params.virtual_center_y);
-      const float px = static_cast<float>(gx) * kTileSizeF;
-      const float py = static_cast<float>(gy) * kTileSizeF;
+      const float px = static_cast<float>(gx) * kPreviewTileSizeF;
+      const float py = static_cast<float>(gy) * kPreviewTileSizeF;
 
       if (params.collect_lighting && params.z == FloorConstants::UNDERGROUND_FLOOR &&
           tileAboveHasTranslucentLight(map, tx, ty, client_data_,
@@ -229,8 +229,8 @@ void IngamePreviewTilePass::collectDiagonalSlots(
     slot.tile = tile;
     slot.tx = tx;
     slot.ty = ty;
-    slot.px = static_cast<float>(gx) * kTileSizeF;
-    slot.py = static_cast<float>(gy) * kTileSizeF;
+    slot.px = static_cast<float>(gx) * kPreviewTileSizeF;
+    slot.py = static_cast<float>(gy) * kPreviewTileSizeF;
     slot.tile_alpha = params.draw_alpha;
     slot.draw_player_here = draw_player_here;
     slot.tile_overrides = (tile && check_overrides)
@@ -293,7 +293,7 @@ void IngamePreviewTilePass::emitDiagonalSlots(
             recordItemLight(slot.gtype, slot.px, slot.py, slot.elevation);
           }
           preview_item_renderer_.queueWithColor(
-              slot.gtype, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
+              slot.gtype, slot.px, slot.py, kPreviewTileSizeF, slot.tx, slot.ty, params.z,
               anim_ticks, missing_sprites_, 1.0f, 1.0f, 1.0f, slot.tile_alpha,
               &slot.elevation, slot.ground,
               ItemRenderer::ItemDrawOptions{
@@ -305,7 +305,7 @@ void IngamePreviewTilePass::emitDiagonalSlots(
               });
         } else {
           preview_ground_renderer_.queue(
-              slot.ground, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
+              slot.ground, slot.px, slot.py, kPreviewTileSizeF, slot.tx, slot.ty, params.z,
               anim_ticks, white, slot.tile_alpha, false, &preview_clean_settings_,
               missing_sprites_, &slot.elevation, nullptr, params.animate_creatures);
         }
@@ -339,7 +339,7 @@ void IngamePreviewTilePass::emitDiagonalSlots(
     if (slot.draw_map_creature && slot.tile && slot.tile->hasCreature()) {
       slot.tile->forEachCreature([&](const Domain::Creature &creature) {
         preview_creature_renderer_.queue(
-            &creature, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
+            &creature, slot.px, slot.py, kPreviewTileSizeF, slot.tx, slot.ty, params.z,
             anim_ticks, white, slot.tile_alpha,
             static_cast<uint8_t>(creature.direction), params.animate_creatures,
             slot.elevation, missing_sprites_);
@@ -463,7 +463,7 @@ void IngamePreviewTilePass::drawTileGround(
     ++thing_count;
     if (collect_lighting) recordItemLight(gtype, px, py, elev);
     preview_item_renderer_.queueWithColor(
-        gtype, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
+        gtype, px, py, kPreviewTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
         1.0f, 1.0f, 1.0f, tile_alpha, &elev, ground, draw_opts);
   }
 
@@ -480,7 +480,7 @@ void IngamePreviewTilePass::drawTileGround(
       if (isSingleTileSurface(type, sprite_manager_)) {
         if (collect_lighting) recordItemLight(type, px, py, elev);
         preview_item_renderer_.queueWithColor(
-            type, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
+            type, px, py, kPreviewTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
             1.0f, 1.0f, 1.0f, tile_alpha, &elev, item, draw_opts);
       }
     }
@@ -515,7 +515,7 @@ void IngamePreviewTilePass::drawPlayer(
   const float player_px = px + player.walk_offset_x;
   const float player_py = py + player.walk_offset_y;
   preview_creature_renderer_.queueOutfit(
-      eff_outfit, player.direction, frame, player_px, player_py, kTileSizeF,
+      eff_outfit, player.direction, frame, player_px, player_py, kPreviewTileSizeF,
       TileColor(1.0f, 1.0f, 1.0f), alpha, player.current_elevation, anim_ticks,
       actively_walking, client_version, effective_cardinal_ms, player.walk_anim_ms,
       missing_sprites_, /*snap_coords=*/false);

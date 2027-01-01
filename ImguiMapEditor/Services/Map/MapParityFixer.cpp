@@ -87,12 +87,10 @@ size_t remapItemTreeFluids(Domain::Item &item,
     }
   }
   if (item.isContainer()) {
-    for (auto &child : item.mutableContainerItems()) {
-      if (child) {
-        changed += remapItemTreeFluids(*child, catalog, from_mapping,
-                                       to_mapping, depth + 1u);
-      }
-    }
+    item.forEachMutableContainerItem([&](Domain::Item &child) {
+      changed += remapItemTreeFluids(child, catalog, from_mapping, to_mapping,
+                                     depth + 1u);
+    });
   }
   return changed;
 }
@@ -146,11 +144,9 @@ size_t sanitizeItemTreeStrings(Domain::Item &item,
     }
   }
   if (item.isContainer()) {
-    for (auto &child : item.mutableContainerItems()) {
-      if (child) {
-        changed += sanitizeItemTreeStrings(*child, rules, depth + 1u);
-      }
-    }
+    item.forEachMutableContainerItem([&](Domain::Item &child) {
+      changed += sanitizeItemTreeStrings(child, rules, depth + 1u);
+    });
   }
   return changed;
 }

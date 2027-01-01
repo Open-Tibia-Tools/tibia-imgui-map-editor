@@ -69,7 +69,7 @@ public:
 
   IngamePreviewTilePass(SpriteBatch &sprite_batch,
                         Services::SpriteManager &sprite_manager,
-                        Services::ClientDataService *client_data,
+                        const Services::ClientDataService *client_data,
                         const FloorVisibilityCalculator &floor_calculator,
                         Services::ViewSettings clean_settings);
 
@@ -180,7 +180,7 @@ private:
                        float elevation);
 
   Services::SpriteManager &sprite_manager_;
-  Services::ClientDataService *client_data_;
+  const Services::ClientDataService *client_data_;
   const FloorVisibilityCalculator &floor_calculator_;
 
   Services::ViewSettings preview_clean_settings_;

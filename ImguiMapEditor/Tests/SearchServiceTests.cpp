@@ -22,6 +22,7 @@
 #include "Services/Selection/SelectionService.h"
 #include "Tests/SearchTestFixtures.h"
 #include "UI/Widgets/Search/SearchSlotBadges.h"
+#include "Tests/TestEntry.h"
 
 namespace {
 
@@ -350,11 +351,10 @@ void testMissingGroundAndSelectionScope() {
 void testTimeSlicingCancellationChunkRemovalAndGrouping() {
   ClientDataService data;
   populateMapTestClientData(data);
-  auto &types = data.getItemTypes();
-  types.push_back(makeItemType({.server_id = 4001, .name = "charlie"}));
-  types.push_back(makeItemType({.server_id = 4002, .name = "Beta"}));
-  types.push_back(makeItemType({.server_id = 4003, .name = "alpha"}));
-  data.rebuildItemIndexes();
+  auto &store = data.getMutableItemDefinitionStore();
+  store.upsertItem(makeItemType({.server_id = 4001, .name = "charlie"}));
+  store.upsertItem(makeItemType({.server_id = 4002, .name = "Beta"}));
+  store.upsertItem(makeItemType({.server_id = 4003, .name = "alpha"}));
 
   ChunkedMap map;
   map.createNew(512, 512, 1098);
@@ -720,7 +720,7 @@ void testSearchControllerLifecycleAndHotkeys() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SearchServiceTests) {
   try {
     testFindItemUniqueActionAndContainers();
     testWriteableTeleportsCreaturesPickupableAndEverything();

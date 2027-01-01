@@ -28,7 +28,7 @@ struct LightChunkRect;
 
 class LightManager {
 public:
-  explicit LightManager(Services::ClientDataService *client_data = nullptr);
+  explicit LightManager(const Services::ClientDataService *client_data = nullptr);
   ~LightManager();
 
   LightManager(const LightManager &) = delete;
@@ -114,7 +114,7 @@ private:
                                const Domain::LightConfig &config,
                                std::vector<uint8_t> &dst);
 
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   GpuDevice *device_ = nullptr;
   bool initialized_ = false;
 

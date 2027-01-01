@@ -208,7 +208,7 @@ void RenderingManager::endSwapchainRenderPassAndSubmit() {
 }
 
 std::unique_ptr<MapRenderer>
-RenderingManager::createRenderer(Services::ClientDataService *client_data,
+RenderingManager::createRenderer(const Services::ClientDataService *client_data,
                                  Services::SpriteManager *sprite_manager) {
   spdlog::info("[RenderingManager] createRenderer() FACTORY called:");
   spdlog::info("  - client_data: {}", client_data ? "valid" : "null");
@@ -316,7 +316,7 @@ void RenderingManager::release() {
 
 RenderState *
 RenderingManager::createRenderState(SessionID session_id,
-                                    Services::ClientDataService *client_data) {
+                                    const Services::ClientDataService *client_data) {
   spdlog::info("RenderingManager: Creating RenderState for session {}",
                session_id);
   auto state = std::make_unique<RenderState>(client_data);

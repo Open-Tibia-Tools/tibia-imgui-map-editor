@@ -57,7 +57,7 @@ using namespace TileBrushMatchers;
   return true;
 }
 
-[[nodiscard]] size_t appendUnique(std::vector<ResolvedBrushSelection> &out,
+[[nodiscard]] size_t appendUniqueCandidate(std::vector<ResolvedBrushSelection> &out,
                                   std::optional<ResolvedBrushSelection> candidate) {
   if (!candidate.has_value() || !candidate->isValid()) {
     return out.size();
@@ -78,7 +78,7 @@ using namespace TileBrushMatchers;
 }
 
 [[nodiscard]] const Domain::ItemType *
-resolveItemType(const Domain::Item *item,
+resolveCandidateItemType(const Domain::Item *item,
                 const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
@@ -112,7 +112,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
   // Bucket 3 (visual topmost): OnTop items, reverse order
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     const auto *item = it->get();
-    const auto *type = resolveItemType(item, clientData);
+    const auto *type = resolveCandidateItemType(item, clientData);
     if (item && type && type->isOnTop()) {
       ordered.push_back(item);
     }
@@ -120,7 +120,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
   // Bucket 2 (visual middle): Common items, reverse order
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     const auto *item = it->get();
-    const auto *type = resolveItemType(item, clientData);
+    const auto *type = resolveCandidateItemType(item, clientData);
     if (item && (!type || (!type->isOnTop() && !type->isOnBottom()))) {
       ordered.push_back(item);
     }
@@ -128,7 +128,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
   // Bucket 1 (visual bottom above ground): OnBottom (non-OnTop), reverse order
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     const auto *item = it->get();
-    const auto *type = resolveItemType(item, clientData);
+    const auto *type = resolveCandidateItemType(item, clientData);
     if (item && type && type->isOnBottom() && !type->isOnTop()) {
       ordered.push_back(item);
     }
@@ -137,7 +137,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
 }
 
 [[nodiscard]] std::optional<ResolvedBrushSelection>
-makeItemMatchedSelection(IBrush *brush, BrushPickMode mode,
+makeItemMatchedSelection(const IBrush *brush, BrushPickMode mode,
                          const Domain::Item *item) {
   auto sel = makeSelection(brush, mode);
   if (!sel) {
@@ -201,7 +201,7 @@ void emitGroundItemCandidates(const BrushRegistry &registry,
     }
     return;
   }
-  for (GroundBrush *gb : findBorderGroundsForItem(registry, &item)) {
+  for (const GroundBrush *gb : findBorderGroundsForItem(registry, &item)) {
     if (matchesCollectionFilter(gb, collectionOnly)) {
       emit(makeSelection(gb, mode));
     }
@@ -215,7 +215,7 @@ void emitBorderItemCandidates(const BrushRegistry &registry,
   if (isGround) {
     return;
   }
-  if (IBrush *owner = resolveNonRawOwnerMut(&item, registry)) {
+  if (const IBrush *owner = Helpers::resolveNonRawOwner(&item, registry)) {
     if (owner->getType() == BrushType::Border) {
       emit(makeItemMatchedSelection(owner, BrushPickMode::Border, &item));
       return;
@@ -231,11 +231,11 @@ void emitBorderItemCandidates(const BrushRegistry &registry,
   }
   if (const auto *md = registry.getBorderItemMetadata(sid);
       md && md->primaryTemplateId != 0u) {
-    if (auto *bb = registry.getBorderBrush(md->primaryTemplateId)) {
+    if (const auto *bb = registry.getBorderBrush(md->primaryTemplateId)) {
       emit(makeItemMatchedSelection(bb, BrushPickMode::Border, &item));
     }
   }
-  for (IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
+  for (const IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
     if (brush && brush->getType() == BrushType::Border) {
       emit(makeItemMatchedSelection(brush, BrushPickMode::Border, &item));
     }
@@ -250,7 +250,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
   if (isGround && type != BrushType::Doodad && type != BrushType::Raw) {
     if (const BrushId ownerId = item.getOwnerBrushId();
         ownerId != InvalidBrushId) {
-      if (IBrush *owner = registry.getBrushById(ownerId);
+      if (const IBrush *owner = registry.getBrushById(ownerId);
           owner && owner->getType() == type &&
           matchesCollectionFilter(owner, collectionOnly)) {
         emit(makeItemMatchedSelection(owner, mode, &item));
@@ -260,7 +260,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
   }
 
   if (type == BrushType::Carpet || type == BrushType::Table) {
-    if (IBrush *owner = resolveNonRawOwnerMut(&item, registry)) {
+    if (const IBrush *owner = Helpers::resolveNonRawOwner(&item, registry)) {
       if (owner->getType() == type &&
           matchesCollectionFilter(owner, collectionOnly)) {
         emit(makeItemMatchedSelection(owner, mode, &item));
@@ -272,7 +272,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
         (type == BrushType::Carpet && registry.isRegisteredBorderItem(sid))) {
       return;
     }
-    for (IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
+    for (const IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
       if (brush && brush->getType() == type &&
           matchesCollectionFilter(brush, collectionOnly)) {
         emit(makeItemMatchedSelection(brush, mode, &item));
@@ -283,14 +283,14 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
 
   if (const BrushId ownerId = item.getOwnerBrushId();
       ownerId != InvalidBrushId) {
-    IBrush *owner = registry.getBrushById(ownerId);
+    const IBrush *owner = registry.getBrushById(ownerId);
     if (owner && owner->getType() == type) {
       if (matchesCollectionFilter(owner, collectionOnly)) {
         emit(makeItemMatchedSelection(owner, mode, &item));
       }
       return;
     }
-    if (type != BrushType::Raw && resolveNonRawOwnerMut(&item, registry)) {
+    if (type != BrushType::Raw && Helpers::resolveNonRawOwner(&item, registry)) {
       return;
     }
   }
@@ -299,7 +299,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
   if (sid == 0u) {
     return;
   }
-  for (IBrush *brush : registry.getBrushesForItem(sid)) {
+  for (const IBrush *brush : registry.getBrushesForItem(sid)) {
     if (brush && brush->getType() == type &&
         matchesCollectionFilter(brush, collectionOnly)) {
       emit(makeItemMatchedSelection(brush, mode, &item));
@@ -334,7 +334,7 @@ void emitDoorItemCandidates(const ItemBrushCandidateContext &ctx,
     return;
   }
   if (ctx.builtins) {
-    if (auto *doorBrush = ctx.builtins->getDoorBrushForType(doorType)) {
+    if (const auto *doorBrush = ctx.builtins->getDoorBrushForType(doorType)) {
       auto sel = makeSelection(doorBrush, BrushPickMode::Door);
       if (sel && sid != 0u) {
         sel->previewItemId = sid;
@@ -344,7 +344,7 @@ void emitDoorItemCandidates(const ItemBrushCandidateContext &ctx,
     }
   }
   if (ctx.allowRegistryDoorFallback && ctx.registry) {
-    for (IBrush *brush : ctx.registry->getAllBrushes()) {
+    for (const IBrush *brush : ctx.registry->getAllBrushes()) {
       if (const auto *door = asBrush<DoorBrush>(brush);
           door && door->getDoorType() == doorType) {
         auto sel = makeSelection(brush, BrushPickMode::Door);
@@ -363,7 +363,7 @@ void emitDoorItemCandidates(const ItemBrushCandidateContext &ctx,
                                             bool isPreferred) {
   return [&result, &primaryIdx,
           isPreferred](std::optional<ResolvedBrushSelection> sel) {
-    const size_t idx = appendUnique(result.candidates, sel);
+    const size_t idx = appendUniqueCandidate(result.candidates, sel);
     recordPreferredPrimary(result, primaryIdx, idx, isPreferred, sel);
   };
 }
@@ -378,7 +378,7 @@ void collectRawCandidates(const BrushRegistry *registry,
       return;
     }
     auto sel = makeRawItemBrushSelection(*item);
-    const size_t idx = appendUnique(result.candidates, sel);
+    const size_t idx = appendUniqueCandidate(result.candidates, sel);
     recordPreferredPrimary(result, primaryIdx, idx, item == preferredItem, sel);
   };
 
@@ -415,7 +415,7 @@ void collectGroundCandidates(const BrushRegistry *registry,
                                  item == preferredItem));
   }
   if (auto tileGroundSel = selectGroundBrush(registry, tile)) {
-    const size_t idx = appendUnique(result.candidates, tileGroundSel);
+    const size_t idx = appendUniqueCandidate(result.candidates, tileGroundSel);
     tileGroundPrimaryIdx = idx;
     if (preferredItem == tileGround) {
       preferredPrimaryIdx = idx;
@@ -585,7 +585,7 @@ void collectHouseExitCandidates(const BrushTileResolver::Context &ctx,
     return;
   }
 
-  IBrush *exitBrush = nullptr;
+  const IBrush *exitBrush = nullptr;
   if (tile.getHouseExitBrushId() != InvalidBrushId && ctx.registry) {
     exitBrush = ctx.registry->getBrushById(tile.getHouseExitBrushId());
   }
@@ -600,7 +600,7 @@ void collectHouseExitCandidates(const BrushTileResolver::Context &ctx,
     if (houseId == 0) {
       continue;
     }
-    (void)appendUnique(result.candidates,
+    (void)appendUniqueCandidate(result.candidates,
                        ResolvedBrushSelection{
                            .brush = exitBrush,
                            .mode = BrushPickMode::HouseExit,
@@ -633,7 +633,7 @@ void collectItemBrushCandidates(const ItemBrushCandidateContext &ctx,
                                 BrushPickMode mode,
                                 std::vector<ResolvedBrushSelection> &out) {
   auto emit = [&out](std::optional<ResolvedBrushSelection> sel) {
-    (void)appendUnique(out, std::move(sel));
+    (void)appendUniqueCandidate(out, std::move(sel));
   };
 
   if (mode == BrushPickMode::Raw) {
@@ -706,13 +706,13 @@ collectBrushCandidatesFromTile(const BrushTileResolver::Context &ctx,
       if (sel->houseId.has_value() && *sel->houseId != 0) {
         sel->displayName = formatHouseLabel(ctx.map, *sel->houseId);
       }
-      (void)appendUnique(result.candidates, std::move(sel));
+      (void)appendUniqueCandidate(result.candidates, std::move(sel));
     }
     return result;
   default:
     if (auto sel = BrushTileResolver::resolveBrushFromTile(ctx, tile, mode,
                                                            preferredItem)) {
-      (void)appendUnique(result.candidates, std::move(sel));
+      (void)appendUniqueCandidate(result.candidates, std::move(sel));
     }
     return result;
   }

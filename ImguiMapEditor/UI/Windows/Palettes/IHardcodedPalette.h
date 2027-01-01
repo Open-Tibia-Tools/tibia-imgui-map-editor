@@ -44,7 +44,7 @@ class ZonePanelRegistry;
 struct HardcodedPaletteContext {
   Domain::ChunkedMap *map = nullptr;
   Domain::History::HistoryManager *history = nullptr;
-  Services::ClientDataService *clientData = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   Brushes::BrushController *brushController = nullptr;
   Core::ICanvasModeService *modeCoordinator = nullptr;

@@ -90,7 +90,7 @@ isOwnedByOtherGroundBrush(const Brushes::BrushRegistry *registry, uint16_t sid,
   if (!registry) {
     return false;
   }
-  for (Brushes::IBrush *b : registry->getRegisteredBrushesForItem(sid)) {
+  for (const Brushes::IBrush *b : registry->getRegisteredBrushesForItem(sid)) {
     if (b == targetGb) {
       continue;
     }
@@ -154,7 +154,7 @@ findMatchingGroundBrushByVisualOrName(
   };
   auto scanAll = [&](bool checkVisual,
                      bool checkName) -> const Brushes::GroundBrush * {
-    for (Brushes::IBrush *brush : registry->getAllBrushes()) {
+    for (const Brushes::IBrush *brush : registry->getAllBrushes()) {
       if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
           matches(gb, checkVisual, checkName)) {
         return gb;

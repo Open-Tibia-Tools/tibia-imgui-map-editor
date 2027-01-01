@@ -32,6 +32,22 @@ class IEditorSessionView;
 class IMapDocumentView;
 class ISessionUiState;
 
+struct MapBrushHoveredItemPicker {
+  void *context = nullptr;
+  uint16_t (*pick)(void *context, const Domain::Position &pos,
+                   const glm::vec2 &pixel_offset,
+                   const IMapDocumentView *document, float zoom,
+                   int64_t anim_time_ms) = nullptr;
+
+  [[nodiscard]] uint16_t operator()(const Domain::Position &pos,
+                                    const glm::vec2 &pixel_offset,
+                                    const IMapDocumentView *document,
+                                    float zoom, int64_t anim_time_ms) const {
+    return pick ? pick(context, pos, pixel_offset, document, zoom, anim_time_ms)
+                : uint16_t{0};
+  }
+};
+
 /**
  * Narrow brush-click, drag-move, and bucket-preview feedback contract
  * implemented by AppLogic::MapBrushFeedbackCoordinator. Decouples
@@ -41,7 +57,7 @@ class IMapBrushFeedbackCoordinator {
 public:
   struct Context {
     const Domain::SelectionSettings *selection_settings = nullptr;
-    Services::ClientDataService *client_data = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     Services::ViewSettings *view_settings = nullptr;
     Brushes::BrushSystem *brush_system = nullptr;
@@ -50,23 +66,7 @@ public:
     int64_t last_creature_anim_ms = 0;
   };
 
-  struct HoveredItemPicker {
-    void *context = nullptr;
-    uint16_t (*pick)(void *context, const Domain::Position &pos,
-                     const glm::vec2 &pixel_offset,
-                     const IMapDocumentView *document, float zoom,
-                     int64_t anim_time_ms) = nullptr;
-
-    [[nodiscard]] uint16_t operator()(const Domain::Position &pos,
-                                      const glm::vec2 &pixel_offset,
-                                      const IMapDocumentView *document,
-                                      float zoom,
-                                      int64_t anim_time_ms) const {
-      return pick ? pick(context, pos, pixel_offset, document, zoom,
-                         anim_time_ms)
-                  : uint16_t{0};
-    }
-  };
+  using HoveredItemPicker = MapBrushHoveredItemPicker;
 
   enum class DragStartKind {
     None,

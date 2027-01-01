@@ -63,7 +63,7 @@ public:
   PaletteWindowManager();
   ~PaletteWindowManager();
 
-  void initialize(Services::ClientDataService *clientData,
+  void initialize(const Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   Brushes::BrushController *brushController,
                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
@@ -128,7 +128,7 @@ private:
                           const std::string &tilesetName,
                           const Brushes::IBrush *brush);
 
-  Services::ClientDataService *clientData_ = nullptr;
+  const Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
   Core::ICanvasModeService *modeCoordinator_ = nullptr;

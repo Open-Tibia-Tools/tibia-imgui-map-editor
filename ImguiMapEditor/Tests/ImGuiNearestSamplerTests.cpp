@@ -6,6 +6,7 @@
 #include "Tests/GpuTestContext.h"
 #include "UI/Core/ImGuiContextData.h"
 #include "UI/Utils/ImGuiTexture.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL.h>
 #include <array>
@@ -101,7 +102,7 @@ void verifyStrictCheckerboard(const std::vector<uint8_t> &rgba,
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ImGuiNearestSamplerTests) {
   try {
     constexpr uint32_t kTexSize = 4u;
     constexpr uint32_t kTargetSize = 64u;

@@ -99,13 +99,13 @@ public:
 
   // Per-frame rendering hooks (called by RenderOrchestrator)
   void syncPreviewOverlay(AppLogic::EditorSession *session,
-                          Services::ClientDataService *client_data);
+                          const Services::ClientDataService *client_data);
   void renderEditorWindow(AppLogic::EditorSession *session,
-                          Services::ClientDataService *client_data,
+                          const Services::ClientDataService *client_data,
                           Services::SpriteManager *sprite_manager,
                           bool read_only = false);
   void renderModals(AppLogic::EditorSession *session,
-                    Services::ClientDataService *client_data,
+                    const Services::ClientDataService *client_data,
                     Services::SpriteManager *sprite_manager,
                     bool read_only = false);
 

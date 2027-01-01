@@ -22,6 +22,7 @@
 #include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Map/MapViewCamera.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -269,8 +270,7 @@ struct SpawnTestRig {
     blue_t.flags = Domain::ItemFlag::FullTile;
     blue_t.sprite_ids = {12};
 
-    client_data.getItemTypes() = {gray_t, green_t, blue_t};
-    client_data.rebuildItemIndexes();
+    client_data.setItems({gray_t, green_t, blue_t});
     gray_ground = client_data.getItemTypeByServerId(100);
     green_ground = client_data.getItemTypeByServerId(101);
     blue_ground = client_data.getItemTypeByServerId(102);
@@ -629,7 +629,7 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SpawnFloorOcclusionGlTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;

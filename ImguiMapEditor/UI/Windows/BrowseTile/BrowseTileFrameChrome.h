@@ -41,7 +41,7 @@ struct ChromeRenderContext {
   const Domain::ChunkedMap *map = nullptr;
   const Domain::Tile *tile = nullptr;
   Domain::Position tile_pos{};
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   bool has_session = false;

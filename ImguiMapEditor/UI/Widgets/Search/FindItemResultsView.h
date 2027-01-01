@@ -49,7 +49,7 @@ struct FindItemResultsViewOptions {
 struct FindItemResultsViewContext {
   const std::vector<Services::Search::CatalogEntry> *entries = nullptr;
   std::span<const size_t> filtered_indices{};
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Brushes::BrushRegistry *brush_registry = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;

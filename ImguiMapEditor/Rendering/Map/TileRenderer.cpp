@@ -17,7 +17,7 @@ namespace MapEditor::Rendering {
 
 TileRenderer::TileRenderer(SpriteBatch &sprite_batch,
                            Services::SpriteManager &sprite_manager,
-                           Services::ClientDataService *client_data,
+                           const Services::ClientDataService *client_data,
                            Services::ViewSettings *view_settings)
     : sprite_batch_(sprite_batch), emitter_(sprite_batch),
       sprite_manager_(sprite_manager), client_data_(client_data),

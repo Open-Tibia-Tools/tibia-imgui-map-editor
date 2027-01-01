@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 
+if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+endif()
+
 if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
 endif()
@@ -42,8 +46,45 @@ option(TME_ENABLE_PCH "Enable precompiled headers for faster compilation." ON)
 option(TME_ENABLE_ARCH_OPTIMIZATIONS "Enable host-specific CPU optimizations for local optimized builds." OFF)
 option(TME_BUILD_IMGUI_DEMO "Compile Dear ImGui demo sources." OFF)
 option(TME_BUILD_TESTS "Configure unit test targets." ON)
+option(TME_BUILD_GPU_TESTS "Configure GPU-labeled test targets." ON)
+option(TME_CONSOLIDATE_TESTS "Consolidate unit tests into layer/GPU multi-test runner executables." ON)
 option(TME_BUILD_BENCHMARKS "Configure standalone benchmark targets." ON)
 option(TME_EXCLUDE_TESTS_FROM_ALL "Exclude unit tests and benchmarks from default ALL / Build Solution." OFF)
+option(TME_USE_LLD "Prefer lld-link on Windows when IPO is disabled." ON)
+
+if(WIN32 AND TME_USE_LLD AND NOT TME_ENABLE_IPO)
+    set(_tme_lld_hints)
+    if(CMAKE_CXX_COMPILER)
+        get_filename_component(_tme_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        list(APPEND _tme_lld_hints
+            "${_tme_cl_dir}"
+            "${_tme_cl_dir}/../../../../Llvm/x64/bin"
+            "${_tme_cl_dir}/../../../../../Llvm/x64/bin"
+        )
+    endif()
+    if(DEFINED ENV{VCToolsInstallDir} AND NOT "$ENV{VCToolsInstallDir}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{VCToolsInstallDir}/../../Llvm/x64/bin" _tme_vc_llvm)
+        list(APPEND _tme_lld_hints "${_tme_vc_llvm}")
+    endif()
+    if(DEFINED ENV{VSINSTALLDIR} AND NOT "$ENV{VSINSTALLDIR}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{VSINSTALLDIR}/VC/Tools/Llvm/x64/bin" _tme_vs_llvm)
+        list(APPEND _tme_lld_hints "${_tme_vs_llvm}")
+    endif()
+    list(APPEND _tme_lld_hints "C:/Program Files/LLVM/bin")
+    find_program(TME_LLD_LINK_EXECUTABLE NAMES lld-link lld-link.exe HINTS ${_tme_lld_hints})
+    if(TME_LLD_LINK_EXECUTABLE)
+        set(CMAKE_LINKER "${TME_LLD_LINK_EXECUTABLE}")
+        message(STATUS "Using lld-link: ${TME_LLD_LINK_EXECUTABLE}")
+    else()
+        message(STATUS "lld-link not found; falling back to default linker.")
+    endif()
+    unset(_tme_lld_hints)
+    unset(_tme_cl_dir)
+    unset(_tme_vc_llvm)
+    unset(_tme_vs_llvm)
+endif()
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
@@ -303,6 +344,10 @@ set(IO_SOURCES
     IO/SecReader.cpp
     IO/Sec/SecTileParser.cpp
     IO/Sec/SecItemParser.cpp
+)
+
+set(CORE_FOUNDATION_SOURCES
+    Core/KeyCodes.cpp
 )
 
 set(SERVICES_SOURCES
@@ -792,6 +837,7 @@ set(BRUSHES_SOURCES
 )
 
 set(ENGINE_SOURCES
+    ${CORE_FOUNDATION_SOURCES}
     ${DOMAIN_SOURCES}
     ${IO_SOURCES}
     ${SERVICES_SOURCES}
@@ -811,7 +857,19 @@ set(CORE_SOURCES
 
 function(apply_tme_warnings target_name)
     if(MSVC)
-        target_compile_options(${target_name} PRIVATE /utf-8 /FS /W3 /we4715 /external:anglebrackets /external:W0)
+        target_compile_options(${target_name} PRIVATE /utf-8 /W3 /we4715)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+            target_compile_options(${target_name} PRIVATE /external:anglebrackets /external:W0)
+            if(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT STREQUAL "Embedded")
+                # /Z7 embeds debug info in .obj files; no shared PDB lock (/FS) needed.
+            elseif(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT MATCHES "^(ProgramDatabase|EditAndContinue)$")
+                target_compile_options(${target_name} PRIVATE /FS)
+            else()
+                target_compile_options(${target_name} PRIVATE "$<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:/FS>")
+            endif()
+        elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            target_compile_options(${target_name} PRIVATE -Wno-unused-command-line-argument)
+        endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         target_compile_options(${target_name} PRIVATE -Wall -Wextra -Werror=return-type)
     endif()
@@ -910,42 +968,107 @@ unset(_tme_is_multi_config)
 if(TME_BUILD_TESTS)
 enable_testing()
 
+set(_tme_test_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${_tme_test_gen_dir}")
+
+if(TME_BUILD_GPU_TESTS)
+    add_library(TmeGpuTestContext OBJECT Tests/GpuTestContext.cpp)
+    set_target_properties(TmeGpuTestContext PROPERTIES FOLDER "Tests")
+    apply_tme_warnings(TmeGpuTestContext)
+    target_link_libraries(TmeGpuTestContext PRIVATE TibiaMapEditorEngine)
+    if(TME_EXCLUDE_TESTS_FROM_ALL)
+        set_target_properties(TmeGpuTestContext PROPERTIES EXCLUDE_FROM_ALL TRUE EXCLUDE_FROM_DEFAULT_BUILD TRUE)
+    endif()
+endif()
+
+define_property(GLOBAL PROPERTY TME_TEST_SOURCE_DIR_MACROS BRIEF_DOCS "Test source dir macros" FULL_DOCS "Deduplicated SOURCE_DIR_MACRO names")
+define_property(GLOBAL PROPERTY TME_STANDALONE_TEST_TARGETS BRIEF_DOCS "Standalone test targets" FULL_DOCS "Standalone test targets for PCH REUSE_FROM")
+foreach(_runner IN ITEMS TmeEngineTestsRunner TmeEngineGpuTestsRunner TmeCoreTestsRunner TmeCoreGpuTestsRunner)
+    define_property(GLOBAL PROPERTY "TME_RUNNER_NAMES_${_runner}" BRIEF_DOCS "Runner test names" FULL_DOCS "Test names in ${_runner}")
+    define_property(GLOBAL PROPERTY "TME_RUNNER_SOURCES_${_runner}" BRIEF_DOCS "Runner test sources" FULL_DOCS "Test sources in ${_runner}")
+endforeach()
+
 function(add_tme_test target_name source_file)
-    cmake_parse_arguments(ARG "" "SOURCE_DIR_MACRO;SKIP_RETURN_CODE" "LABELS" ${ARGN})
-    if(TME_EXCLUDE_TESTS_FROM_ALL)
-        add_executable(${target_name} EXCLUDE_FROM_ALL ${source_file})
-    else()
-        add_executable(${target_name} ${source_file})
-    endif()
-    if(WIN32 AND MSVC)
-        target_sources(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/TibiaMapEditor.manifest")
-    endif()
-    apply_tme_warnings(${target_name})
-    target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)
-    set_target_properties(${target_name} PROPERTIES
-        FOLDER "Tests"
-        RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
-        VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
-    )
-    if(TME_EXCLUDE_TESTS_FROM_ALL)
-        set_target_properties(${target_name} PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
-    endif()
+    cmake_parse_arguments(ARG "ENGINE_ONLY" "SOURCE_DIR_MACRO;SKIP_RETURN_CODE" "LABELS" ${ARGN})
     if(ARG_SOURCE_DIR_MACRO)
-        target_compile_definitions(${target_name} PRIVATE
-            ${ARG_SOURCE_DIR_MACRO}="${CMAKE_CURRENT_SOURCE_DIR}"
+        get_property(_existing_macros GLOBAL PROPERTY TME_TEST_SOURCE_DIR_MACROS)
+        if(NOT ARG_SOURCE_DIR_MACRO IN_LIST _existing_macros)
+            set_property(GLOBAL APPEND PROPERTY TME_TEST_SOURCE_DIR_MACROS "${ARG_SOURCE_DIR_MACRO}")
+        endif()
+    endif()
+
+    set(_is_gpu FALSE)
+    if("gpu" IN_LIST ARG_LABELS)
+        set(_is_gpu TRUE)
+    endif()
+    if(_is_gpu AND NOT TME_BUILD_GPU_TESTS)
+        return()
+    endif()
+
+    if(TME_CONSOLIDATE_TESTS)
+        if(ARG_ENGINE_ONLY AND _is_gpu)
+            set(_runner TmeEngineGpuTestsRunner)
+        elseif(ARG_ENGINE_ONLY)
+            set(_runner TmeEngineTestsRunner)
+        elseif(_is_gpu)
+            set(_runner TmeCoreGpuTestsRunner)
+        else()
+            set(_runner TmeCoreTestsRunner)
+        endif()
+        set_property(GLOBAL APPEND PROPERTY "TME_RUNNER_NAMES_${_runner}" "${target_name}")
+        set_property(GLOBAL APPEND PROPERTY "TME_RUNNER_SOURCES_${_runner}" "${source_file}")
+        add_test(
+            NAME ${target_name}
+            COMMAND ${_runner} ${target_name}
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        )
+        add_custom_target(${target_name} DEPENDS ${_runner})
+        set_target_properties(${target_name} PROPERTIES FOLDER "Tests")
+    else()
+        if(TME_EXCLUDE_TESTS_FROM_ALL)
+            add_executable(${target_name} EXCLUDE_FROM_ALL ${source_file})
+        else()
+            add_executable(${target_name} ${source_file})
+        endif()
+        if(WIN32 AND MSVC)
+            target_sources(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/TibiaMapEditor.manifest")
+        endif()
+        if(_is_gpu)
+            target_sources(${target_name} PRIVATE $<TARGET_OBJECTS:TmeGpuTestContext>)
+        endif()
+        apply_tme_warnings(${target_name})
+        target_include_directories(${target_name} PRIVATE "${_tme_test_gen_dir}")
+        target_compile_definitions(${target_name} PRIVATE TME_STANDALONE_TEST_EXE)
+        if(ARG_ENGINE_ONLY)
+            target_link_libraries(${target_name} PRIVATE TibiaMapEditorEngine)
+            set(_pch_lib TibiaMapEditorEngine)
+        else()
+            target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)
+            set(_pch_lib TibiaMapEditorCore)
+        endif()
+        set_property(GLOBAL APPEND PROPERTY TME_STANDALONE_TEST_TARGETS "${target_name}:${_pch_lib}")
+        set_target_properties(${target_name} PROPERTIES
+            FOLDER "Tests"
+            RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+            VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        )
+        if(TME_EXCLUDE_TESTS_FROM_ALL)
+            set_target_properties(${target_name} PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
+        endif()
+        add_test(
+            NAME ${target_name}
+            COMMAND ${target_name}
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
         )
     endif()
-    add_test(
-        NAME ${target_name}
-        COMMAND ${target_name}
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
-    )
+
     if(ARG_LABELS)
         set_tests_properties(${target_name} PROPERTIES LABELS "${ARG_LABELS}")
     endif()
     if(DEFINED ARG_SKIP_RETURN_CODE)
         set_tests_properties(${target_name} PROPERTIES SKIP_RETURN_CODE ${ARG_SKIP_RETURN_CODE})
     endif()
+    set_tests_properties(${target_name} PROPERTIES ENVIRONMENT "TME_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
 endfunction()
 
 add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
@@ -962,30 +1085,26 @@ add_tme_test(ImportMapTests Tests/ImportMapTests.cpp LABELS core io services ui)
 add_tme_test(OperationCoordinatorTests Tests/OperationCoordinatorTests.cpp LABELS core services ui)
 add_tme_test(TimeSlicedTasksTests Tests/TimeSlicedTasksTests.cpp LABELS core services ui)
 add_tme_test(HistorySavePointTests Tests/HistorySavePointTests.cpp LABELS core services)
-add_tme_test(OtbmWriterCancelTests Tests/OtbmWriterCancelTests.cpp LABELS core io services)
-add_tme_test(MinimapExportTests Tests/MinimapExportTests.cpp LABELS core io services)
+add_tme_test(OtbmWriterCancelTests Tests/OtbmWriterCancelTests.cpp ENGINE_ONLY LABELS core io services)
+add_tme_test(MinimapExportTests Tests/MinimapExportTests.cpp ENGINE_ONLY LABELS core io services)
 add_tme_test(ModalLayoutAndTooltipTests Tests/ModalLayoutAndTooltipTests.cpp LABELS core services ui)
 add_tme_test(RealAppWiringE2ETests Tests/RealAppWiringE2ETests.cpp LABELS core services ui)
-add_tme_test(HidpiFramebufferSizingTests Tests/HidpiFramebufferSizingTests.cpp LABELS rendering gpu)
-target_sources(HidpiFramebufferSizingTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(HidpiFramebufferSizingTests Tests/HidpiFramebufferSizingTests.cpp ENGINE_ONLY LABELS rendering gpu)
 add_tme_test(SdlGpuValidationAndLifecycleTests Tests/SdlGpuValidationAndLifecycleTests.cpp LABELS rendering gpu)
-target_sources(SdlGpuValidationAndLifecycleTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(ImGuiNearestSamplerTests Tests/ImGuiNearestSamplerTests.cpp LABELS rendering ui gpu)
-target_sources(ImGuiNearestSamplerTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
 add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gpu)
-target_sources(BrushSettingsTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)
 add_tme_test(DoodadPreviewSmoke Tests/DoodadPreviewSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
-add_tme_test(DoodadXmlSmoke Tests/DoodadXmlSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
-add_tme_test(DoodadPlanningSmoke Tests/DoodadPlanningSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
-add_tme_test(DoodadBorderSmoke Tests/DoodadBorderSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadXmlSmoke Tests/DoodadXmlSmoke.cpp ENGINE_ONLY SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadPlanningSmoke Tests/DoodadPlanningSmoke.cpp ENGINE_ONLY SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadBorderSmoke Tests/DoodadBorderSmoke.cpp ENGINE_ONLY SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(DoodadContextSmoke Tests/DoodadContextSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(DoodadParityTests Tests/DoodadParityTests.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(CarpetSmoke Tests/CarpetSmoke.cpp SOURCE_DIR_MACRO CARPET_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(CarpetParityAndOwnershipTests Tests/CarpetParityAndOwnershipTests.cpp SOURCE_DIR_MACRO CARPET_PARITY_SOURCE_DIR LABELS brush)
 add_tme_test(CarpetStackAndAltModeTests Tests/CarpetStackAndAltModeTests.cpp LABELS brush)
-add_tme_test(CarpetStraightRunTests Tests/CarpetStraightRunTests.cpp SOURCE_DIR_MACRO CARPET_STRAIGHT_RUN_SOURCE_DIR LABELS brush)
+add_tme_test(CarpetStraightRunTests Tests/CarpetStraightRunTests.cpp ENGINE_ONLY SOURCE_DIR_MACRO CARPET_STRAIGHT_RUN_SOURCE_DIR LABELS brush)
 add_tme_test(BorderBrushTests Tests/BorderBrushTests.cpp LABELS core brush autoborder)
 add_tme_test(TableSmoke Tests/TableSmoke.cpp SOURCE_DIR_MACRO TABLE_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(TableParityAndAltReplaceTests Tests/TableParityAndAltReplaceTests.cpp LABELS brush)
@@ -1002,76 +1121,65 @@ add_tme_test(BucketFillParityAndBorderTests Tests/BucketFillParityAndBorderTests
 add_tme_test(BucketSurfaceAndRoomFillTests Tests/BucketSurfaceAndRoomFillTests.cpp LABELS brush)
 add_tme_test(BucketRegionCollectorTests Tests/BucketRegionCollectorTests.cpp LABELS brush selection)
 add_tme_test(BucketRegionPreviewTests Tests/BucketRegionPreviewTests.cpp LABELS brush selection)
-add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
-add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
-add_tme_test(ChunkTileMaskTests Tests/ChunkTileMaskTests.cpp LABELS core)
-add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
+add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp ENGINE_ONLY LABELS items)
+add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp ENGINE_ONLY LABELS core)
+add_tme_test(ChunkTileMaskTests Tests/ChunkTileMaskTests.cpp ENGINE_ONLY LABELS core)
+add_tme_test(ServerFormatRulesTests Tests/ServerFormatRulesTests.cpp ENGINE_ONLY SOURCE_DIR_MACRO SERVER_FORMAT_RULES_SOURCE_DIR LABELS core)
 add_tme_test(ServerParityMatrixTests Tests/ServerParityMatrixTests.cpp LABELS core io services ui)
 add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)
-add_tme_test(MapParityValidatorTests Tests/MapParityValidatorTests.cpp LABELS core services ui)
+add_tme_test(MapParityValidatorTests Tests/MapParityValidatorTests.cpp ENGINE_ONLY LABELS core services ui)
 add_tme_test(MapParityValidatorUiTests Tests/MapParityValidatorUiTests.cpp LABELS core services ui)
-add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
-add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
-add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)
+add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp ENGINE_ONLY LABELS core)
+add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp ENGINE_ONLY LABELS core io)
+add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp ENGINE_ONLY LABELS core io)
 add_tme_test(OtbmTilePlacementTests Tests/OtbmTilePlacementTests.cpp SOURCE_DIR_MACRO OTBM_TILE_PLACEMENT_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(OtbmParityRegressionTests Tests/OtbmParityRegressionTests.cpp LABELS core io services)
 add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
-add_tme_test(SpriteAlphaMaskCacheTests Tests/SpriteAlphaMaskCacheTests.cpp LABELS core rendering)
-add_tme_test(PixelPerfectSelectionTests Tests/PixelPerfectSelectionTests.cpp LABELS core rendering selection)
+add_tme_test(SpriteAlphaMaskCacheTests Tests/SpriteAlphaMaskCacheTests.cpp ENGINE_ONLY LABELS core rendering)
+add_tme_test(PixelPerfectSelectionTests Tests/PixelPerfectSelectionTests.cpp ENGINE_ONLY LABELS core rendering selection)
 add_tme_test(SelectionEditRoundTripTests Tests/SelectionEditRoundTripTests.cpp LABELS core services selection)
 add_tme_test(BulkSpawnOperationsTests Tests/BulkSpawnOperationsTests.cpp LABELS core services selection ui)
 add_tme_test(MagicWandTests Tests/MagicWandTests.cpp LABELS core services selection)
-add_tme_test(MagicWandSilhouetteTests Tests/MagicWandSilhouetteTests.cpp LABELS core services selection)
-add_tme_test(FillSilhouetteTests Tests/FillSilhouetteTests.cpp LABELS core brush selection)
+add_tme_test(MagicWandSilhouetteTests Tests/MagicWandSilhouetteTests.cpp ENGINE_ONLY LABELS core services selection)
+add_tme_test(FillSilhouetteTests Tests/FillSilhouetteTests.cpp ENGINE_ONLY LABELS core brush selection)
 add_tme_test(HighlightPaletteTests Tests/HighlightPaletteTests.cpp LABELS core services ui)
 add_tme_test(OuterAreaPerimeterTests Tests/OuterAreaPerimeterTests.cpp LABELS core selection ui)
 add_tme_test(SelectionSilhouetteBuilderTests Tests/SelectionSilhouetteBuilderTests.cpp LABELS core services selection)
 add_tme_test(PreviewSilhouetteBuilderTests Tests/PreviewSilhouetteBuilderTests.cpp LABELS core brush services)
 add_tme_test(WysiwygPreviewTests Tests/WysiwygPreviewTests.cpp LABELS core brush services rendering ui)
-add_tme_test(WysiwygPreviewSilhouetteTests Tests/WysiwygPreviewSilhouetteTests.cpp LABELS core brush services selection)
-add_tme_test(SameDiagWallSilhouetteTests Tests/SameDiagWallSilhouetteTests.cpp LABELS core brush services selection)
-add_tme_test(CarpetSilhouetteMorphologyTests Tests/CarpetSilhouetteMorphologyTests.cpp LABELS core brush services selection)
+add_tme_test(WysiwygPreviewSilhouetteTests Tests/WysiwygPreviewSilhouetteTests.cpp ENGINE_ONLY LABELS core brush services selection)
+add_tme_test(SameDiagWallSilhouetteTests Tests/SameDiagWallSilhouetteTests.cpp ENGINE_ONLY LABELS core brush services selection)
+add_tme_test(CarpetSilhouetteMorphologyTests Tests/CarpetSilhouetteMorphologyTests.cpp ENGINE_ONLY LABELS core brush services selection)
 add_tme_test(ModernErasePreviewTests Tests/ModernErasePreviewTests.cpp LABELS core brush services rendering ui)
 add_tme_test(ActiveStrokeDiffTrackerTests Tests/ActiveStrokeDiffTrackerTests.cpp LABELS core brush services)
 add_tme_test(ActiveStrokeSilhouetteTests Tests/ActiveStrokeSilhouetteTests.cpp LABELS core brush services selection)
 add_tme_test(SilhouetteOverlayGlTests Tests/SilhouetteOverlayGlTests.cpp SOURCE_DIR_MACRO SILHOUETTE_GL_SOURCE_DIR LABELS rendering gpu)
-target_sources(SilhouetteOverlayGlTests PRIVATE Tests/GpuTestContext.cpp)
-add_tme_test(TileMaskOverlayTests Tests/TileMaskOverlayTests.cpp LABELS rendering gpu)
-target_sources(TileMaskOverlayTests PRIVATE Tests/GpuTestContext.cpp)
-add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp LABELS core services selection)
-add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp LABELS core services selection)
-add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
-add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)
-add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp LABELS core io)
-add_tme_test(AtlasShelfAllocatorTests Tests/AtlasShelfAllocatorTests.cpp LABELS core rendering)
-add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core rendering gpu)
-target_sources(LargeSpriteRenderTests PRIVATE Tests/GpuTestContext.cpp)
-add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gpu)
-target_sources(LargeSpriteGlTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(TileMaskOverlayTests Tests/TileMaskOverlayTests.cpp ENGINE_ONLY LABELS rendering gpu)
+add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp ENGINE_ONLY LABELS core services selection)
+add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp ENGINE_ONLY LABELS core services selection)
+add_tme_test(DatReaderTests Tests/DatReaderTests.cpp ENGINE_ONLY LABELS core io)
+add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp ENGINE_ONLY LABELS core io)
+add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp ENGINE_ONLY LABELS core io)
+add_tme_test(AtlasShelfAllocatorTests Tests/AtlasShelfAllocatorTests.cpp ENGINE_ONLY LABELS core rendering)
+add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp ENGINE_ONLY LABELS core rendering gpu)
+add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp ENGINE_ONLY SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gpu)
 add_tme_test(ClientAssetDetectorTests Tests/ClientAssetDetectorTests.cpp SOURCE_DIR_MACRO CLIENT_DETECTOR_SOURCE_DIR LABELS core services)
 add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_DIR_MACRO STARTUP_CONFIG_TESTS_SOURCE_DIR LABELS core ui)
 add_tme_test(ClientIoAndStartupTests Tests/ClientIoAndStartupTests.cpp SOURCE_DIR_MACRO CLIENT_IO_STARTUP_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(ClientConfigRemediationTests Tests/ClientConfigRemediationTests.cpp SOURCE_DIR_MACRO REMEDIATION_TESTS_SOURCE_DIR LABELS core io services ui)
-add_tme_test(RenderCacheParityTests Tests/RenderCacheParityTests.cpp LABELS rendering gpu)
-target_sources(RenderCacheParityTests PRIVATE Tests/GpuTestContext.cpp)
-add_tme_test(AnimationParityTests Tests/AnimationParityTests.cpp LABELS core io rendering)
+add_tme_test(RenderCacheParityTests Tests/RenderCacheParityTests.cpp ENGINE_ONLY LABELS rendering gpu)
+add_tme_test(AnimationParityTests Tests/AnimationParityTests.cpp ENGINE_ONLY LABELS core io rendering)
 add_tme_test(UiSpriteFactoryTests Tests/UiSpriteFactoryTests.cpp LABELS core io services rendering)
-add_tme_test(AnimationRenderParityTests Tests/AnimationRenderParityTests.cpp LABELS rendering gpu)
-target_sources(AnimationRenderParityTests PRIVATE Tests/GpuTestContext.cpp)
-add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS rendering gpu)
-target_sources(RenderCacheEdgeCaseTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(AnimationRenderParityTests Tests/AnimationRenderParityTests.cpp ENGINE_ONLY LABELS rendering gpu)
+add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp ENGINE_ONLY LABELS rendering gpu)
 add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gpu)
-target_sources(LargeViewportLightStrokeTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(MinimapTests Tests/MinimapTests.cpp LABELS core io services rendering)
 add_tme_test(MinimapGlTests Tests/MinimapGlTests.cpp SOURCE_DIR_MACRO MINIMAP_GL_SOURCE_DIR LABELS rendering gpu)
-target_sources(MinimapGlTests PRIVATE Tests/GpuTestContext.cpp)
-add_tme_test(LightingParityTests Tests/LightingParityTests.cpp LABELS core services rendering)
-add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp LABELS core io services rendering)
-add_tme_test(PreviewInteractionsTests Tests/PreviewInteractionsTests.cpp SOURCE_DIR_MACRO PREVIEW_INTERACTIONS_SOURCE_DIR LABELS core io services)
-add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gpu)
-target_sources(IngamePreviewGlTests PRIVATE Tests/GpuTestContext.cpp)
-add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gpu)
-target_sources(WallOcclusionGlTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(LightingParityTests Tests/LightingParityTests.cpp ENGINE_ONLY LABELS core services rendering)
+add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp ENGINE_ONLY LABELS core io services rendering)
+add_tme_test(PreviewInteractionsTests Tests/PreviewInteractionsTests.cpp ENGINE_ONLY SOURCE_DIR_MACRO PREVIEW_INTERACTIONS_SOURCE_DIR LABELS core io services)
+add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp ENGINE_ONLY LABELS rendering gpu)
+add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp ENGINE_ONLY LABELS rendering gpu)
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
 add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
@@ -1083,13 +1191,11 @@ add_tme_test(PaletteHardcodedTests Tests/PaletteHardcodedTests.cpp LABELS core u
 add_tme_test(EntityPalettesAndBrushesTests Tests/EntityPalettesAndBrushesTests.cpp LABELS core brush ui)
 add_tme_test(CreatureSpawnFlagTests Tests/CreatureSpawnFlagTests.cpp LABELS core brush io ui)
 add_tme_test(NpcSpawnAndSplitParityTests Tests/NpcSpawnAndSplitParityTests.cpp LABELS core brush io services rendering ui)
-add_tme_test(ServerParityWavesRegressionTests Tests/ServerParityWavesRegressionTests.cpp LABELS core brush io services)
+add_tme_test(ServerParityWavesRegressionTests Tests/ServerParityWavesRegressionTests.cpp ENGINE_ONLY LABELS core brush io services)
 add_tme_test(DataPacksXmlTests Tests/DataPacksXmlTests.cpp SOURCE_DIR_MACRO DATA_PACKS_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(BrushStrokePolishTests Tests/BrushStrokePolishTests.cpp SOURCE_DIR_MACRO BRUSH_STROKE_POLISH_TESTS_SOURCE_DIR LABELS core brush services ui)
-add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gpu)
-target_sources(TileIndicatorGpuParityTests PRIVATE Tests/GpuTestContext.cpp)
+add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp ENGINE_ONLY SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gpu)
 add_tme_test(SpawnFloorOcclusionGlTests Tests/SpawnFloorOcclusionGlTests.cpp SOURCE_DIR_MACRO SPAWN_FLOOR_GL_SOURCE_DIR LABELS rendering gpu)
-target_sources(SpawnFloorOcclusionGlTests PRIVATE Tests/GpuTestContext.cpp)
 add_tme_test(TechnicalEraserNavTests Tests/TechnicalEraserNavTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalHouseParityTests Tests/TechnicalHouseParityTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalZoneSpawnTests Tests/TechnicalZoneSpawnTests.cpp LABELS core brush io services ui)
@@ -1104,21 +1210,21 @@ add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests
 add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core services search)
 add_tme_test(SearchEnhancementsTests Tests/SearchEnhancementsTests.cpp LABELS core services search)
 add_tme_test(SearchInteractionTests Tests/SearchInteractionTests.cpp LABELS core services search)
-add_tme_test(ReplaceRulesTomlTests Tests/ReplaceRulesTomlTests.cpp LABELS core io replace)
-add_tme_test(ReplaceRuleModelTests Tests/ReplaceRuleModelTests.cpp LABELS core services replace)
+add_tme_test(ReplaceRulesTomlTests Tests/ReplaceRulesTomlTests.cpp ENGINE_ONLY LABELS core io replace)
+add_tme_test(ReplaceRuleModelTests Tests/ReplaceRuleModelTests.cpp ENGINE_ONLY LABELS core services replace)
 add_tme_test(ReplaceEngineTests Tests/ReplaceEngineTests.cpp LABELS core services replace)
-add_tme_test(BrushAutoMatcherTests Tests/BrushAutoMatcherTests.cpp LABELS brush services replace)
-add_tme_test(VisualSimilarityTests Tests/VisualSimilarityTests.cpp LABELS services replace)
+add_tme_test(BrushAutoMatcherTests Tests/BrushAutoMatcherTests.cpp ENGINE_ONLY LABELS brush services replace)
+add_tme_test(VisualSimilarityTests Tests/VisualSimilarityTests.cpp ENGINE_ONLY LABELS services replace)
 add_tme_test(ReplaceControllerTests Tests/ReplaceControllerTests.cpp LABELS services replace)
 add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core ui)
 
 # Properties System Rework
-add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp LABELS core io items)
-add_tme_test(PropertiesServiceTests Tests/PropertiesServiceTests.cpp LABELS core services)
-add_tme_test(PropertyValidationTests Tests/PropertyValidationTests.cpp LABELS core services)
+add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp ENGINE_ONLY LABELS core io items)
+add_tme_test(PropertiesServiceTests Tests/PropertiesServiceTests.cpp ENGINE_ONLY LABELS core services)
+add_tme_test(PropertyValidationTests Tests/PropertyValidationTests.cpp ENGINE_ONLY LABELS core services)
 add_tme_test(ContainerSessionTests Tests/ContainerSessionTests.cpp LABELS core services)
-add_tme_test(TileActionServiceTests Tests/TileActionServiceTests.cpp LABELS core services)
-add_tme_test(EntityBrushResolverTests Tests/EntityBrushResolverTests.cpp LABELS core brush services)
+add_tme_test(TileActionServiceTests Tests/TileActionServiceTests.cpp ENGINE_ONLY LABELS core services)
+add_tme_test(EntityBrushResolverTests Tests/EntityBrushResolverTests.cpp ENGINE_ONLY LABELS core brush services)
 add_tme_test(PropertyCoordinatorsUiTests Tests/PropertyCoordinatorsUiTests.cpp LABELS core services ui)
 add_tme_test(EntityPropertiesUiTests Tests/EntityPropertiesUiTests.cpp LABELS core services ui)
 add_tme_test(ContainerPropertiesUiTests Tests/ContainerPropertiesUiTests.cpp LABELS core services ui)
@@ -1128,12 +1234,84 @@ add_tme_test(BrowseFieldUiTests Tests/BrowseFieldUiTests.cpp LABELS core service
 add_tme_test(PropertiesWidgetsUiTests Tests/PropertiesWidgetsUiTests.cpp LABELS core services ui)
 add_tme_test(FormatWidgetsUiTests Tests/FormatWidgetsUiTests.cpp SOURCE_DIR_MACRO FORMAT_WIDGETS_UI_TESTS_SOURCE_DIR LABELS core services ui)
 add_tme_test(MapPropertiesAndContextUiTests Tests/MapPropertiesAndContextUiTests.cpp LABELS core services ui)
-add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp LABELS core services io)
+add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp ENGINE_ONLY LABELS core services io)
 
 # Opt-in local copyrighted client/map dataset checks (set TME_TESTY_DIR; exits 77 -> CTest Skipped when unset)
 add_tme_test(LocalAssetsTests Tests/LocalAssetsTests.cpp LABELS local_assets SKIP_RETURN_CODE 77)
 add_tme_test(LocalAssetsGpuTests Tests/LocalAssetsGpuTests.cpp LABELS rendering gpu local_assets SKIP_RETURN_CODE 77)
-target_sources(LocalAssetsGpuTests PRIVATE Tests/GpuTestContext.cpp)
+
+get_property(_tme_macros GLOBAL PROPERTY TME_TEST_SOURCE_DIR_MACROS)
+set(_tme_macro_header "#pragma once\n\n")
+foreach(_macro IN LISTS _tme_macros)
+    string(APPEND _tme_macro_header "#ifndef ${_macro}\n#define ${_macro} ::MapEditor::TestEntry::resolveTestSourceDir()\n#endif\n")
+endforeach()
+file(CONFIGURE OUTPUT "${_tme_test_gen_dir}/TmeTestSourceDirs.h" CONTENT "${_tme_macro_header}" @ONLY)
+unset(_tme_macros)
+unset(_tme_macro_header)
+
+if(TME_CONSOLIDATE_TESTS)
+    foreach(_runner IN ITEMS TmeEngineTestsRunner TmeEngineGpuTestsRunner TmeCoreTestsRunner TmeCoreGpuTestsRunner)
+        get_property(_names GLOBAL PROPERTY "TME_RUNNER_NAMES_${_runner}")
+        get_property(_sources GLOBAL PROPERTY "TME_RUNNER_SOURCES_${_runner}")
+        if(NOT _names)
+            continue()
+        endif()
+
+        set(_runner_main "${_tme_test_gen_dir}/${_runner}Main.cpp")
+        set(_main_code "#include <iostream>\n#include <string_view>\n\n")
+        foreach(_name IN LISTS _names)
+            string(APPEND _main_code "int tme_test_${_name}_main();\n")
+        endforeach()
+        string(APPEND _main_code "\nint main(int argc, char** argv) {\n")
+        string(APPEND _main_code "    if (argc < 2) {\n")
+        string(APPEND _main_code "        std::cerr << \"Usage: \" << (argc > 0 ? argv[0] : \"${_runner}\") << \" <test_name>\\n\";\n")
+        string(APPEND _main_code "        return 2;\n")
+        string(APPEND _main_code "    }\n")
+        string(APPEND _main_code "    const std::string_view test_name(argv[1]);\n")
+        foreach(_name IN LISTS _names)
+            string(APPEND _main_code "    if (test_name == \"${_name}\") return tme_test_${_name}_main();\n")
+        endforeach()
+        string(APPEND _main_code "    std::cerr << \"Unknown test: \" << test_name << \"\\n\";\n")
+        string(APPEND _main_code "    return 2;\n")
+        string(APPEND _main_code "}\n")
+        file(CONFIGURE OUTPUT "${_runner_main}" CONTENT "${_main_code}" @ONLY)
+        set_source_files_properties("${_runner_main}" PROPERTIES
+            SKIP_PRECOMPILE_HEADERS ON
+            SKIP_UNITY_BUILD_INCLUSION ON
+        )
+
+        if(TME_EXCLUDE_TESTS_FROM_ALL)
+            add_executable(${_runner} EXCLUDE_FROM_ALL "${_runner_main}" ${_sources})
+        else()
+            add_executable(${_runner} "${_runner_main}" ${_sources})
+        endif()
+        if(WIN32 AND MSVC)
+            target_sources(${_runner} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/TibiaMapEditor.manifest")
+        endif()
+        if(_runner MATCHES "Gpu")
+            target_sources(${_runner} PRIVATE $<TARGET_OBJECTS:TmeGpuTestContext>)
+        endif()
+        apply_tme_warnings(${_runner})
+        target_include_directories(${_runner} PRIVATE "${_tme_test_gen_dir}")
+        if(_runner MATCHES "^TmeEngine")
+            target_link_libraries(${_runner} PRIVATE TibiaMapEditorEngine)
+        else()
+            target_link_libraries(${_runner} PRIVATE TibiaMapEditorCore)
+        endif()
+        set_target_properties(${_runner} PROPERTIES
+            FOLDER "Tests"
+            RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+            VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        )
+        if(TME_EXCLUDE_TESTS_FROM_ALL)
+            set_target_properties(${_runner} PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
+        endif()
+    endforeach()
+    unset(_names)
+    unset(_sources)
+    unset(_runner_main)
+    unset(_main_code)
+endif()
 endif()
 
 if(TME_BUILD_BENCHMARKS)
@@ -1171,11 +1349,47 @@ endif()
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorEngine PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/PchEngine.h"
+        <PchEngine.h>
     )
     target_precompile_headers(TibiaMapEditorCore PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/PchUi.h"
+        <PchUi.h>
     )
+    if(TARGET TmeGpuTestContext)
+        target_precompile_headers(TmeGpuTestContext REUSE_FROM TibiaMapEditorEngine)
+    endif()
+    if(TARGET TmeEngineTestsRunner)
+        target_precompile_headers(TmeEngineTestsRunner REUSE_FROM TibiaMapEditorEngine)
+    endif()
+    if(TARGET TmeEngineGpuTestsRunner)
+        target_precompile_headers(TmeEngineGpuTestsRunner REUSE_FROM TibiaMapEditorEngine)
+    endif()
+    if(TARGET TmeCoreTestsRunner)
+        target_precompile_headers(TmeCoreTestsRunner REUSE_FROM TibiaMapEditorCore)
+    endif()
+    if(TARGET TmeCoreGpuTestsRunner)
+        target_precompile_headers(TmeCoreGpuTestsRunner REUSE_FROM TibiaMapEditorCore)
+    endif()
+    if(TME_BUILD_TESTS AND NOT TME_CONSOLIDATE_TESTS)
+        get_property(_standalone_targets GLOBAL PROPERTY TME_STANDALONE_TEST_TARGETS)
+        foreach(_entry IN LISTS _standalone_targets)
+            string(REPLACE ":" ";" _pair "${_entry}")
+            list(GET _pair 0 _st_target)
+            list(GET _pair 1 _st_pch_lib)
+            if(TARGET "${_st_target}")
+                target_precompile_headers(${_st_target} REUSE_FROM ${_st_pch_lib})
+            endif()
+        endforeach()
+        unset(_standalone_targets)
+        unset(_pair)
+        unset(_st_target)
+        unset(_st_pch_lib)
+    endif()
+    if(TARGET PerformanceBenchmark)
+        target_precompile_headers(PerformanceBenchmark REUSE_FROM TibiaMapEditorCore)
+    endif()
+    if(TARGET VisualProofCapture)
+        target_precompile_headers(VisualProofCapture REUSE_FROM TibiaMapEditorCore)
+    endif()
 endif()
 
 if(TME_ENABLE_IPO)
@@ -1216,72 +1430,48 @@ if(TME_ENABLE_ARCH_OPTIMIZATIONS)
     endif()
 endif()
 
-# Copy version-specific data directory first (guarded — only if it exists)
-# so authoritative ImguiMapEditor assets (clients_templates.toml, shaders, fonts)
-# copied below are never overwritten by stale copies in ../data.
-# Never copy or overwrite user-writable clients_saved.* or legacy JSON config files.
-set(_tme_asset_commands)
+# Sync runtime data, authoritative overrides (clients_templates.toml, shaders, fonts),
+# and UI icon assets via fast Python mtime-preserving sync (detached from Engine/Core
+# so C++ compilation starts immediately at t=0s).
 set(TME_DATA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../data")
-if(EXISTS "${TME_DATA_SOURCE}")
-    set(TME_COPY_DATA_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/copy_bundled_data.cmake")
-    file(WRITE "${TME_COPY_DATA_SCRIPT}" [=[
-file(MAKE_DIRECTORY "${DST}")
-file(COPY "${SRC}/"
-    DESTINATION "${DST}"
-    PATTERN "clients_saved.*" EXCLUDE
-    PATTERN "clients_templates.json" EXCLUDE
-    PATTERN "hotkeys.json" EXCLUDE
-)
-]=])
-    list(APPEND _tme_asset_commands
-        COMMAND ${CMAKE_COMMAND}
-            "-DSRC=${TME_DATA_SOURCE}"
-            "-DDST=$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
-            -P "${TME_COPY_DATA_SCRIPT}"
-    )
-else()
-    message(WARNING "Data directory not found at ${TME_DATA_SOURCE} — version-specific data will not be copied to build output")
+if(NOT EXISTS "${TME_DATA_SOURCE}")
+    message(WARNING "Data directory not found at ${TME_DATA_SOURCE} - version-specific data will not be copied to build output")
 endif()
 
-# Copy authoritative data files (clients_templates.toml, shaders, fonts)
-list(APPEND _tme_asset_commands
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/clients_templates.toml"
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/clients_templates.toml"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6/fa-solid-900.ttf"
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts/fa-solid-900.ttf"
-)
-
-# Copy bundled UI icon assets (assets/png, assets/Minimap)
 set(TME_ASSETS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
-if(EXISTS "${TME_ASSETS_SOURCE}")
-    list(APPEND _tme_asset_commands
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${TME_ASSETS_SOURCE}"
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
-    )
-else()
+if(NOT EXISTS "${TME_ASSETS_SOURCE}")
     message(WARNING "Assets directory not found at ${TME_ASSETS_SOURCE} - UI icon assets will not be copied to build output")
 endif()
 
+set(TME_ASSETS_STAMP "${CMAKE_CURRENT_BINARY_DIR}/tibia_assets.stamp")
 add_custom_target(TibiaMapEditorAssets
-    ${_tme_asset_commands}
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/sync_assets.py"
+        --src-dir "${CMAKE_CURRENT_SOURCE_DIR}"
+        --dst-dir "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        --stamp "${TME_ASSETS_STAMP}"
     COMMENT "Syncing runtime data, shaders, fonts, and UI icon assets..."
 )
 set_target_properties(TibiaMapEditorAssets PROPERTIES FOLDER "Engine")
-unset(_tme_asset_commands)
 
-add_dependencies(TibiaMapEditorEngine TibiaMapEditorAssets)
-add_dependencies(TibiaMapEditorCore TibiaMapEditorAssets)
 add_dependencies(${PROJECT_NAME} TibiaMapEditorAssets)
+foreach(_runner IN ITEMS TmeEngineTestsRunner TmeEngineGpuTestsRunner TmeCoreTestsRunner TmeCoreGpuTestsRunner)
+    if(TARGET ${_runner})
+        add_dependencies(${_runner} TibiaMapEditorAssets)
+    endif()
+endforeach()
+if(TME_BUILD_TESTS AND NOT TME_CONSOLIDATE_TESTS)
+    get_property(_standalone_targets GLOBAL PROPERTY TME_STANDALONE_TEST_TARGETS)
+    foreach(_entry IN LISTS _standalone_targets)
+        string(REPLACE ":" ";" _pair "${_entry}")
+        list(GET _pair 0 _st_target)
+        if(TARGET "${_st_target}")
+            add_dependencies(${_st_target} TibiaMapEditorAssets)
+        endif()
+    endforeach()
+    unset(_standalone_targets)
+    unset(_pair)
+    unset(_st_target)
+endif()
 
 # Installation
 install(TARGETS ${PROJECT_NAME}

@@ -176,7 +176,7 @@ void CleanupController::executeCleanup(CleanupType type, uint64_t session_id,
     return;
   }
 
-  Services::ClientDataService *client_data = ctx.client_data;
+  const Services::ClientDataService *client_data = ctx.client_data;
 
   const bool is_borderize_or_randomize =
       (type == CleanupType::BorderizeMap || type == CleanupType::RandomizeMap);

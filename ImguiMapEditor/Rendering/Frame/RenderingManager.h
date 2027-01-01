@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/SessionId.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuPipelineCache.h"
@@ -87,7 +88,7 @@ public:
    * Ensures rendering components are created in the rendering layer.
    */
   std::unique_ptr<MapRenderer>
-  createRenderer(Services::ClientDataService *client_data,
+  createRenderer(const Services::ClientDataService *client_data,
                  Services::SpriteManager *sprite_manager);
 
   void setRenderer(std::unique_ptr<MapRenderer> renderer,
@@ -110,10 +111,10 @@ public:
   void release();
 
   // === Session Render State Management ===
-  using SessionID = uint64_t;
+  using SessionID = Core::SessionID;
 
   RenderState *createRenderState(SessionID session_id,
-                                 Services::ClientDataService *client_data);
+                                 const Services::ClientDataService *client_data);
   void destroyRenderState(SessionID session_id);
   RenderState *getRenderState(SessionID session_id) const;
   void invalidateTiles(SessionID session_id,

@@ -21,6 +21,7 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/EntityBrushResolver.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -212,13 +213,14 @@ void testRegistryOnlyBrushResolution() {
 
 void testPerItemIsolationWithBrushController() {
   ClientDataService cd;
+  std::vector<ItemType> items;
   auto addType = [&](uint16_t sid, const char *name, auto &&cfg) {
     ItemType t{};
     t.server_id = sid;
     t.client_id = sid;
     t.name = name;
     cfg(t);
-    cd.getItemTypes().push_back(std::move(t));
+    items.push_back(std::move(t));
   };
   addType(100, "grass", [](ItemType &t) { t.group = ItemGroup::Ground; });
   addType(1209, "wooden door",
@@ -230,7 +232,7 @@ void testPerItemIsolationWithBrushController() {
   addType(2376, "sword", [](ItemType &t) { t.flags = ItemFlag::Pickupable; });
   addType(5001, "red carpet", [](ItemType &) {});
   addType(5002, "oak table", [](ItemType &) {});
-  cd.rebuildItemIndexes();
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);
@@ -351,7 +353,7 @@ void testPerItemIsolationWithBrushController() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(EntityBrushResolverTests) {
   try {
     testRegistryOnlyBrushResolution();
     testPerItemIsolationWithBrushController();

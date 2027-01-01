@@ -20,6 +20,7 @@
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
 #include "UI/Map/MapContextMenu.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -68,7 +69,7 @@ public:
 
   ChunkedMap *getMap() override { return &map_; }
   const ChunkedMap *getMap() const override { return &map_; }
-  Services::ClientDataService *getClientData() const override { return nullptr; }
+  const Services::ClientDataService *getClientData() const override { return nullptr; }
   const Services::ViewSettings *getViewSettings() const noexcept override {
     return nullptr;
   }
@@ -735,7 +736,7 @@ void testBulkSpawnDialogAndControllerLifecycle() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BulkSpawnOperationsTests) {
   try {
     testSelectionBucketCreatureTracking();
     testSummarizeSelectedSpawnsAndCreatures();

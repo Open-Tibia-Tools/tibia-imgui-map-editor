@@ -11,6 +11,7 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Helpers/AllItemsCatalogCache.h"
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <toml++/toml.hpp>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -464,10 +466,10 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   const uint64_t verBefore = techReg.getVersion();
   {
     Services::ConfigService techCfg;
-    techCfg.setArray("technical_items.invisible_walkable.server_ids",
-                     toml::array{460, 15653});
-    techCfg.setArray("technical_items.invisible_walkable.client_ids",
-                     toml::array{470});
+    setConfigArray(techCfg, "technical_items.invisible_walkable.server_ids",
+                   toml::array{460, 15653});
+    setConfigArray(techCfg, "technical_items.invisible_walkable.client_ids",
+                   toml::array{470});
     techReg.loadFromConfig(techCfg);
   }
   requireCheck(techReg.getVersion() > verBefore,
@@ -588,8 +590,7 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     renamedItems.push_back(makeNamed(450u, "sand"));
     renamedItems.push_back(makeNamed(300u, ""));
     renamedItems.push_back(makeNamed(150u, ""));
-    sortClient.getMutableItemDefinitionStore().setItems(std::move(renamedItems));
-    sortClient.rebuildItemIndexes();
+    sortClient.setItems(std::move(renamedItems));
     requireCheck(sortCache.syncSourceIfNeeded({.clientData = &sortClient,
                                                .populateDisplayMetadata = true}),
                  "sortCache must rebuild when catalogEpoch changes with same item count");
@@ -614,6 +615,9 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     bc.setBrushRegistry(&brushReg);
     AppLogic::CanvasModeCoordinator mode(bc);
 
+    clientData.sealCatalog();
+    requireCheck(clientData.getItemDefinitionStore().isCatalogSealed(),
+                 "clientData must be sealed before AllItemsPaletteView::renderBody() hover test");
     UI::HardcodedPaletteContext hoverCtx;
     hoverCtx.clientData = &clientData;
     hoverCtx.technicalItems = &techReg;

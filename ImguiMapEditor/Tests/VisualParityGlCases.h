@@ -138,11 +138,10 @@ void runVisualParityGlTests(TestSupport::GpuTestContext &ctx,
   splash_t.pattern_x = 4; splash_t.pattern_y = 2;
   splash_t.sprite_ids = {11, 12, 11, 11, 11, 11, 11, 11};
 
-  cd.getItemTypes() = {ground_t, border_red, wall_blue, fluid_4x3, podium_t,
-                       dep_ontop, anim_t,
-                       blocking_multi, wall_no_dat_hook, wall_dat_south,
-                       wall_dat_east, hangable_t, splash_t};
-  cd.rebuildItemIndexes();
+  cd.setItems({ground_t, border_red, wall_blue, fluid_4x3, podium_t,
+               dep_ontop, anim_t,
+               blocking_multi, wall_no_dat_hook, wall_dat_south,
+               wall_dat_east, hangable_t, splash_t});
 
   Rendering::SpriteBatch batch;
   require(batch.initialize(ctx.device(), pipelines, staging),

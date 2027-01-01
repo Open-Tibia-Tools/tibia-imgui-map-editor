@@ -3,6 +3,7 @@
 #include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderFactory.h"
 #include "IO/SprReader.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -431,7 +432,7 @@ void testGzipCodec(const fs::path& dir) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DatReaderTests) {
     try {
         TempDirGuard tmp("tme-dat-reader-tests");
         testGen1V710(tmp.path);

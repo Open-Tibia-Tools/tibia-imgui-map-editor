@@ -31,7 +31,7 @@ PaletteWindow::PaletteWindow(uint32_t instanceId,
 PaletteWindow::~PaletteWindow() = default;
 
 void PaletteWindow::initialize(
-    Services::ClientDataService *clientData,
+    const Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager,
     Brushes::BrushController *brushController,
     Domain::Tileset::TilesetRegistry &tilesetRegistry,
@@ -463,7 +463,7 @@ void PaletteWindow::jumpToBrush(const std::string &tilesetName,
   focusRequested_ = true;
 }
 
-Domain::Tileset::Tileset *PaletteWindow::getTilesetAt(size_t index) const {
+Domain::Tileset::Tileset *PaletteWindow::getTilesetAt(size_t index) {
   return palette_ ? palette_->getTilesetAt(index) : nullptr;
 }
 
@@ -476,7 +476,7 @@ PaletteWindow::findTilesetIndexForBrush(const Brushes::IBrush *brush) const {
   if (brushId == Core::InvalidBrushId) {
     return std::nullopt;
   }
-  const auto &tilesets = palette_->getTilesets();
+  const auto tilesets = palette_->getTilesets();
   for (size_t i = 0; i < tilesets.size(); ++i) {
     const auto *ts = tilesets[i];
     if (ts && ts->containsBrushId(brushId)) {

@@ -10,7 +10,6 @@
 #include "Brushes/TileActionOps.h"
 #include "Core/BrushModeKey.h"
 #include "Core/CanvasToolTypes.h"
-#include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include <cstdint>
 #include <functional>
@@ -23,6 +22,7 @@
 #include <vector>
 
 namespace MapEditor::Domain {
+class ChunkedMap;
 class IClientDataProvider;
 class Item;
 class ZoneToolRegistry;
@@ -68,7 +68,7 @@ public:
 
   void initialize(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *historyManager,
-                  Domain::IClientDataProvider *clientData,
+                  const Domain::IClientDataProvider *clientData,
                   uint64_t sessionId = 0);
   [[nodiscard]] uint64_t boundSessionId() const noexcept {
     return stroke_.boundSessionId();
@@ -214,7 +214,7 @@ public:
   [[nodiscard]] BrushCandidateList
   resolveBrushesFromTile(const Domain::Tile &tile, BrushPickMode mode,
                          const Domain::Item *preferredItem = nullptr) const;
-  [[nodiscard]] std::vector<IBrush *> resolveGroundBrushesFromTile(
+  [[nodiscard]] std::vector<const IBrush *> resolveGroundBrushesFromTile(
       const Domain::Tile &tile,
       const Domain::Item *preferredItem = nullptr) const;
 
@@ -310,9 +310,7 @@ public:
   [[nodiscard]] bool usesPreciseMutationNotifications() const noexcept {
     return hasBrush() && static_cast<bool>(stroke_.getTilesMutatedCallback());
   }
-  [[nodiscard]] bool mapUsesSplitSpawns() const noexcept {
-    return map_ && map_->getFormatProfile().usesSplitSpawns();
-  }
+  [[nodiscard]] bool mapUsesSplitSpawns() const noexcept;
 
   // === Cursor, Variations, Seed & Brush Settings ===
 
@@ -381,7 +379,7 @@ private:
 
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *historyManager_ = nullptr;
-  Domain::IClientDataProvider *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   uint64_t settingsListenerId_ = 0;
 
   std::unique_ptr<BuiltinBrushSet> builtins_;

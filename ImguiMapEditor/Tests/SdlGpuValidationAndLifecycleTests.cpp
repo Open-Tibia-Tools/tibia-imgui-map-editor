@@ -36,6 +36,7 @@
 #include "Core/HighlightSettings.h"
 #include "UI/Map/IMapOverlayHost.h"
 #include "UI/Map/MapViewCamera.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL.h>
 #include <array>
@@ -1195,7 +1196,7 @@ void testRenderingManagerMultiSessionReleaseWithInFlightSubmission() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SdlGpuValidationAndLifecycleTests) {
   try {
     {
       TestSupport::GpuTestContext ctx(true);

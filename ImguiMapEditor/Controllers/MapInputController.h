@@ -53,7 +53,7 @@ class MapInputController : public Core::IMapInputHandler {
 public:
   MapInputController(
       Domain::SelectionSettings &settings,
-      Services::ClientDataService *client_data,
+      const Services::ClientDataService *client_data,
       std::unique_ptr<Core::IMapBrushFeedbackCoordinator> brush_feedback =
           nullptr);
   ~MapInputController() override;
@@ -227,7 +227,7 @@ public:
 
   // === Dependency Injection ===
 
-  void setClientDataService(Services::ClientDataService *client_data);
+  void setClientDataService(const Services::ClientDataService *client_data);
   void setSpriteManager(Services::SpriteManager *sprite_manager) noexcept;
   void setAppSettings(const Services::AppSettings *app_settings) noexcept {
     app_settings_ = app_settings;
@@ -268,14 +268,14 @@ private:
 
   Domain::SelectionSettings &settings_;
   const Services::AppSettings *app_settings_ = nullptr;
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Brushes::BrushSystem *brush_system_ = nullptr;
 
   std::unique_ptr<Rendering::ISelectionStrategy> current_strategy_;
   bool strategy_is_pixel_perfect_ = false;
-  Services::ClientDataService *strategy_client_data_ = nullptr;
+  const Services::ClientDataService *strategy_client_data_ = nullptr;
 
   // Context menu state
   bool show_context_menu_ = false;

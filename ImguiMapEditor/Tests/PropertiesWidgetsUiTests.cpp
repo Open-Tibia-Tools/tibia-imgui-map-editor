@@ -31,6 +31,7 @@
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
 #include "UI/Widgets/Properties/TileStackView.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -101,7 +102,6 @@ void addWidgetCatalogItems(PropertiesTestFixture &fx) {
   });
   add(35973, "podium of renown",
       [](ItemType &t) { t.item_type = ItemTypeEnum::Podium; });
-  fx.cd.rebuildItemIndexes();
 }
 
 void testItemCreatureSpawnWidgetsAndSectionLayout() {
@@ -653,7 +653,7 @@ void testPropertiesAndContainerGridSlotStyleIntegration() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PropertiesWidgetsUiTests) {
   try {
     testItemCreatureSpawnWidgetsAndSectionLayout();
     testPropertiesAndContainerGridSlotStyleIntegration();

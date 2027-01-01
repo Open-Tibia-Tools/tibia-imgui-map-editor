@@ -70,7 +70,7 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
 // !show_outfit || lookType == 0 and show_mount && lookMount != 0).
 [[nodiscard]] Rendering::Texture *resolvePreviewTexture(
     const Domain::Outfit &outfit, int dir, bool animate, int64_t elapsed_ms,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager, bool show_outfit = true,
     bool show_mount = true);
 
@@ -78,7 +78,7 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
 [[nodiscard]] Rendering::Texture *resolveBrowserCardTexture(
     uint16_t entry_id, bool is_mount, bool use_mount_colors,
     const Domain::Outfit &colors_and_addons, bool animate, int64_t elapsed_ms,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager);
 
 } // namespace UI::OutfitWidgets

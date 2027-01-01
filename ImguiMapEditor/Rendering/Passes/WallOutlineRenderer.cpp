@@ -18,7 +18,7 @@
 namespace MapEditor::Rendering {
 
 WallOutlineRenderer::WallOutlineRenderer(
-    Services::ClientDataService *client_data)
+    const Services::ClientDataService *client_data)
     : client_data_(client_data) {}
 
 bool WallOutlineRenderer::initialize(GpuDevice &device,

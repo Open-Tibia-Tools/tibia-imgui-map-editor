@@ -19,6 +19,7 @@
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/PreviewService.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -476,7 +477,7 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
 #include "AutoborderEdgeCases.h"
 #include "AutoborderFeatureCases.h"
 
-int main() {
+TME_TEST_MAIN(AutoborderExperimentalTests) {
   try {
     testStrictRmeParityDefaultsAndSessionOnly();
     testZOrderOverride();

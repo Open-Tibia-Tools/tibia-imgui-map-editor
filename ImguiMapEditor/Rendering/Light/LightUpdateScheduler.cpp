@@ -113,7 +113,7 @@ struct LightUpdateScheduler::LightWorkerPool {
 };
 
 LightUpdateScheduler::LightUpdateScheduler(
-    Services::ClientDataService *client_data)
+    const Services::ClientDataService *client_data)
     : client_data_(client_data) {}
 
 LightUpdateScheduler::~LightUpdateScheduler() = default;

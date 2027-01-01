@@ -673,12 +673,10 @@ void MapMergeEntities::transformItemTreeForMerge(
   }
 
   if (item.isContainer()) {
-    for (auto &child : item.mutableContainerItems()) {
-      if (child) {
-        transformItemTreeForMerge(*child, offset, max_x, max_y,
-                                  src_fluid, dst_fluid);
-      }
-    }
+    item.forEachMutableContainerItem([&](Domain::Item &child) {
+      transformItemTreeForMerge(child, offset, max_x, max_y, src_fluid,
+                                dst_fluid);
+    });
   }
 }
 

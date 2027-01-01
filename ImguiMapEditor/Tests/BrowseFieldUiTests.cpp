@@ -29,6 +29,7 @@
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
 #include "UI/Widgets/Properties/TileStackTypes.h"
 #include "UI/Widgets/Properties/TileStackView.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -200,7 +201,6 @@ void testBorderUnlockDragDropAndEntityMarkers() {
   border_type.flags = ItemFlag::AlwaysOnBottom;
   border_type.always_on_top_order = 1;
   fx.addItemTypeIfMissing(std::move(border_type));
-  fx.cd.rebuildItemIndexes();
 
   ChunkedMap map;
   map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
@@ -615,7 +615,7 @@ void testLiveContextMenusAndDispatcher() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrowseFieldUiTests) {
   try {
     testControllerVariantActionsAndToolbar();
     testBorderUnlockDragDropAndEntityMarkers();

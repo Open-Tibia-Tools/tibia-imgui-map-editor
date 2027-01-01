@@ -10,6 +10,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -715,7 +716,7 @@ void testDoomedBorderDoesNotOccludePrimaryOrSuppressInnerSeam() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(WysiwygPreviewSilhouetteTests) {
   try {
     testUnifiedGoldSeOverhangAnd25dOcclusion();
     testMultiFloorUpperRoofOcclusionOnBothPasses();

@@ -25,28 +25,26 @@ class GroundBrush;
  */
 namespace TileBrushMatchers {
 
-[[nodiscard]] IBrush *resolveNonRawOwnerMut(const Domain::Item *item,
-                                            const BrushRegistry &registry);
-
 [[nodiscard]] std::optional<ResolvedBrushSelection>
-makeSelection(IBrush *brush, BrushPickMode mode, std::string displayName = {});
+makeSelection(const IBrush *brush, BrushPickMode mode,
+              std::string displayName = {});
 
 [[nodiscard]] std::optional<ResolvedBrushSelection>
 selectBrushById(const BrushRegistry *registry, BrushId brushId,
                 BrushPickMode mode);
 
-[[nodiscard]] IBrush *findOwnedItemBrushByType(const Domain::Tile &tile,
-                                               const BrushRegistry *registry,
-                                               BrushType type,
-                                               bool collectionOnly = false);
+[[nodiscard]] const IBrush *
+findOwnedItemBrushByType(const Domain::Tile &tile,
+                         const BrushRegistry *registry, BrushType type,
+                         bool collectionOnly = false);
 
-[[nodiscard]] IBrush *findItemBrushByType(const Domain::Tile &tile,
-                                          BrushRegistry *registry,
-                                          BrushType type,
-                                          bool collectionOnly = false);
+[[nodiscard]] const IBrush *findItemBrushByType(const Domain::Tile &tile,
+                                                const BrushRegistry *registry,
+                                                BrushType type,
+                                                bool collectionOnly = false);
 
 [[nodiscard]] std::optional<ResolvedBrushSelection>
-selectPreferredBrushByType(BrushRegistry *registry, BrushType type,
+selectPreferredBrushByType(const BrushRegistry *registry, BrushType type,
                            BrushPickMode mode,
                            const Domain::Item *preferredItem,
                            bool collectionOnly = false);
@@ -62,19 +60,19 @@ selectGroundBrush(const BrushRegistry *registry, const Domain::Tile &tile);
 selectRawBrush(const Domain::Tile &tile, const Domain::Item *preferredItem);
 
 [[nodiscard]] std::optional<ResolvedBrushSelection>
-selectCollectionBrush(BrushRegistry *registry, const Domain::Tile &tile,
+selectCollectionBrush(const BrushRegistry *registry, const Domain::Tile &tile,
                       const Domain::Item *preferredItem);
 
-[[nodiscard]] std::vector<GroundBrush *>
+[[nodiscard]] std::vector<const GroundBrush *>
 findBorderGroundsForItem(const BrushRegistry &registry,
                          const Domain::Item *item);
 
-[[nodiscard]] std::vector<IBrush *>
+[[nodiscard]] std::vector<const IBrush *>
 resolveGroundBrushesFromTile(const BrushRegistry *registry,
                              const Domain::Tile &tile,
                              const Domain::Item *preferredItem);
 
-[[nodiscard]] IBrush *
+[[nodiscard]] const IBrush *
 resolveRegistryBrushForTile(const BrushRegistry &registry,
                             const Domain::Tile &tile, bool includeHouse);
 

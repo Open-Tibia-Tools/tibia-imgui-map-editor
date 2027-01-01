@@ -31,6 +31,7 @@
 #include "UI/Windows/IngameBoxWindow.h"
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace BrushActivationRotationTests {
 
@@ -39,31 +40,32 @@ using namespace MapEditor;
 using namespace MapEditor::Core;
 using MapEditor::Domain::Selection::SelectionEntry;
 
-inline void addRotatableItemType(Services::ClientDataService &cd, uint16_t id,
-                                 uint16_t rotateTo) {
+inline void addRotatableItemType(std::vector<Domain::ItemType> &items,
+                                 uint16_t id, uint16_t rotateTo) {
   Domain::ItemType type;
   type.server_id = id;
   type.client_id = id;
   type.group = Domain::ItemGroup::None;
   type.flags = Domain::ItemFlag::Rotatable;
   type.rotateTo = rotateTo;
-  cd.getItemTypes().push_back(std::move(type));
+  items.push_back(std::move(type));
 }
 
 inline void runAll() {
   Services::ClientDataService cd;
+  std::vector<Domain::ItemType> items;
   {
     Domain::ItemType ground;
     ground.server_id = 100;
     ground.client_id = 100;
     ground.group = Domain::ItemGroup::Ground;
-    cd.getItemTypes().push_back(std::move(ground));
+    items.push_back(std::move(ground));
   }
-  addRotatableItemType(cd, 1650, 1651);
-  addRotatableItemType(cd, 1651, 1652);
-  addRotatableItemType(cd, 1652, 1653);
-  addRotatableItemType(cd, 1653, 1650);
-  cd.rebuildItemIndexes();
+  addRotatableItemType(items, 1650, 1651);
+  addRotatableItemType(items, 1651, 1652);
+  addRotatableItemType(items, 1652, 1653);
+  addRotatableItemType(items, 1653, 1650);
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);

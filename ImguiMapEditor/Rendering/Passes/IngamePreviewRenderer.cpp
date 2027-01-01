@@ -44,7 +44,7 @@ Services::ViewSettings IngamePreviewRenderer::makeCleanPreviewSettings() noexcep
 IngamePreviewRenderer::IngamePreviewRenderer(
     GpuDevice &device, GpuPipelineCache &pipelines, GpuStagingRing &staging,
     SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
-    Services::ClientDataService *client_data)
+    const Services::ClientDataService *client_data)
     : device_(device), pipelines_(pipelines), staging_(staging),
       sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
       floor_calculator_(client_data),

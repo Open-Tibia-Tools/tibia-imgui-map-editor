@@ -19,6 +19,7 @@
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "UI/Helpers/PaletteGridModel.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <chrono>
@@ -123,17 +124,18 @@ void testDogEarAndCategoryLabels() {
 
 void testDisplayMetaResolution() {
   ClientDataService clientData;
+  std::vector<ItemType> items;
   auto pushItem = [&](uint16_t sid, uint16_t cid, std::string name,
                       ItemFlag flag = ItemFlag::None) {
     ItemType it;
     it.server_id = sid; it.client_id = cid; it.name = std::move(name);
     if (flag != ItemFlag::None) it.flags = it.flags | flag;
-    clientData.getItemTypes().push_back(std::move(it));
+    items.push_back(std::move(it));
   };
   pushItem(4526, 106, "grass");
   pushItem(1740, 2500, "lamp", ItemFlag::HookSouth);
   pushItem(5000, 5100, "");
-  clientData.rebuildItemIndexes();
+  clientData.setItems(std::move(items));
 
   RawBrush rawGrass(4526, clientData.getItemTypeByServerId(4526));
   require(rawGrass.getName() == "RAW:4526", "RawBrush::getName() must stay RAW:<id>");
@@ -178,16 +180,17 @@ void testDisplayMetaResolution() {
 
 void testFilterSortSeparatorsAndDragLock() {
   ClientDataService clientData;
+  std::vector<ItemType> items;
   auto addItem = [&](uint16_t sid, uint16_t cid, std::string name) {
     ItemType it;
     it.server_id = sid;
     it.client_id = cid;
     it.name = std::move(name);
-    clientData.getItemTypes().push_back(std::move(it));
+    items.push_back(std::move(it));
   };
   addItem(100, 9001, "stone"); addItem(200, 9002, "stone wall");
   addItem(300, 9003, "cobblestone road"); addItem(400, 9004, "oakwood table");
-  clientData.rebuildItemIndexes();
+  clientData.setItems(std::move(items));
 
   RawBrush bStone(100, clientData.getItemTypeByServerId(100));
   RawBrush bStoneWall(200, clientData.getItemTypeByServerId(200));
@@ -364,8 +367,7 @@ void testDecayResolutionAndCompositeBrushes() {
   ItemDefinitionResolver::normalizeResolvedItemTypes(items);
 
   ClientDataService clientData;
-  clientData.getItemTypes() = std::move(items);
-  clientData.rebuildItemIndexes();
+  clientData.setItems(std::move(items));
 
   const auto *it2001 = clientData.getItemTypeByServerId(2001);
   const auto *it2002 = clientData.getItemTypeByServerId(2002);
@@ -486,7 +488,7 @@ void testAppSettingsDefaultsAndRoundTrip() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PaletteGridModelTests) {
   try {
     testJustifiedGridGeometry();
     testDogEarAndCategoryLabels();

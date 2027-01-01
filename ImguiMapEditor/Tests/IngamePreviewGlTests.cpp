@@ -24,6 +24,7 @@
 #include "Tests/IngamePreviewFadeGlCases.h"
 #include "Tests/IngamePreviewParityGlCases.h"
 #include "Tests/TeleportPreviewGlCases.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -391,14 +392,17 @@ void testIsolationUndergroundLightingAndPresets(
   sm.syncLUTWithAtlas();
 
   Services::ClientDataService p_cd;
-  Domain::ItemType disguise_t, d_closed_t, d_open_t;
+  Domain::ItemType disguise_t, d_closed_t, d_open_t, mtn_t, wall_t;
   disguise_t.server_id = 105; disguise_t.client_id = 105; disguise_t.sprite_ids = {14};
   d_closed_t.server_id = 1209; d_closed_t.client_id = 1209; d_closed_t.group = Domain::ItemGroup::Door;
   d_closed_t.item_type = Domain::ItemTypeEnum::Door; d_closed_t.flags = Domain::ItemFlag::Unpassable; d_closed_t.sprite_ids = {11};
   d_open_t.server_id = 1211; d_open_t.client_id = 1211; d_open_t.group = Domain::ItemGroup::Door;
   d_open_t.item_type = Domain::ItemTypeEnum::Door; d_open_t.sprite_ids = {12};
-  p_cd.getItemTypes() = {white_g, disguise_t, d_closed_t, d_open_t};
-  p_cd.rebuildItemIndexes();
+  mtn_t.server_id = 919; mtn_t.client_id = 919; mtn_t.group = Domain::ItemGroup::Ground;
+  mtn_t.width = 2; mtn_t.height = 2; mtn_t.sprite_ids = {15, 15, 15, 15};
+  wall_t.server_id = 1050; wall_t.client_id = 1050; wall_t.flags = Domain::ItemFlag::AlwaysOnBottom;
+  wall_t.sprite_ids = {16};
+  p_cd.setItems({white_g, disguise_t, d_closed_t, d_open_t, mtn_t, wall_t});
   p_cd.registerDoorTogglePair(1209, 1211);
 
   Domain::ChunkedMap walk_map;
@@ -469,14 +473,6 @@ void testIsolationUndergroundLightingAndPresets(
   require(sm.preloadSprite(15) && sm.preloadSprite(16),
           "preloadSprite(15/16) failed");
   sm.syncLUTWithAtlas();
-  Domain::ItemType mtn_t, wall_t;
-  mtn_t.server_id = 919; mtn_t.client_id = 919; mtn_t.group = Domain::ItemGroup::Ground;
-  mtn_t.width = 2; mtn_t.height = 2; mtn_t.sprite_ids = {15, 15, 15, 15};
-  wall_t.server_id = 1050; wall_t.client_id = 1050; wall_t.flags = Domain::ItemFlag::AlwaysOnBottom;
-  wall_t.sprite_ids = {16};
-  p_cd.getItemTypes().push_back(mtn_t);
-  p_cd.getItemTypes().push_back(wall_t);
-  p_cd.rebuildItemIndexes();
   auto w_item = std::make_unique<Domain::Item>(1050);
   w_item->setType(p_cd.getItemTypeByServerId(1050));
   walk_map.getTile(100, 100, 7)->addItem(std::move(w_item));
@@ -531,8 +527,7 @@ void testShowCreaturesSuppression(TestSupport::GpuTestContext &ctx,
   railing_t.width = 2; railing_t.height = 2;
   railing_t.sprite_ids = {16, 16, 16, 16};
 
-  cd.getItemTypes() = {white_g, disguise_t, railing_t};
-  cd.rebuildItemIndexes();
+  cd.setItems({white_g, disguise_t, railing_t});
 
   IO::ClientItem orc_outfit{};
   orc_outfit.id = 50;
@@ -664,7 +659,7 @@ void testShowCreaturesSuppression(TestSupport::GpuTestContext &ctx,
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(IngamePreviewGlTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;

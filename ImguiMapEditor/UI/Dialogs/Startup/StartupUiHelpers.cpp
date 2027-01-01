@@ -17,7 +17,7 @@ namespace {
 
 constexpr uint32_t kOtbmVersionV5Raw = 4u;
 
-float calcTextWidth(std::string_view sv) {
+float calcStartupTextWidth(std::string_view sv) {
   if (sv.empty()) {
     return 0.0f;
   }
@@ -55,8 +55,8 @@ computeStartupCompatibility(const SelectedMapInfo &map_info,
                      (client_info.otbm_version == map_info.otbm_version);
 
   const bool is_proto_client =
-      Utils::equalsIgnoreCaseAscii(client_info.config_type, "PROTO") ||
-      Utils::equalsIgnoreCaseAscii(client_info.config_type, "Protobuf");
+      ::MapEditor::Utils::equalsIgnoreCaseAscii(client_info.config_type, "PROTO") ||
+      ::MapEditor::Utils::equalsIgnoreCaseAscii(client_info.config_type, "Protobuf");
   const bool proto_compat =
       is_proto_client && client_info.signatures_match &&
       IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
@@ -108,12 +108,12 @@ std::string ellipsizeTextToWidth(std::string_view text, float max_width,
   if (max_width <= 0.0f) {
     return "...";
   }
-  if (calcTextWidth(text) <= max_width) {
+  if (calcStartupTextWidth(text) <= max_width) {
     return std::string(text);
   }
 
   constexpr std::string_view kEllipsis = "...";
-  const float ellipsis_w = calcTextWidth(kEllipsis);
+  const float ellipsis_w = calcStartupTextWidth(kEllipsis);
   if (ellipsis_w >= max_width) {
     return std::string(kEllipsis);
   }
@@ -123,8 +123,10 @@ std::string ellipsizeTextToWidth(std::string_view text, float max_width,
     size_t hi = text.size();
     while (lo < hi) {
       const size_t mid = lo + (hi - lo + 1) / 2;
-      const size_t safe_len = MapEditor::Utils::utf8PrevCharBoundary(text, mid);
-      const float w = calcTextWidth(text.substr(0, safe_len)) + ellipsis_w;
+      const size_t safe_len =
+          ::MapEditor::Utils::utf8PrevCharBoundary(text, mid);
+      const float w =
+          calcStartupTextWidth(text.substr(0, safe_len)) + ellipsis_w;
       if (w <= max_width) {
         if (safe_len == lo) {
           break;
@@ -137,7 +139,7 @@ std::string ellipsizeTextToWidth(std::string_view text, float max_width,
         hi = mid - 1;
       }
     }
-    lo = MapEditor::Utils::utf8PrevCharBoundary(text, lo);
+    lo = ::MapEditor::Utils::utf8PrevCharBoundary(text, lo);
     std::string out(text.substr(0, lo));
     out += kEllipsis;
     return out;
@@ -149,14 +151,15 @@ std::string ellipsizeTextToWidth(std::string_view text, float max_width,
   size_t best_suffix = 0;
 
   for (size_t count = 1; count <= half_len; ++count) {
-    const size_t p_end = MapEditor::Utils::utf8PrevCharBoundary(text, count);
+    const size_t p_end =
+        ::MapEditor::Utils::utf8PrevCharBoundary(text, count);
     const size_t s_start =
-        MapEditor::Utils::utf8NextCharBoundary(text, text.size() - count);
+        ::MapEditor::Utils::utf8NextCharBoundary(text, text.size() - count);
     if (p_end >= s_start) {
       break;
     }
-    const float w = calcTextWidth(text.substr(0, p_end)) +
-                    calcTextWidth(text.substr(s_start));
+    const float w = calcStartupTextWidth(text.substr(0, p_end)) +
+                    calcStartupTextWidth(text.substr(s_start));
     if (w <= budget) {
       best_prefix = p_end;
       best_suffix = text.size() - s_start;
@@ -198,7 +201,7 @@ void renderStartupCardHeader(const char *title, std::string_view count_text,
   float count_h = line_h;
   if (!count_text.empty()) {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    count_w = calcTextWidth(count_text);
+    count_w = calcStartupTextWidth(count_text);
     count_h = ImGui::GetTextLineHeight();
   }
 
@@ -240,7 +243,7 @@ bool beginStartupInfoTable(const char *table_id) {
   float label_w = 112.0f;
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    const float text_w = calcTextWidth("Monster Spawn");
+    const float text_w = calcStartupTextWidth("Monster Spawn");
     const float icon_slot_w = std::max(18.0f, ImGui::GetFontSize() + 4.0f);
     label_w = std::max(112.0f, icon_slot_w + text_w + 10.0f);
   }

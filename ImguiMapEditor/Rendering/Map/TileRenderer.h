@@ -51,7 +51,7 @@ public:
 
   TileRenderer(SpriteBatch &sprite_batch,
                Services::SpriteManager &sprite_manager,
-               Services::ClientDataService *client_data,
+               const Services::ClientDataService *client_data,
                Services::ViewSettings *view_settings);
 
   /**
@@ -306,7 +306,7 @@ private:
   SpriteBatch &sprite_batch_;
   SpriteEmitter emitter_;
   Services::SpriteManager &sprite_manager_;
-  Services::ClientDataService *client_data_;
+  const Services::ClientDataService *client_data_;
   Services::ViewSettings *view_settings_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   Services::SecondaryClientHandle secondary_client_;

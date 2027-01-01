@@ -49,7 +49,7 @@ public:
                          const std::string &initialPalette = "");
   ~PaletteWindow();
 
-  void initialize(Services::ClientDataService *clientData,
+  void initialize(const Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   Brushes::BrushController *brushController,
                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
@@ -105,7 +105,7 @@ private:
                            const std::string &brushName);
   void syncActiveBrushSelection();
   [[nodiscard]] IHardcodedPalette *findHardcoded(std::string_view id) const;
-  [[nodiscard]] Domain::Tileset::Tileset *getTilesetAt(size_t index) const;
+  [[nodiscard]] Domain::Tileset::Tileset *getTilesetAt(size_t index);
   [[nodiscard]] std::optional<size_t>
   findTilesetIndexForBrush(const Brushes::IBrush *brush) const;
 
@@ -128,7 +128,7 @@ private:
   std::vector<std::unique_ptr<IHardcodedPalette>> hardcodedPalettes_;
   HardcodedPaletteContext hardcodedCtx_{};
 
-  Services::ClientDataService *clientData_ = nullptr;
+  const Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
   Core::ICanvasModeService *modeCoordinator_ = nullptr;

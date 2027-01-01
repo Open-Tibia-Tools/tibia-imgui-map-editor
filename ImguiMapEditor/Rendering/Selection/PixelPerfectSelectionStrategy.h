@@ -20,7 +20,7 @@ namespace MapEditor::Rendering {
 class PixelPerfectSelectionStrategy : public ISelectionStrategy {
 public:
   explicit PixelPerfectSelectionStrategy(
-      Services::ClientDataService *client_data);
+      const Services::ClientDataService *client_data);
 
   [[nodiscard]] Domain::Selection::SelectionEntry
   selectAt(const Domain::ChunkedMap *map, const Domain::Position &pos,
@@ -40,7 +40,7 @@ private:
 
   [[nodiscard]] int computeSearchRange(const SelectionPickContext &ctx) const;
 
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   mutable Rendering::SpriteAlphaMaskCache fallback_mask_cache_;
   mutable TilePartCollector::SearchRangeCache search_range_cache_{};
 };

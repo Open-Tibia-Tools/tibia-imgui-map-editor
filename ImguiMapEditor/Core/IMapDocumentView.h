@@ -35,7 +35,8 @@ public:
   // Map & document-scoped service access
   [[nodiscard]] virtual Domain::ChunkedMap *getMap() = 0;
   [[nodiscard]] virtual const Domain::ChunkedMap *getMap() const = 0;
-  [[nodiscard]] virtual Services::ClientDataService *getClientData() const = 0;
+  [[nodiscard]] virtual const Services::ClientDataService *
+  getClientData() const = 0;
   [[nodiscard]] virtual const Services::ViewSettings *
   getViewSettings() const noexcept = 0;
   [[nodiscard]] virtual Brushes::BrushSystem *

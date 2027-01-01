@@ -57,13 +57,13 @@ DoodadBrushPreviewProvider::makeCurrentStampKey() const {
       .customThicknessMod =
           brushSettings_ ? brushSettings_->getCustomThicknessMod() : 1.0f,
       .settingsRev = brushSettings_ ? brushSettings_->getRevision() : 0u,
-      .ctrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0,
+      .ctrlErase = (modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0,
   };
 }
 
 bool DoodadBrushPreviewProvider::checkSettingsChanged() const {
   const StampKey key = makeCurrentStampKey();
-  const bool forcePlace = Brushes::Modifiers::isForcePlace(modifiers_);
+  const bool forcePlace = ::MapEditor::Brushes::Modifiers::isForcePlace(modifiers_);
   const bool eraseLike =
       brushSettings_ && brushSettings_->getDoodadBrushEraseLike();
   const bool leaveUnique =
@@ -110,10 +110,10 @@ void DoodadBrushPreviewProvider::updateCursorPosition(
 }
 
 void DoodadBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
-  const bool prevForce = Brushes::Modifiers::isForcePlace(modifiers_);
-  const bool nextForce = Brushes::Modifiers::isForcePlace(modifiers);
-  const bool prevCtrl = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
-  const bool nextCtrl = (modifiers & Brushes::Modifiers::Ctrl) != 0;
+  const bool prevForce = ::MapEditor::Brushes::Modifiers::isForcePlace(modifiers_);
+  const bool nextForce = ::MapEditor::Brushes::Modifiers::isForcePlace(modifiers);
+  const bool prevCtrl = (modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0;
+  const bool nextCtrl = (modifiers & ::MapEditor::Brushes::Modifiers::Ctrl) != 0;
   modifiers_ = modifiers;
   if (prevForce != nextForce || prevCtrl != nextCtrl) {
     needsRegen_ = true;
@@ -172,7 +172,7 @@ void DoodadBrushPreviewProvider::ensureStampAndMaskCached() {
       (void)cachedFootprintMask_.set(0, 0, 0);
     }
   } else {
-    cachedRawStamp_ = Brushes::DoodadPlacementPlanner::generateRawStamp(
+    cachedRawStamp_ = ::MapEditor::Brushes::DoodadPlacementPlanner::generateRawStamp(
         brush_, brushSettings_, key.variation, key.seed);
     for (const auto &pt : cachedRawStamp_) {
       (void)cachedFootprintMask_.set(pt.relativePosition);
@@ -188,7 +188,7 @@ DoodadBrushPreviewProvider::getFootprintMask() const {
   if (!stampCacheValid_ || cachedFootprintMask_.empty()) {
     return std::nullopt;
   }
-  const bool ctrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
+  const bool ctrlErase = (modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0;
   return PreviewFootprintMaskView{
       .mask = &cachedFootprintMask_,
       .origin = anchor_,
@@ -227,11 +227,11 @@ void DoodadBrushPreviewProvider::invalidate() {
 }
 
 void DoodadBrushPreviewProvider::buildErasePreview() {
-  const Brushes::DoodadBrush::EraseOptions eraseOptions{
+  const ::MapEditor::Brushes::DoodadBrush::EraseOptions eraseOptions{
       .matchingBrushOnly = lastEraseLike_,
       .preserveComplexItems = lastLeaveUnique_,
   };
-  const Brushes::DoodadBrush::EraseOptions anyDoodadOpts{
+  const ::MapEditor::Brushes::DoodadBrush::EraseOptions anyDoodadOpts{
       .matchingBrushOnly = false,
       .preserveComplexItems = false,
   };
@@ -298,7 +298,7 @@ void DoodadBrushPreviewProvider::buildErasePreview() {
 void DoodadBrushPreviewProvider::buildPreview() {
   lastPreviewKey_ = makeCurrentStampKey();
   currentSeed_ = lastPreviewKey_.seed;
-  lastForcePlace_ = Brushes::Modifiers::isForcePlace(modifiers_);
+  lastForcePlace_ = ::MapEditor::Brushes::Modifiers::isForcePlace(modifiers_);
   lastEraseLike_ = brushSettings_ && brushSettings_->getDoodadBrushEraseLike();
   lastLeaveUnique_ =
       !brushSettings_ || brushSettings_->getEraserLeaveUniqueItems();
@@ -309,8 +309,8 @@ void DoodadBrushPreviewProvider::buildPreview() {
   if (lastPreviewKey_.ctrlErase) {
     buildErasePreview();
   } else {
-    Brushes::DoodadBrush::DoodadLayout clippedStamp;
-    const Brushes::DoodadBrush::DoodadLayout *stampToEval = &cachedRawStamp_;
+    ::MapEditor::Brushes::DoodadBrush::DoodadLayout clippedStamp;
+    const ::MapEditor::Brushes::DoodadBrush::DoodadLayout *stampToEval = &cachedRawStamp_;
     if (frameCtx_.detail_tier == Core::PreviewDetailTier::ViewportSpriteLod &&
         frameCtx_.has_viewport) {
       const int32_t minX = frameCtx_.viewport_bounds.min_x - 2;
@@ -327,7 +327,7 @@ void DoodadBrushPreviewProvider::buildPreview() {
       }
       stampToEval = &clippedStamp;
     }
-    const auto eval = Brushes::DoodadPlacementPlanner::evaluateRawStamp(
+    const auto eval = ::MapEditor::Brushes::DoodadPlacementPlanner::evaluateRawStamp(
         {.brush = brush_,
          .center = anchor_,
          .brushSettings = brushSettings_,

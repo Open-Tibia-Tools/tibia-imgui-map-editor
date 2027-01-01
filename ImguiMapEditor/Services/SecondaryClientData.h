@@ -6,6 +6,7 @@
 #include "IO/SprReader.h"
 #include "SecondaryClientConstants.h"
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -89,7 +90,9 @@ public:
     const IO::ISpriteSource* getSpriteSource() const { return sprite_source_.get(); }
     std::shared_ptr<IO::ISpriteSource> getSpriteSourceShared() const { return sprite_source_; }
 
-    size_t getItemCount() const { return item_store_.getItemTypes().size(); }
+    [[nodiscard]] size_t getItemCount() const noexcept {
+        return item_store_.getItemCount();
+    }
 
     void loadSettingsFromConfig(const ConfigService& config);
     void saveSettingsToConfig(ConfigService& config) const;

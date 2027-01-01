@@ -151,6 +151,7 @@ jobs:
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCMAKE_BUILD_TYPE=Release \
               -DTME_BUILD_BENCHMARKS=OFF \
+              -DTME_ENABLE_IPO=${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && 'ON' || 'OFF' }} \
               -DCMAKE_INSTALL_RPATH="\$ORIGIN:\$ORIGIN/lib" \
               -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON 2>&1 | tee "${log_file}"; then
               rm -f "${log_file}"
@@ -172,6 +173,12 @@ jobs:
           done
 
       - name: Build Tibia Map Editor
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: '1'
+          CCACHE_DEPEND: '1'
+          CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+          CCACHE_COMPILERCHECK: content
         run: cmake --build build --parallel
 
       - name: Run headless tests
@@ -205,6 +212,7 @@ jobs:
           fi
 
       - name: Show ccache stats
+        if: always()
         run: ccache --show-stats
 
       - name: Package Linux distribution
@@ -262,6 +270,9 @@ jobs:
 
     env:
       VCPKG_DEFAULT_TRIPLET: x64-windows
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: '1'
+      CCACHE_COMPRESS: '1'
       CCACHE_DEPEND: '1'
       CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
       CCACHE_COMPILERCHECK: content
@@ -340,6 +351,7 @@ jobs:
             cmake -S ImguiMapEditor -B build -G Ninja `
               -DCMAKE_BUILD_TYPE=Release `
               -DTME_BUILD_BENCHMARKS=OFF `
+              -DTME_ENABLE_IPO=${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && 'ON' || 'OFF' }} `
               -DCMAKE_CXX_COMPILER=cl `
               -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
               -DVCPKG_TARGET_TRIPLET=x64-windows `
@@ -373,6 +385,11 @@ jobs:
         run: |
           $env:SDL_HINT_GPU_DRIVER = 'direct3d12'
           ctest --test-dir build -L gpu -LE local_assets -j 1 --output-on-failure --no-tests=error
+
+      - name: Show ccache stats
+        if: always()
+        shell: pwsh
+        run: ccache --show-stats
 
       - name: Package Windows distribution
         shell: pwsh

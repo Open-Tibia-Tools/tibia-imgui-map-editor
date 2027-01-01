@@ -22,6 +22,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/CanaryNpcParityCases.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 
 #include <chrono>
 #include <cstdint>
@@ -95,8 +96,7 @@ void populateMinimalGround(ClientDataService &client_data,
   ground.client_id = ground_id;
   ground.group = ItemGroup::Ground;
   ground.name = "grass";
-  client_data.getItemTypes().push_back(ground);
-  client_data.rebuildItemIndexes();
+  client_data.setItems({ground});
 }
 
 void addGroundTile(ChunkedMap &map, const Position &pos,
@@ -582,7 +582,7 @@ void testOtbm5HeaderHybridSidecarsAndSpawnReader(const fs::path &root) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CanaryNpcParityTests) {
   try {
     TestHarness::ScopedTempDir tmp("canary_npc_parity");
     testTownCameraCenterParity(tmp.path);

@@ -19,6 +19,7 @@
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityEdgeCaseTests.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -712,7 +713,7 @@ void testTwoPassHollowGroundRimAndGrayRock() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(VisualSimilarityTests) {
     try {
         testUncachedReadsAndBasicVisualMatching();
         testTenStageSuggestionFilterAndSemanticFlags();

@@ -27,7 +27,8 @@ BrushSelectionState::~BrushSelectionState() noexcept {
 }
 
 void BrushSelectionState::bindContext(
-    Domain::ChunkedMap *map, Domain::IClientDataProvider *clientData) noexcept {
+    Domain::ChunkedMap *map,
+    const Domain::IClientDataProvider *clientData) noexcept {
   map_ = map;
   clientData_ = clientData;
 }
@@ -57,6 +58,21 @@ bool BrushSelectionState::isBrushSelectable(
   }
   return builtins_.owns(brush) ||
          (registry_ && registry_->getBrushId(brush) != InvalidBrushId);
+}
+
+IBrush *BrushSelectionState::resolveMutableBrush(const IBrush *brush) noexcept {
+  if (!brush) {
+    return nullptr;
+  }
+  if (auto *builtin = builtins_.findMutable(brush)) {
+    return builtin;
+  }
+  if (registry_) {
+    if (const BrushId id = registry_->getBrushId(brush); id != InvalidBrushId) {
+      return registry_->getBrushById(id);
+    }
+  }
+  return nullptr;
 }
 
 void BrushSelectionState::invalidateAll() {
@@ -481,11 +497,15 @@ bool BrushSelectionState::applyResolvedSelection(
   if (!selection.brush) {
     return false;
   }
-  applyBuiltinSelectionProperties(selection.brush, selection);
+  IBrush *mutableBrush = resolveMutableBrush(selection.brush);
+  if (!mutableBrush) {
+    return false;
+  }
+  applyBuiltinSelectionProperties(mutableBrush, selection);
   const int var = std::max(0, selection.variation);
   variations_.setVariationValue(var);
-  selection.brush->setVariation(static_cast<size_t>(var));
-  setBrush(selection.brush);
+  mutableBrush->setVariation(static_cast<size_t>(var));
+  setBrush(mutableBrush);
   return true;
 }
 
@@ -496,7 +516,7 @@ void BrushSelectionState::restoreSelectedBrushOnly(
   if (selection.rawItemId.has_value() && registry_) {
     restored = registry_->getOrCreateRAWBrush(*selection.rawItemId);
   } else if (isBrushSelectable(selection.brush)) {
-    restored = selection.brush;
+    restored = resolveMutableBrush(selection.brush);
   } else if (registry_ && !selection.displayName.empty()) {
     if (selection.creatureIsNpc.has_value()) {
       restored = registry_->getBrushForCreature(selection.displayName,

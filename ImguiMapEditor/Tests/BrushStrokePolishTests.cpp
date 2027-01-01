@@ -27,6 +27,7 @@
 #include "Services/Preview/PreviewService.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -460,7 +461,7 @@ void testDrawOnFloorBelow() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrushStrokePolishTests) {
   try {
     const fs::path dataRoot = fs::path(BRUSH_STROKE_POLISH_TESTS_SOURCE_DIR).parent_path() / "data";
     testSizeHotkeysAndToml(dataRoot);

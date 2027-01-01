@@ -4,12 +4,15 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/MapFormatProfile.h"
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
+#include <string>
 
 namespace MapEditor {
 
 namespace Core {
+class IFileDialogService;
 class IMapDocumentView;
 class ISessionHistoryView;
 namespace UserFeedback {
@@ -112,6 +115,14 @@ public:
   void setFeedbackSink(Core::UserFeedback::IFeedbackSink *feedback) noexcept {
     feedback_sink_ = feedback;
   }
+  void setFileDialogService(Core::IFileDialogService *service) noexcept {
+    file_dialog_service_ = service;
+  }
+
+  [[nodiscard]] static std::optional<std::string>
+  resolvePickedSidecarRelativePath(const std::filesystem::path &map_file_path,
+                                   const std::filesystem::path &picked_path,
+                                   std::string *out_error = nullptr);
 
   [[nodiscard]] bool open(const OpenContext &ctx);
 
@@ -162,11 +173,14 @@ private:
 
   bool open_ = false;
   bool converted_copy_dialog_pending_ = false;
+  bool sidecar_dialog_pending_ = false;
   SessionID session_id_ = 0;
   UI::MapPropertiesDialog *active_dialog_ = nullptr;
   const Services::ClientVersionRegistry *versions_ = nullptr;
+  Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
   Core::ScopedOwner feedback_owner_{};
+  Core::ScopedOwner sidecar_dialog_owner_{};
 
   SaveConvertedCopyForSessionCallback on_save_converted_copy_;
   FormatProfileChangedCallback on_format_profile_changed_;

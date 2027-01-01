@@ -183,6 +183,29 @@ public:
     plan_coordinator_.dismissPendingExecute();
   }
 
+private:
+  template <typename Fn> auto mutateRules(SessionID session_id, Fn &&fn) {
+    SessionState &s = getOrCreateSession(session_id);
+    auto result = std::forward<Fn>(fn)(s.rule_model);
+    using R = std::decay_t<decltype(result)>;
+    bool mutated = false;
+    if constexpr (std::is_same_v<R, bool>) {
+      mutated = result;
+    } else if constexpr (std::is_same_v<R, size_t>) {
+      mutated = result > 0u;
+    } else if constexpr (std::is_same_v<
+                             R, Services::Replace::ExternalDropResult>) {
+      mutated = result.mutated;
+    } else {
+      mutated = result.has_value();
+    }
+    if (mutated) {
+      markRulesChangedInternal(session_id, s, resolveBinding(session_id), true);
+    }
+    return result;
+  }
+
+public:
   // === Rule Mutations & Queries ===
 
   size_t addRulesWithSources(SessionID session_id,
@@ -434,27 +457,6 @@ public:
   }
 
 private:
-  template <typename Fn> auto mutateRules(SessionID session_id, Fn &&fn) {
-    SessionState &s = getOrCreateSession(session_id);
-    auto result = std::forward<Fn>(fn)(s.rule_model);
-    using R = std::decay_t<decltype(result)>;
-    bool mutated = false;
-    if constexpr (std::is_same_v<R, bool>) {
-      mutated = result;
-    } else if constexpr (std::is_same_v<R, size_t>) {
-      mutated = result > 0u;
-    } else if constexpr (std::is_same_v<
-                             R, Services::Replace::ExternalDropResult>) {
-      mutated = result.mutated;
-    } else {
-      mutated = result.has_value();
-    }
-    if (mutated) {
-      markRulesChangedInternal(session_id, s, resolveBinding(session_id), true);
-    }
-    return result;
-  }
-
   SessionState &getOrCreateSession(SessionID session_id);
   [[nodiscard]] ReplaceSessionBinding
   resolveBinding(SessionID session_id) const {

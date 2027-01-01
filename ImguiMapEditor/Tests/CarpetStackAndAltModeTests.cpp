@@ -16,6 +16,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -499,7 +500,7 @@ void testRebuildAroundGuardAndProtectWallsNoReroll(StackTestEnv &env) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CarpetStackAndAltModeTests) {
   try {
     StackTestEnv env;
     testIsEffectiveStackModeAndDefaultOnStacking(env);

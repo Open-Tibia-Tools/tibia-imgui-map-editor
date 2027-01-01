@@ -1,6 +1,7 @@
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/BuiltinBrushSet.h"
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
@@ -53,6 +54,7 @@
 #include "Services/TilesetService.h"
 #include "Core/KeyCodes.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Tests/TestEntry.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -61,6 +63,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 
 namespace fs = std::filesystem;
 
@@ -71,7 +74,7 @@ namespace fs = std::filesystem;
 #include "BrushSmokeFeatures.h"
 #include "BrushSmokeUndoDoor.h"
 
-int main() {
+TME_TEST_MAIN(BrushSmoke) {
   try {
     const fs::path sourceRoot = BRUSH_SMOKE_SOURCE_DIR;
     const fs::path dataPath = sourceRoot.parent_path() / "data" / "1098";
@@ -186,7 +189,7 @@ int main() {
             "Creature palette tileset unexpectedly contains raw-scale entries");
 
     size_t inspectedTilesetBrushes = 0;
-    for (const auto &tilesetPtr : tilesetService.getTilesetRegistry().getAllTilesets()) {
+    for (const auto *tilesetPtr : tilesetService.getTilesetRegistry().getAllTilesets()) {
       require(tilesetPtr != nullptr, "tileset registry contained a null tileset");
       for (const auto &entry : tilesetPtr->getEntries()) {
         if (!MapEditor::Domain::Tileset::isBrush(entry)) {
@@ -204,6 +207,155 @@ int main() {
     }
     require(inspectedTilesetBrushes > 0,
             "tileset post-load inspection did not visit any brush entries");
+
+    // Verify const registry/palette/builtin lookups preserve constness and
+    // Tileset::replaceEntries respects markDirty.
+    {
+      const auto &constTilesets = tilesetService.getTilesetRegistry();
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constTilesets.getAllTilesets())::value_type>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constTilesets.getTileset(
+                            creatureOthersTileset->getName()))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constTilesets.getTilesetBySourceFile(
+                            dataPath / "tilesets/creatures/Others.xml"))>>);
+      require(!constTilesets.getAllTilesets().empty() &&
+                  constTilesets.getTileset(creatureOthersTileset->getName()) !=
+                      nullptr &&
+                  constTilesets.getTilesetBySourceFile(
+                      dataPath / "tilesets/creatures/Others.xml") ==
+                      creatureOthersTileset,
+              "const TilesetRegistry lookups mismatch");
+
+      const auto &constPalettes = tilesetService.getPaletteRegistry();
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constPalettes.getAllPalettes())::value_type>>);
+      const auto *constCreaturePalette = constPalettes.getPalette("Creature");
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constCreaturePalette)>>);
+      require(constCreaturePalette != nullptr &&
+                  constPalettes.getAllPalettes().size() ==
+                      tilesetService.getPaletteRegistry().size(),
+              "const PaletteRegistry lookups mismatch");
+
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constCreaturePalette->getTilesets())::value_type>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constCreaturePalette->getTilesetAt(0))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constCreaturePalette->getTileset(
+                            creatureOthersTileset->getName()))>>);
+      require(constCreaturePalette->getTilesets().size() == 1u &&
+                  constCreaturePalette->getTilesetAt(0) ==
+                      creatureOthersTileset &&
+                  constCreaturePalette->getTileset(
+                      creatureOthersTileset->getName()) ==
+                      creatureOthersTileset,
+              "const Palette lookups mismatch");
+
+      const auto &constRegistry = registry;
+      const auto constAllBrushes = constRegistry.getAllBrushes();
+      const auto constNamedBrushes = constRegistry.getNamedBrushes();
+      require(!constAllBrushes.empty() && !constNamedBrushes.empty(),
+              "const BrushRegistry enumeration must be non-empty");
+      const auto *sampleBrush = constNamedBrushes.front();
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getBrush(sampleBrush->getName()))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getBrushForCreature("", false))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getBrushForCreatureAny(""))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getBrushForItem(0))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getBrushesForItem(0))::value_type>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getRegisteredBrushesForItem(0))::value_type>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getBrushById(
+                            constRegistry.getBrushId(sampleBrush)))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getBorderBrush(0))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constRegistry.getGroundBrushesUsingBorder(0))::value_type>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constAllBrushes)::value_type>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constNamedBrushes)::value_type>>);
+      require(constRegistry.getBrush(sampleBrush->getName()) == sampleBrush &&
+                  constRegistry.getBrushById(
+                      constRegistry.getBrushId(sampleBrush)) == sampleBrush &&
+                  constRegistry.getBrushForCreature("__missing__", false) ==
+                      nullptr &&
+                  constRegistry.getBrushForCreatureAny("__missing__") ==
+                      nullptr &&
+                  constRegistry.getBrushForItem(0) == nullptr &&
+                  constRegistry.getBrushesForItem(0).empty() &&
+                  constRegistry.getRegisteredBrushesForItem(0).empty() &&
+                  constRegistry.getBorderBrush(0) == nullptr &&
+                  constRegistry.getGroundBrushesUsingBorder(0).empty(),
+              "const BrushRegistry lookups mismatch");
+
+      const MapEditor::Brushes::BuiltinBrushSet constBuiltins;
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.getDoorBrushForType(
+                            DoorType::Normal))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.normalDoor())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.normalAltDoor())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.lockedDoor())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.questDoor())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.magicDoor())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.archway())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.window())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.hatchWindow())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.getFlagBrush(
+                            MapEditor::Domain::TileFlag::ProtectionZone))>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.pz())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.noPvp())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.noLogout())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.pvpZone())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.eraser())>>);
+      static_assert(std::is_const_v<std::remove_pointer_t<
+                        decltype(constBuiltins.optionalBorder())>>);
+      require(constBuiltins.getDoorBrushForType(DoorType::Normal) ==
+                      constBuiltins.normalDoor() &&
+                  constBuiltins.getFlagBrush(
+                      MapEditor::Domain::TileFlag::ProtectionZone) ==
+                      constBuiltins.pz() &&
+                  constBuiltins.pz() != nullptr &&
+                  constBuiltins.noPvp() != nullptr &&
+                  constBuiltins.noLogout() != nullptr &&
+                  constBuiltins.pvpZone() != nullptr &&
+                  constBuiltins.eraser() != nullptr &&
+                  constBuiltins.optionalBorder() != nullptr,
+              "const BuiltinBrushSet lookups mismatch");
+
+      MapEditor::Domain::Tileset::Tileset customTileset("ReplaceEntriesTest");
+      require(!customTileset.isDirty(), "new tileset should start clean");
+      customTileset.replaceEntries(
+          {MapEditor::Domain::Tileset::TilesetSeparator("A")}, false);
+      require(!customTileset.isDirty() && customTileset.size() == 1u,
+              "Tileset::replaceEntries(..., false) must not mark dirty");
+      customTileset.replaceEntries(
+          {MapEditor::Domain::Tileset::TilesetSeparator("B")});
+      require(customTileset.isDirty() && customTileset.size() == 1u,
+              "Tileset::replaceEntries(...) default must mark dirty");
+    }
 
     MapEditor::Services::Brushes::BorderLookupService borderLookup;
     MapEditor::Services::Brushes::WallLookupService wallLookup;

@@ -2,6 +2,7 @@
 #include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmItemAttrCodec.h"
 #include "OtbmFastOpaqueParser.h"
 #include <cstdint>
@@ -12,8 +13,6 @@
 namespace MapEditor::IO::OtbmFastDetail {
 namespace {
 
-constexpr uint8_t kNodeStart = 0xFE;
-constexpr uint8_t kNodeEnd = 0xFF;
 constexpr int kMaxContainerDepth = 256;
 
 } // namespace
@@ -265,7 +264,7 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
                             const Domain::EffectiveFormatRules &rules,
                             std::vector<uint8_t> &scratch,
                             std::vector<std::string> &warnings, int depth) {
-  while (cur < end && *cur == kNodeStart) {
+  while (cur < end && *cur == NODE_START) {
     if (depth >= kMaxContainerDepth) {
       appendOtbmWarning(warnings, "Container depth limit (" +
                                       std::to_string(kMaxContainerDepth) +
@@ -311,13 +310,13 @@ bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
       continue;
     }
 
-    if (cur < end && *cur == kNodeStart) {
+    if (cur < end && *cur == NODE_START) {
       if (!parseContainerChildren(cur, end, *child_item, otbm_ver, client_data,
                                   rules, scratch, warnings, depth + 1)) {
         return false;
       }
     }
-    if (cur >= end || *cur != kNodeEnd) {
+    if (cur >= end || *cur != NODE_END) {
       return false;
     }
     ++cur;

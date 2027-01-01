@@ -20,7 +20,8 @@ namespace MapEditor::Services::Preview {
 AutoborderBrushPreviewProvider::AutoborderBrushPreviewProvider(
     const ::MapEditor::Brushes::IBrush *brush,
     const ::MapEditor::Brushes::IBrushSettings *brushSettings,
-    const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
+    const Domain::ChunkedMap *map,
+    const ::MapEditor::Brushes::BrushRegistry *registry,
     const Domain::IClientDataProvider *clientData)
     : brush_(brush), brushSettings_(brushSettings), map_(map),
       registry_(registry), clientData_(clientData),
@@ -150,7 +151,8 @@ AutoborderBrushPreviewProvider::getFootprintMask() const {
 }
 
 void AutoborderBrushPreviewProvider::setLatchedAltReplace(
-    std::optional<Brushes::DrawContext::AltGroundReplaceState> state) {
+    std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
+        state) {
   if (!altReplaceEquals(latchedAltReplace_, state)) {
     latchedAltReplace_ = state;
     needsRegen_ = true;
@@ -172,17 +174,17 @@ AutoborderBrushPreviewProvider::resolveBuildMode() const {
   mode.brushType = brush_->getType();
   mode.expCfg =
       brushSettings_ ? &brushSettings_->getExperimentalAutoborder() : nullptr;
-  mode.isEraser = (mode.brushType == Brushes::BrushType::Eraser);
-  mode.isCtrl = (modifiers_ & Brushes::Modifiers::Ctrl) != 0u;
-  mode.isAlt = (modifiers_ & Brushes::Modifiers::Alt) != 0u;
-  mode.isShift = (modifiers_ & Brushes::Modifiers::Shift) != 0u;
+  mode.isEraser = (mode.brushType == ::MapEditor::Brushes::BrushType::Eraser);
+  mode.isCtrl = (modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0u;
+  mode.isAlt = (modifiers_ & ::MapEditor::Brushes::Modifiers::Alt) != 0u;
+  mode.isShift = (modifiers_ & ::MapEditor::Brushes::Modifiers::Shift) != 0u;
   mode.isEraseMode = mode.isCtrl;
   mode.isWallAltClick = (!mode.isEraseMode && !mode.isShift &&
-                         mode.brushType == Brushes::BrushType::Wall &&
+                         mode.brushType == ::MapEditor::Brushes::BrushType::Wall &&
                          mode.isAlt);
   mode.eraserTint =
       mode.isCtrl ? kEraserSuperFootprintColor : kEraserFootprintColor;
-  mode.drawOnFloorBelow = mode.brushType == Brushes::BrushType::Ground &&
+  mode.drawOnFloorBelow = mode.brushType == ::MapEditor::Brushes::BrushType::Ground &&
                           brushSettings_ &&
                           brushSettings_->isDrawOnFloorBelow() &&
                           !mode.isEraseMode && !mode.isAlt;
@@ -194,7 +196,7 @@ AutoborderBrushPreviewProvider::resolveBuildMode() const {
                          !mode.floorBelowActive &&
                          Autoborder::supportsDualGridBrush(brush_);
   mode.isTableAltReplace = !mode.isEraseMode && mode.isAlt &&
-                           mode.brushType == Brushes::BrushType::Table;
+                           mode.brushType == ::MapEditor::Brushes::BrushType::Table;
   return mode;
 }
 
@@ -213,9 +215,9 @@ AutoborderBrushPreviewProvider::buildPlacementIntent(
   intent.context.modifiers = modifiers_;
   intent.context.specialAction = mode.isWallAltClick;
   intent.context.forcePlace =
-      (mode.brushType == Brushes::BrushType::OptionalBorder)
-          ? ((modifiers_ & Brushes::Modifiers::Alt) != 0u)
-          : Brushes::Modifiers::isForcePlace(modifiers_);
+      (mode.brushType == ::MapEditor::Brushes::BrushType::OptionalBorder)
+          ? ((modifiers_ & ::MapEditor::Brushes::Modifiers::Alt) != 0u)
+          : ::MapEditor::Brushes::Modifiers::isForcePlace(modifiers_);
   intent.context.brushSettings = brushSettings_;
   intent.context.brushRegistry = registry_;
   intent.context.clientData = clientData_;
@@ -238,19 +240,20 @@ void AutoborderBrushPreviewProvider::planAndMaterializePreview(
       buildPlacementIntent(std::move(positions), mode);
   intent.skipFeathering = preFeathered;
 
-  Brushes::DrawContext::AltGroundReplaceState altReplace;
+  ::MapEditor::Brushes::DrawContext::AltGroundReplaceState altReplace;
   const bool useLatchedAlt =
       latchedAltReplace_.has_value() && latchedAltReplace_->active;
   const bool altReplaceActive =
       !mode.isEraseMode && !mode.borderArtActive &&
-      Brushes::Types::isGroundOrRawGroundBrush(brush_, clientData_) &&
+      ::MapEditor::Brushes::Types::isGroundOrRawGroundBrush(brush_,
+                                                            clientData_) &&
       (mode.isAlt || useLatchedAlt);
   if (altReplaceActive) {
     altReplace = useLatchedAlt
                      ? *latchedAltReplace_
-                     : Brushes::Types::captureAltGroundReplaceState(
+                     : ::MapEditor::Brushes::Types::captureAltGroundReplaceState(
                            registry_, map_->getTile(anchor_));
-    intent.context.modifiers |= Brushes::Modifiers::Alt;
+    intent.context.modifiers |= ::MapEditor::Brushes::Modifiers::Alt;
     intent.context.isDragging = true;
     intent.context.altReplace = &altReplace;
   }
@@ -258,7 +261,7 @@ void AutoborderBrushPreviewProvider::planAndMaterializePreview(
   const bool useDirectDraw =
       brushSettings_ &&
       (!brushSettings_->getAutoBorder() || !mode.previewBorder) &&
-      mode.brushType != Brushes::BrushType::OptionalBorder &&
+      mode.brushType != ::MapEditor::Brushes::BrushType::OptionalBorder &&
       !mode.borderArtActive;
   const bool structureProtectionActive =
       brush_->getTraits().supportsStructureProtection &&
@@ -267,7 +270,8 @@ void AutoborderBrushPreviewProvider::planAndMaterializePreview(
 
   engine_.planInto(*map_, intent, scratch_, diffsScratch_, true);
 
-  const auto *groundBrush = Brushes::asBrush<Brushes::GroundBrush>(brush_);
+  const auto *groundBrush =
+      ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::GroundBrush>(brush_);
   const std::vector<Domain::Position> sortedFootprint =
       AutoborderPreviewFootprintCache::buildSortedFootprintPositions(
           *map_, intent.positions, groundBrush,
@@ -277,16 +281,17 @@ void AutoborderBrushPreviewProvider::planAndMaterializePreview(
       .isEraser = mode.isEraser,
       .showFootprintOverlay = mode.isEraser || mode.isEraseMode,
       .isOptBorderDraw =
-          (mode.brushType == Brushes::BrushType::OptionalBorder) &&
+          (mode.brushType == ::MapEditor::Brushes::BrushType::OptionalBorder) &&
           !mode.isEraseMode,
       .isBorderArtDraw = mode.borderArtActive && !mode.isEraseMode,
       .emitNullAfterReplacement =
-          (mode.brushType == Brushes::BrushType::Border) && !mode.isEraseMode &&
-          !useDirectDraw,
+          (mode.brushType == ::MapEditor::Brushes::BrushType::Border) &&
+          !mode.isEraseMode && !useDirectDraw,
       .allowEmptyFallback =
           !mode.isEraseMode && !altReplaceActive && !mode.isTableAltReplace &&
           !mode.borderArtActive && !structureProtectionActive &&
-          (useDirectDraw || mode.brushType != Brushes::BrushType::Border),
+          (useDirectDraw ||
+           mode.brushType != ::MapEditor::Brushes::BrushType::Border),
       .footprintTint =
           mode.isEraser ? mode.eraserTint : kCtrlEraseFootprintColor,
   };
