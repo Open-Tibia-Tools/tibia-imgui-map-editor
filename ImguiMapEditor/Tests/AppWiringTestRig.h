@@ -42,6 +42,16 @@
 
 namespace MapEditor::TestSupport {
 
+struct AppWiringTestRigOptions {
+  std::chrono::milliseconds modal_delay =
+      AppLogic::OperationCoordinator::kDefaultDeferredOpenDelay;
+  AppLogic::OperationCoordinator::ClockFn clock_fn{};
+  std::filesystem::path shader_dir{};
+  bool init_gpu = false;
+  bool gpu_debug = true;
+  bool bind_mock_file_dialogs = true;
+};
+
 /**
  * Shared production wiring rig assembling the real Application collaborator
  * graph (UIFactory + SessionWiringService + CloseFlowCoordinator +
@@ -52,15 +62,7 @@ namespace MapEditor::TestSupport {
  * join before any collaborator unwinds.
  */
 struct AppWiringTestRig {
-  struct Options {
-    std::chrono::milliseconds modal_delay =
-        AppLogic::OperationCoordinator::kDefaultDeferredOpenDelay;
-    AppLogic::OperationCoordinator::ClockFn clock_fn{};
-    std::filesystem::path shader_dir{};
-    bool init_gpu = false;
-    bool gpu_debug = true;
-    bool bind_mock_file_dialogs = true;
-  };
+  using Options = AppWiringTestRigOptions;
 
   TestHarness::ScopedTempDir tmp;
   TempPlatformPaths platform_paths;

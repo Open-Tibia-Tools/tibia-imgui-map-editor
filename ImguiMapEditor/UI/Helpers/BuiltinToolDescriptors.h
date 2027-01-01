@@ -4,7 +4,9 @@
 #include "Domain/HotkeyActionIds.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace MapEditor::UI {
 
@@ -116,21 +118,37 @@ inline constexpr std::array<BuiltinToolKind, 14> kSettingsStandardToolOrder = {{
     BuiltinToolKind::DoorArchway,
 }};
 
+[[nodiscard]] inline constexpr std::optional<std::size_t>
+findBuiltinToolDescriptorIndex(BuiltinToolKind kind) noexcept {
+  for (std::size_t i = 0; i < kBuiltinToolDescriptors.size(); ++i) {
+    if (kBuiltinToolDescriptors[i].kind == kind) {
+      return i;
+    }
+  }
+  return std::nullopt;
+}
+
 [[nodiscard]] inline constexpr const BuiltinToolDescriptor *
 findBuiltinToolDescriptor(BuiltinToolKind kind) noexcept {
-  for (const auto &desc : kBuiltinToolDescriptors) {
-    if (desc.kind == kind) {
-      return &desc;
-    }
+  if (const auto idx = findBuiltinToolDescriptorIndex(kind)) {
+    return &kBuiltinToolDescriptors[*idx];
   }
   return nullptr;
 }
 
-[[nodiscard]] inline constexpr bool validateSettingsStandardTools() noexcept {
+[[nodiscard]] consteval bool validateSettingsStandardTools() noexcept {
   for (const BuiltinToolKind kind : kSettingsStandardToolOrder) {
-    const BuiltinToolDescriptor *desc = findBuiltinToolDescriptor(kind);
-    if (!desc || !desc->settings_icon_name || !desc->settings_button_id ||
-        !desc->settings_tooltip) {
+    const auto idx = findBuiltinToolDescriptorIndex(kind);
+    if (!idx.has_value()) {
+      return false;
+    }
+    const BuiltinToolDescriptor &desc = kBuiltinToolDescriptors[*idx];
+    if (desc.settings_icon_name == nullptr ||
+        desc.settings_icon_name[0] == '\0' ||
+        desc.settings_button_id == nullptr ||
+        desc.settings_button_id[0] == '\0' ||
+        desc.settings_tooltip == nullptr ||
+        desc.settings_tooltip[0] == '\0') {
       return false;
     }
   }
