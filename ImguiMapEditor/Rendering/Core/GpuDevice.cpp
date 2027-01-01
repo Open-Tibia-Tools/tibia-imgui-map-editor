@@ -15,6 +15,7 @@ GpuDevice::GpuDevice(GpuDevice &&other) noexcept
     : device_(std::exchange(other.device_, nullptr)),
       nearest_clamp_(std::move(other.nearest_clamp_)),
       linear_clamp_(std::move(other.linear_clamp_)),
+      atlas_mip_clamp_(std::move(other.atlas_mip_clamp_)),
       deferred_textures_(std::move(other.deferred_textures_)),
       frame_epoch_(std::exchange(other.frame_epoch_, 0u)) {}
 
@@ -24,6 +25,7 @@ GpuDevice &GpuDevice::operator=(GpuDevice &&other) noexcept {
     device_ = std::exchange(other.device_, nullptr);
     nearest_clamp_ = std::move(other.nearest_clamp_);
     linear_clamp_ = std::move(other.linear_clamp_);
+    atlas_mip_clamp_ = std::move(other.atlas_mip_clamp_);
     deferred_textures_ = std::move(other.deferred_textures_);
     frame_epoch_ = std::exchange(other.frame_epoch_, 0u);
   }
@@ -115,6 +117,19 @@ bool GpuDevice::createSharedSamplers() {
     return false;
   }
 
+  SDL_GPUSamplerCreateInfo atlas_mip_info = nearest_info;
+  atlas_mip_info.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+  atlas_mip_info.min_lod = 0.0f;
+  atlas_mip_info.max_lod = 5.0f;
+
+  atlas_mip_clamp_.reset(device_,
+                         SDL_CreateGPUSampler(device_, &atlas_mip_info));
+  if (!atlas_mip_clamp_) {
+    spdlog::error("GpuDevice: failed to create atlasMipClamp sampler: {}",
+                  SDL_GetError());
+    return false;
+  }
+
   return true;
 }
 
@@ -126,6 +141,7 @@ void GpuDevice::shutdown() noexcept {
 
   SDL_WaitForGPUIdle(device_);
   flushDeferredReleases();
+  atlas_mip_clamp_.reset();
   nearest_clamp_.reset();
   linear_clamp_.reset();
   SDL_DestroyGPUDevice(device_);

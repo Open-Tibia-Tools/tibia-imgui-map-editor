@@ -49,6 +49,9 @@ public:
   [[nodiscard]] SDL_GPUSampler *linearClamp() const noexcept {
     return linear_clamp_.get();
   }
+  [[nodiscard]] SDL_GPUSampler *atlasMipClamp() const noexcept {
+    return atlas_mip_clamp_.get();
+  }
 
   [[nodiscard]] bool uploadBufferImmediate(SDL_GPUBuffer *buffer,
                                            const void *data,
@@ -76,6 +79,7 @@ private:
   SDL_GPUDevice *device_ = nullptr;
   GpuSampler nearest_clamp_;
   GpuSampler linear_clamp_;
+  GpuSampler atlas_mip_clamp_;
   std::array<std::vector<GpuTextureHandle>, kDeferredRingSlots>
       deferred_textures_{};
   uint64_t frame_epoch_ = 0u;

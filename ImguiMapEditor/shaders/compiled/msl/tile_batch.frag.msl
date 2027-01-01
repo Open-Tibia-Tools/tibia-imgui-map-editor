@@ -93,337 +93,339 @@ struct main0_in
 fragment main0_out main0(main0_in in [[stage_in]], constant type_Uniforms& Uniforms [[buffer(0)]], texture2d_array<float> uTextureArray [[texture(0)]], sampler uTextureSampler [[sampler(0)]])
 {
     main0_out out = {};
-    float4 _574;
+    float4 _576;
     do
     {
-        uint _218 = in.in_var_TEXCOORD6 & 15u;
-        if (_218 != 0u)
+        float2 _218 = dfdx(in.in_var_TEXCOORD0);
+        float2 _219 = dfdy(in.in_var_TEXCOORD0);
+        uint _220 = in.in_var_TEXCOORD6 & 15u;
+        if (_220 != 0u)
         {
-            float4 _421;
-            uint _422;
+            float4 _423;
+            uint _424;
             do
             {
-                bool _238;
-                if (_218 >= 1u)
+                bool _240;
+                if (_220 >= 1u)
                 {
-                    _238 = _218 > 12u;
+                    _240 = _220 > 12u;
                 }
                 else
                 {
-                    _238 = true;
+                    _240 = true;
                 }
-                if (_238)
+                if (_240)
                 {
-                    _421 = float4(0.0);
-                    _422 = 0u;
+                    _423 = float4(0.0);
+                    _424 = 0u;
                     break;
                 }
-                bool _245;
-                if (_218 == 1u)
+                bool _247;
+                if (_220 == 1u)
                 {
-                    _245 = Uniforms.uShowHouses == 0;
+                    _247 = Uniforms.uShowHouses == 0;
                 }
                 else
                 {
-                    _245 = false;
+                    _247 = false;
                 }
-                if (_245)
+                if (_247)
                 {
-                    _421 = float4(0.0);
-                    _422 = 2u;
+                    _423 = float4(0.0);
+                    _424 = 2u;
                     break;
                 }
-                bool _252;
-                if (_218 == 3u)
+                bool _254;
+                if (_220 == 3u)
                 {
-                    _252 = Uniforms.uShowTowns == 0;
+                    _254 = Uniforms.uShowTowns == 0;
                 }
                 else
                 {
-                    _252 = false;
+                    _254 = false;
                 }
-                if (_252)
+                if (_254)
                 {
-                    _421 = float4(0.0);
-                    _422 = 2u;
+                    _423 = float4(0.0);
+                    _424 = 2u;
                     break;
                 }
-                bool _259;
-                if (_218 >= 5u)
+                bool _261;
+                if (_220 >= 5u)
                 {
-                    _259 = _218 <= 8u;
+                    _261 = _220 <= 8u;
                 }
                 else
                 {
-                    _259 = false;
+                    _261 = false;
                 }
-                bool _263;
-                if (_259)
+                bool _265;
+                if (_261)
                 {
-                    _263 = Uniforms.uShowTechnicalItems == 0;
+                    _265 = Uniforms.uShowTechnicalItems == 0;
                 }
                 else
                 {
-                    _263 = false;
+                    _265 = false;
                 }
-                if (_263)
+                if (_265)
                 {
-                    _421 = float4(0.0);
-                    _422 = 2u;
+                    _423 = float4(0.0);
+                    _424 = 2u;
                     break;
                 }
-                bool _270;
-                if (_218 != 9u)
+                bool _272;
+                if (_220 != 9u)
                 {
-                    _270 = _218 == 10u;
+                    _272 = _220 == 10u;
                 }
                 else
                 {
-                    _270 = true;
+                    _272 = true;
                 }
-                bool _274;
-                if (_270)
+                bool _276;
+                if (_272)
                 {
-                    _274 = Uniforms.uShowInvalidTiles == 0;
+                    _276 = Uniforms.uShowInvalidTiles == 0;
                 }
                 else
                 {
-                    _274 = false;
+                    _276 = false;
                 }
-                if (_274)
+                if (_276)
                 {
-                    _421 = float4(0.0);
-                    _422 = 2u;
+                    _423 = float4(0.0);
+                    _424 = 2u;
                     break;
                 }
-                bool _281;
-                if (_218 == 11u)
+                bool _283;
+                if (_220 == 11u)
                 {
-                    _281 = Uniforms.uShowInvalidZones == 0;
+                    _283 = Uniforms.uShowInvalidZones == 0;
                 }
                 else
                 {
-                    _281 = false;
+                    _283 = false;
                 }
-                if (_281)
+                if (_283)
                 {
-                    _421 = float4(0.0);
-                    _422 = 2u;
+                    _423 = float4(0.0);
+                    _424 = 2u;
                     break;
                 }
-                uint _284 = _218 - 1u;
-                int _292 = clamp(int(floor(in.in_var_TEXCOORD1.x * 32.0)), 0, 31);
-                int _298 = clamp(int(floor(in.in_var_TEXCOORD1.y * 32.0)), 0, 31);
-                bool _303;
-                if (_292 != 0)
+                uint _286 = _220 - 1u;
+                int _294 = clamp(int(floor(in.in_var_TEXCOORD1.x * 32.0)), 0, 31);
+                int _300 = clamp(int(floor(in.in_var_TEXCOORD1.y * 32.0)), 0, 31);
+                bool _305;
+                if (_294 != 0)
                 {
-                    _303 = _292 == 31;
+                    _305 = _294 == 31;
                 }
                 else
                 {
-                    _303 = true;
+                    _305 = true;
                 }
-                bool _308;
-                if (!_303)
+                bool _310;
+                if (!_305)
                 {
-                    _308 = _298 == 0;
-                }
-                else
-                {
-                    _308 = true;
-                }
-                bool _313;
-                if (!_308)
-                {
-                    _313 = _298 == 31;
+                    _310 = _300 == 0;
                 }
                 else
                 {
-                    _313 = true;
+                    _310 = true;
                 }
-                float4 _420;
-                if (_313)
+                bool _315;
+                if (!_310)
                 {
-                    _420 = float4(0.0500000007450580596923828125, 0.0500000007450580596923828125, 0.070000000298023223876953125, 0.980000019073486328125);
+                    _315 = _300 == 31;
                 }
                 else
                 {
-                    bool _321;
-                    if (_292 != 1)
+                    _315 = true;
+                }
+                float4 _422;
+                if (_315)
+                {
+                    _422 = float4(0.0500000007450580596923828125, 0.0500000007450580596923828125, 0.070000000298023223876953125, 0.980000019073486328125);
+                }
+                else
+                {
+                    bool _323;
+                    if (_294 != 1)
                     {
-                        _321 = _292 == 30;
+                        _323 = _294 == 30;
                     }
                     else
                     {
-                        _321 = true;
+                        _323 = true;
                     }
-                    bool _326;
-                    if (!_321)
+                    bool _328;
+                    if (!_323)
                     {
-                        _326 = _298 == 1;
-                    }
-                    else
-                    {
-                        _326 = true;
-                    }
-                    bool _331;
-                    if (!_326)
-                    {
-                        _331 = _298 == 30;
+                        _328 = _300 == 1;
                     }
                     else
                     {
-                        _331 = true;
+                        _328 = true;
                     }
-                    float4 _419;
-                    if (_331)
+                    bool _333;
+                    if (!_328)
                     {
-                        bool _335 = _298 != 1;
-                        bool _339;
-                        if (_335)
-                        {
-                            _339 = _292 == 1;
-                        }
-                        else
-                        {
-                            _339 = true;
-                        }
-                        bool _344;
-                        if (_335)
-                        {
-                            _344 = _292 == 1;
-                        }
-                        else
-                        {
-                            _344 = true;
-                        }
-                        _419 = float4(mix(_200[_284].xyz, float3(1.0), float3(_339 ? 0.64999997615814208984375 : 0.2999999821186065673828125)), _344 ? 0.849999964237213134765625 : 0.75);
+                        _333 = _300 == 30;
                     }
                     else
                     {
-                        bool _357;
-                        if (_298 >= 11)
+                        _333 = true;
+                    }
+                    float4 _421;
+                    if (_333)
+                    {
+                        bool _337 = _300 != 1;
+                        bool _341;
+                        if (_337)
                         {
-                            _357 = _298 <= 19;
+                            _341 = _294 == 1;
                         }
                         else
                         {
-                            _357 = false;
+                            _341 = true;
                         }
-                        bool _361;
-                        if (_357)
+                        bool _346;
+                        if (_337)
                         {
-                            _361 = _292 >= 2;
-                        }
-                        else
-                        {
-                            _361 = false;
-                        }
-                        bool _365;
-                        if (_361)
-                        {
-                            _365 = _292 <= 29;
+                            _346 = _294 == 1;
                         }
                         else
                         {
-                            _365 = false;
+                            _346 = true;
                         }
-                        float4 _418;
-                        if (_365)
+                        _421 = float4(mix(_200[_286].xyz, float3(1.0), float3(_341 ? 0.64999997615814208984375 : 0.2999999821186065673828125)), _346 ? 0.849999964237213134765625 : 0.75);
+                    }
+                    else
+                    {
+                        bool _359;
+                        if (_300 >= 11)
                         {
-                            int _369 = _298 - 12;
-                            bool _374;
-                            if (_369 >= 0)
+                            _359 = _300 <= 19;
+                        }
+                        else
+                        {
+                            _359 = false;
+                        }
+                        bool _363;
+                        if (_359)
+                        {
+                            _363 = _294 >= 2;
+                        }
+                        else
+                        {
+                            _363 = false;
+                        }
+                        bool _367;
+                        if (_363)
+                        {
+                            _367 = _294 <= 29;
+                        }
+                        else
+                        {
+                            _367 = false;
+                        }
+                        float4 _420;
+                        if (_367)
+                        {
+                            int _371 = _300 - 12;
+                            bool _376;
+                            if (_371 >= 0)
                             {
-                                _374 = _369 < 7;
+                                _376 = _371 < 7;
                             }
                             else
                             {
-                                _374 = false;
+                                _376 = false;
                             }
-                            bool _384;
-                            if (_374)
+                            bool _386;
+                            if (_376)
                             {
-                                _384 = ((_199[_284][_369] >> (uint(_292) & 31u)) & 1u) != 0u;
-                            }
-                            else
-                            {
-                                _384 = false;
-                            }
-                            float4 _417;
-                            if (_384)
-                            {
-                                _417 = float4(1.0);
+                                _386 = ((_199[_286][_371] >> (uint(_294) & 31u)) & 1u) != 0u;
                             }
                             else
                             {
-                                bool _414;
-                                int _389 = -1;
+                                _386 = false;
+                            }
+                            float4 _419;
+                            if (_386)
+                            {
+                                _419 = float4(1.0);
+                            }
+                            else
+                            {
+                                bool _416;
+                                int _391 = -1;
                                 for (;;)
                                 {
-                                    if (_389 <= 1)
+                                    if (_391 <= 1)
                                     {
-                                        int _395 = _369 + _389;
-                                        bool _400;
-                                        if (_395 >= 0)
+                                        int _397 = _371 + _391;
+                                        bool _402;
+                                        if (_397 >= 0)
                                         {
-                                            _400 = _395 < 7;
+                                            _402 = _397 < 7;
                                         }
                                         else
                                         {
-                                            _400 = false;
+                                            _402 = false;
                                         }
-                                        bool _411;
-                                        if (_400)
+                                        bool _413;
+                                        if (_402)
                                         {
-                                            _411 = ((_199[_284][_395] >> (uint(_292 - 1) & 31u)) & 7u) != 0u;
+                                            _413 = ((_199[_286][_397] >> (uint(_294 - 1) & 31u)) & 7u) != 0u;
                                         }
                                         else
                                         {
-                                            _411 = false;
+                                            _413 = false;
                                         }
-                                        if (_411)
+                                        if (_413)
                                         {
-                                            _414 = true;
+                                            _416 = true;
                                             break;
                                         }
-                                        _389++;
+                                        _391++;
                                         continue;
                                     }
                                     else
                                     {
-                                        _414 = false;
+                                        _416 = false;
                                         break;
                                     }
                                 }
-                                _417 = select(_200[_284], float4(0.0500000007450580596923828125, 0.0500000007450580596923828125, 0.070000000298023223876953125, 0.980000019073486328125), bool4(_414));
+                                _419 = select(_200[_286], float4(0.0500000007450580596923828125, 0.0500000007450580596923828125, 0.070000000298023223876953125, 0.980000019073486328125), bool4(_416));
                             }
-                            _418 = _417;
+                            _420 = _419;
                         }
                         else
                         {
-                            _418 = _200[_284];
+                            _420 = _200[_286];
                         }
-                        _419 = _418;
+                        _421 = _420;
                     }
-                    _420 = _419;
+                    _422 = _421;
                 }
-                _421 = _420;
-                _422 = 1u;
+                _423 = _422;
+                _424 = 1u;
                 break;
             } while(false);
-            if (_422 == 2u)
+            if (_424 == 2u)
             {
                 discard_fragment();
             }
-            if (_422 == 1u)
+            if (_424 == 1u)
             {
-                float4 _432 = (_421 * in.in_var_TEXCOORD2) * Uniforms.uGlobalTint;
-                if (_432.w < 0.00999999977648258209228515625)
+                float4 _434 = (_423 * in.in_var_TEXCOORD2) * Uniforms.uGlobalTint;
+                if (_434.w < 0.00999999977648258209228515625)
                 {
                     discard_fragment();
                 }
-                _574 = _432;
+                _576 = _434;
                 break;
             }
         }
@@ -433,125 +435,124 @@ fragment main0_out main0(main0_in in [[stage_in]], constant type_Uniforms& Unifo
         }
         if (in.in_var_TEXCOORD5 < 0.5)
         {
-            float4 _448 = (Uniforms.uPlaceholderColor * in.in_var_TEXCOORD2) * Uniforms.uGlobalTint;
-            if (_448.w < 0.00999999977648258209228515625)
+            float4 _450 = (Uniforms.uPlaceholderColor * in.in_var_TEXCOORD2) * Uniforms.uGlobalTint;
+            if (_450.w < 0.00999999977648258209228515625)
             {
                 discard_fragment();
             }
-            _574 = _448;
+            _576 = _450;
             break;
         }
-        uint3 _457 = uint3(uTextureArray.get_width(), uTextureArray.get_height(), uTextureArray.get_array_size());
-        float2 _463 = float2(0.5) / float2(float(_457.x), float(_457.y));
-        float2 _467 = precise::min(in.in_var_TEXCOORD3.xy, in.in_var_TEXCOORD3.zw) + _463;
-        float2 _469 = precise::max(in.in_var_TEXCOORD3.xy, in.in_var_TEXCOORD3.zw) - _463;
-        float3 _476 = float3(fast::clamp(float3(in.in_var_TEXCOORD0, in.in_var_TEXCOORD4).xy, precise::min(_467, _469), precise::max(_467, _469)), in.in_var_TEXCOORD4);
-        float4 _480 = uTextureArray.sample(uTextureSampler, _476.xy, uint(rint(_476.z)));
-        float4 _484 = (_480 * in.in_var_TEXCOORD2) * Uniforms.uGlobalTint;
-        if (_484.w < 0.00999999977648258209228515625)
+        uint3 _459 = uint3(uTextureArray.get_width(), uTextureArray.get_height(), uTextureArray.get_array_size());
+        float2 _465 = float2(0.5) / float2(float(_459.x), float(_459.y));
+        float2 _469 = precise::min(in.in_var_TEXCOORD3.xy, in.in_var_TEXCOORD3.zw) + _465;
+        float2 _471 = precise::max(in.in_var_TEXCOORD3.xy, in.in_var_TEXCOORD3.zw) - _465;
+        float3 _478 = float3(fast::clamp(float3(in.in_var_TEXCOORD0, in.in_var_TEXCOORD4).xy, precise::min(_469, _471), precise::max(_469, _471)), in.in_var_TEXCOORD4);
+        float4 _486 = (uTextureArray.sample(uTextureSampler, _478.xy, uint(rint(_478.z)), gradient2d(_218, _219)) * in.in_var_TEXCOORD2) * Uniforms.uGlobalTint;
+        if (_486.w < 0.00999999977648258209228515625)
         {
             discard_fragment();
         }
-        bool _507 = ((in.in_var_TEXCOORD6 & 16u) == 0u) ? ((in.in_var_TEXCOORD6 & 32u) != 0u) : true;
-        bool _513;
+        bool _509 = ((in.in_var_TEXCOORD6 & 16u) == 0u) ? ((in.in_var_TEXCOORD6 & 32u) != 0u) : true;
+        bool _515;
         if ((Uniforms.uShowHouses != 0) ? ((in.in_var_TEXCOORD6 & 128u) != 0u) : false)
         {
-            _513 = in.in_var_TEXCOORD7 != 0u;
+            _515 = in.in_var_TEXCOORD7 != 0u;
         }
         else
         {
-            _513 = false;
+            _515 = false;
         }
-        bool _521;
-        if (_513)
+        bool _523;
+        if (_515)
         {
-            bool _520;
-            if (!_507)
+            bool _522;
+            if (!_509)
             {
-                _520 = Uniforms.uExtHouseShader != 0;
+                _522 = Uniforms.uExtHouseShader != 0;
             }
             else
             {
-                _520 = true;
+                _522 = true;
             }
-            _521 = _520;
+            _523 = _522;
         }
         else
         {
-            _521 = false;
+            _523 = false;
         }
-        float4 _550;
-        if (_521)
+        float4 _552;
+        if (_523)
         {
-            bool _528;
+            bool _530;
             if (Uniforms.uCurrentHouseId != 0u)
             {
-                _528 = in.in_var_TEXCOORD7 == Uniforms.uCurrentHouseId;
+                _530 = in.in_var_TEXCOORD7 == Uniforms.uCurrentHouseId;
             }
             else
             {
-                _528 = false;
+                _530 = false;
             }
-            float4 _530 = select(float4(0.20000000298023223876953125, 0.64999997615814208984375, 0.949999988079071044921875, 0.3400000035762786865234375), float4(0.2199999988079071044921875, 0.89999997615814208984375, 0.319999992847442626953125, 0.37999999523162841796875), bool4(_528));
-            float4 _549;
-            if (_507)
+            float4 _532 = select(float4(0.20000000298023223876953125, 0.64999997615814208984375, 0.949999988079071044921875, 0.3400000035762786865234375), float4(0.2199999988079071044921875, 0.89999997615814208984375, 0.319999992847442626953125, 0.37999999523162841796875), bool4(_530));
+            float4 _551;
+            if (_509)
             {
-                float3 _538 = mix(_484.xyz, _530.xyz, float3(_530.w));
-                _549 = float4(_538.x, _538.y, _538.z, _484.w);
+                float3 _540 = mix(_486.xyz, _532.xyz, float3(_532.w));
+                _551 = float4(_540.x, _540.y, _540.z, _486.w);
             }
             else
             {
-                float3 _547 = mix(_484.xyz, _530.xyz * 0.550000011920928955078125, float3(precise::min(0.949999988079071044921875, _530.w * 1.39999997615814208984375)));
-                _549 = float4(_547.x, _547.y, _547.z, _484.w);
+                float3 _549 = mix(_486.xyz, _532.xyz * 0.550000011920928955078125, float3(precise::min(0.949999988079071044921875, _532.w * 1.39999997615814208984375)));
+                _551 = float4(_549.x, _549.y, _549.z, _486.w);
             }
-            _550 = _549;
+            _552 = _551;
         }
         else
         {
-            _550 = _484;
+            _552 = _486;
         }
-        bool _560;
+        bool _562;
         if ((Uniforms.uShowBlocking != 0) ? ((in.in_var_TEXCOORD6 & 64u) != 0u) : false)
         {
-            bool _559;
-            if (!_507)
+            bool _561;
+            if (!_509)
             {
-                _559 = Uniforms.uExtPathingShader != 0;
+                _561 = Uniforms.uExtPathingShader != 0;
             }
             else
             {
-                _559 = true;
+                _561 = true;
             }
-            _560 = _559;
+            _562 = _561;
         }
         else
         {
-            _560 = false;
+            _562 = false;
         }
-        float4 _573;
-        if (_560)
+        float4 _575;
+        if (_562)
         {
-            float4 _572;
-            if (_507)
+            float4 _574;
+            if (_509)
             {
-                float3 _567 = mix(_550.xyz, float3(1.0, 0.1599999964237213134765625, 0.1599999964237213134765625), float3(0.36000001430511474609375));
-                _572 = float4(_567.x, _567.y, _567.z, _550.w);
+                float3 _569 = mix(_552.xyz, float3(1.0, 0.1599999964237213134765625, 0.1599999964237213134765625), float3(0.36000001430511474609375));
+                _574 = float4(_569.x, _569.y, _569.z, _552.w);
             }
             else
             {
-                float3 _570 = mix(_550.xyz, float3(0.550000011920928955078125, 0.087999999523162841796875, 0.087999999523162841796875), float3(0.504000008106231689453125));
-                _572 = float4(_570.x, _570.y, _570.z, _550.w);
+                float3 _572 = mix(_552.xyz, float3(0.550000011920928955078125, 0.087999999523162841796875, 0.087999999523162841796875), float3(0.504000008106231689453125));
+                _574 = float4(_572.x, _572.y, _572.z, _552.w);
             }
-            _573 = _572;
+            _575 = _574;
         }
         else
         {
-            _573 = _550;
+            _575 = _552;
         }
-        _574 = _573;
+        _576 = _575;
         break;
     } while(false);
-    out.out_var_SV_Target0 = _574;
+    out.out_var_SV_Target0 = _576;
     return out;
 }
 
