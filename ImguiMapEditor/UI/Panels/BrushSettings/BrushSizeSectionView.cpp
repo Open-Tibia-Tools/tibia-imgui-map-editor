@@ -6,8 +6,6 @@
 #include "UI/Helpers/BrushToolOptionsModel.h"
 #include "UI/Utils/IconTextureCache.h"
 #include "UI/Utils/ImGuiTexture.h"
-#include <cstddef>
-#include <format>
 #include <imgui.h>
 #include <string>
 
@@ -31,10 +29,10 @@ void popActiveGreenIf(bool active) {
   }
 }
 
-bool renderPresetIconButton(const char *id, const UI::IconTextureCache *cache,
-                            const std::string &iconName,
-                            const char *fallbackText, const ImVec2 &size,
-                            bool active, const char *tooltip) {
+bool renderShapeIconButton(const char *id, const UI::IconTextureCache *cache,
+                           const std::string &iconName,
+                           const char *fallbackText, const ImVec2 &size,
+                           bool active, const char *tooltip) {
   ImGui::PushID(id);
   pushActiveGreenIf(active);
   bool clicked = false;
@@ -73,54 +71,28 @@ void BrushSizeSectionView::render(Services::BrushSettingsService &service,
   }
 
   const float frameH = ImGui::GetFrameHeight();
-  renderShapeAndPresetButtons(service, iconCache, frameH);
+  renderShapeButtons(service, iconCache, frameH);
   renderAxisSliders(service, frameH);
 }
 
-void BrushSizeSectionView::renderShapeAndPresetButtons(
+void BrushSizeSectionView::renderShapeButtons(
     Services::BrushSettingsService &service,
     const UI::IconTextureCache *iconCache, float btnSize) const {
   const ImVec2 iconBtnSize(btnSize, btnSize);
   const auto shape = service.getBrushShape();
-  const bool exact = service.isExactBrushSize();
-  const int activePreset = service.getStandardSize();
 
-  if (renderPresetIconButton("shape_square", iconCache, "rectangular_4",
-                             ICON_FA_SQUARE, iconBtnSize,
-                             shape == Services::BrushShape::Square,
-                             "Square brush shape")) {
+  if (renderShapeIconButton("shape_square", iconCache, "rectangular_4",
+                            ICON_FA_SQUARE, iconBtnSize,
+                            shape == Services::BrushShape::Square,
+                            "Square brush shape")) {
     service.setBrushShape(Services::BrushShape::Square);
   }
   ImGui::SameLine();
-  if (renderPresetIconButton("shape_circle", iconCache, "circular_4",
-                             ICON_FA_CIRCLE, iconBtnSize,
-                             shape == Services::BrushShape::Circle,
-                             "Circular brush shape")) {
+  if (renderShapeIconButton("shape_circle", iconCache, "circular_4",
+                            ICON_FA_CIRCLE, iconBtnSize,
+                            shape == Services::BrushShape::Circle,
+                            "Circular brush shape")) {
     service.setBrushShape(Services::BrushShape::Circle);
-  }
-
-  // 7 legacy size preset buttons ({0, 1, 2, 4, 6, 8, 11})
-  const auto presets =
-      Services::BrushSettingsService::getStandardSizeProgression();
-  const char *prefix =
-      (shape == Services::BrushShape::Circle) ? "circular_" : "rectangular_";
-  for (size_t i = 0; i < presets.size(); ++i) {
-    if (i > 0) {
-      ImGui::SameLine();
-    }
-    const int preset = presets[i];
-    const std::string id = std::format("preset_{}", i);
-    const std::string iconName = std::format("{}{}", prefix, i + 1);
-    const std::string fallback = std::to_string(i + 1);
-    const std::string tip =
-        std::format("Size preset {} (radius {})", i + 1, preset);
-    const bool isActive = !exact && (activePreset == preset);
-    if (renderPresetIconButton(id.c_str(), iconCache, iconName,
-                               fallback.c_str(), iconBtnSize, isActive,
-                               tip.c_str())) {
-      service.setExactBrushSize(false);
-      service.setStandardSize(preset);
-    }
   }
 }
 

@@ -15,8 +15,8 @@ class IconTextureCache;
 namespace MapEditor::UI::Panels {
 
 /**
- * Renders the "Size" section (shape toggles, legacy preset buttons, and
- * exact/aspect-locked X/Y sliders) inside BrushSettingsPanel.
+ * Renders the "Size" section (shape toggles and exact/aspect-locked X/Y
+ * sliders) inside BrushSettingsPanel.
  */
 class BrushSizeSectionView {
 public:
@@ -25,9 +25,9 @@ public:
               const UI::IconTextureCache *iconCache) const;
 
 private:
-  void renderShapeAndPresetButtons(Services::BrushSettingsService &service,
-                                   const UI::IconTextureCache *iconCache,
-                                   float btnSize) const;
+  void renderShapeButtons(Services::BrushSettingsService &service,
+                          const UI::IconTextureCache *iconCache,
+                          float btnSize) const;
   void renderAxisSliders(Services::BrushSettingsService &service,
                          float btnSize) const;
 };
