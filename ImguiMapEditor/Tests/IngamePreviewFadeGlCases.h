@@ -380,8 +380,7 @@ void runLightToggleAndSwimmingGl(
   water_t.group = Domain::ItemGroup::Ground; water_t.flags = Domain::ItemFlag::FullTile;
   water_t.sprite_ids = {13};
 
-  cd.getItemTypes() = {ground_t, lamp_off_t, lamp_on_t, water_t};
-  cd.rebuildItemIndexes();
+  cd.setItems({ground_t, lamp_off_t, lamp_on_t, water_t});
   Domain::PreviewInteractionConfig gl_cfg;
   gl_cfg.server_ids.light_pairs = {{2037, 2038}};
   gl_cfg.server_ids.swim_grounds = {4820};

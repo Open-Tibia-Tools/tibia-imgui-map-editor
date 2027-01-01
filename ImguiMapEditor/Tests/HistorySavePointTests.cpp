@@ -370,14 +370,12 @@ void testCancelledBrushStrokeLeavesCleanMapClean() {
     grass.server_id = 100u;
     grass.client_id = 100u;
     grass.group = ItemGroup::Ground;
-    cd.getItemTypes().push_back(grass);
 
     ItemType stone;
     stone.server_id = 500u;
     stone.client_id = 500u;
     stone.group = ItemGroup::None;
-    cd.getItemTypes().push_back(stone);
-    cd.rebuildItemIndexes();
+    cd.setItems({grass, stone});
   }
 
   Brushes::BrushRegistry reg;

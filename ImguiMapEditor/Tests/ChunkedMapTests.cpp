@@ -115,10 +115,34 @@ void testChunkPodiumCountAndContainerAccessor() {
               plain_item.getContainerItems().empty() &&
               !plain_item.hasExtendedAttributes(),
           "getContainerItems() const must not allocate ExtendedAttributes");
-  plain_item.mutableContainerItems().push_back(std::make_unique<Item>(2148));
+  plain_item.insertContainerItem(0, nullptr);
+  auto empty_taken = plain_item.takeContainerItems();
+  require(empty_taken.empty() && !plain_item.hasExtendedAttributes(),
+          "insertContainerItem(0, nullptr) and takeContainerItems() on plain item must not allocate extended_");
+
+  plain_item.addContainerItem(std::make_unique<Item>(2148));
   require(plain_item.hasExtendedAttributes() &&
               plain_item.getContainerItems().size() == 1u,
-          "mutableContainerItems() must allocate and store container children");
+          "addContainerItem() must allocate and store container children");
+  auto removed_child = plain_item.removeContainerItem(0);
+  require(removed_child != nullptr && removed_child->getServerId() == 2148u &&
+              !plain_item.hasExtendedAttributes(),
+          "removeContainerItem(0) must release extended_ when container becomes empty");
+
+  plain_item.addContainerItem(std::make_unique<Item>(2148));
+  const size_t erased_count = plain_item.eraseContainerItemsIf(
+      [](const std::unique_ptr<Item> &child) {
+        return child && child->getServerId() == 2148u;
+      });
+  require(erased_count == 1u && !plain_item.hasExtendedAttributes(),
+          "eraseContainerItemsIf() must release extended_ when container becomes empty");
+
+  plain_item.addContainerItem(std::make_unique<Item>(2148));
+  auto taken_children = plain_item.takeContainerItems();
+  require(taken_children.size() == 1u &&
+              taken_children[0]->getServerId() == 2148u &&
+              !plain_item.hasExtendedAttributes(),
+          "takeContainerItems() must release extended_ when container becomes empty");
 
   // 2. Chunk::podium_count_ / hasPodiumOutfits() across all tile & chunk mutations
   ChunkedMap map;
