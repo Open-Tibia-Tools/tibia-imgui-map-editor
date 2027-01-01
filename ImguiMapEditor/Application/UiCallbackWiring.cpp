@@ -166,6 +166,17 @@ void wireMapMenuCallbacks(const AppWiringContext &ctx) {
       dlgs->spawn_validator_dialog.open(true);
     }
   });
+  menu_bar->setRemoveUnreachableTilesCallback(
+      [tabs = ctx.tab_manager, dlgs]() {
+        if (!tabs || !dlgs) {
+          return;
+        }
+        if (auto *session = tabs->getActiveSession();
+            session && session->getMap()) {
+          dlgs->remove_unreachable_controller.open(
+              dlgs->remove_unreachable_dialog, session->getID());
+        }
+      });
   menu_bar->setParityValidatorCallback([dlgs]() {
     if (dlgs) {
       dlgs->map_parity_validator_controller.open();

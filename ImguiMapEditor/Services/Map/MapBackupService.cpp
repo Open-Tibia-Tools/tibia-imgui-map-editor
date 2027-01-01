@@ -1,5 +1,6 @@
 #include "Services/Map/MapBackupService.h"
 
+#include "Services/Map/MapSavingService.h"
 #include "Utils/PathUtf8.h"
 
 #include <chrono>
@@ -119,6 +120,68 @@ ArchiveBackupsResult MapBackupService::archiveTempBackups(
     }
     result.archived_paths.push_back(*dst);
   }
+  return result;
+}
+
+SnapshotResult MapBackupService::createSnapshot(const Domain::ChunkedMap &map,
+                                                const SnapshotOptions &options) {
+  SnapshotResult result;
+  if (options.source_path.empty()) {
+    result.skipped = true;
+    return result;
+  }
+
+  const std::string stem = Utils::fromUtf8Path(options.source_path.stem());
+  if (stem.empty()) {
+    result.error = std::format("Cannot determine backup name for '{}'.",
+                               Utils::fromUtf8Path(options.source_path));
+    return result;
+  }
+
+  const std::string ext = Utils::fromUtf8Path(options.source_path.extension());
+  const std::string tag =
+      options.operation_tag.empty() ? "backup" : std::string(options.operation_tag);
+  const std::string ts = options.timestamp.empty()
+                             ? formatBackupTimestamp()
+                             : std::string(options.timestamp);
+  const std::filesystem::path desired =
+      options.source_path.parent_path() /
+      Utils::toUtf8Path(std::format("{}_{}_{}{}", stem, tag, ts, ext));
+
+  const auto target = deduplicatePath(desired);
+  if (!target.has_value()) {
+    result.error = std::format("Failed to allocate unique backup path for '{}'.",
+                               Utils::fromUtf8Path(desired));
+    return result;
+  }
+
+  MapSavingService saver(options.client_data, options.zone_codecs);
+  const MapSaveResult save_res = saver.save(
+      *target, map,
+      MapSaveOptions{
+          .client_version = options.client_version,
+          .derive_fresh_sidecar_names = true,
+          .emit_empty_sidecars = false,
+          .always_make_backup = false,
+          .is_save_as = true,
+          .is_cancelled = options.is_cancelled,
+      });
+
+  if (save_res.cancelled) {
+    result.cancelled = true;
+    return result;
+  }
+  if (!save_res.success) {
+    result.error =
+        save_res.error.empty()
+            ? std::format("Failed to save backup map snapshot to '{}'.",
+                          Utils::fromUtf8Path(*target))
+            : save_res.error;
+    return result;
+  }
+
+  result.success = true;
+  result.backup_path = *target;
   return result;
 }
 

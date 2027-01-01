@@ -68,6 +68,7 @@ struct MenuBarCallbacks {
     ActionCallback on_edit_towns;
     ActionCallback on_map_properties;
     ActionCallback on_clean_invalid_items;
+    ActionCallback on_remove_unreachable_tiles;
     ActionCallback on_clean_invalid_zones;
     ActionCallback on_clear_invalid_houses;
     ActionCallback on_clean_house_items;

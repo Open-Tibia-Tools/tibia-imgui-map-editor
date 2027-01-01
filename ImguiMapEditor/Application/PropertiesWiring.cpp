@@ -134,6 +134,8 @@ void PropertiesWiring::cancelAll(DialogContainer *dialogs) {
   dialogs->browse_field_controller.cancel(&dialogs->browse_field);
   dialogs->map_properties_controller.cancel(&dialogs->map_properties);
   dialogs->bulk_spawn_controller.cancel(&dialogs->bulk_spawn_value);
+  dialogs->remove_unreachable_controller.cancelDialog(
+      &dialogs->remove_unreachable_dialog);
   dialogs->set_outfit.close();
   dialogs->spawn_validator_dialog.resetSessionState();
 }
@@ -148,6 +150,8 @@ void PropertiesWiring::cancelForTabSwitch(DialogContainer *dialogs) {
   dialogs->browse_field_controller.cancel(&dialogs->browse_field);
   dialogs->map_properties_controller.cancel(&dialogs->map_properties);
   dialogs->bulk_spawn_controller.cancel(&dialogs->bulk_spawn_value);
+  dialogs->remove_unreachable_controller.cancelDialog(
+      &dialogs->remove_unreachable_dialog);
 }
 
 void PropertiesWiring::cancelForSession(DialogContainer *dialogs,
@@ -164,6 +168,8 @@ void PropertiesWiring::cancelForSession(DialogContainer *dialogs,
                                                      &dialogs->map_properties);
   dialogs->bulk_spawn_controller.cancelIfSession(session_id,
                                                  &dialogs->bulk_spawn_value);
+  dialogs->remove_unreachable_controller.cancelDialogIfSession(
+      session_id, &dialogs->remove_unreachable_dialog);
   dialogs->search_clear_controller.cancelIfSession(session_id);
   dialogs->map_parity_validator_controller.detachSession(session_id);
   dialogs->spawn_validator_dialog.detachSession(session_id);

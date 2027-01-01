@@ -424,6 +424,7 @@ set(SERVICES_SOURCES
     Services/Map/MapOtbmLoadService.cpp
     Services/Map/MapMergeEntities.cpp
     Services/Map/MapCleanupService.cpp
+    Services/Map/UnreachableTilesService.cpp
     Services/Map/MapParityRules.cpp
     Services/Map/MapParityFixer.cpp
     Services/Map/MapParityValidator.cpp
@@ -530,6 +531,7 @@ set(UI_SOURCES
     UI/Dialogs/MapParityValidatorDialog.cpp
     UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/SpawnValidatorDialog.cpp
+    UI/Dialogs/RemoveUnreachableTilesDialog.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
     UI/Dialogs/Replace/ReplaceBrushSplitPane.cpp
@@ -750,6 +752,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/ImportMonstersController.cpp
     Presentation/Dialogs/ExportMinimapController.cpp
     Presentation/Dialogs/CleanupController.cpp
+    Presentation/Dialogs/RemoveUnreachableTilesController.cpp
     Presentation/Dialogs/SearchClearConfirmController.cpp
     Presentation/Dialogs/BulkSpawnDialogController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
@@ -1131,6 +1134,7 @@ add_tme_test(ServerParityMatrixTests Tests/ServerParityMatrixTests.cpp LABELS co
 add_tme_test(VisualParityTests Tests/VisualParityTests.cpp LABELS core rendering)
 add_tme_test(MapParityValidatorTests Tests/MapParityValidatorTests.cpp ENGINE_ONLY LABELS core services ui)
 add_tme_test(MapParityValidatorUiTests Tests/MapParityValidatorUiTests.cpp LABELS core services ui)
+add_tme_test(UnreachableTilesServiceTests Tests/UnreachableTilesServiceTests.cpp ENGINE_ONLY LABELS core services)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp ENGINE_ONLY LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp ENGINE_ONLY LABELS core io)
 add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp ENGINE_ONLY LABELS core io)

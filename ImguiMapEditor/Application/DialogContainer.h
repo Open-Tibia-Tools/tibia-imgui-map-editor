@@ -15,6 +15,7 @@
 #include "UI/Dialogs/Replace/OklabTuningDialog.h"
 #include "UI/Dialogs/Replace/ReplaceDialog.h"
 #include "UI/Dialogs/Replace/RuleNameDialog.h"
+#include "UI/Dialogs/RemoveUnreachableTilesDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "Presentation/Dialogs/BrowseFieldController.h"
 #include "Presentation/Dialogs/BrowseTileController.h"
@@ -27,6 +28,7 @@
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Presentation/Dialogs/CleanupController.h"
+#include "Presentation/Dialogs/RemoveUnreachableTilesController.h"
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 
 namespace MapEditor {
@@ -50,6 +52,7 @@ struct DialogContainer {
     UI::BrowseFieldDialog browse_field;
     UI::SetOutfitDialog set_outfit;
     UI::SpawnValidatorDialog spawn_validator_dialog;
+    UI::RemoveUnreachableTilesDialog remove_unreachable_dialog;
 
     // Search dialogs
     UI::Dialogs::FindItemDialog find_item;
@@ -72,6 +75,7 @@ struct DialogContainer {
     Presentation::ImportMapController import_controller;
     Presentation::ImportMonstersController import_monsters_controller;
     Presentation::CleanupController cleanup_controller;
+    Presentation::RemoveUnreachableTilesController remove_unreachable_controller;
     Presentation::SearchClearConfirmController search_clear_controller;
     Presentation::BulkSpawnDialogController bulk_spawn_controller;
     Presentation::MapParityValidatorController map_parity_validator_controller;

@@ -93,6 +93,7 @@ public:
     void setEditTownsCallback(ActionCallback cb) { callbacks_.on_edit_towns = std::move(cb); }
     void setMapPropertiesCallback(ActionCallback cb) { callbacks_.on_map_properties = std::move(cb); }
     void setCleanInvalidItemsCallback(ActionCallback cb) { callbacks_.on_clean_invalid_items = std::move(cb); }
+    void setRemoveUnreachableTilesCallback(ActionCallback cb) { callbacks_.on_remove_unreachable_tiles = std::move(cb); }
     void setCleanInvalidZonesCallback(ActionCallback cb) { callbacks_.on_clean_invalid_zones = std::move(cb); }
     void setClearInvalidHousesCallback(ActionCallback cb) { callbacks_.on_clear_invalid_houses = std::move(cb); }
     void setCleanHouseItemsCallback(ActionCallback cb) { callbacks_.on_clean_house_items = std::move(cb); }
