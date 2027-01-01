@@ -23,6 +23,7 @@
 
 namespace MapEditor::Rendering {
 class GpuDevice;
+class GpuStagingRing;
 }
 
 namespace MapEditor::Services {
@@ -70,17 +71,20 @@ public:
 
   class ScopedCopyPass {
   public:
-    ScopedCopyPass(SpriteManager &mgr, SDL_GPUCopyPass *copy_pass) noexcept
-        : mgr_(mgr), prev_(mgr.active_copy_pass_) {
-      mgr_.setActiveCopyPass(copy_pass);
+    ScopedCopyPass(SpriteManager &mgr, SDL_GPUCopyPass *copy_pass,
+                   Rendering::GpuStagingRing *staging_ring = nullptr)
+        : mgr_(mgr), prev_(mgr.active_copy_pass_),
+          prev_staging_(mgr.active_staging_ring_) {
+      mgr_.beginScopedCopyPass(copy_pass, staging_ring);
     }
-    ~ScopedCopyPass() { mgr_.setActiveCopyPass(prev_); }
+    ~ScopedCopyPass() { mgr_.endScopedCopyPass(prev_, prev_staging_); }
     ScopedCopyPass(const ScopedCopyPass &) = delete;
     ScopedCopyPass &operator=(const ScopedCopyPass &) = delete;
 
   private:
     SpriteManager &mgr_;
     SDL_GPUCopyPass *prev_ = nullptr;
+    Rendering::GpuStagingRing *prev_staging_ = nullptr;
   };
 
   // ========== BATCHED RENDERING API ==========
@@ -167,7 +171,11 @@ public:
   getInvalidItemPlaceholder(SDL_GPUCopyPass *copy_pass = nullptr);
 
 private:
-  void setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept;
+  void beginScopedCopyPass(SDL_GPUCopyPass *copy_pass,
+                           Rendering::GpuStagingRing *staging_ring);
+  void endScopedCopyPass(SDL_GPUCopyPass *prev_copy_pass,
+                         Rendering::GpuStagingRing *prev_staging_ring);
+  void flushActiveCopyPassBatch();
   void ensureGpuResourcesInitialized();
   void uploadSentinelLutEntries(SDL_GPUCopyPass *copy_pass);
   const Rendering::AtlasRegion *
@@ -180,6 +188,7 @@ private:
 
   Rendering::GpuDevice *gpu_device_ = nullptr;
   SDL_GPUCopyPass *active_copy_pass_ = nullptr;
+  Rendering::GpuStagingRing *active_staging_ring_ = nullptr;
   Rendering::AtlasManager atlas_manager_;
 
   std::unique_ptr<UiSpriteFactory> ui_sprite_factory_;

@@ -64,6 +64,7 @@ public:
     bool has_pending_anim_sprites = false;
 
     std::vector<AnimatedPatch> animated_patches;
+    CompiledAnimatedPatches compiled_item_patches;
     std::vector<CreatureAnimatedPatch> creature_animated_patches;
     std::vector<const Domain::Tile *> tooltip_tiles;
 
@@ -111,6 +112,15 @@ public:
                           uint32_t local_instance_idx, uint32_t new_sprite_id);
 
   /**
+   * Queue a 5-word in-place patch updating a TileInstance's rect (x, y, w, h)
+   * and sprite_id via tile_patch.comp.hlsl without rebuilding the chunk.
+   */
+  void queueInstanceRectAndSpriteIdPatch(const CachedChunk *chunk,
+                                         uint32_t local_instance_idx, float x,
+                                         float y, float w, float h,
+                                         uint32_t new_sprite_id);
+
+  /**
    * Stage and upload all queued sprite_id patches into a single contiguous
    * GPU patch buffer during an active copy pass. Follow with
    * dispatchSpriteIdPatches() after ending the copy pass.
@@ -145,6 +155,9 @@ public:
   }
 
   std::vector<TileInstance> &getBuildScratch() { return build_scratch_; }
+  std::vector<AnimatedPatch> &getAnimPatchBuildScratch() {
+    return anim_patch_build_scratch_;
+  }
 
   [[nodiscard]] uint64_t getGlobalGeneration() const noexcept {
     return global_generation_;
@@ -232,6 +245,7 @@ private:
   uint32_t lru_tail_ = INVALID_SLOT;
 
   std::vector<TileInstance> build_scratch_;
+  std::vector<AnimatedPatch> anim_patch_build_scratch_;
   uint64_t global_generation_ = 0;
   size_t total_cached_instances_ = 0;
 };

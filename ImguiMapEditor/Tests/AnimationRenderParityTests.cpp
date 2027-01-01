@@ -604,6 +604,343 @@ void testCreatureKindStrictLookupParity(
   rstate.releaseGpuResources();
 }
 
+void testWaterChunkDedupAndAsyncTorchParity(
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging, SyntheticSpriteSource &source,
+    Services::SpriteManager &sprite_mgr, Rendering::SpriteBatch &batch,
+    Rendering::GpuRenderTarget &rt_cached,
+    Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp) {
+  constexpr uint32_t kWaterBase = 1000u;
+  constexpr uint32_t kTorchBase = 1100u;
+
+  Domain::ItemType water_t;
+  water_t.server_id = 300;
+  water_t.client_id = 300;
+  water_t.group = Domain::ItemGroup::Ground;
+  water_t.pattern_x = 4;
+  water_t.pattern_y = 4;
+  water_t.frames = 3;
+  water_t.has_animation_data = true;
+  water_t.animation_mode = 1;
+  water_t.frame_durations = {{200, 200}, {300, 300}, {500, 500}};
+  water_t.total_duration = 1000;
+  water_t.sprite_ids.resize(48u, 0u);
+  for (uint32_t f = 0; f < 3; ++f) {
+    for (uint32_t p = 0; p < 16; ++p) {
+      const uint32_t sid = kWaterBase + f * 16u + p;
+      const uint8_t r = static_cast<uint8_t>(20u + f * 70u);
+      const uint8_t g = static_cast<uint8_t>(80u + p * 8u);
+      const uint8_t b = static_cast<uint8_t>(200u - f * 40u);
+      source.add(sid, 32, 32, r, g, b, 255);
+      water_t.sprite_ids[f * 16u + p] = sid;
+      require(sprite_mgr.preloadSprite(sid) != nullptr,
+              "Failed to preload water sprite");
+    }
+  }
+
+  Domain::ItemType torch_t;
+  torch_t.server_id = 301;
+  torch_t.client_id = 301;
+  torch_t.frames = 3;
+  torch_t.has_animation_data = true;
+  torch_t.animation_mode = 0;
+  torch_t.start_frame = 255;
+  torch_t.frame_durations = {{150, 150}, {250, 250}, {400, 400}};
+  torch_t.total_duration = 800;
+  torch_t.sprite_ids = {kTorchBase, kTorchBase + 1u, kTorchBase + 2u};
+  source.add(kTorchBase + 0u, 32, 32, 255, 80, 10, 255);
+  source.add(kTorchBase + 1u, 32, 32, 255, 220, 40, 255);
+  source.add(kTorchBase + 2u, 32, 32, 240, 255, 180, 255);
+  for (uint32_t i = 0; i < 3; ++i) {
+    require(sprite_mgr.preloadSprite(kTorchBase + i) != nullptr,
+            "Failed to preload torch sprite");
+  }
+  sprite_mgr.syncLUTWithAtlas();
+
+  Domain::ChunkedMap map;
+  for (int ty = 0; ty < 32; ++ty) {
+    for (int tx = 0; tx < 32; ++tx) {
+      map.getOrCreateTile(tx, ty, 7)->emplaceGround(300, &water_t);
+    }
+  }
+  const std::array<std::pair<int, int>, 4> torch_coords = {
+      {{1, 1}, {2, 3}, {5, 4}, {7, 6}}};
+  for (const auto &[tx, ty] : torch_coords) {
+    auto torch = std::make_unique<Domain::Item>(301);
+    torch->setType(&torch_t);
+    map.getTile(tx, ty, 7)->addItem(std::move(torch));
+  }
+
+  Services::ViewSettings vs;
+  vs.animate_items = true;
+  vs.animate_creatures = false;
+  const uint64_t vkey = Rendering::ChunkRenderingStrategy::computeViewKey(vs);
+  Rendering::TileRenderer tr(batch, sprite_mgr, nullptr, &vs);
+  Rendering::ChunkRenderingStrategy strat(tr, batch, sprite_mgr);
+  Rendering::RenderState state(nullptr);
+  require(state.ensureGpuInitialized(ctx.device(), pipelines),
+          "Water test RenderState init failed");
+  const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
+  require(chunk != nullptr, "Water chunk missing");
+
+  std::vector<uint32_t> missing;
+  int rendered = 0;
+  uint32_t init_slab = Rendering::ChunkSpriteCache::INVALID_SLOT;
+  uint32_t init_base = 0;
+  uint64_t init_gen = 0;
+  std::vector<std::vector<uint8_t>> frames;
+
+  for (const int64_t ms : {int64_t{0}, int64_t{200}, int64_t{500}, int64_t{1000}}) {
+    const auto ticks = Rendering::AnimationTicks::calculate(ms, ms);
+    auto px = renderCachedAndCheckDynamic(
+        ctx, pipelines, staging, strat, batch, sprite_mgr, state, *chunk, vkey,
+        ticks, true, false, rt_cached, rt_dynamic, mvp, missing, rendered,
+        "Water+torch cached vs dynamic mismatch at t=" + std::to_string(ms));
+    const auto *cached = state.chunk_cache.get(0, 0, 7);
+    require(cached != nullptr, "Water cached chunk missing");
+    require(cached->compiled_item_patches.sync_groups.size() == 1u &&
+                cached->compiled_item_patches.sync_slots.size() == 16u &&
+                cached->compiled_item_patches.sync_instances.size() == 1024u &&
+                cached->compiled_item_patches.async_patches.size() == 4u,
+            "Water+torch compiled_item_patches dedup mismatch");
+    if (ms == 0) {
+      init_slab = cached->slab_index;
+      init_base = cached->base_instance;
+      init_gen = cached->generation;
+    } else {
+      require(cached->slab_index == init_slab &&
+                  cached->base_instance == init_base &&
+                  cached->generation == init_gen,
+              "Water+torch chunk unexpectedly rebaked at t=" +
+                  std::to_string(ms));
+    }
+    frames.push_back(std::move(px));
+  }
+  require(diffCount(frames[0], frames[1]) > 0 &&
+              diffCount(frames[1], frames[2]) > 0 &&
+              diffCount(frames[2], frames[3]) > 0,
+          "Water+torch animation must advance pixels across ticks");
+
+  state.releaseGpuResources();
+}
+
+void testVariableDimension1x1InPlacePatchParity(
+    TestSupport::GpuTestContext &ctx, Rendering::GpuPipelineCache &pipelines,
+    Rendering::GpuStagingRing &staging, SyntheticSpriteSource &source,
+    Services::SpriteManager &sprite_mgr, Rendering::SpriteBatch &batch,
+    Rendering::GpuRenderTarget &rt_cached,
+    Rendering::GpuRenderTarget &rt_dynamic, const glm::mat4 &mvp) {
+  constexpr uint32_t kItem32 = 1200u;
+  constexpr uint32_t kItem64 = 1201u;
+  constexpr uint32_t kCreat32 = 1210u;
+  constexpr uint32_t kCreat64 = 1211u;
+
+  source.add(kItem32, 32, 32, 230, 50, 50, 255);
+  source.add(kItem64, 64, 64, 50, 230, 230, 255);
+  source.add(kCreat32, 32, 32, 240, 140, 30, 255);
+  source.add(kCreat64, 64, 64, 180, 60, 240, 255);
+  for (uint32_t sid : {kItem32, kItem64, kCreat32, kCreat64}) {
+    require(sprite_mgr.preloadSprite(sid) != nullptr,
+            "Failed to preload variable-dim sprite");
+  }
+  sprite_mgr.syncLUTWithAtlas();
+
+  Domain::ItemType ground_t;
+  ground_t.server_id = 100;
+  ground_t.client_id = 100;
+  ground_t.group = Domain::ItemGroup::Ground;
+  ground_t.sprite_ids = {10};
+
+  Domain::ItemType var_item_t;
+  var_item_t.server_id = 400;
+  var_item_t.client_id = 400;
+  var_item_t.frames = 3;
+  var_item_t.has_animation_data = true;
+  var_item_t.animation_mode = 1;
+  var_item_t.frame_durations = {{500, 500}, {500, 500}, {500, 500}};
+  var_item_t.total_duration = 1500;
+  var_item_t.sprite_ids = {kItem32, kItem64, 0};
+
+  Domain::ItemType var_item_blank_start = var_item_t;
+  var_item_blank_start.server_id = 401;
+  var_item_blank_start.client_id = 401;
+  var_item_blank_start.start_frame = 2;
+
+  IO::ClientItem var_outfit;
+  var_outfit.id = 888;
+  var_outfit.has_frame_groups = true;
+  var_outfit.idle_frames = 3;
+  var_outfit.has_animation_data = true;
+  var_outfit.animation_mode = 1;
+  var_outfit.frame_durations = {{500, 500}, {500, 500}, {500, 500}};
+  var_outfit.total_duration = 1500;
+  var_outfit.idle_sprite_ids = {kCreat32, kCreat64, 0};
+  var_outfit.sprite_ids = var_outfit.idle_sprite_ids;
+
+  Services::ClientDataService cd;
+  cd.registerOutfitData(var_outfit);
+
+  Domain::ChunkedMap map;
+  for (int ty = 0; ty < 8; ++ty) {
+    for (int tx = 0; tx < 8; ++tx) {
+      map.getOrCreateTile(tx, ty, 7)->emplaceGround(100, &ground_t);
+    }
+  }
+  {
+    auto it = std::make_unique<Domain::Item>(400);
+    it->setType(&var_item_t);
+    map.getTile(3, 3, 7)->addItem(std::move(it));
+  }
+  {
+    auto it_blank = std::make_unique<Domain::Item>(401);
+    it_blank->setType(&var_item_blank_start);
+    map.getTile(6, 3, 7)->addItem(std::move(it_blank));
+  }
+  {
+    auto cr = std::make_unique<Domain::Creature>("VarCreat", 60, 2, false);
+    cr->outfit.lookType = 888;
+    map.getTile(3, 6, 7)->setCreature(std::move(cr));
+  }
+
+  Services::ViewSettings vs;
+  vs.show_creatures = true;
+  vs.animate_items = true;
+  vs.animate_creatures = true;
+  const uint64_t vkey = Rendering::ChunkRenderingStrategy::computeViewKey(vs);
+  Rendering::TileRenderer tr(batch, sprite_mgr, &cd, &vs);
+  Rendering::ChunkRenderingStrategy strat(tr, batch, sprite_mgr);
+  Rendering::RenderState state(&cd);
+  require(state.ensureGpuInitialized(ctx.device(), pipelines),
+          "Var-dim RenderState init failed");
+  const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
+  require(chunk != nullptr, "Var-dim chunk missing");
+
+  std::vector<uint32_t> missing;
+  int rendered = 0;
+  uint32_t init_slab = Rendering::ChunkSpriteCache::INVALID_SLOT;
+  uint32_t init_base = 0;
+
+  auto runWithScopedCopyPass = [&](int64_t ms) {
+    const auto ticks = Rendering::AnimationTicks::calculate(ms, ms);
+    Rendering::MultiDrawIndirectRenderer mdi;
+    staging.reset();
+    require(staging.mapBatch(true), "var-dim mapBatch failed");
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "var-dim copy pass failed");
+    Rendering::ChunkSpriteCache::CachedChunk *cached = nullptr;
+    {
+      Services::SpriteManager::ScopedCopyPass guard(sprite_mgr, cp, &staging);
+      Rendering::ChunkRenderingStrategy::Context ctx_c(
+          state, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, true, true);
+      cached = strat.renderCached(*chunk, ctx_c, cp, &staging);
+    }
+    require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
+            "var-dim prepareSpriteIdPatches failed");
+    require(cached && cached->instance_count > 0u, "var-dim cached empty");
+    require(mdi.initialize(ctx.device()), "var-dim mdi init failed");
+    mdi.addDrawRange(cached->base_instance, cached->instance_count);
+    require(mdi.prepareIndirectDraws(cp, &staging),
+            "var-dim prepareIndirectDraws failed");
+    SDL_EndGPUCopyPass(cp);
+    staging.unmapAll();
+    state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
+
+    const SDL_GPUColorTargetInfo ct =
+        rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+    batch.beginTiles(mvp);
+    batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
+                          sprite_mgr.getSpriteLUT(), rt_cached.format());
+    mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(cached->slab_index),
+                     0u, static_cast<uint32_t>(mdi.getCommandCount()));
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+
+    // Dynamic comparison
+    staging.reset();
+    require(staging.mapBatch(true), "var-dim dyn mapBatch failed");
+    batch.begin(mvp);
+    Rendering::ChunkRenderingStrategy::Context ctx_d(
+        state, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, true, true);
+    strat.renderDynamic(*chunk, ctx_d);
+    staging.unmapAll();
+    cmd = ctx.acquireCommandBuffer();
+    cp = SDL_BeginGPUCopyPass(cmd);
+    batch.prepare(cp);
+    SDL_EndGPUCopyPass(cp);
+    const SDL_GPUColorTargetInfo ct_d =
+        rt_dynamic.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+    rp = SDL_BeginGPURenderPass(cmd, &ct_d, 1u, nullptr);
+    batch.record(cmd, rp, sprite_mgr.getAtlasManager(), rt_dynamic.format());
+    SDL_EndGPURenderPass(rp);
+    ctx.submitAndWait(cmd);
+
+    auto px_c = readTarget(ctx, rt_cached);
+    auto px_d = readTarget(ctx, rt_dynamic);
+    require(diffCount(px_c, px_d) == 0,
+            "Variable-dimension 1x1 cached vs dynamic mismatch at t=" +
+                std::to_string(ms));
+    return std::pair{cached, px_c};
+  };
+
+  for (const int64_t ms : {int64_t{0}, int64_t{500}, int64_t{1000},
+                           int64_t{1500}, int64_t{2000}, int64_t{2500}}) {
+    auto [cached, px] = runWithScopedCopyPass(ms);
+    if (ms == 0) {
+      init_slab = cached->slab_index;
+      init_base = cached->base_instance;
+    } else {
+      require(cached->slab_index == init_slab &&
+                  cached->base_instance == init_base,
+              "Variable-dim 1x1 item/creature triggered chunk VBO rebake at t=" +
+                  std::to_string(ms));
+    }
+
+    const int phase = static_cast<int>((ms / 500) % 3);
+    const auto item_ext = pixelAt(px, kFboW, kFboH, 70, 70);
+    const auto item_base = pixelAt(px, kFboW, kFboH, 110, 110);
+    const auto creat_ext = pixelAt(px, kFboW, kFboH, 70, 166);
+    const auto creat_base = pixelAt(px, kFboW, kFboH, 110, 206);
+    const auto blank_ext = pixelAt(px, kFboW, kFboH, 166, 70);
+
+    if (phase == 0) {
+      require(item_ext[0] == 40 && item_base[0] == 230,
+              "Var item phase 0 (32x32) pixel mismatch");
+      require(creat_ext[0] == 40 && creat_base[0] == 240,
+              "Var creature phase 0 (32x32) pixel mismatch");
+      require(blank_ext[0] == 40 && blank_ext[1] == 80,
+              "Blank-start item phase 0 (frame 2) should be transparent");
+    } else if (phase == 1) {
+      require(item_ext[1] == 230 && item_base[1] == 230,
+              "Var item phase 1 (64x64) pixel mismatch");
+      require(creat_ext[0] == 180 && creat_base[0] == 180,
+              "Var creature phase 1 (64x64) pixel mismatch");
+      require(blank_ext[0] == 40 && blank_ext[1] == 80,
+              "Blank-start item phase 1 (frame 0 = 32x32) must not bleed to 64x64 quadrant");
+    } else {
+      require(item_ext[0] == 40 && item_base[0] == 40,
+              "Var item phase 2 (blank) pixel mismatch");
+      require(creat_ext[0] == 40 && creat_base[0] == 40,
+              "Var creature phase 2 (blank) pixel mismatch");
+      require(blank_ext[1] == 230 && blank_ext[2] == 230,
+              "Blank-start item phase 2 (frame 1 = 64x64) must expand into 64x64 quadrant");
+    }
+  }
+
+  // Direct updateChunkAnimatedPatches verification returning true (no rebake)
+  auto *cached = state.chunk_cache.getOrCreate(0, 0, 7);
+  require(Rendering::updateChunkAnimatedPatches(
+              state.chunk_cache, cached, sprite_mgr,
+              Rendering::AnimationTicks::calculate(500, 500), true, true,
+              missing),
+          "updateChunkAnimatedPatches must return true for 1x1 size transitions");
+  require(state.chunk_cache.getPendingPatchCount() > 0u,
+          "Expected rect+sprite_id patches queued for 1x1 size transition");
+
+  state.releaseGpuResources();
+}
+
 void runParityTests() {
   TestSupport::GpuTestContext ctx(true);
   Rendering::GpuPipelineCache pipelines;
@@ -656,6 +993,12 @@ void runParityTests() {
   testCreatureKindStrictLookupParity(ctx, pipelines, staging, *source,
                                      sprite_mgr, batch, rt_cached, rt_dynamic,
                                      mvp);
+  testWaterChunkDedupAndAsyncTorchParity(ctx, pipelines, staging, *source,
+                                         sprite_mgr, batch, rt_cached,
+                                         rt_dynamic, mvp);
+  testVariableDimension1x1InPlacePatchParity(ctx, pipelines, staging, *source,
+                                             sprite_mgr, batch, rt_cached,
+                                             rt_dynamic, mvp);
 
   state.releaseGpuResources();
   batch.shutdown();

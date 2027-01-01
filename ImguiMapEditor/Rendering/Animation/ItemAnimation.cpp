@@ -58,6 +58,11 @@ int ItemAnimation::getPingPongPhase(int64_t raw_phase, int frames) noexcept {
   return static_cast<int>(mod >= frames ? (cycle - mod) : mod);
 }
 
+bool ItemAnimation::isAsync(const Domain::ItemType &item) noexcept {
+  return item.frames > 1 && item.has_animation_data &&
+         !item.frame_durations.empty() && item.animation_mode == 0;
+}
+
 int ItemAnimation::getPhaseFromAnimation(
     int frames, bool has_animation_data, uint8_t animation_mode,
     int32_t loop_count, uint8_t start_frame,

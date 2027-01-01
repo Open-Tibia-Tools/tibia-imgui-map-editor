@@ -3,6 +3,7 @@
 #include "IO/Loader/SourceFragments.h"
 #include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Animation/ItemAnimation.h"
+#include "Rendering/Tile/ChunkAnimationPatcher.h"
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/ViewSettings.h"
@@ -354,6 +355,110 @@ void testSettingsTomlRoundTrip() {
   std::cout << "[PASS] Settings TOML round-trips\n";
 }
 
+void testItemAnimationIsAsyncAndCompileDedup() {
+  using Rendering::ItemAnimation;
+
+  Domain::ItemType legacy;
+  legacy.frames = 4;
+  legacy.has_animation_data = false;
+  legacy.animation_mode = 0;
+  require(!ItemAnimation::isAsync(legacy),
+          "Legacy DAT item must not be async even with animation_mode==0");
+
+  Domain::ItemType sync_item;
+  sync_item.frames = 4;
+  sync_item.has_animation_data = true;
+  sync_item.animation_mode = 1;
+  sync_item.frame_durations = {{200, 200}, {200, 200}, {200, 200}, {200, 200}};
+  sync_item.total_duration = 800;
+  sync_item.pattern_x = 4;
+  sync_item.pattern_y = 4;
+  sync_item.sprite_ids.resize(64, 100);
+  require(!ItemAnimation::isAsync(sync_item),
+          "Explicit sync item must report isAsync() == false");
+
+  Domain::ItemType async_item;
+  async_item.frames = 3;
+  async_item.has_animation_data = true;
+  async_item.animation_mode = 0;
+  async_item.frame_durations = {{150, 150}, {150, 150}, {150, 150}};
+  async_item.total_duration = 450;
+  async_item.sprite_ids = {200, 201, 202};
+  require(ItemAnimation::isAsync(async_item),
+          "Explicit async item with durations and mode==0 must report isAsync() == true");
+
+  Domain::ItemType single_frame_async = async_item;
+  single_frame_async.frames = 1;
+  require(!ItemAnimation::isAsync(single_frame_async),
+          "1-frame item must report isAsync() == false");
+
+  Domain::ItemType empty_dur_async = async_item;
+  empty_dur_async.frame_durations.clear();
+  require(!ItemAnimation::isAsync(empty_dur_async),
+          "Async item with empty durations must report isAsync() == false");
+
+  // 32x32 (1,024-tile) 4x4 patterned water chunk + 2 async torches
+  std::vector<Rendering::AnimatedPatch> raw;
+  raw.reserve(1026);
+  for (int ty = 0; ty < 32; ++ty) {
+    for (int tx = 0; tx < 32; ++tx) {
+      Rendering::AnimatedPatch p;
+      p.local_instance_index = static_cast<uint32_t>(ty * 32 + tx);
+      p.item_type = &sync_item;
+      p.tile_x = tx;
+      p.tile_y = ty;
+      p.tile_z = 7;
+      p.pattern_layer_base =
+          static_cast<uint16_t>((ty % 4) * 4 + (tx % 4));
+      p.current_sprite_id = static_cast<uint32_t>(100 + p.pattern_layer_base);
+      p.anchor_x = static_cast<float>(tx * 32);
+      p.anchor_y = static_cast<float>(ty * 32);
+      p.single_cell_1x1 = true;
+      raw.push_back(p);
+    }
+  }
+  for (int k = 0; k < 2; ++k) {
+    Rendering::AnimatedPatch p;
+    p.local_instance_index = static_cast<uint32_t>(1024 + k);
+    p.item_type = &async_item;
+    p.tile_x = k + 1;
+    p.tile_y = k + 2;
+    p.tile_z = 7;
+    p.current_sprite_id = 200;
+    p.anchor_x = static_cast<float>((k + 1) * 32);
+    p.anchor_y = static_cast<float>((k + 2) * 32);
+    p.single_cell_1x1 = true;
+    raw.push_back(p);
+  }
+
+  Rendering::CompiledAnimatedPatches compiled;
+  Rendering::compileAnimatedPatches(raw, 250, false, compiled);
+  require(compiled.sync_groups.size() == 1u,
+          "Expected 1 SyncAnimatedItemGroup for 32x32 water chunk");
+  require(compiled.sync_groups[0].slot_count == 16u,
+          "Expected 16 variant slots for 4x4 patterned water chunk");
+  require(compiled.sync_groups[0].last_phase ==
+              ItemAnimation::getPhase(sync_item, 250, 0, 0, 0),
+          "Expected group.last_phase to match baked_global_ms");
+  require(compiled.sync_slots.size() == 16u,
+          "Expected 16 total sync_slots");
+  require(compiled.sync_instances.size() == 1024u,
+          "Expected 1024 sync_instances");
+  for (const auto &slot : compiled.sync_slots) {
+    require(slot.instance_count == 64u && slot.single_cell_1x1,
+            "Expected each 4x4 water variant slot to own 64 instances");
+  }
+  require(compiled.async_patches.size() == 2u,
+          "Expected 2 async torch patches to remain in async_patches");
+
+  Rendering::compileAnimatedPatches(raw, 250, true, compiled);
+  require(compiled.sync_groups.size() == 1u &&
+              compiled.sync_groups[0].last_phase == -1,
+          "has_pending_sprites must initialize group.last_phase to -1");
+
+  std::cout << "[PASS] ItemAnimation::isAsync and compileAnimatedPatches dedup\n";
+}
+
 } // namespace
 
 TME_TEST_MAIN(AnimationParityTests) {
@@ -362,6 +467,7 @@ TME_TEST_MAIN(AnimationParityTests) {
     testSentinelStartFrameParity();
     testCreatureAnimationRules();
     testSettingsTomlRoundTrip();
+    testItemAnimationIsAsyncAndCompileDedup();
     std::cout << "ALL AnimationParityTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

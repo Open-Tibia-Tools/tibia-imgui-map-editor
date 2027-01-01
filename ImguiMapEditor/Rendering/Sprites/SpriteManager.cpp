@@ -432,10 +432,45 @@ void SpriteManager::clearCache() {
   spdlog::debug("Sprite cache cleared");
 }
 
-void SpriteManager::setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept {
+void SpriteManager::flushActiveCopyPassBatch() {
+  if (creature_sprite_service_) {
+    creature_sprite_service_->flushCopyPassBatch(active_copy_pass_);
+  }
+  if (sprite_lut_.isInitialized() && gpu_device_ != nullptr &&
+      gpu_device_->isValid() && sprite_lut_.pendingDirtyCount() > 0u) {
+    sprite_lut_.flushDirty(*gpu_device_, active_copy_pass_,
+                           active_staging_ring_);
+  }
+}
+
+void SpriteManager::beginScopedCopyPass(
+    SDL_GPUCopyPass *copy_pass, Rendering::GpuStagingRing *staging_ring) {
+  if (active_copy_pass_ != nullptr && active_copy_pass_ != copy_pass) {
+    flushActiveCopyPassBatch();
+  }
   active_copy_pass_ = copy_pass;
+  active_staging_ring_ = staging_ring;
   if (creature_sprite_service_) {
     creature_sprite_service_->setActiveCopyPass(copy_pass);
+    if (copy_pass != nullptr) {
+      creature_sprite_service_->beginCopyPassBatch();
+    }
+  }
+}
+
+void SpriteManager::endScopedCopyPass(
+    SDL_GPUCopyPass *prev_copy_pass,
+    Rendering::GpuStagingRing *prev_staging_ring) {
+  if (active_copy_pass_ != nullptr && active_copy_pass_ != prev_copy_pass) {
+    flushActiveCopyPassBatch();
+  }
+  active_copy_pass_ = prev_copy_pass;
+  active_staging_ring_ = prev_staging_ring;
+  if (creature_sprite_service_) {
+    creature_sprite_service_->setActiveCopyPass(prev_copy_pass);
+    if (prev_copy_pass != nullptr) {
+      creature_sprite_service_->beginCopyPassBatch();
+    }
   }
 }
 

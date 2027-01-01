@@ -217,6 +217,9 @@ void ItemRenderer::queueWithColor(
               patch.current_sprite_id = sprite_id;
               patch.last_pixel_w = static_cast<uint16_t>(region->pixel_width);
               patch.last_pixel_h = static_cast<uint16_t>(region->pixel_height);
+              patch.anchor_x = adjusted_x;
+              patch.anchor_y = adjusted_y;
+              patch.single_cell_1x1 = true;
               patches->push_back(patch);
             }
           }
@@ -244,6 +247,9 @@ void ItemRenderer::queueWithColor(
           patch.current_sprite_id = 0;
           patch.last_pixel_w = 32;
           patch.last_pixel_h = 32;
+          patch.anchor_x = adjusted_x;
+          patch.anchor_y = adjusted_y;
+          patch.single_cell_1x1 = true;
           patches->push_back(patch);
         }
       }

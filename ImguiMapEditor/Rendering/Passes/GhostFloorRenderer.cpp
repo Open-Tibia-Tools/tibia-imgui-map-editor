@@ -54,13 +54,15 @@ void GhostFloorRenderer::prepare(SDL_GPUCopyPass *copy_pass,
   if (const auto ghost_higher = Core::FloorIterator::getGhostHigherFloor(
           context.current_floor, context.view_settings->ghost_higher_floors)) {
     prepareSingleFloor(copy_pass, context, *ghost_higher,
-                       Core::FloorIterator::GHOST_ALPHA, view_key);
+                       Core::FloorIterator::GHOST_ALPHA, view_key,
+                       animate_items, animate_creatures);
   }
 
   if (const auto ghost_lower = Core::FloorIterator::getGhostLowerFloor(
           context.current_floor, context.view_settings->ghost_lower_floors)) {
     prepareSingleFloor(copy_pass, context, *ghost_lower,
-                       Core::FloorIterator::GHOST_ALPHA, view_key);
+                       Core::FloorIterator::GHOST_ALPHA, view_key,
+                       animate_items, animate_creatures);
   }
 
   if (chunk_strategy_ && !ghost_ranges_scratch_.empty()) {
@@ -107,7 +109,9 @@ void GhostFloorRenderer::prepare(SDL_GPUCopyPass *copy_pass,
 void GhostFloorRenderer::prepareSingleFloor(SDL_GPUCopyPass *copy_pass,
                                             const RenderContext &context,
                                             int ghost_floor, float alpha,
-                                            uint64_t view_key) {
+                                            uint64_t view_key,
+                                            bool animate_items,
+                                            bool animate_creatures) {
   const float floor_offset =
       Core::FloorIterator::getFloorOffset(context.current_floor, ghost_floor);
   const int floor_diff_val =
@@ -142,7 +146,8 @@ void GhostFloorRenderer::prepareSingleFloor(SDL_GPUCopyPass *copy_pass,
 
     ChunkRenderingStrategy::Context chunk_ctx(
         context.state, context.anim_ticks, context.missing_sprites_buffer,
-        tiles_rendered, ghost_floor, floor_offset, *chunk, view_key, false);
+        tiles_rendered, ghost_floor, floor_offset, *chunk, view_key,
+        animate_items, animate_creatures);
 
     auto *cached = chunk_strategy_->renderCached(
         *chunk, chunk_ctx, copy_pass, context.staging_ring);
