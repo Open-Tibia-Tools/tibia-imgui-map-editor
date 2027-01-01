@@ -453,12 +453,6 @@ public:
   [[nodiscard]] bool isOptionalBorder() const noexcept {
     return is_optional_border;
   }
-  bool isBlockingGround() const {
-    return hasFlag(ItemFlag::Unpassable) &&
-           hasFlag(ItemFlag::BlockMissiles) &&
-           !hasFlag(ItemFlag::Moveable) && always_on_top_order == 0 &&
-           !hasFlag(ItemFlag::FullTile);
-  }
   bool isLocked() const { return isDoor() && locked_door; }
   bool isWall() const {
     return hasFlag(ItemFlag::Unpassable) &&

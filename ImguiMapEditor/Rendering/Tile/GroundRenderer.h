@@ -62,7 +62,7 @@ public:
    * @param color Ground tint color (calculated by ColorFilter)
    * @param alpha Override alpha (1.0 = normal)
    * @param is_selected Whether ground is selected
-   * @param view_settings View settings for wall outline etc.
+   * @param view_settings View settings (e.g., show_invalid_items)
    * @param missing_sprites Output: sprites not yet loaded
    * @param accumulated_elevation In/Out: elevation for item stacking
    * @return true if ground was rendered, false if invalid/skipped

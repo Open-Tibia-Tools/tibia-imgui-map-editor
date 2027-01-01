@@ -581,7 +581,6 @@ int main(int argc, char **argv) {
   settings.show_all_floors = true; settings.show_shade = true;
   settings.show_creatures = true; settings.show_spawns = true;
   settings.show_tooltips = false; settings.map_lighting_enabled = false;
-  settings.show_wall_outline = false;
   renderer.setViewSettings(&settings);
 
   Rendering::RenderState state(&client_data);
@@ -693,8 +692,7 @@ int main(int argc, char **argv) {
     settings.map_server_light_intensity = 128;
     settings.map_server_light_color = 215;
     settings.map_client_ambient_percent = 0;
-    settings.show_wall_outline = true;
-    runLoop("R6", "R6 Lighting + WallOutline 100% pan", 30, [&](int i) {
+    runLoop("R6", "R6 Lighting 100% pan", 30, [&](int i) {
       setView(static_cast<float>(hotspot.x - 60 + i * 4), static_cast<float>(hotspot.y - 30 + i * 2), 1.0f, 7);
     });
 

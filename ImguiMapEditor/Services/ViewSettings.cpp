@@ -71,7 +71,6 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
       config.get<int>("view.minimap_update_delay_ms", 16), 0, 5000);
   show_browse_tile = config.get<bool>("view.show_browse_tile", false);
   show_waypoints = config.get<bool>("view.show_waypoints", true);
-  show_wall_outline = config.get<bool>("view.show_wall_outline", false);
   show_towns = config.get<bool>("view.show_towns", false);
   show_zone_borders = config.get<bool>("view.show_zone_borders", true);
   always_show_zones = config.get<bool>("view.always_show_zones", false);
@@ -143,7 +142,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
              std::clamp(minimap_update_delay_ms, 0, 5000));
   config.set("view.show_browse_tile", show_browse_tile);
   config.set("view.show_waypoints", show_waypoints);
-  config.set("view.show_wall_outline", show_wall_outline);
   config.set("view.show_towns", show_towns);
   config.set("view.always_show_zones", always_show_zones);
 

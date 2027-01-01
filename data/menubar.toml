@@ -226,7 +226,6 @@ items = [
   { action = "SHOW_SHADE", name = "Show shade", hotkey = "F9", icon = "cloud", help = "Shade lower floors." },
   { separator = true },
   { action = "GHOST_LOWER_FLOORS", name = "Ghost Lower Floors (imgui)", hotkey = "Ctrl+Shift+L", icon = "ghost", help = "Render lower floors at reduced alpha." },
-  { action = "SHOW_WALL_OUTLINES", name = "Show Wall Outlines (imgui)", icon = "border-none", help = "Draw orange blocking ground overlay and yellow wall lines." },
 ]
 
 [[submenu]]

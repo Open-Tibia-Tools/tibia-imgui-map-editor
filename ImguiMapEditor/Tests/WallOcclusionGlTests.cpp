@@ -422,7 +422,6 @@ void runAllTests() {
       Services::ViewSettings vs;
       vs.show_all_floors = false;
       vs.show_shade = false;
-      vs.show_wall_outline = false;
       vs.show_spawns = false;
       vs.show_creatures = true;
       vs.show_tooltips = false;

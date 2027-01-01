@@ -646,7 +646,6 @@ BenchExtraReport runExtended10PercentBenchmarks(
   settings.show_all_floors = true; settings.show_shade = true;
   settings.show_creatures = true; settings.show_spawns = true;
   settings.show_tooltips = false; settings.map_lighting_enabled = false;
-  settings.show_wall_outline = false;
   ticks.global_ms = 5000;
 
   ForceDynamicSelectionProvider force_dyn;
@@ -678,7 +677,6 @@ BenchExtraReport runExtended10PercentBenchmarks(
   settings.map_server_light_intensity = 96;
   settings.map_server_light_color = 215;
   settings.map_client_ambient_percent = 0;
-  settings.show_wall_outline = false;
   ticks.global_ms = 0;
 
   std::vector<uint8_t> light_rgba;
@@ -765,7 +763,6 @@ BenchExtraReport runExtended10PercentBenchmarks(
       settings.map_server_light_intensity = 96;
       settings.map_server_light_color = 215;
       settings.map_client_ambient_percent = 0;
-      settings.show_wall_outline = false;
       setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 0.10f, 7);
       renderMapFrameAndWait(*gpu_device, *staging, renderer, map, state, vw, vh, ticks);
 
@@ -807,7 +804,6 @@ BenchExtraReport runExtended10PercentBenchmarks(
   // 5. R9: patchSpriteId animated tiles (100% zoom)
   std::cout << "\n--- R9-R12: Animation, Dynamic Preview+Silhouette, Streaming & Memory ---\n";
   settings.map_lighting_enabled = false;
-  settings.show_wall_outline = false;
   settings.animate_items = true;
   settings.animate_creatures = true;
   setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 1.0f, 7);
@@ -909,7 +905,7 @@ BenchExtraReport runExtended10PercentBenchmarks(
     Rendering::MapRenderer cold_renderer(&client_data, &cold_sm);
     (void)cold_renderer.initialize(*gpu_device, *pipelines, *staging);
     Services::ViewSettings cold_vs = settings;
-    cold_vs.map_lighting_enabled = false; cold_vs.show_wall_outline = false;
+    cold_vs.map_lighting_enabled = false;
     cold_vs.zoom = 0.25f; cold_vs.current_floor = 7;
     cold_renderer.setViewSettings(&cold_vs);
     cold_renderer.setCameraPosition(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y));
@@ -1179,7 +1175,6 @@ BenchAnimReport runIssue54AnimationBenchmarks(
     settings.show_spawns = true;
     settings.show_tooltips = false;
     settings.map_lighting_enabled = false;
-    settings.show_wall_outline = false;
 
     const float ocean_x = static_cast<float>(report.metadata.ocean_center.x);
     const float ocean_y = static_cast<float>(report.metadata.ocean_center.y);

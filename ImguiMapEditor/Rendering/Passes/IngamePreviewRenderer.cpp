@@ -32,7 +32,7 @@ Services::ViewSettings IngamePreviewRenderer::makeCleanPreviewSettings() noexcep
   s.show_special_tiles = s.always_show_zones = s.show_houses = false;
   s.show_missing_ground = false;
   s.highlight_items = s.highlight_locked_doors = s.show_invalid_items = false;
-  s.show_tooltips = s.show_as_minimap = s.show_wall_outline = false;
+  s.show_tooltips = s.show_as_minimap = false;
   s.show_waypoints = s.show_towns = false;
   s.show_creatures = s.animate_items = s.animate_creatures = true;
   s.show_creature_names = true;

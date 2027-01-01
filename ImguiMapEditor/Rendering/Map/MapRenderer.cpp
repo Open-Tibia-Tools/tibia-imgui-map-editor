@@ -8,7 +8,6 @@
 #include "Rendering/Passes/GhostFloorRenderer.h"
 #include "Rendering/Passes/LightingPass.h"
 #include "Rendering/Passes/TerrainPass.h"
-#include "Rendering/Passes/WallOutlineRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include <algorithm>
@@ -78,14 +77,6 @@ bool MapRenderer::initialize(GpuDevice &device, GpuPipelineCache &pipelines,
   // 3. Ghost Floor Pass (un-darkened)
   render_pipeline_.addPass(std::make_unique<GhostFloorRenderer>(
       *tile_renderer_, *sprite_batch_, chunk_visibility_, *sprite_manager_));
-
-  // 4. Wall Outline Pass (un-darkened overlay)
-  auto wall_pass = std::make_unique<WallOutlineRenderer>(client_data_);
-  if (!wall_pass->initialize(device, pipelines)) {
-    spdlog::warn(
-        "Failed to initialize wall outline renderer - overlays disabled");
-  }
-  render_pipeline_.addPass(std::move(wall_pass));
 
   // Pre-warm the animated tile_patch compute pipeline so the first animated
   // frame avoids a cold shader compilation hitch.

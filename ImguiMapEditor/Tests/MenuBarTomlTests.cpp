@@ -249,8 +249,8 @@ void testActionRegistrarBindings() {
         .callbacks = callbacks,
     });
 
-    require(registrar.actionCount() == 133u,
-            std::format("Expected 133 registered menu actions, got {}.", registrar.actionCount()));
+    require(registrar.actionCount() == 132u,
+            std::format("Expected 132 registered menu actions, got {}.", registrar.actionCount()));
     require(!registrar.hasActiveSession(), "Expected no active session without tab manager.");
 
     constexpr std::array<std::string_view, 20> kSampleActions = {

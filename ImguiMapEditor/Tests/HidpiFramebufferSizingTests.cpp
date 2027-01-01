@@ -219,7 +219,6 @@ void testMapRendererHidpi(TestSupport::GpuTestContext &ctx,
   vs.show_spawns = false;
   vs.show_creatures = false;
   vs.show_tooltips = false;
-  vs.show_wall_outline = false;
   vs.map_lighting_enabled = false;
   vs.zoom = 1.0f;
   vs.current_floor = 7;
