@@ -226,7 +226,7 @@ bool ClientDataWorkerLoader::tryLoadCreatures(
     if (!isRegularFile(candidate)) {
       return;
     }
-    const std::string key = Utils::pathComparisonKey(candidate);
+    const std::string key = Utils::lexicalPathKey(candidate);
     if (!loaded_paths.insert(key).second) {
       return;
     }

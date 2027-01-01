@@ -31,6 +31,8 @@ struct PendingMissingCreature {
 struct SidecarLoadSummary {
   bool cancelled = false;
   int loaded_creatures = 0;
+  bool creature_positions_indexed = false;
+  std::vector<Domain::Position> creature_tile_positions;
   std::vector<PendingMissingCreature> missing_creatures;
   std::vector<Domain::CreatureType> map_local_creatures;
 };

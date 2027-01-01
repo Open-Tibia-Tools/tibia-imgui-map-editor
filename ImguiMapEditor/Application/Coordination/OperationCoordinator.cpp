@@ -86,6 +86,11 @@ bool OperationCoordinator::startAsync(
   async_cancel_overrides_completion_ = spec.cancel_overrides_completion;
   async_owner_token_ = spec.owner_token;
   async_on_complete_ = std::move(spec.on_complete);
+  const auto requested_delay = spec.modal_open_delay.value_or(
+      chained_open_delay_.value_or(deferred_open_delay_));
+  active_open_delay_ =
+      std::max(std::chrono::milliseconds::zero(), requested_delay);
+  chained_open_delay_.reset();
   started_at_ = chained_started_at_.value_or(now());
   chained_started_at_.reset();
   state_ = JobState::Running;
@@ -221,6 +226,11 @@ bool OperationCoordinator::startTimeSlicedTask(
   task_feedback_sink_ = sink;
   task_feedback_source_ = std::move(spec.feedback_source);
   task_on_complete_ = std::move(spec.on_complete);
+  const auto requested_delay = spec.modal_open_delay.value_or(
+      chained_open_delay_.value_or(deferred_open_delay_));
+  active_open_delay_ =
+      std::max(std::chrono::milliseconds::zero(), requested_delay);
+  chained_open_delay_.reset();
   started_at_ = chained_started_at_.value_or(now());
   chained_started_at_.reset();
   state_ = JobState::Running;
@@ -270,6 +280,7 @@ void OperationCoordinator::finishAsyncWorkerOnMainThread() {
   auto on_complete = std::move(async_on_complete_);
   const auto owner_token = async_owner_token_;
   const auto prev_started_at = started_at_;
+  const auto prev_open_delay = active_open_delay_;
 
   clearActiveJobState();
 
@@ -282,10 +293,15 @@ void OperationCoordinator::finishAsyncWorkerOnMainThread() {
   if (on_complete) {
     struct ChainedStartGuard {
       std::optional<Clock::time_point> &slot;
-      ~ChainedStartGuard() { slot.reset(); }
+      std::optional<std::chrono::milliseconds> &delay_slot;
+      ~ChainedStartGuard() {
+        slot.reset();
+        delay_slot.reset();
+      }
     };
     chained_started_at_ = prev_started_at;
-    ChainedStartGuard guard{chained_started_at_};
+    chained_open_delay_ = prev_open_delay;
+    ChainedStartGuard guard{chained_started_at_, chained_open_delay_};
     on_complete(final_state);
   }
 }
@@ -333,6 +349,7 @@ void OperationCoordinator::stepTimeSlicedOnMainThread() {
   const std::string fb_source = std::move(task_feedback_source_);
   auto on_complete = std::move(task_on_complete_);
   const auto prev_started_at = started_at_;
+  const auto prev_open_delay = active_open_delay_;
   clearActiveJobState();
 
   const bool owner_alive = !owner_token.has_value() || owner_token->isAlive();
@@ -381,10 +398,15 @@ void OperationCoordinator::stepTimeSlicedOnMainThread() {
   if (on_complete) {
     struct ChainedStartGuard {
       std::optional<Clock::time_point> &slot;
-      ~ChainedStartGuard() { slot.reset(); }
+      std::optional<std::chrono::milliseconds> &delay_slot;
+      ~ChainedStartGuard() {
+        slot.reset();
+        delay_slot.reset();
+      }
     };
     chained_started_at_ = prev_started_at;
-    ChainedStartGuard guard{chained_started_at_};
+    chained_open_delay_ = prev_open_delay;
+    ChainedStartGuard guard{chained_started_at_, chained_open_delay_};
     on_complete(final_state, err, warns);
   }
 }
@@ -411,6 +433,7 @@ void OperationCoordinator::shutdown() noexcept {
 void OperationCoordinator::clearActiveJobState() noexcept {
   state_ = JobState::Idle;
   current_job_id_ = 0u;
+  active_open_delay_ = deferred_open_delay_;
   async_cancel_overrides_completion_ = false;
   async_owner_token_.reset();
   async_on_complete_ = nullptr;
@@ -431,7 +454,7 @@ bool OperationCoordinator::shouldShowProgressModal() const noexcept {
   if (!isRunning()) {
     return false;
   }
-  return (now() - started_at_) >= deferred_open_delay_;
+  return (now() - started_at_) >= active_open_delay_;
 }
 
 bool OperationCoordinator::pollProgressSnapshot(

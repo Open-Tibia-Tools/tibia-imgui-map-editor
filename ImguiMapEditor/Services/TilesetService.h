@@ -8,7 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -23,6 +25,12 @@ class ClientDataService;
 struct MaterialsLoadOptions {
   bool skip_bundled_items = false;
   bool skip_bundled_creatures = false;
+  // When true, caller already cleared TilesetService and BrushRegistry on the
+  // main thread and BrushRegistry::clientData_ must stay null until commit.
+  bool precleared = false;
+  ClientDataService *target_client_data = nullptr;
+  std::function<void(int, const std::string &)> progress;
+  std::function<bool()> is_cancelled;
 };
 
 /**
@@ -50,7 +58,8 @@ public:
    * @param dataPath Root data path (contains tilesets/ folder)
    * @return true if at least one tileset was loaded
    */
-  bool loadTilesets(const std::filesystem::path &dataPath);
+  bool loadTilesets(const std::filesystem::path &dataPath,
+                    ClientDataService *targetClientData = nullptr);
 
   /**
    * Load palettes from palettes.xml.
@@ -98,6 +107,8 @@ public:
   [[nodiscard]] uint64_t getCatalogRevision() const noexcept {
     return catalogRevision_;
   }
+
+  void clear();
 
   void setClientDataService(ClientDataService *clientData) {
     clientData_ = clientData;

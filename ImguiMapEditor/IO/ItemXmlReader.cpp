@@ -37,7 +37,7 @@ ItemXmlReader::collectCandidatePaths(const std::filesystem::path& base_dir) {
         if (XmlUtils::peekRootElement(cand).root_name_lower != "items") {
             return;
         }
-        const std::string key = Utils::pathComparisonKey(cand);
+        const std::string key = Utils::lexicalPathKey(cand);
         if (seen.insert(key).second) {
             out.push_back(cand);
         }

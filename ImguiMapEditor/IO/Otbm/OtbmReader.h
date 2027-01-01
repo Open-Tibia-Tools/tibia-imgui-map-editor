@@ -175,6 +175,7 @@ struct OtbmReadResult {
 
   size_t tile_count = 0;
   size_t item_count = 0;
+  size_t optional_border_tiles = 0;
   size_t town_count = 0;
   size_t waypoint_count = 0;
 };

@@ -165,7 +165,7 @@ void RenderOrchestrator::render(const AppWiringContext &ctx) {
           current_map->getFormatProfile().fluid_mapping);
     }
 
-    if (ctx.rendering_manager) {
+    if (!op_running && ctx.rendering_manager) {
       uint32_t active_house_id = 0;
       auto *bc = ctx.brush_system ? &ctx.brush_system->getController() : nullptr;
       if (bc) {
@@ -303,7 +303,7 @@ void RenderOrchestrator::renderEditorState(
 
   if (ui && ui->ribbon_controller) {
     ImGui::BeginDisabled(top_modal_active);
-    ui->ribbon_controller->Render();
+    ui->ribbon_controller->Render(op_running);
     ImGui::EndDisabled();
   }
   if (op_running) {

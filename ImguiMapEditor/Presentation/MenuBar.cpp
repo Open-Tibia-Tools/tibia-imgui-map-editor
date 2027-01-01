@@ -180,7 +180,8 @@ std::string MenuBar::formatActionShortcut(const char* action_id,
     return fallback ? fallback : "";
 }
 
-void MenuBar::render() {
+void MenuBar::render(bool registries_busy) {
+    registries_busy_ = registries_busy;
     if (rendered_menus_.empty()) {
         renderFallbackMenu();
         return;
@@ -359,7 +360,7 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
         UI::Utils::SetActionTooltip(has_palette_mgr, "Show or hide all palette windows.",
                                     "Palette manager is unavailable.");
 
-        if (palette_registry_ && palette_window_manager_) {
+        if (!registries_busy_ && palette_registry_ && palette_window_manager_) {
             const auto& palette_names = palette_registry_->getPaletteNames();
             if (!palette_names.empty()) {
                 ImGui::Separator();

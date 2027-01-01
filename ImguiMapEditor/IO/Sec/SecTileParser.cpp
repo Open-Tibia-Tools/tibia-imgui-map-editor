@@ -85,6 +85,20 @@ bool SecTileParser::parseSector(
                         result.item_count++;
                     }
                 }
+                bool has_opt = false;
+                if (const auto* g = current_tile->getGround();
+                    g && g->getType() && g->getType()->isOptionalBorder()) {
+                    has_opt = true;
+                } else {
+                    for (const auto& stacked : current_tile->getItems()) {
+                        if (stacked && stacked->getType() &&
+                            stacked->getType()->isOptionalBorder()) {
+                            has_opt = true;
+                            break;
+                        }
+                    }
+                }
+                current_tile->setOptionalBorder(has_opt);
                 
                 continue;
             }

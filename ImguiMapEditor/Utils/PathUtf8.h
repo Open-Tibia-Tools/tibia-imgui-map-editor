@@ -304,6 +304,13 @@ inline void appendUniqueString(std::vector<std::string> &dst,
 [[nodiscard]] std::string pathComparisonKey(const std::filesystem::path &path);
 
 /**
+ * Produce a zero-syscall lexical hash/lookup key for a path (no
+ * `weakly_canonical` disk probes). Normalizes `.`/`..`, trailing slashes, and
+ * path separators, and case-folds on Windows with an ASCII fast path.
+ */
+[[nodiscard]] std::string lexicalPathKey(const std::filesystem::path &path);
+
+/**
  * Return true only when `path` is empty or the filesystem confirms it does not
  * exist (ENOENT/ENOTDIR), avoiding false positives on permission or
  * disconnected-drive errors.

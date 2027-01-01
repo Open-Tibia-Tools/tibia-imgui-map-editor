@@ -2,11 +2,10 @@
 
 #include "Tileset.h"
 #include "Utils/PathUtf8.h"
-#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <system_error>
+#include <unordered_map>
 #include <vector>
 
 namespace MapEditor::Domain::Tileset {
@@ -33,14 +32,46 @@ public:
 
   void registerTileset(std::unique_ptr<Tileset> tileset) {
     if (tileset) {
-      tilesetOrder_.push_back(tileset->getName());
+      Tileset *ptr = tileset.get();
+      tilesetOrder_.push_back(ptr->getName());
+      tilesetsByName_.try_emplace(ptr->getName(), ptr);
+      if (!ptr->getSourceKey().empty()) {
+        tilesetsBySourceKey_.try_emplace(ptr->getSourceKey(), ptr);
+      }
       tilesets_.push_back(std::move(tileset));
+    }
+  }
+
+  void updateTilesetSourceFile(Tileset &tileset,
+                               const std::filesystem::path &path) {
+    const std::string oldKey = tileset.getSourceKey();
+    tileset.setSourceFile(path);
+    if (oldKey == tileset.getSourceKey()) {
+      return;
+    }
+    if (!oldKey.empty()) {
+      if (const auto it = tilesetsBySourceKey_.find(oldKey);
+          it != tilesetsBySourceKey_.end() && it->second == &tileset) {
+        tilesetsBySourceKey_.erase(it);
+        for (const auto &existing : tilesets_) {
+          if (existing && existing.get() != &tileset &&
+              existing->getSourceKey() == oldKey) {
+            tilesetsBySourceKey_.emplace(oldKey, existing.get());
+            break;
+          }
+        }
+      }
+    }
+    if (!tileset.getSourceKey().empty()) {
+      tilesetsBySourceKey_.try_emplace(tileset.getSourceKey(), &tileset);
     }
   }
 
   void clear() {
     tilesets_.clear();
     tilesetOrder_.clear();
+    tilesetsByName_.clear();
+    tilesetsBySourceKey_.clear();
   }
 
   const std::vector<std::unique_ptr<Tileset>> &getAllTilesets() const {
@@ -48,27 +79,20 @@ public:
   }
 
   Tileset *getTileset(const std::string &name) const {
-    auto it = std::find_if(
-        tilesets_.begin(), tilesets_.end(),
-        [&name](const auto &tileset) { return tileset->getName() == name; });
-    return it != tilesets_.end() ? it->get() : nullptr;
+    const auto it = tilesetsByName_.find(name);
+    return it != tilesetsByName_.end() ? it->second : nullptr;
   }
 
   Tileset *getTilesetBySourceFile(const std::filesystem::path &path) const {
     if (path.empty()) {
       return nullptr;
     }
-    const std::string target_key = Utils::pathComparisonKey(path);
-    auto it = std::find_if(
-        tilesets_.begin(), tilesets_.end(),
-        [&target_key](const auto &tileset) {
-          if (tileset->getSourceFile().empty()) {
-            return false;
-          }
-          return Utils::pathComparisonKey(tileset->getSourceFile()) ==
-                 target_key;
-        });
-    return it != tilesets_.end() ? it->get() : nullptr;
+    const std::string target_key = Utils::lexicalPathKey(path);
+    if (target_key.empty()) {
+      return nullptr;
+    }
+    const auto it = tilesetsBySourceKey_.find(target_key);
+    return it != tilesetsBySourceKey_.end() ? it->second : nullptr;
   }
 
   /**
@@ -84,6 +108,8 @@ public:
 private:
   std::vector<std::unique_ptr<Tileset>> tilesets_;
   std::vector<std::string> tilesetOrder_; // Maintain insertion order
+  std::unordered_map<std::string, Tileset *> tilesetsByName_;
+  std::unordered_map<std::string, Tileset *> tilesetsBySourceKey_;
 };
 
 } // namespace MapEditor::Domain::Tileset

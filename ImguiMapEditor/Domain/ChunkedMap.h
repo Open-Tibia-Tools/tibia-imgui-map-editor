@@ -123,6 +123,31 @@ public:
         });
   }
 
+  template <typename Func> void forEachChunkMutable(Func &&callback) {
+    if (pages_) {
+      for (auto &sc : *pages_) {
+        if (!sc || sc->occupied_count == 0)
+          continue;
+        uint32_t rm = sc->row_mask;
+        while (rm != 0) {
+          const int ry = std::countr_zero(rm);
+          rm &= (rm - 1);
+          uint32_t cm = sc->col_masks[ry];
+          const size_t row_base = static_cast<size_t>(ry) << SUPERCHUNK_BITS;
+          while (cm != 0) {
+            const int rx = std::countr_zero(cm);
+            cm &= (cm - 1);
+            callback(sc->chunks[row_base | static_cast<size_t>(rx)].get());
+          }
+        }
+      }
+    }
+    overflow_chunks_.forEachMutable(
+        [&](uint64_t, std::unique_ptr<Chunk> &chunk) {
+          callback(chunk.get());
+        });
+  }
+
   template <typename Func> void forEachTileMutable(Func &&callback) {
     if (pages_) {
       for (auto &sc : *pages_) {
@@ -253,6 +278,13 @@ public:
 
   void insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
                           std::unique_ptr<Chunk> chunk);
+  void insertPreStampedChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
+                             std::unique_ptr<Chunk> chunk);
+  void advanceTileEpochFloor(uint32_t min_next_epoch) noexcept {
+    if (min_next_epoch > next_tile_epoch_) {
+      next_tile_epoch_ = min_next_epoch;
+    }
+  }
 
   // ========== Iteration ==========
 
@@ -265,6 +297,13 @@ public:
   template <typename Func> void forEachChunk(Func &&callback) const {
     for (int16_t z = FLOOR_MIN; z <= FLOOR_MAX; ++z) {
       floors_[z].forEachChunk([&](const Chunk *chunk) { callback(chunk, z); });
+    }
+  }
+
+  template <typename Func> void forEachChunkMutable(Func &&callback) {
+    for (int16_t z = FLOOR_MIN; z <= FLOOR_MAX; ++z) {
+      floors_[z].forEachChunkMutable(
+          [&](Chunk *chunk) { callback(chunk, z); });
     }
   }
 

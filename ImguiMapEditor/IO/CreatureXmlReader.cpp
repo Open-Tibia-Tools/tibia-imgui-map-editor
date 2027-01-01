@@ -43,7 +43,7 @@ CreatureXmlReader::collectCandidatePaths(const std::filesystem::path &base_dir) 
     if (!is_catalog_root || peek.has_spawn_coords || peek.has_ot_file_include) {
       return;
     }
-    const std::string key = Utils::pathComparisonKey(cand);
+    const std::string key = Utils::lexicalPathKey(cand);
     if (seen.insert(key).second) {
       out.push_back(cand);
     }

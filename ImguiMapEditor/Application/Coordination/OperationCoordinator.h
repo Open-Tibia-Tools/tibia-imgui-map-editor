@@ -90,6 +90,8 @@ private:
   }
 
   std::chrono::milliseconds deferred_open_delay_{kDefaultDeferredOpenDelay};
+  std::chrono::milliseconds active_open_delay_{kDefaultDeferredOpenDelay};
+  std::optional<std::chrono::milliseconds> chained_open_delay_;
   ClockFn clock_;
   PreLockHook pre_lock_hook_;
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;

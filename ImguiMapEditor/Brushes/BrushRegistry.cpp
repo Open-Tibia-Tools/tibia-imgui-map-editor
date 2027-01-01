@@ -96,7 +96,7 @@ void BrushRegistry::compactListeners() noexcept {
 
 template <typename InvokeFn>
 void BrushRegistry::dispatchListeners(InvokeFn &&invoke) {
-  if (lifecycle_listeners_.empty()) {
+  if (listener_suppression_depth_ > 0 || lifecycle_listeners_.empty()) {
     return;
   }
   struct DispatchScope {

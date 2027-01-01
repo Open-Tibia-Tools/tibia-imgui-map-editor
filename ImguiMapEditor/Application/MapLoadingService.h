@@ -60,6 +60,7 @@ public:
     const Services::ClientDataService *existing_client_data = nullptr;
     std::optional<Domain::ClientVersion> existing_client_version;
     const IO::ZoneCodecRegistry *zone_codecs = nullptr;
+    const Brushes::BrushRegistry *brush_registry = nullptr;
   };
 
   struct OtbmMapOutput {
@@ -76,6 +77,7 @@ public:
     uint32_t resolved_client_index = 0;
     std::optional<ClientDataWorkerRequest> client_request;
     const Services::ClientDataService *existing_client_data = nullptr;
+    const Brushes::BrushRegistry *brush_registry = nullptr;
   };
 
   struct SecMapOutput {
