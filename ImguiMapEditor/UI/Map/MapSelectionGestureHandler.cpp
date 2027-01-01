@@ -20,10 +20,15 @@ namespace UI {
 
 namespace {
 
-int readInputModifierMask(const ImGuiIO &io) noexcept {
+int readInputModifierMask(const ImGuiIO &io,
+                          bool suppress_alt = false) noexcept {
   constexpr Core::KeyMod kInputMods =
       Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
-  return static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
+  Core::KeyMod mods = readImGuiMods(io) & kInputMods;
+  if (suppress_alt) {
+    mods &= ~Core::KeyMod::Alt;
+  }
+  return static_cast<int>(Core::toMask(mods));
 }
 
 bool isDistinctLassoPoint(const glm::vec2 &a, const glm::vec2 &b) noexcept {
@@ -370,7 +375,8 @@ void MapSelectionGestureHandler::handleDragState(
                                               ctx.session);
         drag_notified_ = true;
       } else if (drag_notified_) {
-        const int live_mods = readInputModifierMask(ImGui::GetIO());
+        const int live_mods =
+            readInputModifierMask(ImGui::GetIO(), ctx.suppress_alt_modifier);
         ctx.input_controller->onMouseMove(current_tile, ctx.session, live_mods);
       }
     } else if (can_initiate_item_drag_ &&
@@ -436,7 +442,8 @@ void MapSelectionGestureHandler::handleDragRelease(
     if (ctx.input_controller && ctx.session) {
       spdlog::debug("[DRAG] Calling onLeftDragEnd at ({},{},{})", end_tile.x,
                     end_tile.y, end_tile.z);
-      const int live_mods = readInputModifierMask(ImGui::GetIO());
+      const int live_mods =
+          readInputModifierMask(ImGui::GetIO(), ctx.suppress_alt_modifier);
       ctx.input_controller->onLeftDragEnd(end_tile, ctx.session, live_mods);
     }
   } else if (ctx.input_controller && ctx.session && !handled_click_on_down_) {

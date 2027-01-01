@@ -217,6 +217,7 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
     input_controller_->setAnimationTime(anim_item_ms, anim_creature_ms);
   }
 
+  input_.syncAltScrollResizeState(io);
   input_.syncToolShortcuts(session_, selection_settings_,
                            {.is_hovered = is_hovered_,
                             .is_focused = is_focused_,
@@ -424,7 +425,7 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
       const uint32_t preview_modifiers =
           (brush_controller_ && brush_controller_->isInStroke())
               ? brush_controller_->getLatchedStrokeModifiers()
-              : MapPanelInput::readBrushModifiers(ImGui::GetIO());
+              : input_.readEffectiveBrushModifiers(ImGui::GetIO());
       preview_service.updateModifiers(preview_modifiers);
       preview_service.updateCursor(camera_.screenToTile(frame.mouse_pos));
       preview_service.updateFractional(world_pos.x - std::floor(world_pos.x),
