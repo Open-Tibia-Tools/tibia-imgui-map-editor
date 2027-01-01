@@ -178,7 +178,7 @@ jobs:
           cat << 'EOF' > dist/tibia-imgui-map-editor-linux/run.sh
           #!/bin/sh
           SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-          export LD_LIBRARY_PATH="$SCRIPT_DIR:$SCRIPT_DIR/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$SCRIPT_DIR:$SCRIPT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           exec "$SCRIPT_DIR/TibiaMapEditor" "$@"
           EOF
           chmod +x dist/tibia-imgui-map-editor-linux/run.sh
@@ -462,6 +462,6 @@ jobs:
             This is an automated alpha pre-release built from commit `${{ steps.meta.outputs.target_sha }}`.
 
             #### Included Packages:
-            - **Windows (x64)**: `tibia-imgui-map-editor-windows-x64-alpha.zip` (includes `TibiaMapEditor.exe`, runtime DLLs, shaders, fonts, data, assets, README, and LICENSE)
-            - **Linux (x64)**: `tibia-imgui-map-editor-linux-x64-alpha.tar.gz` (includes `TibiaMapEditor` binary, `run.sh`, runtime libraries, shaders, fonts, data, assets, README, and LICENSE)
+            - **Windows (x64)**: `tibia-imgui-map-editor-windows-x64-alpha.zip` (includes `TibiaMapEditor.exe`, runtime DLLs, shaders, fonts, data, README, and LICENSE)
+            - **Linux (x64)**: `tibia-imgui-map-editor-linux-x64-alpha.tar.gz` (includes `TibiaMapEditor` binary, `run.sh`, runtime libraries, shaders, fonts, data, README, and LICENSE)
             - **Checksums**: `SHA256SUMS.txt`

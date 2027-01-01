@@ -23,7 +23,7 @@ runs:
           !vcpkg/packages
           !vcpkg/installed
           !vcpkg/vcpkg_installed
-        key: vcpkg-root-${{ runner.os }}-${{ inputs.vcpkg-commit-id }}
+        key: vcpkg-root-v2-${{ runner.os }}-${{ inputs.vcpkg-commit-id }}
 
     - name: Pre-bootstrap vcpkg on Linux (with HTTP 618 retry and SHA-512 check)
       if: runner.os != 'Windows' && steps.vcpkg_root_cache.outputs.cache-hit != 'true'
@@ -36,7 +36,7 @@ runs:
         rm -rf vcpkg
         git init vcpkg
         git -C vcpkg remote add origin https://github.com/microsoft/vcpkg.git
-        git -C vcpkg fetch --depth 1 origin "${VCPKG_COMMIT_ID}"
+        git -C vcpkg fetch origin "${VCPKG_COMMIT_ID}"
         git -C vcpkg checkout --force FETCH_HEAD
 
         tag="$(grep -E '^VCPKG_TOOL_RELEASE_TAG=' vcpkg/scripts/vcpkg-tool-metadata.txt | cut -d= -f2- | tr -d '\r')"
@@ -98,7 +98,7 @@ runs:
         if ($LASTEXITCODE -ne 0) { throw "git init vcpkg failed" }
         git -C vcpkg remote add origin https://github.com/microsoft/vcpkg.git
         if ($LASTEXITCODE -ne 0) { throw "git remote add failed" }
-        git -C vcpkg fetch --depth 1 origin $env:VCPKG_COMMIT_ID
+        git -C vcpkg fetch origin $env:VCPKG_COMMIT_ID
         if ($LASTEXITCODE -ne 0) { throw "git fetch $env:VCPKG_COMMIT_ID failed" }
         git -C vcpkg checkout --force FETCH_HEAD
         if ($LASTEXITCODE -ne 0) { throw "git checkout FETCH_HEAD failed" }

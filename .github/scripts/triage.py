@@ -4,12 +4,15 @@ AI-powered Issue and PR triage system using EmbeddingGemma 2.
 Runs zero-shot semantic embedding classification on GitHub Actions and local environments.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
-from typing import Dict, List, Tuple
+from typing import TYPE_CHECKING, Dict, List, Tuple
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 
 # Default labels with descriptions used when GitHub API is unavailable
@@ -53,24 +56,28 @@ LABEL_HINTS: Dict[str, str] = {
 
 # Directory to Area mapping providing subsystem reinforcement for Pull Requests.
 # Ordered most-specific first so each file boosts only its single best Area.
+# All directory keys end with '/' to avoid accidental sibling prefix collisions.
 PATH_TO_AREA: Dict[str, str] = {
-    "ImguiMapEditor/Rendering": "Area: Rendering",
-    "ImguiMapEditor/shaders": "Area: Rendering",
-    "ImguiMapEditor/UI": "Area: UI",
-    "ImguiMapEditor/Presentation": "Area: UI",
-    "ImguiMapEditor/Brushes": "Area: Brushes",
-    "ImguiMapEditor/Services/Autoborder": "Area: Brushes",
-    "ImguiMapEditor/Services/Brushes": "Area: Brushes",
-    "ImguiMapEditor/IO": "Area: I/O",
-    "ImguiMapEditor/Domain": "Area: Source",
-    "ImguiMapEditor/Services": "Area: Source",
-    "ImguiMapEditor/Controllers": "Area: Source",
-    "ImguiMapEditor/Application": "Area: Source",
-    "ImguiMapEditor/Platform": "Area: Source",
-    "ImguiMapEditor/Core": "Area: Source",
-    "ImguiMapEditor/Utils": "Area: Source",
-    "ImguiMapEditor/clients_templates": "Area: Data",
-    "ImguiMapEditor/sample_data": "Area: Data",
+    "ImguiMapEditor/Rendering/": "Area: Rendering",
+    "ImguiMapEditor/shaders/": "Area: Rendering",
+    "ImguiMapEditor/UI/": "Area: UI",
+    "ImguiMapEditor/Presentation/": "Area: UI",
+    "ImguiMapEditor/Brushes/": "Area: Brushes",
+    "ImguiMapEditor/Services/Autoborder/": "Area: Brushes",
+    "ImguiMapEditor/Services/Brushes/": "Area: Brushes",
+    "ImguiMapEditor/IO/": "Area: I/O",
+    "ImguiMapEditor/Domain/": "Area: Source",
+    "ImguiMapEditor/Services/": "Area: Source",
+    "ImguiMapEditor/Controllers/": "Area: Source",
+    "ImguiMapEditor/Application/": "Area: Source",
+    "ImguiMapEditor/Platform/": "Area: Source",
+    "ImguiMapEditor/Input/": "Area: Source",
+    "ImguiMapEditor/Core/": "Area: Source",
+    "ImguiMapEditor/Utils/": "Area: Source",
+    "ImguiMapEditor/Images/": "Area: Data",
+    "ImguiMapEditor/sample_data/": "Area: Data",
+    "ImguiMapEditor/clients_templates.toml": "Area: Data",
+    "ImguiMapEditor/clients_templates.json": "Area: Data",
     "data/": "Area: Data",
     "assets/": "Area: Data",
     ".github/": "Area: Build",
@@ -83,6 +90,16 @@ PATH_TO_AREA: Dict[str, str] = {
 
 # Labels that should never be automatically applied by triage
 NON_TRIAGE_LABELS = {"Good First Issue", "Stale"}
+
+
+def filter_candidate_labels(available_labels: Dict[str, str]) -> List[str]:
+    """
+    Returns only valid triage candidate labels (Type:* and Area:*, excluding NON_TRIAGE_LABELS).
+    """
+    return [
+        name for name in available_labels.keys()
+        if (name.startswith("Type:") or name.startswith("Area:")) and name not in NON_TRIAGE_LABELS
+    ]
 
 
 def fetch_repository_labels(repo) -> Dict[str, str]:
@@ -141,6 +158,7 @@ class TransformersBackend:
         self.torch = torch
 
     def embed(self, texts: List[str]) -> np.ndarray:
+        import numpy as np  # noqa: F401
         import torch.nn.functional as F
 
         inputs = self.tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=2048)
@@ -256,11 +274,8 @@ def run_inference(
     print("Computing target embedding...")
     target_vec = compute_embeddings(backend, [target_prompt])[0]
 
-    # 2. Compute similarity against candidate labels (excluding manual/status labels)
-    candidate_names = [
-        name for name in available_labels.keys()
-        if not (name.startswith("Status:") or name.startswith("Priority:") or name in NON_TRIAGE_LABELS)
-    ]
+    # 2. Compute similarity against candidate Type:/Area: labels only
+    candidate_names = filter_candidate_labels(available_labels)
     label_anchors = [build_label_anchor(name, available_labels.get(name, "")) for name in candidate_names]
 
     print(f"Scoring {len(candidate_names)} candidate labels...")
@@ -439,6 +454,9 @@ def main():
         issue_obj.add_to_labels(*valid_labels_to_apply)
         print(f"Successfully applied {valid_labels_to_apply} to #{number} via GitHub API.")
     except Exception as e:
+        if getattr(e, "status", None) == 403:
+            print(f"[READ-ONLY TOKEN] Cannot apply labels on fork PR; suggested: {valid_labels_to_apply}")
+            return 0
         print(f"Error applying labels to #{number}: {e}")
         return 1
 
