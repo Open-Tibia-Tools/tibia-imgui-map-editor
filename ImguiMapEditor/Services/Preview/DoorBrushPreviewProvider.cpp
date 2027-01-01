@@ -77,23 +77,17 @@ void DoorBrushPreviewProvider::buildPreview() {
   const uint16_t previewItemId =
       tile ? brush_->resolvePreviewItemId(*map_, *tile, forceOpen, preferLocked)
            : 0;
+  PreviewTileData previewTile(0, 0, 0);
+  previewTile.indicator_type =
+      ::MapEditor::Brushes::doorTypeToTileIndicator(brush_->getDoorType());
   if (previewItemId != 0) {
-    PreviewTileData previewTile(0, 0, 0);
     previewTile.addItem(previewItemId);
     previewTile.is_invalid = false;
-    bounds_.expand(previewTile.relativePosition);
-    tiles_.push_back(std::move(previewTile));
-    return;
-  }
-
-  const uint16_t fallbackId = brush_->getFallbackItemId();
-  if (fallbackId != 0) {
-    PreviewTileData previewTile(0, 0, 0);
-    previewTile.addItem(fallbackId);
+  } else {
     previewTile.is_invalid = true;
-    bounds_.expand(previewTile.relativePosition);
-    tiles_.push_back(std::move(previewTile));
   }
+  bounds_.expand(previewTile.relativePosition);
+  tiles_.push_back(std::move(previewTile));
 }
 
 } // namespace MapEditor::Services::Preview

@@ -137,17 +137,38 @@ std::filesystem::path resolveAssetsDirectory(
   return requestedDir;
 }
 
+constexpr std::array<Core::TileIndicatorType, 8> kDoorIndicators = {{
+    Core::TileIndicatorType::DoorNormal,
+    Core::TileIndicatorType::DoorNormalAlt,
+    Core::TileIndicatorType::DoorLocked,
+    Core::TileIndicatorType::DoorQuest,
+    Core::TileIndicatorType::DoorMagic,
+    Core::TileIndicatorType::DoorArchway,
+    Core::TileIndicatorType::DoorWindow,
+    Core::TileIndicatorType::DoorHatchWindow,
+}};
+
+[[nodiscard]] constexpr size_t
+doorIndicatorIndex(Core::TileIndicatorType type) noexcept {
+  return static_cast<size_t>(static_cast<uint8_t>(type) -
+                             static_cast<uint8_t>(
+                                 Core::TileIndicatorType::DoorNormal));
+}
+
 } // namespace
 
 IconTextureCache::~IconTextureCache() = default;
 
-void IconTextureCache::clear() noexcept { textures_.clear(); }
+void IconTextureCache::clear() noexcept {
+  small_indicator_icons_.fill(IconInfo{});
+  textures_.clear();
+}
 
 void IconTextureCache::loadAll(const std::string &assetsDir,
                                Rendering::GpuDevice *device,
                                const Services::StoragePaths &storage_paths) {
-  textures_.clear();
-  constexpr std::array<std::string_view, 17> requiredIcons = {
+  clear();
+  constexpr std::array<std::string_view, 25> requiredIcons = {
       "optional_border",
       "eraser",
       "protection_zone",
@@ -162,6 +183,14 @@ void IconTextureCache::loadAll(const std::string &assetsDir,
       "window_hatch",
       "window_normal",
       "door_archway",
+      "door_normal_small",
+      "door_normal_alt_small",
+      "door_locked_small",
+      "door_quest_small",
+      "door_magic_small",
+      "door_archway_small",
+      "window_normal_small",
+      "window_hatch_small",
       "place_creature",
       "place_spawn",
       "place_npc_spawn"};
@@ -263,6 +292,14 @@ void IconTextureCache::loadAll(const std::string &assetsDir,
     loadIcon(iconName, false);
   }
 
+  for (const Core::TileIndicatorType type : kDoorIndicators) {
+    const std::string_view name = smallIconNameForIndicator(type);
+    if (!name.empty()) {
+      small_indicator_icons_[doorIndicatorIndex(type)] =
+          getIcon(std::string(name));
+    }
+  }
+
   spdlog::info("[IconTextureCache] Successfully loaded {} icons",
                textures_.size());
 }
@@ -275,6 +312,14 @@ IconTextureCache::IconInfo IconTextureCache::getIcon(const std::string &name) co
 
   const auto &tex = it->second;
   return IconInfo{tex->textureHandle(), tex->getWidth(), tex->getHeight()};
+}
+
+IconTextureCache::IconInfo IconTextureCache::getSmallIndicatorIcon(
+    Core::TileIndicatorType type) const noexcept {
+  if (!Core::isDoorIndicator(type)) {
+    return IconInfo{};
+  }
+  return small_indicator_icons_[doorIndicatorIndex(type)];
 }
 
 } // namespace MapEditor::UI

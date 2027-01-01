@@ -32,6 +32,7 @@
 #include "Rendering/Tile/TileHookUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -399,6 +400,64 @@ void testDoorIdCleanupSwitchGuardAndPreview() {
   wb->removeDoor(map, *tile);
   require(tile->getItem(0)->getDoorId() == 0,
           "P1-9: removeDoor must clear doorId");
+
+  // Issue #58: built-in DoorBrush (lookId == 0) must not leak an arbitrary
+  // WallBrush's door item via getFallbackItemId(), while explicit lookId works.
+  DoorBrush explicitDoor("explicit door", 6100, DoorType::Normal, reg);
+  require(explicitDoor.getFallbackItemId() == 6100,
+          "DoorBrush with explicit lookId must return lookId from getFallbackItemId()");
+  require(ctrl.getNormalDoorBrush()->getFallbackItemId() == 0 &&
+              ctrl.getArchwayBrush()->getFallbackItemId() == 0,
+          "Built-in DoorBrush (lookId == 0) must return 0 even when WallBrushes define doors");
+
+  // Compatible wall emits item + valid + indicator; empty/incompatible tile
+  // emits zero items + invalid + matching Door TileIndicatorType.
+  const Position emptyPos{2, 2, 7};
+  struct DoorIndicatorCase {
+    DoorBrush *(BrushController::*getter)();
+    Core::TileIndicatorType expectedIndicator;
+  };
+  constexpr std::array<DoorIndicatorCase, 8> kDoorCases = {{
+      {&BrushController::getNormalDoorBrush, Core::TileIndicatorType::DoorNormal},
+      {&BrushController::getNormalAltDoorBrush,
+       Core::TileIndicatorType::DoorNormalAlt},
+      {&BrushController::getLockedDoorBrush, Core::TileIndicatorType::DoorLocked},
+      {&BrushController::getQuestDoorBrush, Core::TileIndicatorType::DoorQuest},
+      {&BrushController::getMagicDoorBrush, Core::TileIndicatorType::DoorMagic},
+      {&BrushController::getArchwayBrush, Core::TileIndicatorType::DoorArchway},
+      {&BrushController::getWindowBrush, Core::TileIndicatorType::DoorWindow},
+      {&BrushController::getHatchWindowBrush,
+       Core::TileIndicatorType::DoorHatchWindow},
+  }};
+  for (const auto &dc : kDoorCases) {
+    auto *db = (ctrl.*dc.getter)();
+    require(db != nullptr, "Built-in door brush must exist");
+    Services::Preview::DoorBrushPreviewProvider prov(db, &settings, &map);
+    prov.updateCursorPosition(emptyPos);
+    prov.prepare();
+    require(prov.getTiles().size() == 1,
+            "DoorBrushPreviewProvider on empty tile must emit 1 indicator tile");
+    const auto &emptyTile = prov.getTiles().front();
+    require(emptyTile.is_invalid && emptyTile.items.empty() &&
+                emptyTile.indicator_type == dc.expectedIndicator,
+            "DoorBrushPreviewProvider on empty tile must be invalid, itemless, and carry matching Door indicator");
+  }
+  require(!archPreview.getTiles().empty() &&
+              !archPreview.getTiles().front().is_invalid &&
+              archPreview.getTiles().front().indicator_type ==
+                  Core::TileIndicatorType::DoorArchway,
+          "Archway preview on compatible wall must carry DoorArchway indicator");
+  // Incompatible wall (wb has no Quest door) must emit itemless invalid tile.
+  Services::Preview::DoorBrushPreviewProvider questOnWb(
+      ctrl.getQuestDoorBrush(), &settings, &map);
+  questOnWb.updateCursorPosition(p);
+  questOnWb.prepare();
+  require(questOnWb.getTiles().size() == 1 &&
+              questOnWb.getTiles().front().is_invalid &&
+              questOnWb.getTiles().front().items.empty() &&
+              questOnWb.getTiles().front().indicator_type ==
+                  Core::TileIndicatorType::DoorQuest,
+          "DoorBrushPreviewProvider on incompatible wall must be invalid, itemless, and carry DoorQuest indicator");
 }
 
 } // namespace

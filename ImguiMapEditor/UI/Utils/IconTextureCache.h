@@ -1,10 +1,13 @@
 #pragma once
 
+#include <array>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include "Core/TextureHandle.h"
+#include "Core/TileIndicatorTypes.h"
 #include "Rendering/Core/Texture.h"
 #include "Services/StoragePaths.h"
 
@@ -56,8 +59,42 @@ public:
    */
   IconInfo getIcon(const std::string &name) const;
 
+  [[nodiscard]] static constexpr std::string_view
+  smallIconNameForIndicator(Core::TileIndicatorType type) noexcept {
+    switch (type) {
+    case Core::TileIndicatorType::DoorNormal:
+      return "door_normal_small";
+    case Core::TileIndicatorType::DoorNormalAlt:
+      return "door_normal_alt_small";
+    case Core::TileIndicatorType::DoorLocked:
+      return "door_locked_small";
+    case Core::TileIndicatorType::DoorQuest:
+      return "door_quest_small";
+    case Core::TileIndicatorType::DoorMagic:
+      return "door_magic_small";
+    case Core::TileIndicatorType::DoorArchway:
+      return "door_archway_small";
+    case Core::TileIndicatorType::DoorWindow:
+      return "window_normal_small";
+    case Core::TileIndicatorType::DoorHatchWindow:
+      return "window_hatch_small";
+    default:
+      return {};
+    }
+  }
+
+  /**
+   * O(1) allocation-free lookup for a cached 16x16 small indicator icon.
+   * Returns empty IconInfo if the indicator has no small icon or is unloaded.
+   */
+  [[nodiscard]] IconInfo
+  getSmallIndicatorIcon(Core::TileIndicatorType type) const noexcept;
+
 private:
+  static constexpr size_t kDoorIndicatorCount = 8;
+
   std::unordered_map<std::string, std::unique_ptr<Rendering::Texture>> textures_;
+  std::array<IconInfo, kDoorIndicatorCount> small_indicator_icons_{};
 };
 
 } // namespace MapEditor::UI

@@ -616,6 +616,7 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
       .brush_controller = brush_controller_,
       .input_controller = input_controller_,
       .selection_provider = selection_provider,
+      .icon_texture_cache = icon_texture_cache_,
       .active_house_id = active_house_id,
   };
 

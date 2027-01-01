@@ -135,28 +135,7 @@ uint16_t DoorBrush::getFallbackItemId() const {
   if (lookId_ > 0 && lookId_ <= 0xFFFFu) {
     return static_cast<uint16_t>(lookId_);
   }
-
-  const uint64_t epoch = registry_.getMutationEpoch();
-  if (cachedFallbackEpoch_ == epoch) {
-    return cachedFallbackItemId_;
-  }
-
-  cachedFallbackEpoch_ = epoch;
-  cachedFallbackItemId_ = 0;
-  std::vector<uint16_t> scratch;
-  for (auto *brush : registry_.getAllBrushes()) {
-    const auto *wallBrush = asBrush<WallBrush>(brush);
-    if (!wallBrush) {
-      continue;
-    }
-    scratch.clear();
-    wallBrush->collectDoorItemIds(doorType_, scratch);
-    if (!scratch.empty() && scratch.front() != 0) {
-      cachedFallbackItemId_ = scratch.front();
-      break;
-    }
-  }
-  return cachedFallbackItemId_;
+  return 0;
 }
 
 void DoorBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {

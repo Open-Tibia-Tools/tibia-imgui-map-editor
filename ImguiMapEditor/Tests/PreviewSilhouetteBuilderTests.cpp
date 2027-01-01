@@ -664,6 +664,60 @@ void testTileRendererModernHaloRectsSmoke() {
   ImGui::Render();
 }
 
+void testDoorIndicatorCornerBadgeSmoke() {
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
+  ImGui::NewFrame();
+  ImGui::Begin("preview_door_badge_smoke");
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+
+  std::vector<Services::Preview::PreviewTileData> tiles(2);
+  tiles[0].relativePosition = {0, 0, 0};
+  tiles[0].indicator_type = Core::TileIndicatorType::DoorNormal;
+  tiles[0].is_invalid = false;
+  tiles[1].relativePosition = {2, 0, 0};
+  tiles[1].indicator_type = Core::TileIndicatorType::DoorArchway;
+  tiles[1].is_invalid = true;
+  const std::vector<size_t> specialIndices = {0u, 1u};
+
+  Core::HighlightSettings modernSettings{};
+  modernSettings.mode = Core::HighlightMode::Modern;
+  Presentation::PreviewOverlayTileRenderer renderer;
+  Presentation::PreviewOverlayTileRenderer::ZoneOverlayContext ctx{
+      .drawList = dl,
+      .tiles = tiles,
+      .specialOverlayIndices = specialIndices,
+      .anchorWorldPos = {10, 10, 7},
+      .viewFloor = 7,
+      .cameraPos = {10.0f, 10.0f},
+      .viewportPos = {0.0f, 0.0f},
+      .viewportSize = {800.0f, 600.0f},
+      .zoom = 1.0f,
+      .tileSizePx = 32.0f,
+      .showSpecialTiles = true,
+      .highlightSettings = &modernSettings,
+      .silhouettePrimaryActive = true,
+  };
+  const int v0 = dl->VtxBuffer.Size;
+  renderer.renderZoneAndOverlayPasses(ctx);
+  require(dl->VtxBuffer.Size > v0,
+          "Door preview tiles must emit corner badge vertices even without GPU icon cache");
+  // Tile 0 sits at screen (400, 300)..(432, 332); badge must land in its bottom-right quadrant.
+  bool sawBottomRightVertex = false;
+  for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
+    const ImVec2 p = dl->VtxBuffer[i].pos;
+    require(p.x >= 0.0f && p.x <= 800.0f && p.y >= 0.0f && p.y <= 600.0f,
+            "Door badge vertex out of viewport bounds");
+    if (p.x >= 414.0f && p.x <= 433.0f && p.y >= 314.0f && p.y <= 333.0f) {
+      sawBottomRightVertex = true;
+    }
+  }
+  require(sawBottomRightVertex,
+          "Valid Door preview must anchor badge in bottom-right corner of tile");
+
+  ImGui::End();
+  ImGui::Render();
+}
+
 } // namespace
 
 TME_TEST_MAIN(PreviewSilhouetteBuilderTests) {
@@ -675,6 +729,7 @@ TME_TEST_MAIN(PreviewSilhouetteBuilderTests) {
     testLiveEraseAlertAndMixedValidInvalid();
     testBudgetsMotionCoarseSettleLodAndColdSprites();
     testTileRendererModernHaloRectsSmoke();
+    testDoorIndicatorCornerBadgeSmoke();
     std::cout << "PreviewSilhouetteBuilderTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

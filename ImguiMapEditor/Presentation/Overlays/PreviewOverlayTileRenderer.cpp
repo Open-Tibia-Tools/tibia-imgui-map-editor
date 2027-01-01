@@ -2,6 +2,8 @@
 #include "Core/Config.h"
 #include "Presentation/Overlays/HighlightStyleResolver.h"
 #include "Presentation/Overlays/TileFlagOverlay.h"
+#include "UI/Utils/IconTextureCache.h"
+#include "UI/Utils/ImGuiTexture.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include <algorithm>
 #include <cmath>
@@ -31,6 +33,33 @@ void drawModernHaloRect(ImDrawList *drawList, const ImVec2 &tl,
   }
 }
 
+void drawDoorPreviewCornerBadge(ImDrawList *drawList,
+                                Core::TileIndicatorType indicator,
+                                const ImVec2 &br, bool isInvalid,
+                                const UI::IconTextureCache *iconCache) {
+  constexpr float kIconPx = 16.0f;
+  constexpr float kPadPx = 1.0f;
+  constexpr float kBoxPx = kIconPx + kPadPx * 2.0f;
+  const ImVec2 boxBr(std::floor(br.x), std::floor(br.y));
+  const ImVec2 boxTl(boxBr.x - kBoxPx, boxBr.y - kBoxPx);
+  const ImVec2 iconTl(boxTl.x + kPadPx, boxTl.y + kPadPx);
+  const ImVec2 iconBr(iconTl.x + kIconPx, iconTl.y + kIconPx);
+
+  const UI::IconTextureCache::IconInfo icon =
+      iconCache ? iconCache->getSmallIndicatorIcon(indicator)
+                : UI::IconTextureCache::IconInfo{};
+  if (icon.texture.isValid()) {
+    const ImU32 bgCol = IM_COL32(18, 22, 28, 224);
+    const ImU32 borderCol =
+        isInvalid ? IM_COL32(255, 90, 90, 220) : IM_COL32(255, 255, 255, 130);
+    drawList->AddRectFilled(boxTl, boxBr, bgCol, 2.0f);
+    drawList->AddRect(boxTl, boxBr, borderCol, 2.0f, ImDrawFlags_None, 1.0f);
+    UI::addImageNearest(drawList, icon.texture, iconTl, iconBr);
+    return;
+  }
+  UI::drawTileIndicator(drawList, indicator, iconTl, iconBr, 1.0f);
+}
+
 } // namespace
 
 void PreviewOverlayTileRenderer::renderTileOverlays(
@@ -40,7 +69,8 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
     const glm::vec2 &viewportSize, float zoom, bool showSpecialTiles,
     const HighlightOverlayVisuals *modernVisuals,
     const HighlightOverlayVisuals *invalidVisuals,
-    bool silhouettePrimaryActive) const {
+    bool silhouettePrimaryActive,
+    const UI::IconTextureCache *iconCache) const {
   const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
   const bool isModern = (modernVisuals != nullptr && invalidVisuals != nullptr);
 
@@ -124,8 +154,11 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
                           ImDrawFlags_None, 1.5f);
       }
     }
-    UI::drawMapTileIndicator(drawList, tile.indicator_type, tl, br,
-                             tile.is_invalid ? 0.45f : 0.9f);
+    const bool isDoor = Core::isDoorIndicator(tile.indicator_type);
+    if (!isDoor) {
+      UI::drawMapTileIndicator(drawList, tile.indicator_type, tl, br,
+                               tile.is_invalid ? 0.45f : 0.9f);
+    }
     if (isModern) {
       if (tile.is_invalid) {
         drawModernHaloRect(drawList, tl, br, invalidVisuals->halo_color,
@@ -138,6 +171,10 @@ void PreviewOverlayTileRenderer::renderTileOverlays(
                            modernVisuals->halo_width_px,
                            modernVisuals->core_width_px);
       }
+    }
+    if (isDoor) {
+      drawDoorPreviewCornerBadge(drawList, tile.indicator_type, br,
+                                 tile.is_invalid, iconCache);
     }
   }
   if (showSpecialTiles && tile.preview_flags != Domain::TileFlag::None) {
@@ -285,7 +322,7 @@ void PreviewOverlayTileRenderer::renderZoneAndOverlayPasses(
                        ctx.zoom, ctx.showSpecialTiles,
                        isModern ? &modernVisuals : nullptr,
                        isModern ? &invalidVisuals : nullptr,
-                       ctx.silhouettePrimaryActive);
+                       ctx.silhouettePrimaryActive, ctx.iconCache);
   }
 }
 

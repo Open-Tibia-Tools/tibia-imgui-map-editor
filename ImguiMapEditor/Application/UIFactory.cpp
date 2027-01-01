@@ -211,6 +211,8 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.map_panel->setHighlightSettings(&app_settings.highlight);
   components.map_panel->setBrushController(&brush_controller);
   components.map_panel->setModeCoordinator(&ctx.mode_coordinator);
+  components.map_panel->setIconTextureCache(
+      components.icon_texture_cache.get());
 }
 
 void createOperationsAndRibbon(const UIFactoryContext &ctx,

@@ -322,6 +322,7 @@ void PreviewOverlay::renderSpecialOverlaysPass(const PreviewRenderRequest &req,
           .highlightSettings = req.highlightSettings,
           .silhouettePrimaryActive = silhouettePrimaryActive,
           .renderTileZoneWash = renderTileZoneWash,
+          .iconCache = req.iconCache,
       });
 }
 

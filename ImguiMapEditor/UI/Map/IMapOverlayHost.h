@@ -58,6 +58,8 @@ class SelectionService;
 
 namespace MapEditor::UI {
 
+class IconTextureCache;
+
 struct OverlaySessionBinding {
   Services::Selection::SelectionService *selectionService = nullptr;
   bool clearCaches = false;
@@ -152,6 +154,7 @@ struct PreviewOverlayRequest {
   bool anchorInvariantRigid = false;
   Core::PreviewDetailTier detailTier = Core::PreviewDetailTier::FullWysiwyg;
   std::optional<Services::Preview::PreviewFootprintMaskView> footprintMask;
+  const IconTextureCache *iconCache = nullptr;
 };
 
 struct CursorBadgeRequest {
