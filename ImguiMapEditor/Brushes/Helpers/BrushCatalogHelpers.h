@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace MapEditor::Brushes::Helpers {
 
@@ -25,6 +26,7 @@ enum class BrushCatalogCategory : uint8_t {
   Doors,
   Monsters,
   Npcs,
+  Creatures,
 };
 
 struct BrushCatalogBucketSpec {
@@ -35,21 +37,52 @@ struct BrushCatalogBucketSpec {
 };
 
 /**
- * Canonical "All brushes" XML palette bucket order (9 buckets: Ground, Wall,
- * Wall Decoration, Doodad, Table, Carpet, Borders, Monsters, NPCs).
+ * Canonical "All brushes" XML palette bucket order with unified Creatures
+ * (8 buckets: Ground, Wall, Wall Decoration, Doodad, Table, Carpet, Borders,
+ * Creatures) for non-Canary/TFS/SRV maps.
  */
-inline constexpr std::array<BrushCatalogBucketSpec, 9> kXmlCatalogBucketSpecs{{
-    {BrushCatalogCategory::Ground, BrushType::Ground, "Ground", false},
-    {BrushCatalogCategory::Wall, BrushType::Wall, "Wall", false},
-    {BrushCatalogCategory::WallDecoration, BrushType::WallDecoration,
-     "Wall Decoration", false},
-    {BrushCatalogCategory::Doodad, BrushType::Doodad, "Doodad", false},
-    {BrushCatalogCategory::Table, BrushType::Table, "Table", false},
-    {BrushCatalogCategory::Carpet, BrushType::Carpet, "Carpet", false},
-    {BrushCatalogCategory::Borders, BrushType::Border, "Borders", false},
-    {BrushCatalogCategory::Monsters, BrushType::Creature, "Monsters", false},
-    {BrushCatalogCategory::Npcs, BrushType::Creature, "NPCs", true},
-}};
+inline constexpr std::array<BrushCatalogBucketSpec, 8>
+    kXmlCatalogBucketSpecsUnified{{
+        {BrushCatalogCategory::Ground, BrushType::Ground, "Ground", false},
+        {BrushCatalogCategory::Wall, BrushType::Wall, "Wall", false},
+        {BrushCatalogCategory::WallDecoration, BrushType::WallDecoration,
+         "Wall Decoration", false},
+        {BrushCatalogCategory::Doodad, BrushType::Doodad, "Doodad", false},
+        {BrushCatalogCategory::Table, BrushType::Table, "Table", false},
+        {BrushCatalogCategory::Carpet, BrushType::Carpet, "Carpet", false},
+        {BrushCatalogCategory::Borders, BrushType::Border, "Borders", false},
+        {BrushCatalogCategory::Creatures, BrushType::Creature, "Creatures",
+         false},
+    }};
+
+/**
+ * Canonical "All brushes" XML palette bucket order with split Creatures
+ * (9 buckets: Ground, Wall, Wall Decoration, Doodad, Table, Carpet, Borders,
+ * Monsters, NPCs) for Canary/Crystal split-spawn maps.
+ */
+inline constexpr std::array<BrushCatalogBucketSpec, 9>
+    kXmlCatalogBucketSpecsSplit{{
+        {BrushCatalogCategory::Ground, BrushType::Ground, "Ground", false},
+        {BrushCatalogCategory::Wall, BrushType::Wall, "Wall", false},
+        {BrushCatalogCategory::WallDecoration, BrushType::WallDecoration,
+         "Wall Decoration", false},
+        {BrushCatalogCategory::Doodad, BrushType::Doodad, "Doodad", false},
+        {BrushCatalogCategory::Table, BrushType::Table, "Table", false},
+        {BrushCatalogCategory::Carpet, BrushType::Carpet, "Carpet", false},
+        {BrushCatalogCategory::Borders, BrushType::Border, "Borders", false},
+        {BrushCatalogCategory::Monsters, BrushType::Creature, "Monsters",
+         false},
+        {BrushCatalogCategory::Npcs, BrushType::Creature, "NPCs", true},
+    }};
+
+inline constexpr auto &kXmlCatalogBucketSpecs = kXmlCatalogBucketSpecsUnified;
+
+/**
+ * Returns the XML catalog bucket table (`kXmlCatalogBucketSpecsSplit` when
+ * `split_creatures` is true, `kXmlCatalogBucketSpecsUnified` otherwise).
+ */
+[[nodiscard]] std::span<const BrushCatalogBucketSpec>
+xmlCatalogBucketSpecs(bool split_creatures = false) noexcept;
 
 /**
  * Canonical Replace Tool brush catalog bucket order (8 buckets: Ground, Wall,
@@ -98,10 +131,12 @@ inline constexpr std::array<BrushCatalogBucketSpec, 8>
                                         bool include_doors = false) noexcept;
 
 /**
- * Returns the bucket index in `kXmlCatalogBucketSpecs` (0..8), or -1 if `brush`
- * does not belong to any XML catalog bucket.
+ * Returns the bucket index in `xmlCatalogBucketSpecs(split_creatures)` (0..7
+ * when unified, 0..8 when split), or -1 if `brush` does not belong to any XML
+ * catalog bucket.
  */
-[[nodiscard]] int xmlCatalogBucketIndex(const IBrush *brush) noexcept;
+[[nodiscard]] int xmlCatalogBucketIndex(const IBrush *brush,
+                                        bool split_creatures = false) noexcept;
 
 /**
  * Returns the bucket index in `kReplaceCatalogBucketSpecs` (0..7), or -1 if

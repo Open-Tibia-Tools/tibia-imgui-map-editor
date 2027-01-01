@@ -537,6 +537,70 @@ void testThreeTierMapFormatDetector(const fs::path &root) {
                 tfs_z_det.zone_system_id == ZoneSystems::kTfs,
             "0x0040 tile flag must detect Tfs + zone_system_id='tfs'");
   }
+
+  // 5) Issue #45: stale missing *-monster.xml on V2/V3 (3.62) TFS maps with corrupt
+  //    attr 13 and no attr 23/24/gzip must NOT be misclassified as Canary.
+  {
+    const std::string corrupt_house("ants-npc.xml\r\x0f\x00cants-house.xml", 30);
+    const fs::path missing_dir = root / "det_issue45_missing";
+    fs::create_directories(missing_dir);
+
+    for (OtbmVersion ver : {OtbmVersion::V2, OtbmVersion::V3}) {
+      FormatDetectionInput in;
+      in.otbm_path = missing_dir / "cants.otbm";
+      in.header.success = true;
+      in.header.is_compressed = false;
+      in.header.version.is_compressed = false;
+      in.header.version.raw_version = toRawOtbmVersion(ver);
+      in.header.version.otbm_version = toRawOtbmVersion(ver);
+      in.header.version.client_version_major = 3u;
+      in.header.version.client_version_minor = 62u;
+      in.header.spawn_file = "cants-monster.xml";
+      in.header.version.spawn_file = "cants-monster.xml";
+      in.header.house_file = corrupt_house;
+      in.header.version.house_file = corrupt_house;
+
+      const auto det = MapFormatDetector::detect(in, codecs);
+      require(det.server_family == ServerFamily::Tfs &&
+                  det.spawn_mode == SpawnStorageMode::Unified &&
+                  det.spawn_codec_id == SpawnCodecs::kTfsUnified &&
+                  !MapFormatDetector::isHeaderProtobufMap(in.otbm_path, in.header),
+              "Issue #45: missing cants-monster.xml on non-V5 3.62 must stay TFS/Unified");
+
+      SpawnProbeInput sp;
+      sp.otbm_path = in.otbm_path;
+      sp.otbm_version = toRawOtbmVersion(ver);
+      sp.header_spawn_file = "cants-monster.xml";
+      require(MapFormatDetector::detectSpawnMode(sp) == SpawnStorageMode::Unified,
+              "Issue #45: detectSpawnMode with missing cants-monster.xml on non-V5 must stay Unified");
+    }
+
+    // Contrast: physically present cants-monster.xml with <monsters> root still detects Canary/Split.
+    const fs::path present_dir = root / "det_issue45_present";
+    writeFile(present_dir / "cants-monster.xml", "<monsters/>");
+    for (OtbmVersion ver : {OtbmVersion::V2, OtbmVersion::V3}) {
+      FormatDetectionInput in;
+      in.otbm_path = present_dir / "cants.otbm";
+      in.header.success = true;
+      in.header.is_compressed = false;
+      in.header.version.is_compressed = false;
+      in.header.version.raw_version = toRawOtbmVersion(ver);
+      in.header.version.otbm_version = toRawOtbmVersion(ver);
+      in.header.version.client_version_major = 3u;
+      in.header.version.client_version_minor = 62u;
+      in.header.spawn_file = "cants-monster.xml";
+      in.header.version.spawn_file = "cants-monster.xml";
+      in.header.house_file = corrupt_house;
+      in.header.version.house_file = corrupt_house;
+
+      const auto det = MapFormatDetector::detect(in, codecs);
+      require(det.server_family == ServerFamily::Canary &&
+                  det.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
+                  det.spawn_codec_id == SpawnCodecs::kCanarySplit &&
+                  MapFormatDetector::isHeaderProtobufMap(in.otbm_path, in.header),
+              "Issue #45 contrast: existing <monsters> XML must detect Canary/SplitMonsterNpc");
+    }
+  }
 }
 
 void testMapSavingServiceAndSpawnValidator(const fs::path &root,

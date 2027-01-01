@@ -91,6 +91,50 @@ void writeFileText(const fs::path &p, const std::string &text) {
   out << text;
 }
 
+void writeRawOtbmHeaderFile(const fs::path &p, uint32_t raw_version,
+                            uint32_t items_major, uint32_t items_minor,
+                            std::string_view spawn_file,
+                            std::string_view house_file) {
+  std::vector<uint8_t> bytes{'O', 'T', 'B', 'M'};
+  auto pushU8 = [&](uint8_t v) { bytes.push_back(v); };
+  auto pushU16 = [&](uint16_t v) {
+    bytes.push_back(static_cast<uint8_t>(v & 0xFFu));
+    bytes.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+  };
+  auto pushU32 = [&](uint32_t v) {
+    for (int i = 0; i < 4; ++i) {
+      bytes.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+    }
+  };
+  auto pushStrAttr = [&](uint8_t attr, std::string_view s) {
+    pushU8(attr);
+    pushU16(static_cast<uint16_t>(s.size()));
+    for (unsigned char c : s) {
+      bytes.push_back(static_cast<uint8_t>(c));
+    }
+  };
+
+  pushU8(0xFE);
+  pushU8(static_cast<uint8_t>(OtbmNode::RootHeader));
+  pushU32(raw_version);
+  pushU16(256u);
+  pushU16(256u);
+  pushU32(items_major);
+  pushU32(items_minor);
+
+  pushU8(0xFE);
+  pushU8(static_cast<uint8_t>(OtbmNode::MapData));
+  pushStrAttr(static_cast<uint8_t>(OtbmAttribute::ExtSpawnFile), spawn_file);
+  pushStrAttr(static_cast<uint8_t>(OtbmAttribute::ExtHouseFile), house_file);
+  pushU8(0xFF);
+  pushU8(0xFF);
+
+  std::ofstream out(p, std::ios::binary | std::ios::trunc);
+  require(out.is_open(), "Failed to write synthetic OTBM header");
+  out.write(reinterpret_cast<const char *>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+}
+
 void addGrassTile(ChunkedMap &map, const ItemDefinitionStore &store,
                   const Position &pos, TileFlag flags = TileFlag::None) {
   auto *t = map.getOrCreateTile(pos);
@@ -360,6 +404,50 @@ void testWorkspaceMappingIntentLifecycle() {
           "releaseAll() must clear workspace mapping intent");
 }
 
+void testStaleMissingMonsterSidecarDoesNotPromoteToCanary(const fs::path &root) {
+  const auto registry = ZoneCodecRegistry::createDefault();
+  const std::string corrupt_house("ants-npc.xml\r\x0f\x00cants-house.xml", 30);
+
+  const fs::path missing_dir = root / "issue45_missing";
+  fs::create_directories(missing_dir);
+  for (OtbmVersion ver : {OtbmVersion::V2, OtbmVersion::V3}) {
+    const fs::path otbm =
+        missing_dir / (ver == OtbmVersion::V2 ? "cants_v2.otbm" : "cants_v3.otbm");
+    writeRawOtbmHeaderFile(otbm, toRawOtbmVersion(ver), 3u, 62u,
+                           "cants-monster.xml", corrupt_house);
+    const OtbmResult hdr = OtbmReader::readHeader(otbm);
+    require(hdr.success && hdr.spawn_file == "cants-monster.xml" &&
+                hdr.npc_file.empty() && hdr.zone_file.empty() && !hdr.is_compressed,
+            "Issue #45: synthetic OTBM header did not parse as expected");
+
+    FormatDetectionInput in;
+    in.otbm_path = otbm;
+    in.header = hdr;
+    const auto det = MapFormatDetector::detect(in, registry);
+    require(det.server_family == ServerFamily::Tfs &&
+                det.spawn_mode == SpawnStorageMode::Unified &&
+                !MapFormatDetector::isHeaderProtobufMap(otbm, hdr),
+            "Issue #45: missing cants-monster.xml on V2/V3 3.62 must detect TFS/Unified");
+  }
+
+  const fs::path present_dir = root / "issue45_present";
+  fs::create_directories(present_dir);
+  writeFileText(present_dir / "cants-monster.xml", "<monsters/>");
+  const fs::path present_otbm = present_dir / "cants_v3.otbm";
+  writeRawOtbmHeaderFile(present_otbm, toRawOtbmVersion(OtbmVersion::V3), 3u, 62u,
+                         "cants-monster.xml", corrupt_house);
+  const OtbmResult present_hdr = OtbmReader::readHeader(present_otbm);
+  require(present_hdr.success, "Issue #45 contrast header read failed");
+  FormatDetectionInput present_in;
+  present_in.otbm_path = present_otbm;
+  present_in.header = present_hdr;
+  const auto present_det = MapFormatDetector::detect(present_in, registry);
+  require(present_det.server_family == ServerFamily::Canary &&
+              present_det.spawn_mode == SpawnStorageMode::SplitMonsterNpc &&
+              MapFormatDetector::isHeaderProtobufMap(present_otbm, present_hdr),
+          "Issue #45 contrast: existing <monsters> XML must detect Canary/SplitMonsterNpc");
+}
+
 } // namespace
 
 #include "MapFormatZoneProofTests.h"
@@ -371,6 +459,7 @@ TME_TEST_MAIN(MapFormatAndZonesTests) {
     testOrthogonalMatrixRoundTrip(tmp.path, store);
     testSpawnXmlWriterUnifiedGuard(tmp.path);
     testMapFormatDetectorPrecedence(tmp.path);
+    testStaleMissingMonsterSidecarDoesNotPromoteToCanary(tmp.path);
     testWorkspaceMappingIntentLifecycle();
     testZoneToolsUndoRedoAndOverlays(store);
     testThirdRectZoneSystemProof(tmp.path, store);

@@ -45,7 +45,8 @@ bool isSupported(const Domain::ChunkedMap &map) noexcept {
 
 MapMetadataSummary
 readMapMetadata(const Domain::ChunkedMap &map,
-                const Services::ClientVersionRegistry *registry) {
+                const Services::ClientVersionRegistry *registry,
+                const Domain::ClientVersion *active_client) {
   MapMetadataSummary summary{};
   summary.map_name = map.getName();
   summary.map_width = map.getWidth();
@@ -66,12 +67,20 @@ readMapMetadata(const Domain::ChunkedMap &map,
       std::string(Domain::serverFamilyDisplayName(profile.server_family));
 
   summary.client_version_name = std::format("Unknown (v{})", ver.client_version);
+  const Domain::ClientVersion *cv = nullptr;
   if (registry) {
-    if (const auto *cv = registry->findBestMatch(ver.items_minor_version,
-                                                 ver.items_major_version)) {
-      summary.client_version_name =
-          std::format("{} ({})", cv->getName(), cv->getVersion());
-    }
+    cv = registry->findBestMatch(ver.items_minor_version,
+                                 ver.items_major_version);
+  }
+  if (!cv) {
+    cv = active_client;
+  }
+  if (!cv && registry) {
+    cv = registry->findBestByVersion(ver.client_version);
+  }
+  if (cv) {
+    summary.client_version_name =
+        std::format("{} ({})", cv->getName(), cv->getVersion());
   }
 
   summary.spawn_format_label = profile.usesSplitSpawns()

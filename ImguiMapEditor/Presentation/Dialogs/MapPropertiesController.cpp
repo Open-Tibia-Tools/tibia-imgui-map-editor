@@ -1,23 +1,130 @@
 #include "Presentation/Dialogs/MapPropertiesController.h"
 
 #include "Core/Feedback/FeedbackHelpers.h"
+#include "Core/IFileDialogService.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "IO/SidecarPathUtils.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/Properties/MapPropertyService.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Panels/MapPropertiesPanel.h"
+#include "Utils/PathUtf8.h"
 #include <format>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace MapEditor::Presentation {
 
 namespace MapProps = Services::Properties::MapPropertyService;
+
+namespace {
+
+[[nodiscard]] bool isSidecarKindEnabled(
+    const UI::MapPropertiesPanel::SidecarAvailability &avail,
+    UI::MapPropertiesPanel::SidecarKind kind) noexcept {
+  switch (kind) {
+  case UI::MapPropertiesPanel::SidecarKind::House:
+    return avail.house_enabled;
+  case UI::MapPropertiesPanel::SidecarKind::Spawn:
+    return avail.spawn_enabled;
+  case UI::MapPropertiesPanel::SidecarKind::Monster:
+    return avail.monster_enabled;
+  case UI::MapPropertiesPanel::SidecarKind::Npc:
+    return avail.npc_enabled;
+  case UI::MapPropertiesPanel::SidecarKind::Zone:
+    return avail.zone_enabled;
+  case UI::MapPropertiesPanel::SidecarKind::Waypoint:
+    return avail.waypoint_enabled;
+  }
+  return false;
+}
+
+[[nodiscard]] const std::string &currentSidecarValue(
+    const Services::Properties::MapPropertyEdit &edit,
+    UI::MapPropertiesPanel::SidecarKind kind) noexcept {
+  switch (kind) {
+  case UI::MapPropertiesPanel::SidecarKind::House:
+    return edit.house_file;
+  case UI::MapPropertiesPanel::SidecarKind::Spawn:
+    return edit.spawn_file;
+  case UI::MapPropertiesPanel::SidecarKind::Monster:
+    return edit.monster_file;
+  case UI::MapPropertiesPanel::SidecarKind::Npc:
+    return edit.npc_file;
+  case UI::MapPropertiesPanel::SidecarKind::Zone:
+    return edit.zone_file;
+  case UI::MapPropertiesPanel::SidecarKind::Waypoint:
+    return edit.waypoint_file;
+  }
+  return edit.house_file;
+}
+
+} // namespace
+
+std::optional<std::string>
+MapPropertiesController::resolvePickedSidecarRelativePath(
+    const std::filesystem::path &map_file_path,
+    const std::filesystem::path &picked_path, std::string *out_error) {
+  if (picked_path.empty()) {
+    if (out_error) {
+      *out_error = "No sidecar XML file was selected.";
+    }
+    return std::nullopt;
+  }
+
+  const std::filesystem::path map_dir =
+      map_file_path.empty() ? std::filesystem::path{}
+                            : map_file_path.parent_path();
+  if (map_dir.empty()) {
+    const std::string leaf = Utils::fromUtf8Path(picked_path.filename());
+    std::string safe = IO::serializeSafeRelativeSidecar(leaf);
+    if (!safe.empty()) {
+      return safe;
+    }
+    if (out_error) {
+      *out_error = "Selected XML filename is not a valid sidecar name.";
+    }
+    return std::nullopt;
+  }
+
+  std::error_code ec;
+  std::filesystem::path norm_map_dir =
+      std::filesystem::weakly_canonical(map_dir, ec);
+  if (ec || norm_map_dir.empty()) {
+    norm_map_dir = map_dir.lexically_normal();
+  }
+
+  ec.clear();
+  std::filesystem::path norm_picked =
+      std::filesystem::weakly_canonical(picked_path, ec);
+  if (ec || norm_picked.empty()) {
+    norm_picked = picked_path.lexically_normal();
+  }
+
+  ec.clear();
+  std::filesystem::path rel =
+      std::filesystem::relative(norm_picked, norm_map_dir, ec);
+  if (ec || rel.empty()) {
+    rel = norm_picked.lexically_relative(norm_map_dir);
+  }
+
+  std::string safe = IO::serializeSafeRelativeSidecar(Utils::fromUtf8Path(rel));
+  if (!safe.empty()) {
+    return safe;
+  }
+  if (out_error) {
+    *out_error =
+        "Selected XML file must be inside the map folder or one of its "
+        "subfolders so OTBM can store a safe relative sidecar path.";
+  }
+  return std::nullopt;
+}
 
 const Domain::ClientVersion *MapPropertiesController::resolveClientVersion(
     const Domain::ChunkedMap &map,
@@ -95,19 +202,23 @@ bool MapPropertiesController::open(const OpenContext &ctx) {
     return false;
   }
 
-  const bool supported = MapProps::isSupported(*ctx.map);
-  const auto metadata = MapProps::readMapMetadata(*ctx.map, ctx.versions);
-  const auto edit = MapProps::readMapProperties(*ctx.map);
-
   feedback_owner_.cancelPending();
+  sidecar_dialog_owner_.cancelPending();
   if (ctx.feedback) {
     feedback_sink_ = ctx.feedback;
   }
   converted_copy_dialog_pending_ = false;
+  sidecar_dialog_pending_ = false;
   session_id_ = ctx.session_id;
   open_ = true;
   active_dialog_ = ctx.dialog;
   versions_ = ctx.versions;
+
+  const bool supported = MapProps::isSupported(*ctx.map);
+  const auto metadata = MapProps::readMapMetadata(
+      *ctx.map, ctx.versions,
+      resolveClientVersion(*ctx.map, ctx.client_version));
+  const auto edit = MapProps::readMapProperties(*ctx.map);
 
   ctx.dialog->open(edit, metadata, supported);
   syncFormatContext(*ctx.dialog, *ctx.map, ctx.client_data, ctx.client_version);
@@ -116,7 +227,9 @@ bool MapPropertiesController::open(const OpenContext &ctx) {
 
 void MapPropertiesController::cancel(UI::MapPropertiesDialog *dialog) noexcept {
   feedback_owner_.cancelPending();
+  sidecar_dialog_owner_.cancelPending();
   converted_copy_dialog_pending_ = false;
+  sidecar_dialog_pending_ = false;
   UI::MapPropertiesDialog *target = dialog ? dialog : active_dialog_;
   if (target) {
     target->reset();
@@ -195,7 +308,8 @@ bool MapPropertiesController::commitEdit(
   }
 
   if (!close_after_commit) {
-    const auto updated_meta = MapProps::readMapMetadata(*map, versions_);
+    const auto updated_meta = MapProps::readMapMetadata(
+        *map, versions_, resolveClientVersion(*map));
     const auto updated_edit = MapProps::readMapProperties(*map);
     dialog.syncCommittedState(updated_edit, updated_meta);
     syncFormatContext(dialog, *map, live_client_data);
@@ -257,7 +371,7 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
   Core::UserFeedback::IFeedbackSink *sink = effectiveFeedback(ctx.feedback);
 
   if (open_ && ctx.active_session_id != session_id_) {
-    if (converted_copy_dialog_pending_) {
+    if (converted_copy_dialog_pending_ || sidecar_dialog_pending_) {
       return;
     }
     cancel(ctx.dialog);
@@ -282,10 +396,88 @@ void MapPropertiesController::processFrame(const ProcessContext &ctx) {
     ctx.dialog->setFormatContext(nullptr, std::nullopt, false);
   }
 
-  const UI::MapPropertiesDialog::Result result =
-      ctx.dialog->render(converted_copy_dialog_pending_);
+  ctx.dialog->setBrowseAvailable(file_dialog_service_ != nullptr);
+  const UI::MapPropertiesDialog::Result result = ctx.dialog->render(
+      converted_copy_dialog_pending_ || sidecar_dialog_pending_);
+  const auto browse_req = ctx.dialog->consumeBrowseRequest();
 
   if (result == UI::MapPropertiesDialog::Result::None) {
+    if (browse_req.has_value() && open_ && active_map &&
+        ctx.active_session_id == session_id_ && !sidecar_dialog_pending_ &&
+        !converted_copy_dialog_pending_ && file_dialog_service_) {
+      const auto kind = *browse_req;
+      const auto avail = UI::MapPropertiesPanel::computeSidecarAvailability(
+          ctx.dialog->getEdit(), resolveClientVersion(*active_map),
+          !active_map->getWaypointFile().empty());
+      if (isSidecarKindEnabled(avail, kind)) {
+        const std::filesystem::path map_file_path =
+            Utils::toUtf8Path(active_map->getFilename());
+        const std::filesystem::path map_dir =
+            map_file_path.empty() ? std::filesystem::path{}
+                                  : map_file_path.parent_path();
+        std::filesystem::path default_dir = map_dir;
+        const std::string &cur_val =
+            currentSidecarValue(ctx.dialog->getEdit(), kind);
+        if (!map_dir.empty() && !cur_val.empty() &&
+            IO::isSafeSidecarPath(cur_val)) {
+          const std::filesystem::path cur_parent =
+              (map_dir / Utils::toUtf8Path(cur_val)).parent_path();
+          std::error_code ec;
+          if (!cur_parent.empty() &&
+              std::filesystem::is_directory(cur_parent, ec) && !ec) {
+            default_dir = cur_parent;
+          }
+        }
+
+        const Core::OpenFileDialogOptions opts{
+            .filters = {{"XML Files", "xml"}, {"All Files", "*"}},
+            .default_directory = std::move(default_dir),
+        };
+        const SessionID target_sid = session_id_;
+        UI::MapPropertiesDialog *dlg_ptr = ctx.dialog;
+        const auto tok = sidecar_dialog_owner_.token();
+        sidecar_dialog_pending_ = true;
+        file_dialog_service_->showOpenFileDialog(
+            opts, tok,
+            [this, tok, target_sid, dlg_ptr, kind, map_file_path, sink](
+                const Core::FileDialogResult &fd_res) {
+              if (!tok.isAlive()) {
+                return;
+              }
+              sidecar_dialog_pending_ = false;
+              if (!open_ || session_id_ != target_sid ||
+                  active_dialog_ != dlg_ptr || !dlg_ptr) {
+                return;
+              }
+              if (fd_res.outcome == Core::FileDialogOutcome::Error) {
+                const std::string msg =
+                    fd_res.error.empty()
+                        ? "Failed to open sidecar XML file dialog."
+                        : fd_res.error;
+                Core::UserFeedback::postAlertOrLog(
+                    sink, Core::UserFeedback::Severity::Error, "MapProperties",
+                    "File Browser Error", msg, {},
+                    Core::UserFeedback::ModalPriority::Normal, target_sid);
+                return;
+              }
+              if (!fd_res.isSelected()) {
+                return;
+              }
+              std::string err;
+              auto rel = resolvePickedSidecarRelativePath(
+                  map_file_path, fd_res.firstPath(), &err);
+              if (!rel.has_value()) {
+                Core::UserFeedback::postAlertOrLog(
+                    sink, Core::UserFeedback::Severity::Warning,
+                    "MapProperties", "Invalid Sidecar Location",
+                    err.empty() ? "Selected XML file cannot be used." : err, {},
+                    Core::UserFeedback::ModalPriority::Normal, target_sid);
+                return;
+              }
+              dlg_ptr->setSidecarFile(kind, std::move(*rel));
+            });
+      }
+    }
     return;
   }
 

@@ -7,6 +7,7 @@
 #include "Services/Properties/MapPropertyService.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Widgets/MapFormatOptionsWidget.h"
+#include <cstdint>
 #include <optional>
 
 namespace MapEditor {
@@ -19,6 +20,8 @@ struct MapPropertiesRenderOptions {
   bool id_space_changed = false;
   bool fluid_mapping_changed = false;
   bool *remap_fluid_subtypes = nullptr;
+  bool has_existing_waypoint_sidecar = false;
+  bool browse_available = false;
 };
 
 /**
@@ -31,6 +34,15 @@ class MapPropertiesPanel {
 public:
   static constexpr float LEFT_RATIO = 0.56f;
   static constexpr float RIGHT_RATIO = 0.44f;
+
+  enum class SidecarKind : uint8_t {
+    House = 0,
+    Spawn,
+    Monster,
+    Npc,
+    Zone,
+    Waypoint
+  };
 
   struct SidecarAvailability {
     bool house_enabled = true;
@@ -50,6 +62,7 @@ public:
     bool changed = false;
     bool format_changed = false;
     bool multiline_text_active = false;
+    std::optional<SidecarKind> browse_requested;
   };
 
   [[nodiscard]] static Domain::MapFormatProfile
@@ -66,7 +79,8 @@ public:
 
   [[nodiscard]] static SidecarAvailability computeSidecarAvailability(
       const Services::Properties::MapPropertyEdit &edit,
-      const Domain::ClientVersion *client_version = nullptr) noexcept;
+      const Domain::ClientVersion *client_version = nullptr,
+      bool has_existing_waypoint_sidecar = false) noexcept;
 
   [[nodiscard]] RenderResult
   render(Services::Properties::MapPropertyEdit &edit,

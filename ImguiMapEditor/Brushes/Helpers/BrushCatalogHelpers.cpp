@@ -83,24 +83,33 @@ bool isUsableCatalogBrush(const IBrush *brush, bool include_doors) noexcept {
   return isUsableXmlBrush(brush);
 }
 
-int xmlCatalogBucketIndex(const IBrush *brush) noexcept {
+std::span<const BrushCatalogBucketSpec>
+xmlCatalogBucketSpecs(bool split_creatures) noexcept {
+  if (split_creatures) {
+    return kXmlCatalogBucketSpecsSplit;
+  }
+  return kXmlCatalogBucketSpecsUnified;
+}
+
+int xmlCatalogBucketIndex(const IBrush *brush, bool split_creatures) noexcept {
   if (!brush) {
     return -1;
   }
+  const auto specs = xmlCatalogBucketSpecs(split_creatures);
   const BrushType type = brush->getType();
   if (type == BrushType::Creature) {
     const auto *cb = asBrush<CreatureBrush>(brush);
-    const bool is_npc = (cb != nullptr && cb->isNpc());
-    for (size_t i = 0; i < kXmlCatalogBucketSpecs.size(); ++i) {
-      if (kXmlCatalogBucketSpecs[i].type == BrushType::Creature &&
-          kXmlCatalogBucketSpecs[i].creature_npc_only == is_npc) {
+    const bool match_npc = split_creatures && cb != nullptr && cb->isNpc();
+    for (size_t i = 0; i < specs.size(); ++i) {
+      if (specs[i].type == BrushType::Creature &&
+          specs[i].creature_npc_only == match_npc) {
         return static_cast<int>(i);
       }
     }
     return -1;
   }
-  for (size_t i = 0; i < kXmlCatalogBucketSpecs.size(); ++i) {
-    if (kXmlCatalogBucketSpecs[i].type == type) {
+  for (size_t i = 0; i < specs.size(); ++i) {
+    if (specs[i].type == type) {
       return static_cast<int>(i);
     }
   }

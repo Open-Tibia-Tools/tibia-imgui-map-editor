@@ -82,16 +82,23 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
   const bool has_safe_spawn = !input.header_spawn_file.empty() &&
                               isSafeSidecarPath(input.header_spawn_file);
   if (has_safe_spawn) {
-    if (isSplitSpawnFilename(input.header_spawn_file)) {
-      return Domain::SpawnStorageMode::SplitMonsterNpc;
+    const auto resolved_spawn =
+        resolveSidecarFilePath(dir, input.header_spawn_file);
+    if (resolved_spawn.exists) {
+      header_spawn_xml_root = readXmlRootName(resolved_spawn.path);
     }
-    header_spawn_xml_root =
-        readXmlRootName(resolveSidecarFilePath(dir, input.header_spawn_file).path);
     if (header_spawn_xml_root.empty() && !root_lower.empty()) {
       header_spawn_xml_root = root_lower;
     }
     if (header_spawn_xml_root == "monsters" ||
         header_spawn_xml_root == "npcs") {
+      return Domain::SpawnStorageMode::SplitMonsterNpc;
+    }
+    if (header_spawn_xml_root.empty() &&
+        (is_v5 ||
+         (input.server_family_hint.has_value() &&
+          Domain::isProtobufServerFamily(*input.server_family_hint))) &&
+        isSplitSpawnFilename(input.header_spawn_file)) {
       return Domain::SpawnStorageMode::SplitMonsterNpc;
     }
   }
@@ -218,16 +225,17 @@ MapFormatDetector::detect(const FormatDetectionInput &input,
 
   const auto dir = input.otbm_path.parent_path();
   const std::string stem = Utils::fromUtf8Path(input.otbm_path.stem());
+  const auto resolved_spawn =
+      has_safe_spawn ? resolveSidecarFilePath(dir, header_spawn)
+                     : ResolvedSidecarFilePath{};
   std::string spawn_xml_root = Utils::toLowerAscii(input.detected_xml_root);
-  if (spawn_xml_root.empty() && has_safe_spawn) {
-    spawn_xml_root =
-        readXmlRootName(resolveSidecarFilePath(dir, header_spawn).path);
+  if (spawn_xml_root.empty() && resolved_spawn.exists) {
+    spawn_xml_root = readXmlRootName(resolved_spawn.path);
   }
   const bool spawn_is_explicit_split =
       has_safe_npc ||
       (has_safe_spawn &&
-       (isSplitSpawnFilename(header_spawn) || spawn_xml_root == "monsters" ||
-        spawn_xml_root == "npcs"));
+       (spawn_xml_root == "monsters" || spawn_xml_root == "npcs"));
 
   const Domain::OtbmHeaderFacts facts{
       .otbm_version = Domain::otbmVersionFromRaw(raw_ver),

@@ -15,6 +15,7 @@
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class ClientVersion;
 class ItemDefinitionStore;
 namespace History {
 class HistoryManager;
@@ -98,7 +99,8 @@ namespace MapPropertyService {
 
 [[nodiscard]] MapMetadataSummary
 readMapMetadata(const Domain::ChunkedMap &map,
-                const Services::ClientVersionRegistry *registry = nullptr);
+                const Services::ClientVersionRegistry *registry = nullptr,
+                const Domain::ClientVersion *active_client = nullptr);
 
 [[nodiscard]] MapPropertyEdit readMapProperties(const Domain::ChunkedMap &map);
 

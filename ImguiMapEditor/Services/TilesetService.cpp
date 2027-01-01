@@ -389,7 +389,8 @@ TilesetService::ensureCreatureTileset(std::string_view tilesetName) {
 }
 
 size_t TilesetService::syncUnassignedCreatureBrushes(
-    const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures) {
+    const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures,
+    bool splitCreatures) {
   if (creatures.empty()) {
     return 0;
   }
@@ -434,8 +435,10 @@ size_t TilesetService::syncUnassignedCreatureBrushes(
     const std::string_view targetName =
         (!creature->standard || creature->missing)
             ? std::string_view("Imported")
-            : (creature->is_npc ? std::string_view("NPCs")
-                                : std::string_view("Monsters"));
+            : (splitCreatures
+                   ? (creature->is_npc ? std::string_view("NPCs")
+                                       : std::string_view("Monsters"))
+                   : std::string_view("Others"));
     if (auto *target = ensureCreatureTileset(targetName)) {
       if (!target->containsBrushId(brushId)) {
         target->addBrushId(brushId);
