@@ -2,6 +2,7 @@
 
 Dear ImGui `v1.93.1-docking` view layer. Inherits root [AGENTS.md](../../AGENTS.md). See `.agents/skills/tme-cta-ui/SKILL.md` for full CTA/toolbar tables.
 
+- **Zero Workarounds & Zero Technical Debt (non-negotiable)**: workarounds, symptom-masking guards, shadow booleans, dead enum/fallback branches, dual sources of truth, and "temporary" band-aids are strictly forbidden. When a UI, docking, or lifetime bug originates from technical debt, refactor the root cause and delete the debt outright; reviewers block violations as `[P0]`/`[P1]`.
 - **Strict layer boundary**: ImGui widgets and transient form state only - no map mutations, no I/O, no `Application/` or `Presentation/` headers, and no `<SDL3/*.h>`/`<SDL3/SDL_gpu.h>`. Depend on narrow `Core/`/`Services/` interfaces.
 - **CTA & toolbar standards**:
   - **Pattern A (dialog/modal clusters)**: right-aligned progressive positive actions left-to-right, `Cancel`/`Close` strictly last; equal width & height via `UI::Utils::computeClusterButtonWidth` / `UI::Utils::alignRightCluster` (`UI/Utils/UIUtils.h`).

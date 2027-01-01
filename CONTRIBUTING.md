@@ -52,3 +52,11 @@ ctest --test-dir build-ninja -LE gpu --output-on-failure
 - UI layout/CTA/toolbar/typography conventions live in `.agents/skills/tme-cta-ui/SKILL.md` and `ImguiMapEditor/UI/AGENTS.md`.
 - Always register new `.cpp` files explicitly in `ImguiMapEditor/CMakeLists.txt` (no `file(GLOB)`).
 - Never hand-edit `ImguiMapEditor/ext/**` or generated files.
+
+## Zero Workarounds & Zero Technical Debt
+
+This policy is non-negotiable for all contributions:
+
+- Workarounds, symptom-masking guards, shadow booleans, dead enum/fallback branches, dual sources of truth, and "temporary" band-aids are strictly forbidden.
+- Whenever a bug, regression, or feature gap originates from underlying technical debt, refactor the root cause and eliminate the technical debt outright rather than patching around it.
+- Code reviews and automated/agent audits treat symptom-patching workarounds or retained technical debt as blocking `[P0]`/`[P1]` `REQUEST CHANGES` / `FAIL` findings.

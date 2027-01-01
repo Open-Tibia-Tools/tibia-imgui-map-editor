@@ -2,6 +2,7 @@
 
 ImGui-free, GPU-free business logic (`TibiaMapEditorEngine`). Inherits root [AGENTS.md](../../AGENTS.md).
 
+- **Zero Workarounds & Zero Technical Debt (non-negotiable)**: workarounds, symptom-masking guards, shadow booleans, dead enum/fallback branches, dual sources of truth, and "temporary" band-aids are strictly forbidden. When a bug, regression, or parity gap originates from technical debt, refactor the root cause and delete the debt outright; reviewers block violations as `[P0]`/`[P1]`.
 - **Strict layer boundary**: zero `UI/`, `Rendering/`, `Presentation/`, `Controllers/`, `Application/`, `<imgui.h>`, or `<SDL3/*.h>` dependencies. Check `Utils/` and existing services before adding helpers.
 - **Single source of truth for item metadata**: `Services/ItemDefinitionResolver.h` is the sole merger of OTB/SRV/DAT/XML precedence into `Domain::ItemDefinitionStore`. Callers must never branch on data origin.
 - **Plan-then-apply & preview/commit parity**: `AutoborderEngine::planInto(map, intent, scratch, outDiffs, includeUnchangedFootprint)` (`Services/Autoborder/AutoborderEngine.h`) is pure and allocates no `ChunkedMap` copies. Share it between `applyPlannedIntentWithHistory()` and `AutoborderBrushPreviewProvider`; expose deterministic seeds via `PreviewService::getCurrentSeed()`.
