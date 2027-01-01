@@ -51,19 +51,34 @@ void renderCenteredToolbarLabel(const char *sample_max, float extra_w,
 
 void MinimapWindow::setMap(Domain::ChunkedMap *map,
                            Services::ClientDataService *client_data) {
-  if (current_map_ == map && current_client_data_ == client_data) {
+  const uint64_t next_map_id = map ? map->getInstanceId() : 0u;
+  if (current_map_ == map && current_map_id_ == next_map_id &&
+      current_client_data_ == client_data) {
     return;
   }
+  if (current_map_ == map && current_map_id_ != 0u &&
+      current_map_id_ != next_map_id) {
+    renderer_.forgetMap(current_map_id_);
+  }
+  const bool map_ptr_changed = (current_map_ != map);
   current_map_ = map;
+  current_map_id_ = next_map_id;
   current_client_data_ = client_data;
+  main_camera_.reset();
+  last_synced_camera_.reset();
+  main_vis_tiles_w_ = 0.0f;
+  main_vis_tiles_h_ = 0.0f;
+  detach_axes_ = Domain::MinimapDetachAxis::None;
+  if (map_ptr_changed) {
+    auto_follow_camera_ = true;
+    sync_camera_zoom_ = false;
+  }
 
   if (map) {
     renderer_.setMap(map, client_data);
     renderer_.forceRefresh();
-    has_synced_once_ = false;
   } else {
     renderer_.setMap(nullptr, nullptr);
-    has_synced_once_ = false;
   }
 }
 
@@ -71,12 +86,21 @@ void MinimapWindow::forgetMap(const Domain::ChunkedMap *map) {
   if (!map) {
     return;
   }
-  renderer_.forgetMap(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(map)));
+  const uint64_t map_id = map->getInstanceId();
+  renderer_.forgetMap(map_id);
   if (current_map_ == map) {
+    if (current_map_id_ != 0u && current_map_id_ != map_id) {
+      renderer_.forgetMap(current_map_id_);
+    }
     current_map_ = nullptr;
+    current_map_id_ = 0u;
     current_client_data_ = nullptr;
     renderer_.setMap(nullptr, nullptr);
-    has_synced_once_ = false;
+    main_camera_.reset();
+    last_synced_camera_.reset();
+    main_vis_tiles_w_ = 0.0f;
+    main_vis_tiles_h_ = 0.0f;
+    detach_axes_ = Domain::MinimapDetachAxis::None;
   }
 }
 
@@ -102,45 +126,82 @@ void MinimapWindow::releaseGpuResources() {
   frame_ctx_ = nullptr;
 }
 
-void MinimapWindow::centerOnCamera() {
-  renderer_.setViewCenter(main_vis_center_x_, main_vis_center_y_);
-  renderer_.setFloor(main_camera_floor_);
-  tracking_main_camera_ = true;
+void MinimapWindow::recenterOnMainCamera() {
+  detach_axes_ = Domain::MinimapDetachAxis::None;
+  if (main_camera_.has_value()) {
+    renderer_.setViewCenter(main_camera_->center_x, main_camera_->center_y);
+    renderer_.setFloor(main_camera_->floor);
+  }
+}
+
+void MinimapWindow::enableFollowAndRecenter() {
+  auto_follow_camera_ = true;
+  recenterOnMainCamera();
+}
+
+void MinimapWindow::jumpMainCameraTo(int32_t world_x, int32_t world_y,
+                                     int16_t floor) {
+  if (!viewport_sync_callback_) {
+    return;
+  }
+  viewport_sync_callback_(world_x, world_y, floor);
+  if (auto_follow_camera_) {
+    // Let the next authoritative syncWithCamera() apply post-clamp coordinates.
+    detach_axes_ = Domain::MinimapDetachAxis::None;
+    last_synced_camera_.reset();
+  }
+}
+
+void MinimapWindow::panMinimapByPixels(double dx, double dy) {
+  renderer_.panByPixels(dx, dy);
+  if (auto_follow_camera_) {
+    detach_axes_ = detach_axes_ | Domain::MinimapDetachAxis::Pan;
+  }
+}
+
+void MinimapWindow::stepMinimapFloor(int delta) {
+  const int16_t before = renderer_.getFloor();
+  renderer_.setFloor(static_cast<int16_t>(before + delta));
+  if (renderer_.getFloor() != before && auto_follow_camera_) {
+    detach_axes_ = detach_axes_ | Domain::MinimapDetachAxis::Floor;
+  }
 }
 
 void MinimapWindow::syncWithCamera(float vis_center_x, float vis_center_y,
                                    int16_t cam_floor, float vis_tiles_w,
                                    float vis_tiles_h) {
-  main_vis_center_x_ = vis_center_x;
-  main_vis_center_y_ = vis_center_y;
+  const Domain::MinimapCameraSnapshot next{vis_center_x, vis_center_y,
+                                           cam_floor};
+  main_camera_ = next;
   main_vis_tiles_w_ = vis_tiles_w;
   main_vis_tiles_h_ = vis_tiles_h;
-  main_camera_floor_ = cam_floor;
 
-  if (just_restored_) {
-    last_synced_cam_x_ = vis_center_x;
-    last_synced_cam_y_ = vis_center_y;
-    last_synced_floor_ = cam_floor;
-    has_synced_once_ = true;
-    just_restored_ = false;
+  const bool first_sync = !last_synced_camera_.has_value();
+  const bool xy_moved =
+      first_sync ||
+      std::abs(vis_center_x - last_synced_camera_->center_x) > 0.01f ||
+      std::abs(vis_center_y - last_synced_camera_->center_y) > 0.01f;
+  const bool floor_changed =
+      first_sync || (cam_floor != last_synced_camera_->floor);
+
+  last_synced_camera_ = next;
+
+  if (!auto_follow_camera_) {
     return;
   }
 
-  const bool moved =
-      !has_synced_once_ ||
-      std::abs(vis_center_x - last_synced_cam_x_) > 0.01f ||
-      std::abs(vis_center_y - last_synced_cam_y_) > 0.01f ||
-      cam_floor != last_synced_floor_;
+  // RME Redux ResumeMinimapTrackingToCurrentView parity:
+  // Navigating the main map canvas clears transient minimap pan/floor peek.
+  if (xy_moved || floor_changed) {
+    detach_axes_ = Domain::MinimapDetachAxis::None;
+  }
 
-  if (moved) {
-    last_synced_cam_x_ = vis_center_x;
-    last_synced_cam_y_ = vis_center_y;
-    last_synced_floor_ = cam_floor;
-    has_synced_once_ = true;
-    if (tracking_main_camera_) {
-      renderer_.setViewCenter(vis_center_x, vis_center_y);
-      renderer_.setFloor(cam_floor);
-    }
+  if (!Domain::hasMinimapDetach(detach_axes_, Domain::MinimapDetachAxis::Pan)) {
+    renderer_.setViewCenter(vis_center_x, vis_center_y);
+  }
+  if (!Domain::hasMinimapDetach(detach_axes_,
+                                Domain::MinimapDetachAxis::Floor)) {
+    renderer_.setFloor(cam_floor);
   }
 }
 
@@ -150,26 +211,31 @@ void MinimapWindow::saveState(Domain::MinimapViewState &state) const {
   state.floor = renderer_.getFloor();
   state.zoom_step = renderer_.getZoomStep();
   state.show_all_floors = renderer_.isShowAllFloors();
-  state.tracking_main_camera = tracking_main_camera_;
+  state.auto_follow_camera = auto_follow_camera_;
   state.sync_camera_zoom = sync_camera_zoom_;
+  state.detach_axes = detach_axes_;
+  state.last_main_camera = last_synced_camera_;
   state.initialized = true;
 }
 
 void MinimapWindow::restoreState(const Domain::MinimapViewState &state) {
   if (!state.initialized) {
-    tracking_main_camera_ = true;
+    renderer_.setZoomStep(state.zoom_step);
+    renderer_.setShowAllFloors(state.show_all_floors);
+    auto_follow_camera_ = true;
+    detach_axes_ = Domain::MinimapDetachAxis::None;
     sync_camera_zoom_ = false;
-    has_synced_once_ = false;
-    just_restored_ = false;
+    last_synced_camera_.reset();
     return;
   }
   renderer_.setViewCenter(state.center_x, state.center_y);
   renderer_.setFloor(state.floor);
   renderer_.setZoomStep(state.zoom_step);
   renderer_.setShowAllFloors(state.show_all_floors);
-  tracking_main_camera_ = state.tracking_main_camera;
+  auto_follow_camera_ = state.auto_follow_camera;
   sync_camera_zoom_ = state.sync_camera_zoom;
-  just_restored_ = true;
+  detach_axes_ = state.detach_axes;
+  last_synced_camera_ = state.last_main_camera;
 }
 
 void MinimapWindow::render(bool *p_visible) {
@@ -230,8 +296,7 @@ void MinimapWindow::renderToolbar() {
   if (Utils::RenderSquareIconButton(
           "fl_up", ICON_FA_ARROW_UP, "Higher Floor (Ctrl+Scroll Down)", false,
           renderer_.getFloor() <= Config::Map::MIN_FLOOR)) {
-    renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() - 1));
-    tracking_main_camera_ = false;
+    stepMinimapFloor(-1);
   }
   ImGui::SameLine(0.0f, kGap);
   {
@@ -243,8 +308,7 @@ void MinimapWindow::renderToolbar() {
   if (Utils::RenderSquareIconButton(
           "fl_dn", ICON_FA_ARROW_DOWN, "Deeper Floor (Ctrl+Scroll Up)", false,
           renderer_.getFloor() >= Config::Map::MAX_FLOOR)) {
-    renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() + 1));
-    tracking_main_camera_ = false;
+    stepMinimapFloor(1);
   }
 
   ImGui::SameLine(0.0f, kGroupGap);
@@ -256,16 +320,20 @@ void MinimapWindow::renderToolbar() {
     renderer_.setShowAllFloors(!renderer_.isShowAllFloors());
   }
   ImGui::SameLine(0.0f, kGap);
-  if (Utils::RenderSquareIconButton(
-          "follow", ICON_FA_LOCATION_CROSSHAIRS,
-          tracking_main_camera_
-              ? "Following main camera (click to detach)"
-              : "Center on main camera and resume following",
-          tracking_main_camera_, false)) {
-    if (tracking_main_camera_) {
-      tracking_main_camera_ = false;
+  const bool actively_following = isActivelyFollowingCamera();
+  const char *follow_tooltip =
+      actively_following
+          ? "Auto-following main camera (click to pin minimap view)"
+          : (auto_follow_camera_
+                 ? "Auto-follow paused while inspecting (click to re-center now)"
+                 : "Auto-follow disabled (click to re-center and enable)");
+  if (Utils::RenderSquareIconButton("follow", ICON_FA_LOCATION_CROSSHAIRS,
+                                    follow_tooltip, actively_following,
+                                    false)) {
+    if (actively_following) {
+      auto_follow_camera_ = false;
     } else {
-      centerOnCamera();
+      enableFollowAndRecenter();
     }
   }
   ImGui::SameLine(0.0f, kGap);
@@ -303,6 +371,7 @@ void MinimapWindow::renderCanvasAndOverlays() {
   const int canvas_h = std::max(1, static_cast<int>(avail.y - footer_h));
   last_canvas_w_ = canvas_w;
   last_canvas_h_ = canvas_h;
+  renderer_.setViewportSize(canvas_w, canvas_h);
 
   const ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
   const ImVec2 canvas_size(static_cast<float>(canvas_w),
@@ -380,14 +449,15 @@ void MinimapWindow::renderCanvasOverlays(ImDrawList *dl,
 
   // 2. Hollow white main-camera viewport rectangle (no markers)
   const bool show_box = !view_settings_ || view_settings_->show_minimap_view_box;
-  if (show_box && main_vis_tiles_w_ > 0.0f && main_vis_tiles_h_ > 0.0f) {
+  if (show_box && main_camera_.has_value() && main_vis_tiles_w_ > 0.0f &&
+      main_vis_tiles_h_ > 0.0f) {
     float vx0 = 0.0f, vy0 = 0.0f, vx1 = 0.0f, vy1 = 0.0f;
-    renderer_.worldToScreen(main_vis_center_x_ - main_vis_tiles_w_ * 0.5,
-                            main_vis_center_y_ - main_vis_tiles_h_ * 0.5, vx0,
-                            vy0);
-    renderer_.worldToScreen(main_vis_center_x_ + main_vis_tiles_w_ * 0.5,
-                            main_vis_center_y_ + main_vis_tiles_h_ * 0.5, vx1,
-                            vy1);
+    renderer_.worldToScreen(main_camera_->center_x - main_vis_tiles_w_ * 0.5,
+                            main_camera_->center_y - main_vis_tiles_h_ * 0.5,
+                            vx0, vy0);
+    renderer_.worldToScreen(main_camera_->center_x + main_vis_tiles_w_ * 0.5,
+                            main_camera_->center_y + main_vis_tiles_h_ * 0.5,
+                            vx1, vy1);
     const float rw = std::max(4.0f, vx1 - vx0);
     const float rh = std::max(4.0f, vy1 - vy0);
     const float cx = (vx0 + vx1) * 0.5f;
@@ -413,8 +483,7 @@ void MinimapWindow::handleCanvasInput(ImVec2 canvas_pos, bool hovered) {
   if (mmb_panning_) {
     if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
       if (std::abs(io.MouseDelta.x) > 0.0f || std::abs(io.MouseDelta.y) > 0.0f) {
-        renderer_.panByPixels(io.MouseDelta.x, io.MouseDelta.y);
-        tracking_main_camera_ = false;
+        panMinimapByPixels(io.MouseDelta.x, io.MouseDelta.y);
       }
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     } else {
@@ -427,34 +496,28 @@ void MinimapWindow::handleCanvasInput(ImVec2 canvas_pos, bool hovered) {
     int32_t wx = 0, wy = 0;
     renderer_.screenToWorld(io.MousePos.x - canvas_pos.x,
                             io.MousePos.y - canvas_pos.y, wx, wy);
-    viewport_sync_callback_(wx, wy, renderer_.getFloor());
+    jumpMainCameraTo(wx, wy, renderer_.getFloor());
   }
 
   if (ImGui::IsWindowFocused()) {
     constexpr double kKeyPanPx = 32.0;
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-      renderer_.panByPixels(kKeyPanPx, 0.0);
-      tracking_main_camera_ = false;
+      panMinimapByPixels(kKeyPanPx, 0.0);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-      renderer_.panByPixels(-kKeyPanPx, 0.0);
-      tracking_main_camera_ = false;
+      panMinimapByPixels(-kKeyPanPx, 0.0);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
-      renderer_.panByPixels(0.0, kKeyPanPx);
-      tracking_main_camera_ = false;
+      panMinimapByPixels(0.0, kKeyPanPx);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
-      renderer_.panByPixels(0.0, -kKeyPanPx);
-      tracking_main_camera_ = false;
+      panMinimapByPixels(0.0, -kKeyPanPx);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
-      renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() - 1));
-      tracking_main_camera_ = false;
+      stepMinimapFloor(-1);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
-      renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() + 1));
-      tracking_main_camera_ = false;
+      stepMinimapFloor(1);
     }
   }
 
@@ -462,14 +525,16 @@ void MinimapWindow::handleCanvasInput(ImVec2 canvas_pos, bool hovered) {
     if (io.KeyCtrl) {
       // Redux convention: +wheel steps deeper (toward 15), -wheel higher (toward 0).
       const int step = (io.MouseWheel > 0.0f) ? 1 : -1;
-      renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() + step));
-      tracking_main_camera_ = false;
+      stepMinimapFloor(step);
     } else {
       const int delta = (io.MouseWheel > 0.0f) ? 1 : -1;
-      renderer_.zoomAtScreenPoint(delta, io.MousePos.x - canvas_pos.x,
-                                  io.MousePos.y - canvas_pos.y);
-      tracking_main_camera_ = false;
-      sync_camera_zoom_ = false;
+      if (renderer_.zoomAtScreenPoint(delta, io.MousePos.x - canvas_pos.x,
+                                      io.MousePos.y - canvas_pos.y)) {
+        sync_camera_zoom_ = false;
+        if (auto_follow_camera_) {
+          detach_axes_ = detach_axes_ | Domain::MinimapDetachAxis::Pan;
+        }
+      }
     }
   }
 
@@ -487,7 +552,7 @@ void MinimapWindow::renderContextMenu() {
   }
   if (ImGui::MenuItem(ICON_FA_LOCATION_DOT " Jump Here", nullptr, false,
                       static_cast<bool>(viewport_sync_callback_))) {
-    viewport_sync_callback_(rmb_world_x_, rmb_world_y_, rmb_floor_);
+    jumpMainCameraTo(rmb_world_x_, rmb_world_y_, rmb_floor_);
   }
   if (ImGui::MenuItem(ICON_FA_COPY " Copy Position")) {
     const std::string text =
@@ -496,11 +561,16 @@ void MinimapWindow::renderContextMenu() {
     spdlog::info("Copied position: {}", text);
   }
   ImGui::Separator();
-  if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Center on Camera")) {
-    centerOnCamera();
+  if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Center on Camera", nullptr, false,
+                      main_camera_.has_value())) {
+    recenterOnMainCamera();
   }
   ImGui::Separator();
-  ImGui::MenuItem("Follow Camera", nullptr, &tracking_main_camera_);
+  if (ImGui::MenuItem("Auto-Follow Camera", nullptr, &auto_follow_camera_)) {
+    if (auto_follow_camera_) {
+      recenterOnMainCamera();
+    }
+  }
   ImGui::MenuItem("Sync Camera Zoom", nullptr, &sync_camera_zoom_);
   if (view_settings_) {
     ImGui::MenuItem("Show Viewport Box", nullptr,

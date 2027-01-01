@@ -71,7 +71,7 @@ struct ViewSettings {
   bool show_minimap_window = false;
   bool show_minimap_view_box = true; // White camera viewport box on minimap
   bool show_as_minimap = false;      // Main canvas renders flat minimap colors
-  int minimap_update_delay_ms = 200; // Debounce interval for live minimap edits
+  int minimap_update_delay_ms = 16;  // Min interval (ms) for live minimap edits
   bool show_browse_tile = false;     // Browse Tile dockable window
   bool show_brush_settings = true;  // Tool Options dockable window
   bool show_waypoints = true;

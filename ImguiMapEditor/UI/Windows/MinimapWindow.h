@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <imgui.h>
+#include <optional>
 #include <utility>
 
 namespace MapEditor {
@@ -38,7 +39,7 @@ using ViewportSyncCallback =
 /**
  * Floating/dockable ImGui minimap window matching main map canvas controls:
  * - LMB click: jump main camera to tile on minimap floor
- * - MMB drag: pan minimap (detaches main-camera tracking)
+ * - MMB drag: pan minimap (pauses auto-follow until main canvas moves)
  * - Scroll wheel: cursor-anchored zoom across 16 steps
  * - Ctrl+Scroll wheel: step minimap floor independently (+wheel deeper)
  * - RMB click: lightweight context menu
@@ -85,6 +86,13 @@ public:
   void forceRefresh() noexcept { renderer_.forceRefresh(); }
 
 private:
+  [[nodiscard]] bool isActivelyFollowingCamera() const noexcept {
+    return auto_follow_camera_ &&
+           detach_axes_ == Domain::MinimapDetachAxis::None;
+  }
+  void jumpMainCameraTo(int32_t world_x, int32_t world_y, int16_t floor);
+  void panMinimapByPixels(double dx, double dy);
+  void stepMinimapFloor(int delta);
   void renderToolbar();
   void renderCanvasAndOverlays();
   void renderCanvasOverlays(ImDrawList *dl, ImVec2 canvas_pos) const;
@@ -92,7 +100,8 @@ private:
   void renderContextMenu();
   void renderFooter(bool hovered, int32_t hover_x, int32_t hover_y) const;
   void savePngSnapshot();
-  void centerOnCamera();
+  void recenterOnMainCamera();
+  void enableFollowAndRecenter();
 
   Rendering::MinimapRenderer renderer_;
   Rendering::GpuDevice *gpu_device_ = nullptr;
@@ -100,6 +109,7 @@ private:
   Rendering::GpuStagingRing *staging_ring_ = nullptr;
   Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Domain::ChunkedMap *current_map_ = nullptr;
+  uint64_t current_map_id_ = 0u;
   Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
@@ -109,18 +119,13 @@ private:
   std::function<void()> on_export_minimap_;
 
   // Main camera state (parallax-adjusted visible center & span in tiles)
-  float main_vis_center_x_ = 0.0f;
-  float main_vis_center_y_ = 0.0f;
+  std::optional<Domain::MinimapCameraSnapshot> main_camera_;
+  std::optional<Domain::MinimapCameraSnapshot> last_synced_camera_;
   float main_vis_tiles_w_ = 0.0f;
   float main_vis_tiles_h_ = 0.0f;
-  int16_t main_camera_floor_ = 7;
 
-  float last_synced_cam_x_ = 0.0f;
-  float last_synced_cam_y_ = 0.0f;
-  int16_t last_synced_floor_ = -1;
-  bool has_synced_once_ = false;
-  bool just_restored_ = false;
-  bool tracking_main_camera_ = true;
+  bool auto_follow_camera_ = true;
+  Domain::MinimapDetachAxis detach_axes_ = Domain::MinimapDetachAxis::None;
   bool sync_camera_zoom_ = false;
 
   // Canvas & interaction state

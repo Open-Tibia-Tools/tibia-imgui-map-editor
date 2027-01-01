@@ -749,6 +749,45 @@ void testScenario4PlatformManagerWindowTitleSync() {
   std::cout << "[PASS] Scenario 4: PlatformManager::syncWindowTitle\n";
 }
 
+// ============================================================================
+// Scenario 5: MapCallbackWiring tab switch preserves distinct ViewState
+// ============================================================================
+void testScenario5TabSwitchPreservesViewState() {
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(1440.0f, 900.0f));
+  RealAppWiringRig rig("tme_real_e2e_tab_view_state");
+  auto makeMap = []() {
+    auto m = std::make_unique<Domain::ChunkedMap>();
+    m->createNew(512, 512, 1098);
+    return m;
+  };
+  const int tab_a = rig.tab_manager.openMap(makeMap());
+  auto *mp = rig.ui.map_panel.get();
+  mp->setCurrentFloor(4);
+  mp->setZoom(2.0f);
+  mp->setCameraPosition(120.0f, 130.0f);
+
+  const int tab_b = rig.tab_manager.openMap(makeMap());
+  require(rig.tab_manager.getSession(tab_b) != nullptr, "Tab B must exist");
+  mp->setCurrentFloor(11);
+  mp->setZoom(0.5f);
+  mp->setCameraPosition(310.0f, 320.0f);
+
+  rig.tab_manager.setActiveTab(tab_a);
+  require(mp->getCurrentFloor() == 4 &&
+              std::abs(mp->getZoom() - 2.0f) < 0.001f &&
+              std::abs(mp->getCameraPosition().x - 120.0f) < 0.01f &&
+              std::abs(mp->getCameraPosition().y - 130.0f) < 0.01f,
+          "Switching to tab A must restore A's floor/zoom/camera without aliasing tab B");
+
+  rig.tab_manager.setActiveTab(tab_b);
+  require(mp->getCurrentFloor() == 11 &&
+              std::abs(mp->getZoom() - 0.5f) < 0.001f &&
+              std::abs(mp->getCameraPosition().x - 310.0f) < 0.01f &&
+              std::abs(mp->getCameraPosition().y - 320.0f) < 0.01f,
+          "Switching back to tab B must restore B's floor/zoom/camera");
+  std::cout << "[PASS] Scenario 5: Tab switch preserves distinct ViewState\n";
+}
+
 } // namespace
 
 int main() {
@@ -757,7 +796,8 @@ int main() {
     testScenario2RenderOrchestratorReadFreezeAndModalArbitration();
     testScenario3ReplaceCloseAndPreferencesWiring();
     testScenario4PlatformManagerWindowTitleSync();
-    std::cout << "ALL RealAppWiringE2ETests PASSED (4 scenarios)\n";
+    testScenario5TabSwitchPreservesViewState();
+    std::cout << "ALL RealAppWiringE2ETests PASSED (5 scenarios)\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "RealAppWiringE2ETests FAILED: " << e.what() << "\n";

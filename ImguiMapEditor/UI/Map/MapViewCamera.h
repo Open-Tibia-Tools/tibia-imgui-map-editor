@@ -26,8 +26,6 @@ public:
 
     // Camera position
     void setCameraPosition(float x, float y);
-    void setCameraCenter(const Domain::Position& pos);
-    void setCameraCenter(int32_t x, int32_t y, int16_t z);
     /// Switch to pos.z (clamped to [MIN_FLOOR, MAX_FLOOR]) and center the
     /// viewport on the middle of tile pos, compensating for upper-floor
     /// diagonal parallax (z < GROUND_LAYER).

@@ -7,12 +7,20 @@
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Core/FloorIterator.h"
+#include "Domain/SelectionSettings.h"
+#include "Presentation/MenuBarActionRegistrar.h"
+#include "Rendering/Minimap/MinimapLruPageTable.h"
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Services/Map/MinimapExportService.h"
 #include "Services/Map/MinimapTileColor.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestImGuiHarness.h"
+#include "UI/Map/MapPanel.h"
+#include "UI/Map/MapViewCamera.h"
+#include "UI/Windows/MinimapWindow.h"
+#include <limits>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -336,6 +344,346 @@ void testExportServicePngJpgAndOtmm() {
   std::cout << "[PASS] PNG/JPG/OTMM minimap export verification\n";
 }
 
+void testMapViewCameraParallaxAndClamping() {
+  // 1. Unbounded floor 0 centering (offset = 7 tiles -> camera_pos = -3.5)
+  UI::MapViewCamera cam;
+  cam.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(800.0f, 600.0f));
+  cam.setZoom(1.0f);
+  cam.centerOnTile(Domain::Position(3, 3, 0));
+  require(cam.getCurrentFloor() == 0, "Expected floor 0");
+  require(std::abs(cam.getCameraPosition().x - (-3.5f)) < 0.001f &&
+              std::abs(cam.getCameraPosition().y - (-3.5f)) < 0.001f,
+          "Unbounded floor 0 centerOnTile must not clamp camera_pos to 0");
+  require(cam.screenToTile(glm::vec2(400.0f, 300.0f)) ==
+              Domain::Position(3, 3, 0),
+          "Unbounded floor 0 screenToTile center mismatch");
+  require(cam.getCameraCenter() == Domain::Position(3, 3, 0),
+          "Unbounded floor 0 getCameraCenter must include parallax offset");
+
+  // 2. Bounded floor 0 centering reaches NW edge [0,0] and interior tile [14,11]
+  cam.setMapBounds(200, 200);
+  cam.centerOnTile(Domain::Position(3, 3, 0));
+  const glm::vec2 nw_px = cam.tileToScreen(Domain::Position(0, 0, 0));
+  require(std::abs(nw_px.x) < 0.01f && std::abs(nw_px.y) < 0.01f &&
+              cam.screenToTile(glm::vec2(0.0f, 0.0f)) == Domain::Position(0, 0, 0),
+          "Bounded floor 0 centerOnTile must reach NW edge");
+  cam.centerOnTile(Domain::Position(14, 11, 0));
+  require(cam.screenToTile(glm::vec2(400.0f, 300.0f)) ==
+              Domain::Position(14, 11, 0),
+          "Bounded floor 0 interior centerOnTile must center (14,11,0)");
+
+  // 3. Small-map clamping across all floors z = 0..15 keeps visible center at (50, 50)
+  UI::MapViewCamera small_cam;
+  small_cam.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(800.0f, 600.0f));
+  small_cam.setZoom(0.15f); // 166.7 x 125 visible tiles > 100 x 100 map bounds
+  small_cam.setMapBounds(100, 100);
+  for (int16_t z = 0; z <= 15; ++z) {
+    small_cam.setCurrentFloor(z);
+    small_cam.setCameraPosition(50.0f, 50.0f);
+    const float off = Core::FloorIterator::getFloorOffset(z, z) /
+                      Config::Rendering::TILE_SIZE;
+    const float vis_x = small_cam.getCameraPosition().x + off;
+    const float vis_y = small_cam.getCameraPosition().y + off;
+    require(std::abs(vis_x - 50.0f) < 0.001f &&
+                std::abs(vis_y - 50.0f) < 0.001f,
+            "Small-map clamp must center visible world coords on floor " +
+                std::to_string(z));
+  }
+
+  // 4. setZoom() re-clamps camera position against map bounds when zooming out
+  UI::MapViewCamera zoom_cam;
+  zoom_cam.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(800.0f, 600.0f));
+  zoom_cam.setMapBounds(200, 200);
+  zoom_cam.setZoom(2.0f);
+  zoom_cam.centerOnTile(Domain::Position(7, 7, 7)); // half_vp=(6.25,4.6875)
+  zoom_cam.setZoom(1.0f); // half_vp=(12.5,9.375) -> must clamp to (12.5,9.375)
+  require(std::abs(zoom_cam.getCameraPosition().x - 12.5f) < 0.001f &&
+              std::abs(zoom_cam.getCameraPosition().y - 9.375f) < 0.001f,
+          "setZoom() must re-clamp camera inside map bounds");
+  std::cout << "[PASS] MapViewCamera parallax centering and floor-aware clamping\n";
+}
+
+void testHierarchicalFloorAndSuperchunkVersions() {
+  Domain::ItemType ground_t;
+  ground_t.server_id = 100;
+  ground_t.group = Domain::ItemGroup::Ground;
+  ground_t.minimap_color = 24;
+
+  Domain::ChunkedMap map;
+  const uint64_t id_before_clear = map.getInstanceId();
+  const uint64_t f7_0 = map.getFloorContentVersion(7);
+  const uint64_t f6_0 = map.getFloorContentVersion(6);
+
+  map.getOrCreateTile(10, 10, 7)->emplaceGround(100, &ground_t);
+  const uint64_t f7_1 = map.getFloorContentVersion(7);
+  const uint64_t sc00_1 = map.getSuperchunkContentVersion(0, 0, 7);
+  require(f7_1 > f7_0, "Floor 7 version must increment on tile edit");
+  require(sc00_1 > 0u, "Superchunk (0,0) version must be non-zero");
+  require(map.getFloorContentVersion(6) == f6_0,
+          "Untouched floor 6 version must not change");
+  require(map.getSuperchunkContentVersion(1, 0, 7) == 0u,
+          "Untouched superchunk (1,0) must remain unallocated");
+
+  map.getOrCreateTile(10, 10, 7)->emplaceGround(100, &ground_t);
+  const uint64_t f7_2 = map.getFloorContentVersion(7);
+  const uint64_t sc00_2 = map.getSuperchunkContentVersion(0, 0, 7);
+  require(f7_2 > f7_1 && sc00_2 > sc00_1,
+          "Floor and superchunk versions must increment on repeat edit");
+
+  (void)map.removeTile(10, 10, 7);
+  require(map.getFloorContentVersion(7) > f7_2 &&
+              map.getSuperchunkContentVersion(0, 0, 7) > sc00_2,
+          "removeTile must bump floor and superchunk versions");
+
+  const uint64_t f7_3 = map.getFloorContentVersion(7);
+  const uint64_t sc00_3 = map.getSuperchunkContentVersion(0, 0, 7);
+  const uint64_t ov_0 = map.getFloorOverflowContentVersion(7);
+  map.getOrCreateTile(-10, -10, 7)->emplaceGround(100, &ground_t);
+  map.getOrCreateTile(70000, 70000, 7)->emplaceGround(100, &ground_t);
+  require(map.getFloorContentVersion(7) > f7_3 &&
+              map.getFloorOverflowContentVersion(7) > ov_0,
+          "Overflow coords must bump floor and overflow versions");
+  require(map.getSuperchunkContentVersion(0, 0, 7) == sc00_3,
+          "Overflow coord edits must NOT bump flat superchunk (0,0)");
+
+  map.clear();
+  require(map.getInstanceId() != id_before_clear,
+          "ChunkedMap::clear() must rotate instance_id_ to prevent ABA cache reuse");
+  map.getOrCreateTile(10, 10, 7)->emplaceGround(100, &ground_t);
+  require(map.getSuperchunkContentVersion(0, 0, 7) > sc00_3,
+          "Superchunk version must stay strictly monotonic across ChunkedMap::clear()");
+  std::cout << "[PASS] Hierarchical floor/superchunk versions and map ID rotation\n";
+}
+
+void testFloorDivEdgeCases() {
+  constexpr int32_t kMin = std::numeric_limits<int32_t>::min();
+  require(Domain::floorDivChunk(kMin) == -67108864, "floorDivChunk(INT32_MIN)");
+  require(Domain::floorDivChunk(kMin + 1) == -67108864,
+          "floorDivChunk(INT32_MIN + 1)");
+  require(Domain::floorDivChunk(-1) == -1 && Domain::floorDivChunk(-32) == -1 &&
+              Domain::floorDivChunk(-33) == -2 && Domain::floorDivChunk(0) == 0 &&
+              Domain::floorDivChunk(31) == 0 && Domain::floorDivChunk(32) == 1,
+          "floorDivChunk negative/positive boundaries");
+  require(Rendering::minimapFloorDiv(kMin, 512) == -4194304 &&
+              Rendering::minimapFloorDiv(kMin + 1, 512) == -4194304 &&
+              Rendering::minimapFloorDiv(-512, 512) == -1 &&
+              Rendering::minimapFloorDiv(-513, 512) == -2,
+          "minimapFloorDiv INT32_MIN/negative boundaries");
+  std::cout << "[PASS] Overflow-safe floorDiv edge cases\n";
+}
+
+void testMinimapWindowCameraAndFloorSync() {
+  Domain::ChunkedMap map;
+  map.setSize(500, 500);
+  Services::ViewSettings vs;
+  vs.show_minimap_window = true;
+
+  UI::MapViewCamera main_cam;
+  main_cam.setViewport(glm::vec2(0.0f, 0.0f), glm::vec2(800.0f, 600.0f));
+  main_cam.setZoom(1.0f);
+  main_cam.setMapBounds(500, 500);
+
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(800.0f, 600.0f));
+  ImGuiIO &io = ImGui::GetIO();
+
+  UI::MinimapWindow mm;
+  mm.setViewSettings(&vs);
+  mm.setMap(&map, nullptr);
+
+  auto syncFromMainCam = [&]() {
+    const int16_t f = static_cast<int16_t>(main_cam.getCurrentFloor());
+    const float off = Core::FloorIterator::getFloorOffset(f, f) /
+                      Config::Rendering::TILE_SIZE;
+    const glm::vec2 pos = main_cam.getCameraPosition();
+    mm.syncWithCamera(pos.x + off, pos.y + off, f, 25.0f, 18.75f);
+  };
+
+  int32_t jumped_x = -1, jumped_y = -1;
+  int16_t jumped_z = -1;
+  mm.setViewportSyncCallback([&](int32_t x, int32_t y, int16_t z) {
+    jumped_x = x;
+    jumped_y = y;
+    jumped_z = z;
+    main_cam.centerOnTile(Domain::Position(x, y, z));
+    syncFromMainCam();
+  });
+
+  // 1. Initial sync tracks XY and floor (7 -> 5 -> 10)
+  mm.syncWithCamera(100.5f, 100.5f, 7, 25.0f, 18.75f);
+  require(mm.getRenderer().getCenterX() == 100.5 &&
+              mm.getRenderer().getCenterY() == 100.5 &&
+              mm.getRenderer().getFloor() == 7,
+          "Initial minimap sync mismatch");
+  mm.syncWithCamera(100.5f, 100.5f, 5, 25.0f, 18.75f);
+  require(mm.getRenderer().getFloor() == 5, "Minimap must track floor 7 -> 5");
+  mm.syncWithCamera(100.5f, 100.5f, 10, 25.0f, 18.75f);
+  require(mm.getRenderer().getFloor() == 10, "Minimap must track floor 5 -> 10");
+
+  auto renderFrame = [&]() {
+    TestHarness::runImGuiFrame([&]() {
+      ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+      ImGui::SetNextWindowSize(ImVec2(320.0f, 340.0f));
+      mm.render(&vs.show_minimap_window);
+    });
+  };
+
+  renderFrame();
+  io.AddMousePosEvent(160.0f, 190.0f);
+  renderFrame();
+
+  // 2. Scroll wheel zoom adjusts zoom without permanently disabling follow mode
+  io.AddMouseWheelEvent(0.0f, 1.0f);
+  renderFrame();
+  require(mm.getRenderer().getZoomStep() == 9 &&
+              mm.getRenderer().getFloor() == 10,
+          "Wheel up on minimap must zoom in while keeping floor synced");
+  mm.syncWithCamera(140.5f, 150.5f, 10, 25.0f, 18.75f);
+  require(std::abs(mm.getRenderer().getCenterX() - 140.5) < 0.01 &&
+              std::abs(mm.getRenderer().getCenterY() - 150.5) < 0.01,
+          "Main camera movement must resume tracking after minimap wheel zoom");
+
+  // 3. Ctrl+Wheel peeks floor independently; moving main camera resumes floor sync
+  io.AddKeyEvent(ImGuiMod_Ctrl, true);
+  io.AddMouseWheelEvent(0.0f, -1.0f);
+  renderFrame();
+  io.AddKeyEvent(ImGuiMod_Ctrl, false);
+  renderFrame();
+  require(mm.getRenderer().getFloor() == 9,
+          "Ctrl+Wheel down must step minimap floor higher (10 -> 9)");
+  mm.syncWithCamera(140.5f, 150.5f, 10, 25.0f, 18.75f);
+  require(mm.getRenderer().getFloor() == 9,
+          "Floor peek must persist while main camera stays still");
+  mm.syncWithCamera(145.5f, 150.5f, 10, 25.0f, 18.75f);
+  require(mm.getRenderer().getFloor() == 10,
+          "Moving main camera must resume minimap floor tracking");
+
+  // 4. Interior & border LMB click sync via authoritative post-clamp camera
+  io.AddKeyEvent(ImGuiMod_Ctrl, true);
+  io.AddMouseWheelEvent(0.0f, 1.0f);
+  renderFrame();
+  io.AddKeyEvent(ImGuiMod_Ctrl, false);
+  renderFrame();
+  require(mm.getRenderer().getFloor() == 11,
+          "Precondition: minimap peeking floor 11");
+  io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+  renderFrame();
+  io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+  renderFrame();
+  require(jumped_z == 11 && mm.getRenderer().getFloor() == 11 &&
+              std::abs(mm.getRenderer().getCenterX() - (jumped_x + 0.5)) < 0.01 &&
+              std::abs(mm.getRenderer().getCenterY() - (jumped_y + 0.5)) < 0.01,
+          "LMB jump must update main camera and re-center following minimap");
+
+  // Border click inside [0..12, 0..9] on floor 0 (300x320 FirstUseEver window
+  // puts mouse (160,190) at ~(+7.5, +11.25) tiles from canvas center).
+  mm.getRenderer().setViewCenter(-5.5, -9.5);
+  mm.getRenderer().setFloor(0);
+  io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+  renderFrame();
+  io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+  renderFrame();
+  require(jumped_x >= 0 && jumped_x < 12 && jumped_y >= 0 && jumped_y < 9 &&
+              jumped_z == 0,
+          "Precondition: border click must land inside NW clamped zone");
+  require(std::abs(mm.getRenderer().getCenterX() - 12.5) < 0.05 &&
+              std::abs(mm.getRenderer().getCenterY() - 9.375) < 0.05 &&
+              mm.getRenderer().getFloor() == 0,
+          "Border LMB jump must snap minimap to clamped camera center, not raw click");
+
+  // 5. No-op wheel/floor at clamped bounds must NOT detach auto-follow
+  mm.syncWithCamera(100.5f, 100.5f, 0, 25.0f, 18.75f);
+  io.AddKeyEvent(ImGuiMod_Ctrl, true);
+  io.AddMouseWheelEvent(0.0f, -1.0f);
+  renderFrame();
+  io.AddKeyEvent(ImGuiMod_Ctrl, false);
+  renderFrame();
+  mm.getRenderer().setZoomStep(Rendering::MinimapRenderer::NUM_ZOOM_STEPS - 1);
+  io.AddMouseWheelEvent(0.0f, 1.0f);
+  renderFrame();
+  Domain::MinimapViewState clamped_state;
+  mm.saveState(clamped_state);
+  require(clamped_state.detach_axes == Domain::MinimapDetachAxis::None,
+          "Clamped floor/zoom wheel no-op must not detach auto-follow");
+
+  // 6. Tab switch saveState/restoreState + MMB-pan detach + auto_follow=false persistence
+  Domain::MinimapViewState tab_a;
+  mm.syncWithCamera(100.5f, 100.5f, 7, 25.0f, 18.75f);
+  mm.saveState(tab_a);
+  mm.syncWithCamera(300.5f, 350.5f, 12, 25.0f, 18.75f);
+  mm.restoreState(tab_a);
+  mm.syncWithCamera(108.5f, 112.5f, 5, 25.0f, 18.75f);
+  require(std::abs(mm.getRenderer().getCenterX() - 108.5) < 0.01 &&
+              std::abs(mm.getRenderer().getCenterY() - 112.5) < 0.01 &&
+              mm.getRenderer().getFloor() == 5,
+          "restoreState must immediately sync when tab camera/floor shifted");
+
+  io.AddMousePosEvent(160.0f, 190.0f);
+  renderFrame();
+  io.AddMouseButtonEvent(ImGuiMouseButton_Middle, true);
+  renderFrame();
+  io.AddMousePosEvent(180.0f, 190.0f);
+  renderFrame();
+  io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+  renderFrame();
+  Domain::MinimapViewState pan_state;
+  mm.saveState(pan_state);
+  require(Domain::hasMinimapDetach(pan_state.detach_axes,
+                                   Domain::MinimapDetachAxis::Pan),
+          "MMB drag must mark Pan detach axis");
+
+  pan_state.auto_follow_camera = false;
+  pan_state.center_x = 200.5;
+  pan_state.center_y = 210.5;
+  mm.restoreState(pan_state);
+  mm.syncWithCamera(320.5f, 330.5f, 9, 25.0f, 18.75f);
+  require(std::abs(mm.getRenderer().getCenterX() - 200.5) < 0.01 &&
+              std::abs(mm.getRenderer().getCenterY() - 210.5) < 0.01,
+          "auto_follow_camera=false must stay pinned when main camera moves");
+
+  // 7. Restoring an uninitialized tab resets zoom_step and show_all_floors
+  mm.getRenderer().setZoomStep(2);
+  mm.getRenderer().setShowAllFloors(false);
+  Domain::MinimapViewState fresh_tab;
+  mm.restoreState(fresh_tab);
+  require(mm.getRenderer().getZoomStep() ==
+                  Rendering::MinimapRenderer::DEFAULT_ZOOM_STEP &&
+              mm.getRenderer().isShowAllFloors(),
+          "restoreState(uninitialized) must reset zoom_step and show_all_floors");
+
+  std::cout << "[PASS] MinimapWindow camera/floor sync, wheel zoom, floor peek & tab restore\n";
+}
+
+void testMenuBarCameraAndFloorSsot() {
+  Services::ViewSettings vs;
+  Domain::SelectionSettings sel;
+  UI::MapPanel map_panel;
+  map_panel.setViewSettings(vs);
+  map_panel.setCurrentFloor(7);
+  map_panel.setZoom(1.0f);
+
+  Presentation::MenuBarCallbacks cbs;
+  Presentation::MenuBarActionRegistrar reg(
+      {.view_settings = vs, .selection_settings = sel, .callbacks = cbs, .map_panel = &map_panel});
+
+  reg.findAction("ZOOM_IN")->execute();
+  require(map_panel.getZoom() > 1.0f &&
+              std::abs(vs.zoom - map_panel.getZoom()) < 0.001f,
+          "MenuBar ZOOM_IN must update MapPanel and ViewSettings");
+  reg.findAction("ZOOM_OUT")->execute();
+  require(std::abs(map_panel.getZoom() - 1.0f) < 0.001f &&
+              std::abs(vs.zoom - 1.0f) < 0.001f,
+          "MenuBar ZOOM_OUT must update MapPanel and ViewSettings");
+  reg.findAction("ZOOM_IN")->execute();
+  reg.findAction("ZOOM_NORMAL")->execute();
+  require(std::abs(map_panel.getZoom() - 1.0f) < 0.001f &&
+              std::abs(vs.zoom - 1.0f) < 0.001f,
+          "MenuBar ZOOM_NORMAL must reset MapPanel and ViewSettings");
+  reg.findAction("FLOOR_4")->execute();
+  require(map_panel.getCurrentFloor() == 4 && vs.current_floor == 4,
+          "MenuBar FLOOR_4 must update MapPanel and ViewSettings");
+  std::cout << "[PASS] MenuBarActionRegistrar camera/floor SSOT\n";
+}
+
 } // namespace
 
 int main() {
@@ -345,6 +693,11 @@ int main() {
     testZoomTransformsAndParallax();
     testSettingsTomlRoundTrip();
     testExportServicePngJpgAndOtmm();
+    testMapViewCameraParallaxAndClamping();
+    testHierarchicalFloorAndSuperchunkVersions();
+    testFloorDivEdgeCases();
+    testMinimapWindowCameraAndFloorSync();
+    testMenuBarCameraAndFloorSsot();
     std::cout << "All MinimapTests passed.\n";
     return 0;
   } catch (const std::exception &e) {

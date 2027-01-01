@@ -47,7 +47,7 @@ void WorkspaceController::bindSession(
     }
   }
   if (initial_camera_pos) {
-    map_panel_.setCameraCenter(*initial_camera_pos);
+    map_panel_.centerOnTile(*initial_camera_pos);
   }
 
   // 2. Notify peer controllers via injected hooks

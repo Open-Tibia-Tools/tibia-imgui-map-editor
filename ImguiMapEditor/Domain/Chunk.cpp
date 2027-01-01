@@ -168,6 +168,16 @@ void Chunk::mergeFrom(Chunk &src) {
   setDirty(true);
 }
 
+void Chunk::setDirty(bool d) noexcept {
+  dirty_ = d;
+  if (d) {
+    ++content_version_;
+    if (parent_floor_) {
+      parent_floor_->notifyChunkMutated(world_x, world_y);
+    }
+  }
+}
+
 void Chunk::invalidateSpawns() {
   spawns_dirty_ = true;
   if (parent_floor_) {
@@ -281,6 +291,7 @@ Chunk *ChunkedFloor::getOrCreateChunk(int32_t chunk_x, int32_t chunk_y) {
     auto &sc = (*pages_)[page_idx];
     if (!sc) {
       sc = std::make_unique<Superchunk>();
+      sc->content_version = next_superchunk_version_++;
     }
     const int lx = chunk_x & (SUPERCHUNK_DIM - 1);
     const int ly = chunk_y & (SUPERCHUNK_DIM - 1);
@@ -331,6 +342,7 @@ void ChunkedFloor::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y,
     auto &sc = (*pages_)[page_idx];
     if (!sc) {
       sc = std::make_unique<Superchunk>();
+      sc->content_version = next_superchunk_version_++;
     }
     const int lx = chunk_x & (SUPERCHUNK_DIM - 1);
     const int ly = chunk_y & (SUPERCHUNK_DIM - 1);
@@ -343,6 +355,7 @@ void ChunkedFloor::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y,
       sc->col_masks[ly] |= (1u << lx);
       sc->row_mask |= (1u << ly);
       sc->occupied_count++;
+      notifyChunkCoordMutated(chunk_x, chunk_y);
       if (slot->hasSpawns()) {
         invalidateSpawnSummary();
       }
@@ -358,6 +371,7 @@ void ChunkedFloor::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y,
     chunk->setParentFloor(this);
     const bool has_sp = chunk->hasSpawns();
     *slot_ptr = std::move(chunk);
+    notifyChunkCoordMutated(chunk_x, chunk_y);
     if (has_sp) {
       invalidateSpawnSummary();
     }
@@ -530,6 +544,9 @@ size_t ChunkedFloor::getTileCount() const {
 void ChunkedFloor::clear() {
   pages_.reset();
   overflow_chunks_.clear();
+  ++content_version_;
+  ++overflow_content_version_;
+  ++next_superchunk_version_;
   spawn_summary_.max_finite_radius = 0;
   spawn_summary_dirty_ = false;
 }

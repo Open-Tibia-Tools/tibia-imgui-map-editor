@@ -305,6 +305,43 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
   }
 }
 
+void MapPanel::setCameraPosition(float x, float y) {
+  camera_.setCameraPosition(x, y);
+  syncCameraSettings();
+}
+
+void MapPanel::setZoom(float zoom) {
+  camera_.setZoom(zoom);
+  syncCameraSettings();
+}
+
+void MapPanel::zoomIn() {
+  setZoom(camera_.getZoom() + Config::Camera::ZOOM_STEP);
+}
+
+void MapPanel::zoomOut() {
+  setZoom(camera_.getZoom() - Config::Camera::ZOOM_STEP);
+}
+
+void MapPanel::zoomReset() {
+  setZoom(1.0f);
+}
+
+void MapPanel::setCurrentFloor(int16_t floor) {
+  camera_.setCurrentFloor(floor);
+  syncCameraSettings();
+}
+
+void MapPanel::floorUp() {
+  camera_.floorUp();
+  syncCameraSettings();
+}
+
+void MapPanel::floorDown() {
+  camera_.floorDown();
+  syncCameraSettings();
+}
+
 void MapPanel::centerOnTile(const Domain::Position &pos) {
   camera_.centerOnTile(pos);
   syncCameraSettings();

@@ -196,7 +196,7 @@ void wirePaletteWindowCallbacks(const AppWiringContext &ctx) {
   pwm->setNavigationCallback(
       [mp = ctx.ui->map_panel.get()](const Domain::Position &pos) {
         if (mp) {
-          mp->setCameraCenter(pos.x, pos.y, pos.z);
+          mp->centerOnTile(pos);
         }
       });
   pwm->setActiveHouseChangedCallback(

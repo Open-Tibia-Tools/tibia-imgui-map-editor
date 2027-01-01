@@ -16,6 +16,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Core/Config.h"
+#include "Core/FloorIterator.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
 #include "Domain/MapInstance.h"
@@ -633,7 +634,7 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
     UI::MapPanel map_panel(std::make_unique<Presentation::OverlayManager>());
     map_panel.setViewSettings(vs); map_panel.setSelectionSettings(&sel_settings);
     map_panel.setHighlightSettings(&app_settings.highlight); map_panel.setBrushController(&brush_system.getController());
-    map_panel.setTechnicalItemRegistry(&tech_items); map_panel.setEditorSession(session); map_panel.setCameraCenter(center);
+    map_panel.setTechnicalItemRegistry(&tech_items); map_panel.setEditorSession(session); map_panel.centerOnTile(center);
 
     UI::MinimapWindow minimap; minimap.setViewSettings(&vs); minimap.setMap(session->getMap(), &client_data);
     UI::IngameBoxWindow ingame_box; UI::IconTextureCache icon_cache;
@@ -679,7 +680,10 @@ inline void captureFullUiAtDpiScales(GpuOffscreenContext &gpu, const fs::path &d
       if (!dock_built) { dock_built = true; buildCaptureDockLayout(*session); }
       ribbon.Render();
       const auto cam_p = map_panel.getCameraPosition(); const auto vp_s = map_panel.getViewportSize();
-      minimap.syncWithCamera(cam_p.x, cam_p.y, map_panel.getCurrentFloor(), vp_s.x / 32.0f, vp_s.y / 32.0f);
+      const float zoom = std::max(0.01f, map_panel.getZoom());
+      const int16_t cam_floor = map_panel.getCurrentFloor();
+      const float off_tiles = Core::FloorIterator::getFloorOffset(cam_floor, cam_floor) / Config::Rendering::TILE_SIZE;
+      minimap.syncWithCamera(cam_p.x + off_tiles, cam_p.y + off_tiles, cam_floor, vp_s.x / (Config::Rendering::TILE_SIZE * zoom), vp_s.y / (Config::Rendering::TILE_SIZE * zoom));
       minimap.render(&vs.show_minimap_window); palette_mgr.renderAllWindows(); brush_panel.render(&vs.show_brush_settings);
       return imgui.endAndReadTopDown(*gpu_device, *staging, *frame_ctx, target);
     };

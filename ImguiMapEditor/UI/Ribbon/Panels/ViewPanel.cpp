@@ -20,20 +20,35 @@ ViewPanel::ViewPanel(Services::ViewSettings &view_settings, MapPanel *map_panel,
 void ViewPanel::Render() {
   // Zoom controls
   Utils::RenderButton(ICON_FA_MAGNIFYING_GLASS_PLUS, nullptr, true,
-                      "Zoom In (Ctrl++)", nullptr,
-                      [this]() { view_settings_.zoomIn(); });
+                      "Zoom In (Ctrl++)", nullptr, [this]() {
+                        if (map_panel_) {
+                          map_panel_->zoomIn();
+                        } else {
+                          view_settings_.zoomIn();
+                        }
+                      });
 
   ImGui::SameLine();
 
   Utils::RenderButton(ICON_FA_MAGNIFYING_GLASS_MINUS, nullptr, true,
-                      "Zoom Out (Ctrl+-)", nullptr,
-                      [this]() { view_settings_.zoomOut(); });
+                      "Zoom Out (Ctrl+-)", nullptr, [this]() {
+                        if (map_panel_) {
+                          map_panel_->zoomOut();
+                        } else {
+                          view_settings_.zoomOut();
+                        }
+                      });
 
   ImGui::SameLine();
 
   Utils::RenderButton(ICON_FA_MAGNIFYING_GLASS, nullptr, true,
-                      "Reset Zoom (Ctrl+0)", nullptr,
-                      [this]() { view_settings_.zoomReset(); });
+                      "Reset Zoom (Ctrl+0)", nullptr, [this]() {
+                        if (map_panel_) {
+                          map_panel_->zoomReset();
+                        } else {
+                          view_settings_.zoomReset();
+                        }
+                      });
 
   ImGui::SameLine();
 
@@ -43,12 +58,12 @@ void ViewPanel::Render() {
   Utils::RenderButton(ICON_FA_LOCATION_CROSSHAIRS, nullptr, true,
                       home_tooltip.c_str(), nullptr, [this]() {
                         if (map_panel_) {
-                          map_panel_->setCameraCenter(
+                          map_panel_->centerOnTile(Domain::Position(
                               static_cast<int32_t>(
                                   Config::Camera::DEFAULT_CENTER_X),
                               static_cast<int32_t>(
                                   Config::Camera::DEFAULT_CENTER_Y),
-                              Config::Camera::DEFAULT_CENTER_Z);
+                              Config::Camera::DEFAULT_CENTER_Z));
                         }
                       });
 

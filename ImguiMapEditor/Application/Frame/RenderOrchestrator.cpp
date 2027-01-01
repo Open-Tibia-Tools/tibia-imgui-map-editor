@@ -558,7 +558,7 @@ void RenderOrchestrator::renderDialogs(
               [mp = ui ? ui->map_panel.get() : nullptr](
                   const Domain::Position &pos) {
                 if (mp) {
-                  mp->setCameraCenter(pos.x, pos.y, pos.z);
+                  mp->centerOnTile(pos);
                 }
               },
           .on_edit_spawn = [&ctx](Domain::Spawn *spawn,
