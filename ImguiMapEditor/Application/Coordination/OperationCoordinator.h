@@ -61,6 +61,8 @@ public:
   [[nodiscard]] bool isRunning() const noexcept override {
     return state_ == JobState::Running || state_ == JobState::Cancelling;
   }
+  [[nodiscard]] Core::UserFeedback::OperationResourceLock
+  activeResourceLocks() const noexcept override;
   [[nodiscard]] bool
   startAsync(Core::UserFeedback::AsyncOperationSpec spec) override;
   [[nodiscard]] bool
@@ -97,6 +99,8 @@ private:
   Core::UserFeedback::IFeedbackSink *feedback_sink_ = nullptr;
 
   JobState state_ = JobState::Idle;
+  Core::UserFeedback::OperationResourceLock active_resource_locks_ =
+      Core::UserFeedback::OperationResourceLock::None;
   uint64_t next_job_id_ = 1u;
   uint64_t current_job_id_ = 0u;
   Clock::time_point started_at_{};

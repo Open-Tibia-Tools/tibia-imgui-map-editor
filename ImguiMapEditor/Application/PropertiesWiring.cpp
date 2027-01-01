@@ -23,6 +23,8 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Feedback/FeedbackService.h"
+#include "Services/Properties/PropertyCapabilityResolver.h"
+#include "Services/Properties/PropertyPlanner.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
 #include "UI/Helpers/PaletteGridModel.h"
@@ -424,7 +426,9 @@ void PropertiesWiring::flushBrowseTileEdit(const AppWiringContext &ctx,
 }
 
 void PropertiesWiring::processBrowseTileFrame(const AppWiringContext &ctx,
-                                              AppLogic::EditorSession *active) {
+                                              AppLogic::EditorSession *active,
+                                              bool op_running,
+                                              bool registries_busy) {
   auto *browse_tile = ctx.ui ? ctx.ui->browse_tile_window.get() : nullptr;
   if (!ctx.dialogs || !browse_tile) {
     return;
@@ -432,6 +436,40 @@ void PropertiesWiring::processBrowseTileFrame(const AppWiringContext &ctx,
   auto *sr = ctx.settings_registry;
   auto *app_settings = sr ? &sr->getAppSettings() : nullptr;
   auto *view_settings = sr ? &sr->getViewSettings() : nullptr;
+  auto *p_visible = view_settings ? &view_settings->show_browse_tile : nullptr;
+  if (op_running || registries_busy) {
+    const Domain::ChunkedMap *map =
+        (!registries_busy && active) ? active->getMap() : nullptr;
+    const Services::Selection::SelectionService *selection =
+        (!registries_busy && active) ? &active->getSelectionService() : nullptr;
+    const UI::BrowseTileWindow::RenderContext render_ctx{
+        .session_id = active ? active->getID() : 0u,
+        .map = map,
+        .selection = selection,
+        .client_data =
+            registries_busy ? nullptr : resolveClientData(ctx, active),
+        .sprite_manager = (!registries_busy && ctx.version_manager)
+                              ? ctx.version_manager->getSpriteManager()
+                              : nullptr,
+        .technical_items = sr ? &sr->getTechnicalItems() : nullptr,
+        .brushes = registries_busy ? nullptr : resolveBrushRegistry(ctx),
+        .brush_controller =
+            registries_busy ? nullptr : resolveBrushController(ctx),
+        .app_settings = app_settings,
+        .view_settings = view_settings,
+        .selection_settings =
+            active ? active->getSelectionSettings()
+                   : (sr ? &sr->getSelectionSettings() : nullptr),
+        .map_mutation_epoch = active ? active->getMapMutationEpoch() : 0u,
+        .has_session = (map != nullptr),
+        .can_open_properties = false,
+        .can_pick_teleport = false,
+        .can_add_container_item = false,
+        .on_action = {},
+    };
+    (void)browse_tile->render(render_ctx, p_visible);
+    return;
+  }
   auto *map_panel = ctx.ui->map_panel.get();
   ctx.dialogs->browse_tile_controller.processFrame(
       Presentation::BrowseTileController::ProcessContext{
@@ -453,8 +491,7 @@ void PropertiesWiring::processBrowseTileFrame(const AppWiringContext &ctx,
                      : (sr ? &sr->getSelectionSettings() : nullptr),
           .uniqueness_index = active ? &active->getUniquenessIndex() : nullptr,
           .active_session_id = active ? active->getID() : 0u,
-          .p_visible =
-              view_settings ? &view_settings->show_browse_tile : nullptr,
+          .p_visible = p_visible,
           .on_open_properties =
               [&ctx](const PropertyTarget &target) {
                 (void)openEntityProperties(ctx, target);
@@ -497,8 +534,105 @@ void PropertiesWiring::processBrowseTileFrame(const AppWiringContext &ctx,
 
 void PropertiesWiring::processDialogsFrame(
     const AppWiringContext &ctx, AppLogic::EditorSession *active,
-    const Rendering::AnimationTicks *anim_ticks) {
+    const Rendering::AnimationTicks *anim_ticks, bool read_only) {
   if (!ctx.dialogs) {
+    return;
+  }
+
+  auto *sr = ctx.settings_registry;
+  if (read_only) {
+    if (ctx.dialogs->map_properties.isOpen()) {
+      (void)ctx.dialogs->map_properties.render(/*modal_popup_open=*/true);
+    }
+
+    auto *map = active ? active->getMap() : nullptr;
+    auto *client_data = resolveClientData(ctx, active);
+    auto *sprite_manager = ctx.version_manager
+                               ? ctx.version_manager->getSpriteManager()
+                               : nullptr;
+    const auto *brushes = resolveBrushRegistry(ctx);
+    const auto *brush_controller = resolveBrushController(ctx);
+    const auto *technical_items = sr ? &sr->getTechnicalItems() : nullptr;
+    const auto *app_settings = sr ? &sr->getAppSettings() : nullptr;
+
+    auto &epc = ctx.dialogs->entity_properties_controller;
+    if (epc.isOpen() && map) {
+      const auto &target = epc.getTarget();
+      const auto &container = epc.getContainerSession();
+      const Domain::Tile *tile = map->getTile(target.pos);
+      const Domain::Item *item =
+          (target.kind == PropertyTargetKind::Item)
+              ? (container.isOpen()
+                     ? container.getActiveItem()
+                     : PropertyPlanner::findItemByInstanceId(
+                           *map, target.pos, target.instance_id))
+              : nullptr;
+      ItemPropertyCapabilities item_caps{};
+      if (item) {
+        const Domain::Tile *caps_tile =
+            container.isOpen() ? map->getTile(container.getTilePosition())
+                               : tile;
+        const auto *store =
+            client_data ? &client_data->getItemDefinitionStore() : nullptr;
+        item_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+            *item, caps_tile, store, *map, brushes);
+      }
+      const auto &validation = epc.getValidation();
+      const auto tp_provider =
+          buildTeleportPreviewProvider(ctx, active, anim_ticks);
+      const bool has_tp_provider =
+          static_cast<bool>(tp_provider.acquire_game_preview) ||
+          static_cast<bool>(tp_provider.acquire_minimap_preview);
+      const UI::EntityPropertiesWindow::RenderContext win_ctx{
+          .kind = target.kind,
+          .map = map,
+          .client_data = client_data,
+          .sprite_manager = sprite_manager,
+          .brushes = brushes,
+          .brush_controller = brush_controller,
+          .technical_items = technical_items,
+          .app_settings = app_settings,
+          .teleport_preview_provider = has_tp_provider ? &tp_provider : nullptr,
+          .item = item,
+          .item_edit = &epc.getItemEditMutable(),
+          .item_caps = item ? &item_caps : nullptr,
+          .creature = (target.kind == PropertyTargetKind::Creature && tile)
+                          ? tile->findCreatureByInstanceId(target.instance_id)
+                          : nullptr,
+          .creature_edit = &epc.getCreatureEditMutable(),
+          .tile_pos = target.pos,
+          .spawn = (target.kind == PropertyTargetKind::Spawn && tile)
+                       ? tile->getSpawn()
+                       : nullptr,
+          .spawn_edit = &epc.getSpawnEditMutable(),
+          .container_session = container.isOpen() ? &container : nullptr,
+          .item_header_subtitle = epc.getActiveItemSubtitle(),
+          .validation = validation.issues.empty() ? nullptr : &validation,
+          .teleport_picking_active = epc.isPickingTeleportDestination(),
+          .suppress_escape_close = true,
+          .use_large_container_icons =
+              app_settings ? app_settings->useLargeContainerIcons : true,
+          .modal_popup_open = true,
+          .has_unsaved_changes = epc.hasUnsavedChanges(),
+      };
+      (void)ctx.dialogs->entity_properties.render(win_ctx);
+    }
+
+    auto &bfc = ctx.dialogs->browse_field_controller;
+    if (bfc.isOpen() && map) {
+      const auto &tile_pos = bfc.getTilePosition();
+      const UI::BrowseFieldDialog::RenderContext bf_ctx{
+          .map = map,
+          .tile = map->getTile(tile_pos),
+          .tile_pos = tile_pos,
+          .client_data = client_data,
+          .sprite_manager = sprite_manager,
+          .brushes = brushes,
+          .brush_controller = brush_controller,
+          .technical_items = technical_items,
+      };
+      (void)ctx.dialogs->browse_field.render(bf_ctx);
+    }
     return;
   }
 
@@ -515,7 +649,6 @@ void PropertiesWiring::processDialogsFrame(
   ctx.dialogs->entity_properties_controller.processFrame(
       buildEntityProcessContext(ctx, active, anim_ticks));
 
-  auto *sr = ctx.settings_registry;
   ctx.dialogs->browse_field_controller.processFrame(
       Presentation::BrowseFieldController::ProcessContext{
           .dialog = &ctx.dialogs->browse_field,

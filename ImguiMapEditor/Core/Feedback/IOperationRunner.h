@@ -15,6 +15,29 @@ namespace MapEditor::Core::UserFeedback {
 
 class IFeedbackSink;
 
+enum class OperationResourceLock : uint8_t {
+  None = 0u,
+  ClientRegistries = 1u << 0,
+};
+
+[[nodiscard]] constexpr OperationResourceLock
+operator|(OperationResourceLock lhs, OperationResourceLock rhs) noexcept {
+  return static_cast<OperationResourceLock>(static_cast<uint8_t>(lhs) |
+                                            static_cast<uint8_t>(rhs));
+}
+
+[[nodiscard]] constexpr OperationResourceLock
+operator&(OperationResourceLock lhs, OperationResourceLock rhs) noexcept {
+  return static_cast<OperationResourceLock>(static_cast<uint8_t>(lhs) &
+                                            static_cast<uint8_t>(rhs));
+}
+
+[[nodiscard]] constexpr bool
+hasOperationLock(OperationResourceLock mask,
+                 OperationResourceLock flag) noexcept {
+  return (static_cast<uint8_t>(mask) & static_cast<uint8_t>(flag)) != 0u;
+}
+
 struct AsyncOperationSpec {
   std::string title;
   std::string initial_stage = "Working...";
@@ -25,6 +48,7 @@ struct AsyncOperationSpec {
   // finishes but before tick() drains completion forces JobState::Cancelled
   // instead of committing and chaining follow-up stages.
   bool cancel_overrides_completion = false;
+  OperationResourceLock resource_locks = OperationResourceLock::None;
 
   // Optional override for deferred progress-modal open delay (nullopt uses the
   // coordinator's default delay, e.g. 150 ms). Pass 0ms for instant feedback.
@@ -72,6 +96,14 @@ public:
   virtual ~IOperationRunner() = default;
 
   [[nodiscard]] virtual bool isRunning() const noexcept = 0;
+  [[nodiscard]] virtual OperationResourceLock
+  activeResourceLocks() const noexcept {
+    return OperationResourceLock::None;
+  }
+  [[nodiscard]] bool locksClientRegistries() const noexcept {
+    return hasOperationLock(activeResourceLocks(),
+                            OperationResourceLock::ClientRegistries);
+  }
 
   [[nodiscard]] virtual bool startAsync(AsyncOperationSpec spec) = 0;
   [[nodiscard]] virtual bool startTimeSlicedTask(TimeSlicedJobSpec spec) = 0;

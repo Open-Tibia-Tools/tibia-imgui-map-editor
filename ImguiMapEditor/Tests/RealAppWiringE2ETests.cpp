@@ -44,6 +44,7 @@
 #include "Services/SecondaryClientData.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/StoragePaths.h"
+#include "Services/ViewSettings.h"
 #include "Tests/AppWiringTestRig.h"
 #include "Tests/MockFileDialogService.h"
 #include "Tests/PropertiesUiTestFixture.h"
@@ -51,7 +52,9 @@
 #include "Tests/TestImGuiHarness.h"
 #include "Tests/TestTempDir.h"
 #include "UI/Map/MapPanel.h"
+#include "UI/Panels/SearchResultsPanel.h"
 #include "UI/Windows/MinimapWindow.h"
+#include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
@@ -215,8 +218,8 @@ void testScenario1FullProductionLifecycle() {
   // 1. Open through REAL MapOperationHandler -> MapLoadingService ->
   //    OperationCoordinator -> CallbackMediator -> SessionWiringService.
   rig.ui.map_operations->handleOpenRecentMap(map_path, client_idx, true, true);
-  require(rig.op_coord.isRunning(),
-          "Async OTBM load must run on real OperationCoordinator");
+  require(rig.op_coord.isRunning() && rig.op_coord.locksClientRegistries(),
+          "Async OTBM Stage-1 client load must lock ClientRegistries on real OperationCoordinator");
   rig.drainOperations();
 
   require(rig.state_manager.isInState(AppStateManager::State::Editor),
@@ -295,9 +298,10 @@ void testScenario1FullProductionLifecycle() {
           "Resolving [Save] on Unsaved Changes failed");
 
   // Worker completion drains strictly on main thread in tick(), so right after
-  // starting async save the OperationCoordinator MUST hold the session lock!
-  require(rig.op_coord.isRunning(),
-          "Real MapSaveCoordinator::performSaveAsync must run on OperationCoordinator");
+  // starting async save the OperationCoordinator MUST hold the session lock
+  // WITHOUT locking ClientRegistries (Issue #49).
+  require(rig.op_coord.isRunning() && !rig.op_coord.locksClientRegistries(),
+          "Real MapSaveCoordinator::performSaveAsync must run on OperationCoordinator without ClientRegistries lock");
   rig.drainOperations();
   require(rig.close_flow->state() ==
               AppLogic::CloseFlowCoordinator::State::ReadyToCommit,
@@ -788,6 +792,289 @@ void testScenario5TabSwitchPreservesViewState() {
   std::cout << "[PASS] Scenario 5: Tab switch preserves distinct ViewState\n";
 }
 
+// ============================================================================
+// Scenario 6: Issue #49 - Async Save & Stage-1 Client Load Preserve Docked
+//             Panels, Ribbon Contents, Open Dialogs & Multi-Tab State
+// ============================================================================
+void testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon() {
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(1440.0f, 900.0f));
+  ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+  using Clock = AppLogic::OperationCoordinator::Clock;
+  using Core::UserFeedback::OperationResourceLock;
+  auto fake_now = Clock::time_point{std::chrono::milliseconds{2000}};
+
+  struct WorkerGate {
+    std::promise<void> started;
+    std::promise<void> release;
+    std::shared_future<void> release_future = release.get_future().share();
+    std::atomic<bool> released{false};
+    void signalRelease() noexcept {
+      if (!released.exchange(true)) {
+        try {
+          release.set_value();
+        } catch (...) {
+        }
+      }
+    }
+  };
+
+  auto launchGatedOp = [&](RealAppWiringRig &rig, std::string title,
+                           OperationResourceLock locks) {
+    auto gate = std::make_shared<WorkerGate>();
+    auto started_fut = gate->started.get_future();
+    const bool ok = rig.op_coord.startAsync(AsyncOperationSpec{
+        .title = std::move(title),
+        .initial_stage = "Working...",
+        .cancellable = true,
+        .determinate = true,
+        .resource_locks = locks,
+        .worker =
+            [gate](IProgressReporter &reporter) -> JobState {
+              reporter.report(0.5f, "Working...");
+              try {
+                gate->started.set_value();
+              } catch (...) {
+              }
+              while (!reporter.isCancelled() &&
+                     gate->release_future.wait_for(
+                         std::chrono::milliseconds{2}) !=
+                         std::future_status::ready) {
+              }
+              return reporter.isCancelled() ? JobState::Cancelled
+                                            : JobState::Completed;
+            },
+    });
+    require(ok, "Gated async operation failed to start");
+    require(started_fut.wait_for(std::chrono::seconds{5}) ==
+                std::future_status::ready,
+            "Gated worker failed to enter wait state");
+    return gate;
+  };
+
+  RealAppWiringRig rig("tme_real_e2e_issue49",
+                       std::chrono::milliseconds{150},
+                       [&fake_now]() { return fake_now; });
+  const uint32_t client_idx =
+      rig.registerSyntheticClient(rig.tmp.path / "client");
+  const fs::path map_path = rig.tmp.path / "maps" / "issue49_world.otbm";
+  writeSimpleTestMap(map_path);
+
+  rig.ui.map_operations->handleOpenRecentMap(map_path, client_idx, true, true);
+  rig.drainOperations();
+  require(rig.state_manager.isInState(AppStateManager::State::Editor) &&
+              rig.tab_manager.getActiveSession() != nullptr,
+          "Scenario 6 must load into Editor state");
+
+  // Multi-tab safety: open a second tab so save runs with 2 open maps.
+  auto second_map = std::make_unique<Domain::ChunkedMap>();
+  second_map->createNew(64, 64, 1098, 2, 3, 57, "Second tab map");
+  (void)rig.tab_manager.openMap(std::move(second_map),
+                                rig.tmp.path / "maps" / "second_tab.otbm");
+  require(rig.tab_manager.getTabCount() == 2,
+          "Scenario 6 must keep 2 open tabs");
+
+  auto &vs = rig.settings_registry.getViewSettings();
+  vs.show_minimap_window = true;
+  vs.show_brush_settings = true;
+  vs.show_browse_tile = true;
+  if (rig.ui.palette_window_manager &&
+      !rig.ui.palette_window_manager->arePalettesVisible()) {
+    rig.ui.palette_window_manager->toggleShowPalettes();
+  }
+  if (rig.ui.search_results_panel) {
+    rig.ui.search_results_panel->open();
+  }
+
+  // Open floating work dialogs to verify they do not blink out during Ctrl+S.
+  rig.dialogs.export_minimap.show(Utils::fromUtf8Path(rig.tmp.path), "mm49", 7);
+  rig.dialogs.bulk_spawn_value.open(UI::BulkSpawnValueDialog::Options{
+      .title = "Change Spawn Size###Issue49BulkSpawn",
+      .summary = "Selected spawns: 1",
+      .field_label = "Spawn size (radius):",
+      .min_value = 1,
+      .max_value = 15,
+      .initial_value = 2,
+  });
+
+  auto step = [&]() { rig.renderHeadlessFrame(); };
+  step();
+  step();
+
+  // Locate main dockspace and explicitly dock all 5 workspace panels into
+  // distinct splits so each stays un-tabbed, visible, and has non-zero DockId.
+  ImGuiContext &g = *GImGui;
+  ImGuiID main_dockspace_id = 0;
+  for (int n = 0; n < g.DockContext.Nodes.Data.Size; ++n) {
+    auto *node = static_cast<ImGuiDockNode *>(g.DockContext.Nodes.Data[n].val_p);
+    if (node && node->IsDockSpace() && node->HostWindow) {
+      main_dockspace_id = node->ID;
+      break;
+    }
+  }
+  require(main_dockspace_id != 0, "Main dockspace must exist in Editor state");
+
+  ImGuiWindow *palette_win_init = findWindowContaining("###PaletteWindow_1");
+  require(palette_win_init != nullptr, "PaletteWindow_1 must exist");
+  const std::string palette_win_name = palette_win_init->Name;
+
+  ImGuiID left_id = 0, center_id = 0, right_id = 0;
+  ImGuiID left_top = 0, left_bot = 0;
+  ImGuiID right_top = 0, right_mid = 0, right_bot = 0;
+  ImGui::DockBuilderSplitNode(main_dockspace_id, ImGuiDir_Left, 0.22f, &left_id,
+                              &center_id);
+  ImGui::DockBuilderSplitNode(center_id, ImGuiDir_Right, 0.28f, &right_id,
+                              &center_id);
+  ImGui::DockBuilderSplitNode(left_id, ImGuiDir_Up, 0.55f, &left_top,
+                              &left_bot);
+  ImGui::DockBuilderSplitNode(right_id, ImGuiDir_Up, 0.34f, &right_top,
+                              &right_mid);
+  ImGui::DockBuilderSplitNode(right_mid, ImGuiDir_Up, 0.50f, &right_mid,
+                              &right_bot);
+
+  ImGui::DockBuilderDockWindow(palette_win_name.c_str(), left_top);
+  ImGui::DockBuilderDockWindow("Brush settings###BrushSettings", left_bot);
+  ImGui::DockBuilderDockWindow(ICON_FA_MAP " Minimap###MinimapWindow",
+                               right_top);
+  ImGui::DockBuilderDockWindow("Tile Properties###BrowseTile", right_mid);
+  ImGui::DockBuilderDockWindow("Search Results###SearchResults", right_bot);
+  ImGui::DockBuilderFinish(main_dockspace_id);
+
+  step();
+  step();
+  step();
+
+  const std::array<std::string_view, 6> kTrackedSuffixes = {
+      "###RibbonFile",
+      "###PaletteWindow_1",
+      "###BrushSettings",
+      "###MinimapWindow",
+      "###BrowseTile",
+      "###SearchResults",
+  };
+  std::array<ImGuiID, 6> baseline_dock_ids{};
+  for (size_t i = 0; i < kTrackedSuffixes.size(); ++i) {
+    ImGuiWindow *win = findWindowContaining(kTrackedSuffixes[i]);
+    require(win != nullptr && win->DockId != 0 && !win->Hidden,
+            std::format("Baseline docked panel '{}' must be mounted & docked",
+                        kTrackedSuffixes[i]));
+    baseline_dock_ids[i] = win->DockId;
+  }
+
+  auto verifyPanelsMounted = [&](const char *phase) {
+    const int frame = ImGui::GetFrameCount();
+    for (size_t i = 0; i < kTrackedSuffixes.size(); ++i) {
+      ImGuiWindow *win = findWindowContaining(kTrackedSuffixes[i]);
+      require(win != nullptr,
+              std::format("{}: panel '{}' disappeared", phase,
+                          kTrackedSuffixes[i]));
+      require(win->LastFrameActive == frame,
+              std::format("{}: panel '{}' skipped ImGui::Begin (frame {} vs {})",
+                          phase, kTrackedSuffixes[i], win->LastFrameActive,
+                          frame));
+      require(win->DockId == baseline_dock_ids[i] && win->DockId != 0,
+              std::format("{}: panel '{}' DockId changed ({} vs {})", phase,
+                          kTrackedSuffixes[i], win->DockId,
+                          baseline_dock_ids[i]));
+      require(!win->Hidden,
+              std::format("{}: panel '{}' became hidden/collapsed", phase,
+                          kTrackedSuffixes[i]));
+    }
+  };
+
+  auto captureFrameText = [&]() {
+    imgui.clipboard.clear();
+    ImGui::NewFrame();
+    ImGui::LogToClipboard(0);
+    rig.render_orchestrator.render(rig.makeContext());
+    return imgui.clipboard;
+  };
+
+  // Phase A: Active async save (op_running = true, registries_busy = false)
+  //          with ProgressModal open past 150ms.
+  auto save_gate = launchGatedOp(rig, "Saving Map", OperationResourceLock::None);
+  struct ScopedGate {
+    std::shared_ptr<WorkerGate> g;
+    ~ScopedGate() {
+      if (g) g->signalRelease();
+    }
+  };
+  ScopedGate save_guard{save_gate};
+
+  require(rig.op_coord.isRunning() && !rig.op_coord.locksClientRegistries(),
+          "Async save phase must not lock ClientRegistries");
+  fake_now += std::chrono::milliseconds{200};
+  for (int i = 0; i < 3; ++i) {
+    step();
+    verifyPanelsMounted("AsyncSave");
+    ImGuiWindow *ribbon_file = findWindowContaining("###RibbonFile");
+    require(ribbon_file != nullptr && ribbon_file->ContentSize.x > 50.0f,
+            "Ribbon File panel content must remain rendered during async save");
+    require(rig.dialogs.progress_modal.isOpen(),
+            "ProgressModal must open past 150ms during async save");
+    require(rig.dialogs.export_minimap.isOpen() &&
+                findWindowContaining("###ExportMinimapDialog") != nullptr &&
+                findWindowContaining("###ExportMinimapDialog")->LastFrameActive ==
+                    ImGui::GetFrameCount(),
+            "ExportMinimapDialog must remain mounted during async save");
+    require(rig.dialogs.bulk_spawn_value.isOpen() &&
+                findWindowContaining("###Issue49BulkSpawn") != nullptr &&
+                findWindowContaining("###Issue49BulkSpawn")->LastFrameActive ==
+                    ImGui::GetFrameCount(),
+            "BulkSpawnValueDialog must remain mounted during async save");
+    require(rig.tab_manager.getTabCount() == 2,
+            "Multi-tab count must remain intact during async save");
+  }
+  {
+    const std::string text = captureFrameText();
+    require(text.find("Save As") != std::string::npos &&
+                text.find("Open") != std::string::npos &&
+                text.find("New") != std::string::npos,
+            "Ribbon File buttons must be submitted during async save");
+  }
+
+  save_gate->signalRelease();
+  rig.drainOperations();
+  step();
+  step();
+  verifyPanelsMounted("AfterAsyncSave");
+
+  // Phase B: Stage-1 client load (op_running = true, registries_busy = true).
+  //          All dock shells stay mounted without rendering Ribbon bodies.
+  auto stage1_gate = launchGatedOp(
+      rig, "Loading Client", OperationResourceLock::ClientRegistries);
+  ScopedGate stage1_guard{stage1_gate};
+
+  require(rig.op_coord.isRunning() && rig.op_coord.locksClientRegistries(),
+          "Stage-1 phase must lock ClientRegistries");
+  for (int i = 0; i < 2; ++i) {
+    step();
+    verifyPanelsMounted("RegistriesBusy");
+  }
+  {
+    const std::string text = captureFrameText();
+    require(text.find("Save As") == std::string::npos &&
+                text.find("Open") == std::string::npos,
+            "Ribbon panel body must be skipped while ClientRegistries are locked");
+  }
+
+  stage1_gate->signalRelease();
+  rig.drainOperations();
+  step();
+  step();
+  verifyPanelsMounted("AfterRegistriesBusy");
+  {
+    const std::string text = captureFrameText();
+    require(text.find("Save As") != std::string::npos &&
+                text.find("Open") != std::string::npos &&
+                text.find("New") != std::string::npos,
+            "Ribbon panel body must resume once ClientRegistries unlock");
+  }
+
+  std::cout << "[PASS] Scenario 6: Issue #49 async save & Stage-1 client load "
+               "preserve docked panels, Ribbon, dialogs & multi-tab state\n";
+}
+
 } // namespace
 
 int main() {
@@ -797,7 +1084,8 @@ int main() {
     testScenario3ReplaceCloseAndPreferencesWiring();
     testScenario4PlatformManagerWindowTitleSync();
     testScenario5TabSwitchPreservesViewState();
-    std::cout << "ALL RealAppWiringE2ETests PASSED (5 scenarios)\n";
+    testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon();
+    std::cout << "ALL RealAppWiringE2ETests PASSED (6 scenarios)\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << "RealAppWiringE2ETests FAILED: " << e.what() << "\n";
