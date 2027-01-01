@@ -85,7 +85,7 @@ using FindItemDialogResult =
  * Non-owning per-frame render context for FindItemDialog.
  */
 struct FindItemDialogRenderContext {
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Brushes::BrushRegistry *brush_registry = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;

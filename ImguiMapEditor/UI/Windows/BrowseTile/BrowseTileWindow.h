@@ -74,7 +74,7 @@ public:
     uint64_t session_id = 0;
     const Domain::ChunkedMap *map = nullptr;
     const Services::Selection::SelectionService *selection = nullptr;
-    Services::ClientDataService *client_data = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;

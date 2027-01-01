@@ -51,7 +51,7 @@ public:
   MinimapWindow() = default;
   ~MinimapWindow() = default;
 
-  void setMap(Domain::ChunkedMap *map, Services::ClientDataService *client_data);
+  void setMap(Domain::ChunkedMap *map, const Services::ClientDataService *client_data);
   void forgetMap(const Domain::ChunkedMap *map);
   void setGpuContext(Rendering::GpuDevice *device,
                      Rendering::GpuPipelineCache *pipelines,
@@ -110,7 +110,7 @@ private:
   Rendering::GpuFrameContext *frame_ctx_ = nullptr;
   Domain::ChunkedMap *current_map_ = nullptr;
   uint64_t current_map_id_ = 0u;
-  Services::ClientDataService *current_client_data_ = nullptr;
+  const Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
   Core::IFileDialogService *file_dialog_service_ = nullptr;
   Core::ScopedOwner file_dialog_owner_;

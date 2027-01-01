@@ -21,7 +21,7 @@ enum class OutfitPickerLayout : uint8_t {
 };
 
 struct OutfitPickerContext {
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::AppSettings *app_settings = nullptr;
 };

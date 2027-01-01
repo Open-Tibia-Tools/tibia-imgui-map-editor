@@ -45,7 +45,7 @@ struct PaletteTooltipRenderParams {
   const Brushes::IBrush *brush = nullptr;
   uint16_t rawItemId = 0;
   const Brushes::BrushRegistry *brushRegistry = nullptr;
-  Services::ClientDataService *clientData = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
   const Services::TechnicalItemRegistry *technicalItems = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   UiAnimationMode uiAnimationMode = UiAnimationMode::OnHover;

@@ -25,7 +25,7 @@ public:
   void reset() noexcept;
   void clearSearch() noexcept;
   void invalidate() noexcept;
-  void ensureLoaded(Services::ClientDataService *client_data);
+  void ensureLoaded(const Services::ClientDataService *client_data);
 
   [[nodiscard]] bool hasOutfits() const noexcept { return !outfits_.empty(); }
   [[nodiscard]] bool hasMounts() const noexcept { return !mounts_.empty(); }
@@ -42,7 +42,7 @@ public:
   bool renderGrid(bool is_mount, bool use_mount_colors,
                   const Domain::Outfit &preview_colors, uint16_t selected_id,
                   uint16_t &out_picked_id,
-                  Services::ClientDataService *client_data,
+                  const Services::ClientDataService *client_data,
                   Services::SpriteManager *sprite_manager,
                   const Services::AppSettings *app_settings);
 

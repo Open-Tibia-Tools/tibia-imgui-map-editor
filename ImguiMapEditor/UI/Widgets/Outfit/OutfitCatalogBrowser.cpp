@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <imgui.h>
+#include <limits>
 #include <string_view>
 #include <unordered_map>
 
@@ -38,7 +39,7 @@ void OutfitCatalogBrowser::invalidate() noexcept {
 }
 
 void OutfitCatalogBrowser::ensureLoaded(
-    Services::ClientDataService *client_data) {
+    const Services::ClientDataService *client_data) {
   if (!client_data) {
     outfits_.clear();
     mounts_.clear();
@@ -69,12 +70,13 @@ void OutfitCatalogBrowser::ensureLoaded(
     }
   }
 
-  const auto &outfit_map = client_data->getOutfits();
-  outfits_.reserve(outfit_map.size());
-  for (const auto &[id, data] : outfit_map) {
-    if (id == 0) {
+  const auto &outfits = client_data->getOutfits();
+  outfits_.reserve(outfits.size());
+  for (const auto &data : outfits) {
+    if (data.id == 0 || data.id > std::numeric_limits<uint16_t>::max()) {
       continue;
     }
+    const uint16_t id = static_cast<uint16_t>(data.id);
     std::string label = data.name;
     if (label.empty()) {
       if (const auto *md = client_data->getMountByClientId(id);
@@ -92,8 +94,8 @@ void OutfitCatalogBrowser::ensureLoaded(
   const auto &catalog = client_data->getMounts();
   mounts_.reserve(catalog.size());
   for (const auto &m : catalog) {
-    if (auto it = outfit_map.find(m.client_id);
-        it != outfit_map.end() && it->second.pattern_z <= 1) {
+    if (const IO::ClientItem *data = client_data->getOutfitData(m.client_id);
+        data && data->pattern_z <= 1) {
       mounts_.push_back(
           Entry{m.client_id, m.name, ::MapEditor::Utils::toLowerAscii(m.name)});
     }
@@ -159,7 +161,7 @@ void OutfitCatalogBrowser::rebuildFilter(bool is_mount) {
 bool OutfitCatalogBrowser::renderGrid(
     bool is_mount, bool use_mount_colors, const Domain::Outfit &preview_colors,
     uint16_t selected_id, uint16_t &out_picked_id,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
     const Services::AppSettings *app_settings) {
   const auto &source = is_mount ? mounts_ : outfits_;

@@ -57,7 +57,7 @@ public:
   TilesetGridWidget();
   ~TilesetGridWidget();
 
-  void initialize(Services::ClientDataService *clientData,
+  void initialize(const Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   Brushes::BrushController *brushController,
                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
@@ -65,7 +65,7 @@ public:
                   const Brushes::BrushRegistry *brushRegistry = nullptr);
 
   void bindStandaloneContext(
-      Services::ClientDataService *clientData,
+      const Services::ClientDataService *clientData,
       Services::SpriteManager *spriteManager,
       Brushes::BrushController *brushController,
       Services::AppSettings *appSettings,
@@ -138,7 +138,7 @@ private:
   void resolvePendingSelection();
 
   // Services (non-owning)
-  Services::ClientDataService *clientData_ = nullptr;
+  const Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
   Core::ICanvasModeService *modeCoordinator_ = nullptr;
