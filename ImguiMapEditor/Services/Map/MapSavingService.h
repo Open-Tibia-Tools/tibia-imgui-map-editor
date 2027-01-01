@@ -83,6 +83,7 @@ struct MapSaveOptions {
   bool emit_empty_sidecars = false;
   bool always_make_backup = false;
   bool is_save_as = false;
+  std::optional<Domain::MapFormatProfile> target_profile;
   std::optional<Domain::OtbmWriteTarget> waypoint_target;
   std::function<bool()> is_cancelled;
   SaveProgressCallback progress;

@@ -75,7 +75,8 @@ public:
   void handleOpenMap();   // Opens file browser
   void handleSaveMap();   // Saves active map
   void saveSessionAsync(SessionID session_id, std::function<void(bool)> cb);
-  void handleSaveAsMap(); // Save as dialog
+  void handleSaveAsMap();     // Save as dialog
+  void handleSaveAsGzipMap(); // Save as GZIP-compressed OTBM dialog
   void handleSaveConvertedCopy(
       SessionID session_id, const Domain::MapFormatProfile &target_profile,
       uint32_t items_major, uint32_t items_minor,

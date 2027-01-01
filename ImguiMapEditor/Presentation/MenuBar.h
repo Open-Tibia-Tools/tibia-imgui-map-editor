@@ -75,6 +75,7 @@ public:
     void setOpenSecMapCallback(ActionCallback cb) { callbacks_.on_open_sec_map = std::move(cb); }
     void setSaveMapCallback(ActionCallback cb) { callbacks_.on_save_map = std::move(cb); }
     void setSaveAsMapCallback(ActionCallback cb) { callbacks_.on_save_as_map = std::move(cb); }
+    void setSaveAsGzipMapCallback(ActionCallback cb) { callbacks_.on_save_as_gzip_map = std::move(cb); }
     void setCloseMapCallback(ActionCallback cb) { callbacks_.on_close_map = std::move(cb); }
     void setImportMapCallback(ActionCallback cb) { callbacks_.on_import_map = std::move(cb); }
     void setImportMonstersCallback(ActionCallback cb) { callbacks_.on_import_monsters = std::move(cb); }

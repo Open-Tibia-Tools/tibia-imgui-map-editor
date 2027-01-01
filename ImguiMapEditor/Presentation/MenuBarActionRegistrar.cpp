@@ -175,6 +175,7 @@ void MenuBarActionRegistrar::registerFileActions() {
     bindCallback("OPEN_SEC_MAP", callbacks_.on_open_sec_map);
     bindCallback("SAVE", callbacks_.on_save_map, has_session, SAVE, no_session);
     bindCallback("SAVE_AS", callbacks_.on_save_as_map, has_session, SAVE_AS, no_session);
+    bindCallback("SAVE_AS_GZIP", callbacks_.on_save_as_gzip_map, has_session, nullptr, no_session);
     bindCallback("CLOSE", callbacks_.on_close_map, has_session, CLOSE_MAP, no_session);
     bindCallback("CLOSE_ALL", callbacks_.on_close_all, anyTabsPredicate(), nullptr,
                  anyTabsDisabledReason());

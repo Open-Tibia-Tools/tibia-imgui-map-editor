@@ -47,14 +47,6 @@ std::string resolveSafeSidecarFilename(const std::string &configured,
   return fallback_filename;
 }
 
-[[nodiscard]] Domain::EffectiveFormatRules
-resolveSaveRules(const Domain::ChunkedMap &map,
-                 const Domain::ClientVersion *client_version,
-                 const ResolvedMapHeaderVersion &aligned) noexcept {
-  return Domain::resolveFormatRules(map.getFormatProfile(), client_version,
-                                    aligned.items_major, aligned.items_minor);
-}
-
 void planZoneSidecar(const std::filesystem::path &dir, const std::string &stem,
                      const Domain::ChunkedMap &map,
                      const Domain::EffectiveFormatRules &rules,
@@ -473,6 +465,15 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
     applyResolvedHeaderVersion(map, result.applied_header_version);
     applyPlannedSidecarsToMap(map, result.planned_sidecars,
                               options.derive_fresh_sidecar_names);
+    if (options.target_profile.has_value()) {
+      Domain::MapFormatProfile next_profile = *options.target_profile;
+      if (result.applied_header_version.changed) {
+        next_profile.otbm_version = result.applied_header_version.otbm_version;
+      }
+      if (next_profile != map.getFormatProfile()) {
+        map.setFormatProfile(next_profile);
+      }
+    }
   }
   return result;
 }
@@ -518,8 +519,13 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
 
   const ResolvedMapHeaderVersion aligned =
       resolveClientAlignedVersion(map, options.client_version);
-  const Domain::EffectiveFormatRules rules =
-      resolveSaveRules(map, options.client_version, aligned);
+  const Domain::MapFormatProfile *profile_override =
+      options.target_profile ? &*options.target_profile : nullptr;
+  const Domain::MapFormatProfile &effective_profile =
+      profile_override ? *profile_override : map.getFormatProfile();
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      effective_profile, options.client_version, aligned.items_major,
+      aligned.items_minor);
   const Domain::OtbmWriteTarget effective_waypoint_target =
       resolveEffectiveWaypointTarget(options.waypoint_target,
                                      aligned.otbm_version, path, map,
@@ -530,11 +536,13 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
       .waypoint_target = effective_waypoint_target,
       .derive_fresh_sidecar_names = options.derive_fresh_sidecar_names,
       .emit_empty_sidecars = options.emit_empty_sidecars,
+      .profile_override = profile_override,
   };
   const PlannedSidecars planned =
       planSidecars(path, map, rules, plan_opts, &effective_codecs);
 
   const SaveImplOverrides overrides{
+      .target_profile = profile_override,
       .otbm_version_override =
           aligned.changed
               ? std::optional<Domain::OtbmVersion>(aligned.otbm_version)
@@ -684,10 +692,11 @@ MapSaveResult MapSavingService::saveImpl(
   result.planned_sidecars = planned;
 
   const uint32_t raw_version =
-      overrides.target_profile
-          ? Domain::toRawOtbmVersion(overrides.target_profile->otbm_version)
-          : (overrides.otbm_version_override.has_value()
-                 ? Domain::toRawOtbmVersion(*overrides.otbm_version_override)
+      overrides.otbm_version_override.has_value()
+          ? Domain::toRawOtbmVersion(*overrides.otbm_version_override)
+          : (overrides.target_profile
+                 ? Domain::toRawOtbmVersion(
+                       overrides.target_profile->otbm_version)
                  : map.getVersion().otbm_version);
   const auto version = static_cast<IO::OtbmVersion>(raw_version);
   if (raw_version > Domain::kOtbmVersionMax) {
