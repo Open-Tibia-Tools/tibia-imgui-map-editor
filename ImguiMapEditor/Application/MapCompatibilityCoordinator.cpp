@@ -142,10 +142,7 @@ uint32_t MapCompatibilityCoordinator::detectRecentClientIndex(
     return 0;
   }
   const bool is_proto_map =
-      IO::MapFormatDetector::isHeaderProtobufMap(path, header) ||
-      IO::MapFormatDetector::isProtobufCompatibleOtbmHeader(
-          header.version.otbm_version, header.version.client_version_major,
-          header.version.client_version_minor);
+      IO::MapFormatDetector::isHeaderProtobufMap(path, header);
   const Domain::ClientVersion *matched = nullptr;
   if (!is_proto_map || header.version.client_version_minor != 0 ||
       header.version.client_version_major != 0) {

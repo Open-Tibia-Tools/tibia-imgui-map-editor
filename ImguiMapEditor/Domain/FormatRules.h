@@ -168,6 +168,9 @@ struct OtbmHeaderFacts {
   bool saw_tfs_tile_zones = false;
   bool has_ext_spawn_npc_file = false;
   bool has_ext_zone_file = false;
+  // True strictly for verified split-spawn evidence: OTBM_ATTR_EXT_SPAWN_NPC_FILE (23)
+  // or a verified <monsters> / <npcs> XML root on disk. Never set for an unverified
+  // missing filename suffix in OTBM_ATTR_EXT_SPAWN_FILE (11).
   bool has_explicit_split_spawn = false;
   bool has_explicit_unified_spawn = false;
   std::optional<ItemDataSource> client_data_source;

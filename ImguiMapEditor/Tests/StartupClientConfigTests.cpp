@@ -1,3 +1,6 @@
+#include "Application/MapCompatibilityCoordinator.h"
+#include "Application/MapLoadingService.h"
+#include "Brushes/BrushRegistry.h"
 #include "Controllers/StartupController.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
@@ -10,6 +13,7 @@
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
+#include "Services/TilesetService.h"
 #include "UI/DTOs/RecentMapEntry.h"
 #include "UI/DTOs/SelectedMapInfo.h"
 #include "UI/Dialogs/Startup/AvailableClientsPanel.h"
@@ -73,6 +77,46 @@ void writeBytes(const fs::path& p, const std::vector<uint8_t>& bytes) {
 
 void writeText(const fs::path& p, const std::string& text) {
     writeBytes(p, std::vector<uint8_t>(text.begin(), text.end()));
+}
+
+void writeRawOtbmHeader(const fs::path& p, uint32_t raw_version,
+                        uint32_t items_major, uint32_t items_minor,
+                        std::string_view spawn_file,
+                        std::string_view house_file) {
+    std::vector<uint8_t> bytes{'O', 'T', 'B', 'M'};
+    auto pushU8 = [&](uint8_t v) { bytes.push_back(v); };
+    auto pushU16 = [&](uint16_t v) {
+        bytes.push_back(static_cast<uint8_t>(v & 0xFFu));
+        bytes.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    };
+    auto pushU32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            bytes.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+        }
+    };
+    auto pushStrAttr = [&](uint8_t attr, std::string_view s) {
+        pushU8(attr);
+        pushU16(static_cast<uint16_t>(s.size()));
+        for (unsigned char c : s) {
+            bytes.push_back(static_cast<uint8_t>(c));
+        }
+    };
+
+    pushU8(0xFE);
+    pushU8(static_cast<uint8_t>(OtbmNode::RootHeader));
+    pushU32(raw_version);
+    pushU16(256u);
+    pushU16(256u);
+    pushU32(items_major);
+    pushU32(items_minor);
+
+    pushU8(0xFE);
+    pushU8(static_cast<uint8_t>(OtbmNode::MapData));
+    pushStrAttr(static_cast<uint8_t>(OtbmAttribute::ExtSpawnFile), spawn_file);
+    pushStrAttr(static_cast<uint8_t>(OtbmAttribute::ExtHouseFile), house_file);
+    pushU8(0xFF);
+    pushU8(0xFF);
+    writeBytes(p, bytes);
 }
 
 struct PbEncoder {
@@ -553,6 +597,81 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
             "Clearing signature mismatch must clear ignore_signatures");
 }
 
+void testIssue45Tfs362AutoMatchPrefersOtbOverCanary(const fs::path& tmp) {
+    const fs::path testRoot = tmp / "issue45_automatch";
+    const fs::path protoDir = testRoot / "tibia1525";
+    buildSyntheticProtobufFolder(protoDir);
+
+    ClientVersionRegistry registry;
+    ClientVersion otb1286(1u, 1286u, "Tibia 12.86", 62u);
+    otb1286.setDataSource(ItemDataSource::OTB);
+    otb1286.setOtbMajor(3u);
+    otb1286.setMapVersionsSupported({1u, 2u});
+
+    ClientVersion proto1525(2u, 1525u, "Tibia 15.25", 4u);
+    proto1525.setDataSource(ItemDataSource::Protobuf);
+    proto1525.setOtbMajor(4u);
+    proto1525.setMapVersionsSupported({2u, 3u, 4u});
+    proto1525.setClientPath(protoDir);
+    proto1525.setMetadataFile("assets/catalog-content.json");
+    proto1525.setSpritesFile("assets/catalog-content.json");
+    require(registry.addClient(otb1286) && registry.addClient(proto1525),
+            "Issue #45 registry setup failed");
+
+    ConfigService cfg;
+    StartupDashboardService dash(cfg, registry);
+    MapEditor::Brushes::BrushRegistry brushReg;
+    TilesetService tilesetSvc(brushReg);
+    MapEditor::AppLogic::MapLoadingService loadingSvc(registry, brushReg, tilesetSvc);
+    MapEditor::AppLogic::MapCompatibilityCoordinator coord(registry, loadingSvc);
+
+    const std::string corruptHouse("ants-npc.xml\r\x0f\x00cants-house.xml", 30);
+    const fs::path missingDir = testRoot / "missing_sidecar";
+    for (OtbmVersion ver : {OtbmVersion::V2, OtbmVersion::V3}) {
+        const fs::path mapPath =
+            missingDir / (ver == OtbmVersion::V2 ? "cants_v2.otbm" : "cants_v3.otbm");
+        writeRawOtbmHeader(mapPath, toRawOtbmVersion(ver), 3u, 62u,
+                           "cants-monster.xml", corruptHouse);
+
+        const SelectedMapInfo peeked =
+            StartupDashboardService::peekSelectedMapInfo(mapPath, registry);
+        require(peeked.valid && peeked.client_version == 1286u &&
+                    peeked.spawn_mode == SpawnStorageMode::Unified &&
+                    peeked.npc_file.empty() && peeked.zone_file.empty(),
+                "Issue #45: peekSelectedMapInfo must select 12.86 OTB & Unified for missing cants-monster.xml");
+
+        const auto* matched = dash.autoMatchClient(mapPath, peeked);
+        require(matched != nullptr && matched->getIndex() == 1u,
+                "Issue #45: autoMatchClient must select OTB 3.62 (12.86), not Canary 1525");
+
+        const uint32_t recentIdx = coord.detectRecentClientIndex(mapPath, {});
+        require(recentIdx == 1u,
+                "Issue #45: detectRecentClientIndex must select OTB 3.62 (12.86), not Canary 1525");
+    }
+
+    // Contrast: when cants-monster.xml physically exists with <monsters> root,
+    // both startup auto-match and recent-map detection must still pick Canary 1525.
+    const fs::path presentDir = testRoot / "present_sidecar";
+    writeText(presentDir / "cants-monster.xml", "<monsters/>");
+    const fs::path presentPath = presentDir / "cants_v3.otbm";
+    writeRawOtbmHeader(presentPath, toRawOtbmVersion(OtbmVersion::V3), 3u, 62u,
+                       "cants-monster.xml", corruptHouse);
+
+    const SelectedMapInfo presentPeek =
+        StartupDashboardService::peekSelectedMapInfo(presentPath, registry);
+    require(presentPeek.valid && presentPeek.client_version == 1525u &&
+                presentPeek.spawn_mode == SpawnStorageMode::SplitMonsterNpc,
+            "Issue #45 contrast: existing <monsters> XML must peek as Canary 1525 SplitMonsterNpc");
+
+    const auto* presentMatched = dash.autoMatchClient(presentPath, presentPeek);
+    require(presentMatched != nullptr && presentMatched->getIndex() == 2u,
+            "Issue #45 contrast: existing <monsters> XML must autoMatch Protobuf 1525");
+
+    const uint32_t presentRecentIdx = coord.detectRecentClientIndex(presentPath, {});
+    require(presentRecentIdx == 2u,
+            "Issue #45 contrast: existing <monsters> XML must detectRecentClientIndex Protobuf 1525");
+}
+
 } // namespace
 
 TME_TEST_MAIN(StartupClientConfigTests) {
@@ -563,6 +682,7 @@ TME_TEST_MAIN(StartupClientConfigTests) {
         testRecentMapsPanel(tmp.path);
         testAvailableClientsPanel(tmp.path);
         testStartupPeekAndCanLoadNow(tmp.path);
+        testIssue45Tfs362AutoMatchPrefersOtbOverCanary(tmp.path);
         std::cout << "StartupClientConfigTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {
