@@ -236,8 +236,7 @@ void testWave2RunesSaveAsAndTilelessZones(const fs::path &root) {
   emptyMap.setSpawnFile("source-spawn.xml");
   const fs::path saveAsPath = root / "copied_map.otbm";
   const auto saveRes = saver.save(saveAsPath, emptyMap,
-                                  {.derive_fresh_sidecar_names = true,
-                                   .emit_empty_sidecars = true});
+                                  {.derive_fresh_sidecar_names = true});
   require(saveRes.success, "P0-08/P1-03: Save As failed: " + saveRes.error);
   require(emptyMap.getHouseFile() == "copied_map-house.xml" &&
               emptyMap.getSpawnFile() == "copied_map-spawn.xml",
@@ -247,6 +246,66 @@ void testWave2RunesSaveAsAndTilelessZones(const fs::path &root) {
               !fs::exists(root / "source-house.xml") &&
               !fs::exists(root / "source-spawn.xml"),
           "P0-08/P1-03: Save As must write fresh empty sidecars and never touch source sidecars");
+
+  // Issue #50: Regular Save (emit_empty_sidecars=false) on empty TFS & Canary
+  // maps always emits required house/spawn sidecars while keeping zones optional.
+  ChunkedMap regTfs;
+  regTfs.createNew(32, 32, 1098u, toRawOtbmVersion(OtbmVersion::V3), 3u, 57u, "RegTfs");
+  const fs::path regTfsPath = root / "reg_empty_tfs.otbm";
+  require(saver.save(regTfsPath, regTfs, MapSaveOptions{}).success &&
+              fs::exists(root / "reg_empty_tfs-house.xml") &&
+              fs::exists(root / "reg_empty_tfs-spawn.xml") &&
+              !fs::exists(root / "reg_empty_tfs-zones.xml"),
+          "Issue #50: Regular Save on empty TFS must emit -house.xml + -spawn.xml and no -zones.xml");
+
+  ChunkedMap regCanary;
+  regCanary.createNew(32, 32, 1525u, toRawOtbmVersion(OtbmVersion::V5), 4u, 4u, "RegCanary");
+  MapFormatProfile regCanProf = resolveDefaultProfileForFamily(ServerFamily::Canary);
+  regCanProf.zone_system_id.clear();
+  regCanary.setFormatProfile(regCanProf);
+  const fs::path regCanPath = root / "reg_empty_canary.otbm";
+  require(saver.save(regCanPath, regCanary, MapSaveOptions{}).success &&
+              fs::exists(root / "reg_empty_canary-house.xml") &&
+              fs::exists(root / "reg_empty_canary-monster.xml") &&
+              fs::exists(root / "reg_empty_canary-npc.xml") &&
+              !fs::exists(root / "reg_empty_canary-zones.xml"),
+          "Issue #50: Regular Save on empty Canary must emit -house.xml + -monster.xml + -npc.xml and no -zones.xml when zones disabled");
+
+  // Issue #50: Force-loaded 8.00 (V2/2.7) saved under 10.98 (3.57) upgrades header
+  // on disk and in memory; native 10.98 V2/3.57 preserves V2.
+  ClientVersion cv1098 = makeCv(1098u, 3u, 57u, ItemDataSource::OTB);
+  ChunkedMap old800;
+  old800.createNew(32, 32, 800u, toRawOtbmVersion(OtbmVersion::V2), 2u, 7u, "Old800");
+  MapFormatProfile oldProf = old800.getFormatProfile();
+  oldProf.source = FormatDetectionSource::DetectedFromFile;
+  oldProf.otbm_version = OtbmVersion::V2;
+  old800.setFormatProfile(oldProf);
+  const fs::path oldPath = root / "force_loaded_800.otbm";
+  const auto upRes = saver.save(oldPath, old800, {.client_version = &cv1098});
+  const auto upHdr = OtbmReader::readHeader(oldPath);
+  require(upRes.success && upRes.applied_header_version.changed &&
+              upHdr.success &&
+              upHdr.version.otbm_version == toRawOtbmVersion(OtbmVersion::V3) &&
+              upHdr.version.client_version_major == 3u &&
+              upHdr.version.client_version_minor == 57u &&
+              old800.getVersion().otbm_version == toRawOtbmVersion(OtbmVersion::V3) &&
+              old800.getVersion().items_major_version == 3u &&
+              old800.getVersion().items_minor_version == 57u,
+          "Issue #50: Force-loaded 8.00 V2/2.7 saved under 10.98 must write and sync V3/3.57");
+
+  ChunkedMap nativeV2;
+  nativeV2.createNew(32, 32, 1098u, toRawOtbmVersion(OtbmVersion::V2), 3u, 57u, "NativeV2");
+  MapFormatProfile nv2Prof = nativeV2.getFormatProfile();
+  nv2Prof.source = FormatDetectionSource::DetectedFromFile;
+  nv2Prof.otbm_version = OtbmVersion::V2;
+  nativeV2.setFormatProfile(nv2Prof);
+  const fs::path nv2Path = root / "native_1098_v2.otbm";
+  const auto nv2Res = saver.save(nv2Path, nativeV2, {.client_version = &cv1098});
+  const auto nv2Hdr = OtbmReader::readHeader(nv2Path);
+  require(nv2Res.success && !nv2Res.applied_header_version.changed &&
+              nv2Hdr.success &&
+              nv2Hdr.version.otbm_version == toRawOtbmVersion(OtbmVersion::V2),
+          "Issue #50: Native 10.98 V2/3.57 must preserve OTBM v2");
 
   // P1-02: Tile-less zone position survives round-trip in CanaryZoneStore
   const ClientVersion cvCanary = makeCv(1525u, 4u, 4u, ItemDataSource::Protobuf);

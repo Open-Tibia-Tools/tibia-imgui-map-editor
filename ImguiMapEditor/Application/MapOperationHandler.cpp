@@ -8,6 +8,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/ClientDataService.h"
+#include "Services/Map/MapSavingService.h"
 #include "Services/StoragePaths.h"
 #include "Utils/PathUtf8.h"
 #include <cstddef>
@@ -636,6 +637,16 @@ void MapOperationHandler::finalizeLoadedOtbm(
           "definitions.",
           added_missing));
     }
+  }
+
+  const Domain::ClientVersion *loaded_cv =
+      (!result.client_data && version_manager_ &&
+       version_manager_->hasLoadedClientSnapshot())
+          ? version_manager_->getLoadedClientSnapshot()
+          : versions_.getVersion(resolved_client_index);
+  if (result.map && loaded_cv) {
+    Services::MapSavingService::syncMapHeaderToLoadedClient(*result.map,
+                                                            *loaded_cv);
   }
 
   current_client_index_ = resolved_client_index;
