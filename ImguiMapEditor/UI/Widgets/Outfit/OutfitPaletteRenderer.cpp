@@ -348,7 +348,7 @@ bool drawDirectionRotator(uint8_t &direction, float avail_width, const char *id_
 
 Rendering::Texture *resolvePreviewTexture(
     const Domain::Outfit &outfit, int dir, bool animate, int64_t elapsed_ms,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager, bool show_outfit, bool show_mount) {
   if (!client_data || !sprite_manager) return nullptr;
 
@@ -379,7 +379,7 @@ Rendering::Texture *resolvePreviewTexture(
 Rendering::Texture *resolveBrowserCardTexture(
     uint16_t entry_id, bool is_mount, bool use_mount_colors,
     const Domain::Outfit &colors_and_addons, bool animate, int64_t elapsed_ms,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager) {
   if (!client_data || !sprite_manager || entry_id == 0) return nullptr;
   const IO::ClientItem *data = client_data->getOutfitData(entry_id);

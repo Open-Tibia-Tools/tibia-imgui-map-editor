@@ -75,7 +75,7 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
  * Single resolved entry ready for grid or list rendering.
  */
 struct PaletteDisplayEntry {
-  Brushes::IBrush *brush = nullptr;
+  const Brushes::IBrush *brush = nullptr;
   size_t originalTilesetIndex = 0;
   std::string sourcePalette;
   std::string sourceTileset;

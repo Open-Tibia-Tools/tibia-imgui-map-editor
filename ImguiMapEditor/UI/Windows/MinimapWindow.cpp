@@ -50,7 +50,7 @@ void renderCenteredToolbarLabel(const char *sample_max, float extra_w,
 } // namespace
 
 void MinimapWindow::setMap(Domain::ChunkedMap *map,
-                           Services::ClientDataService *client_data) {
+                           const Services::ClientDataService *client_data) {
   const uint64_t next_map_id = map ? map->getInstanceId() : 0u;
   if (current_map_ == map && current_map_id_ == next_map_id &&
       current_client_data_ == client_data) {

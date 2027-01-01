@@ -76,7 +76,7 @@ makeTextureIcon(const Rendering::Texture *tex,
 }
 
 [[nodiscard]] Utils::MenuVisualIcon resolveItemVisualIcon(
-    uint16_t server_id, Services::ClientDataService *client_data,
+    uint16_t server_id, const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
     const Services::TechnicalItemRegistry *tech_items,
     const char *fallback_glyph) {
@@ -100,7 +100,7 @@ makeTextureIcon(const Rendering::Texture *tex,
 
 [[nodiscard]] Utils::MenuVisualIcon resolveSelectionIcon(
     const ResolvedBrushSelection &sel, const char *fallback_glyph,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
     const Services::TechnicalItemRegistry *tech_items) {
   if (sel.mode == BrushPickMode::Spawn) {

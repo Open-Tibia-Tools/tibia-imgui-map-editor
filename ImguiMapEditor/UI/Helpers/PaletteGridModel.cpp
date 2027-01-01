@@ -198,7 +198,7 @@ void PaletteGridModel::rebuildNormalMode(const PaletteGridInputs &inputs,
       trimmedQuery.empty() && !inputs.filterAll &&
       inputs.sortKey == Services::PaletteSortKey::Default;
 
-  auto makeEntry = [&](Brushes::IBrush *brush, size_t originalIndex) {
+  auto makeEntry = [&](const Brushes::IBrush *brush, size_t originalIndex) {
     PaletteDisplayEntry display;
     display.brush = brush;
     display.originalTilesetIndex = originalIndex;

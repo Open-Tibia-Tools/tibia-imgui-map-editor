@@ -31,7 +31,7 @@ struct EntitySectionResult {
 
 struct CreatureSectionContext {
   const Domain::ChunkedMap *map = nullptr;
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::AppSettings *app_settings = nullptr;
   const Services::Properties::ValidationResult *validation = nullptr;

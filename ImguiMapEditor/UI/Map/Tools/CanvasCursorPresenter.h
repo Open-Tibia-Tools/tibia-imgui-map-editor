@@ -27,7 +27,7 @@ void applyCanvasCursor(ImDrawList *drawList, const glm::vec2 &mousePos,
                        IMapOverlayHost *overlayHost,
                        const std::optional<Core::CanvasCursorSpec> &spec,
                        bool showIconChip,
-                       Services::ClientDataService *clientData = nullptr,
+                       const Services::ClientDataService *clientData = nullptr,
                        Rendering::OverlaySpriteCache *spriteCache = nullptr,
                        uint16_t previewItemId = 0);
 

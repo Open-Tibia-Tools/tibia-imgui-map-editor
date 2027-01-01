@@ -49,7 +49,7 @@ struct TooltipPaintContext {
   const Brushes::IBrush *brush = nullptr;
   uint16_t rawItemId = 0;
   Services::SpriteManager *spriteManager = nullptr;
-  Services::ClientDataService *clientData = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
   UiAnimationMode uiAnimationMode = UiAnimationMode::OnHover;
   int64_t elapsedMs = 0;
   double tooltipShownElapsedMs = 0.0;

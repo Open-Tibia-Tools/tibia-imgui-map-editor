@@ -41,7 +41,7 @@ struct TilesetGridRenderContext {
   const PaletteGridModel *model = nullptr;
   const Domain::Tileset::Tileset *currentTileset = nullptr;
   const Brushes::BrushRegistry *brushRegistry = nullptr;
-  Services::ClientDataService *clientData = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
   const Services::TechnicalItemRegistry *technicalItems = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   const Brushes::BrushController *brushController = nullptr;

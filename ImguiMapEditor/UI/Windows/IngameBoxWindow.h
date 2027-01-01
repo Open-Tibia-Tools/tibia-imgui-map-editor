@@ -46,7 +46,7 @@ class IngameBoxWindow {
 public:
     using OpenSetOutfitCallback = std::function<void(
         const Domain::PreviewPlayerProfile&,
-        Services::ClientDataService*,
+        const Services::ClientDataService*,
         Services::SpriteManager*,
         std::function<void(const Domain::PreviewPlayerProfile&)>)>;
 
@@ -91,18 +91,18 @@ private:
     bool ensureRenderer(Rendering::MapRenderer* renderer);
     void openOutfitDialog(Rendering::MapRenderer* renderer);
     void syncPlayerWithCursor(Domain::ChunkedMap* map,
-                              Services::ClientDataService* client_data,
+                              const Services::ClientDataService* client_data,
                               const Domain::Position& cursor_pos);
     bool renderPreviewCanvas(Domain::ChunkedMap& map,
                              Rendering::MapRenderer* renderer,
-                             Services::ClientDataService* client_data,
+                             const Services::ClientDataService* client_data,
                              int client_version,
                              Services::ViewSettings& settings,
                              const Rendering::AnimationTicks& effective_ticks,
                              float canvas_w, float canvas_h);
     int pollKeyboardInput(bool image_hovered, bool window_focused);
     void handleMouseInput(Domain::ChunkedMap& map,
-                          Services::ClientDataService* client_data,
+                          const Services::ClientDataService* client_data,
                           int client_version,
                           const Rendering::FramebufferCrop& crop,
                           float img_min_x, float img_min_y,
@@ -124,7 +124,7 @@ private:
     std::unique_ptr<Rendering::IngamePreviewRenderer> renderer_;
     Rendering::MapRenderer* current_map_renderer_ = nullptr;
     Services::SpriteManager* current_sprite_manager_ = nullptr;
-    Services::ClientDataService* current_client_data_ = nullptr;
+    const Services::ClientDataService* current_client_data_ = nullptr;
     Rendering::GpuDevice* gpu_device_ = nullptr;
     Rendering::GpuPipelineCache* pipeline_cache_ = nullptr;
     Rendering::GpuStagingRing* staging_ring_ = nullptr;

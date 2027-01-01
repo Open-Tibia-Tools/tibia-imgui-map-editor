@@ -27,9 +27,9 @@ AllBrushesCatalog buildAllBrushesCatalog(
   }
 
   constexpr auto &kSpecs = Brushes::Helpers::kXmlCatalogBucketSpecs;
-  std::array<std::vector<Brushes::IBrush *>, kSpecs.size()> grouped{};
+  std::array<std::vector<const Brushes::IBrush *>, kSpecs.size()> grouped{};
   const auto named = registry->getNamedBrushes();
-  for (Brushes::IBrush *brush : named) {
+  for (const Brushes::IBrush *brush : named) {
     if (!isUsableXmlBrush(brush)) {
       continue;
     }
@@ -60,7 +60,7 @@ AllBrushesCatalog buildAllBrushesCatalog(
         std::make_unique<Domain::Tileset::Tileset>(bucket.displayName);
     bucket.totalCount = brushes.size();
 
-    for (Brushes::IBrush *brush : brushes) {
+    for (const Brushes::IBrush *brush : brushes) {
       const bool isAssigned =
           assignedBrushes != nullptr && assignedBrushes->contains(brush);
       if (!isAssigned) {

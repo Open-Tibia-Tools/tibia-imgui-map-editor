@@ -36,7 +36,7 @@ Rendering::Texture *GetItemPreview(
 }
 
 CreaturePreviewResult
-GetCreaturePreview(Services::ClientDataService &clientData,
+GetCreaturePreview(const Services::ClientDataService &clientData,
                    Services::SpriteManager &spriteManager,
                    std::string_view name, CreaturePreviewOptions options) {
   if (name.empty()) {
@@ -65,7 +65,7 @@ GetCreaturePreview(Services::ClientDataService &clientData,
 }
 
 CreaturePreviewResult
-GetCreaturePreview(Services::ClientDataService &clientData,
+GetCreaturePreview(const Services::ClientDataService &clientData,
                    Services::SpriteManager &spriteManager,
                    const Domain::Outfit &outfit,
                    CreaturePreviewOptions options) {

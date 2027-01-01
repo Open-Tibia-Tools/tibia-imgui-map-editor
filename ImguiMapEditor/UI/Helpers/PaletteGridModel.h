@@ -75,7 +75,7 @@ private:
  * Source entry supplied for cross-palette "Filter all" searches.
  */
 struct PaletteCrossBrushEntry {
-  Brushes::IBrush *brush = nullptr;
+  const Brushes::IBrush *brush = nullptr;
   std::string paletteName;
   std::string tilesetName;
 };
