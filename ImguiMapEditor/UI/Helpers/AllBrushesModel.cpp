@@ -20,32 +20,38 @@ bool isUsableXmlBrush(const Brushes::IBrush *brush) noexcept {
 AllBrushesCatalog buildAllBrushesCatalog(
     const Brushes::BrushRegistry *registry,
     const std::unordered_set<const Brushes::IBrush *> *assignedBrushes,
-    bool unassignedOnly) {
+    bool unassignedOnly, bool splitCreatures) {
   AllBrushesCatalog catalog;
   if (!registry) {
     return catalog;
   }
 
-  constexpr auto &kSpecs = Brushes::Helpers::kXmlCatalogBucketSpecs;
-  std::array<std::vector<const Brushes::IBrush *>, kSpecs.size()> grouped{};
+  constexpr size_t kMaxBuckets =
+      Brushes::Helpers::kXmlCatalogBucketSpecsSplit.size();
+  static_assert(Brushes::Helpers::kXmlCatalogBucketSpecsUnified.size() <=
+                kMaxBuckets);
+
+  const auto specs = Brushes::Helpers::xmlCatalogBucketSpecs(splitCreatures);
+  std::array<std::vector<const Brushes::IBrush *>, kMaxBuckets> grouped{};
   const auto named = registry->getNamedBrushes();
   for (const Brushes::IBrush *brush : named) {
     if (!isUsableXmlBrush(brush)) {
       continue;
     }
-    const int idx = Brushes::Helpers::xmlCatalogBucketIndex(brush);
-    if (idx >= 0) {
+    const int idx =
+        Brushes::Helpers::xmlCatalogBucketIndex(brush, splitCreatures);
+    if (idx >= 0 && static_cast<size_t>(idx) < specs.size()) {
       grouped[static_cast<size_t>(idx)].push_back(brush);
     }
   }
 
-  catalog.buckets.reserve(kSpecs.size());
-  for (size_t i = 0; i < kSpecs.size(); ++i) {
+  catalog.buckets.reserve(specs.size());
+  for (size_t i = 0; i < specs.size(); ++i) {
     auto &brushes = grouped[i];
     if (brushes.empty()) {
       continue;
     }
-    if (kSpecs[i].type == Brushes::BrushType::Border) {
+    if (specs[i].type == Brushes::BrushType::Border) {
       std::sort(brushes.begin(), brushes.end(),
                 Brushes::Helpers::compareBorderBrushesByIdAsc);
     } else {
@@ -54,8 +60,8 @@ AllBrushesCatalog buildAllBrushesCatalog(
     }
 
     AllBrushesBucket bucket;
-    bucket.type = kSpecs[i].type;
-    bucket.displayName = kSpecs[i].display_name;
+    bucket.type = specs[i].type;
+    bucket.displayName = specs[i].display_name;
     bucket.tileset =
         std::make_unique<Domain::Tileset::Tileset>(bucket.displayName);
     bucket.totalCount = brushes.size();

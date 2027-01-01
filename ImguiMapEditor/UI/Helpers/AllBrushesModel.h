@@ -46,11 +46,13 @@ struct AllBrushesCatalog {
 /**
  * Pure, ImGui-free builder grouping all usable XML-loaded named brushes from
  * `registry` into per-BrushType virtual tilesets, optionally filtering to
- * brushes not present in `assignedBrushes`.
+ * brushes not present in `assignedBrushes`. When `splitCreatures` is true,
+ * Creature brushes are split into "Monsters" and "NPCs"; otherwise they are
+ * grouped into a unified "Creatures" bucket.
  */
 [[nodiscard]] AllBrushesCatalog buildAllBrushesCatalog(
     const Brushes::BrushRegistry *registry,
     const std::unordered_set<const Brushes::IBrush *> *assignedBrushes,
-    bool unassignedOnly);
+    bool unassignedOnly, bool splitCreatures = false);
 
 } // namespace MapEditor::UI

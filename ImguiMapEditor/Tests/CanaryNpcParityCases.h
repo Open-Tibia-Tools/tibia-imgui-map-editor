@@ -277,13 +277,122 @@ void runP1XmlSearchAllBrushesAndRenderingTests(const fs::path &root,
     BrushRegistry reg;
     reg.upsertCreatureBrush("Demon", o, false);
     reg.upsertCreatureBrush("Sam", o, true);
-    const auto all_cat = buildAllBrushesCatalog(&reg, nullptr, false);
-    require(all_cat.buckets.size() == 2u &&
-                all_cat.buckets[0].type == BrushType::Creature &&
-                all_cat.buckets[0].displayName == "Monsters" &&
-                all_cat.buckets[1].type == BrushType::Creature &&
-                all_cat.buckets[1].displayName == "NPCs",
-            "AllBrushesModel must split Creature brushes into Monsters and NPCs");
+    const auto split_cat =
+        buildAllBrushesCatalog(&reg, nullptr, false, /*splitCreatures=*/true);
+    require(split_cat.buckets.size() == 2u &&
+                split_cat.buckets[0].type == BrushType::Creature &&
+                split_cat.buckets[0].displayName == "Monsters" &&
+                split_cat.buckets[1].type == BrushType::Creature &&
+                split_cat.buckets[1].displayName == "NPCs",
+            "AllBrushesModel must split Creature brushes into Monsters and NPCs when splitCreatures=true");
+
+    const auto unified_cat =
+        buildAllBrushesCatalog(&reg, nullptr, false, /*splitCreatures=*/false);
+    const auto *demon_brush = reg.getBrushForCreature("Demon", false);
+    const auto *sam_brush = reg.getBrushForCreature("Sam", true);
+    require(unified_cat.buckets.size() == 1u &&
+                unified_cat.buckets[0].type == BrushType::Creature &&
+                unified_cat.buckets[0].displayName == "Creatures" &&
+                demon_brush != nullptr && sam_brush != nullptr &&
+                unified_cat.buckets[0].tileset != nullptr &&
+                unified_cat.buckets[0].tileset->containsBrushId(
+                    reg.getBrushId(demon_brush)) &&
+                unified_cat.buckets[0].tileset->containsBrushId(
+                    reg.getBrushId(sam_brush)),
+            "AllBrushesModel must unify Creature brushes into 'Creatures' when splitCreatures=false");
+
+    // Verify syncCreatureBrushesAndTilesets / syncUnassignedCreatureBrushes
+    // routes standard creatures to "Others" on OTB and "Monsters"/"NPCs" on
+    // Protobuf, while non-standard and missing creatures always go to "Imported".
+    const fs::path sync_xml = root / "sync_creatures.xml";
+    writeTextFile(
+        sync_xml,
+        "<creatures>\n"
+        "  <creature name=\"StdDemon\" type=\"monster\" looktype=\"128\"/>\n"
+        "  <creature name=\"StdSam\" type=\"npc\" looktype=\"128\"/>\n"
+        "</creatures>\n");
+
+    auto populateSyncClient = [&](ClientDataService &target,
+                                  ItemDataSource src) {
+      ClientItem ci;
+      ci.id = 128u;
+      ci.sprite_ids = {1280u};
+      target.registerOutfitData(ci);
+      target.setDataSource(src);
+      require(target.loadCreatureData(sync_xml, nullptr, /*standard=*/true),
+              "Failed to load sync_creatures.xml");
+      target.addMissingCreatureType("MissingGoblin", false);
+      CreatureType custom_npc;
+      custom_npc.name = "CustomNpc";
+      custom_npc.is_npc = true;
+      custom_npc.outfit = o;
+      require(target.upsertCreatureType(custom_npc, /*standard=*/false) !=
+                  nullptr,
+              "Failed to upsert CustomNpc");
+    };
+
+    ClientDataService otb_cd;
+    populateSyncClient(otb_cd, ItemDataSource::OTB);
+    BrushRegistry otb_reg;
+    TilesetService otb_ts(otb_reg);
+    (void)CreatureImportService::syncCreatureBrushesAndTilesets(
+        otb_cd, &otb_reg, &otb_ts, /*ensure_imported_tileset=*/false);
+    const auto *otb_others = otb_ts.getTilesetRegistry().getTileset("Others");
+    const auto *otb_imported =
+        otb_ts.getTilesetRegistry().getTileset("Imported");
+    require(otb_others != nullptr && otb_imported != nullptr &&
+                otb_ts.getTilesetRegistry().getTileset("Monsters") == nullptr &&
+                otb_ts.getTilesetRegistry().getTileset("NPCs") == nullptr,
+            "OTB sync must create 'Others' and 'Imported' without 'Monsters'/'NPCs'");
+    require(otb_others->size() == 2u &&
+                otb_imported->size() == 2u &&
+                otb_others->containsBrushId(
+                    otb_reg.getBrushId(otb_reg.getBrushForCreature("StdDemon", false))) &&
+                otb_others->containsBrushId(
+                    otb_reg.getBrushId(otb_reg.getBrushForCreature("StdSam", true))) &&
+                otb_imported->containsBrushId(otb_reg.getBrushId(
+                    otb_reg.getBrushForCreature("MissingGoblin", false))) &&
+                otb_imported->containsBrushId(otb_reg.getBrushId(
+                    otb_reg.getBrushForCreature("CustomNpc", true))),
+            "OTB sync bucket placement mismatch");
+
+    ClientDataService proto_cd;
+    populateSyncClient(proto_cd, ItemDataSource::Protobuf);
+    BrushRegistry proto_reg;
+    TilesetService proto_ts(proto_reg);
+    (void)CreatureImportService::syncCreatureBrushesAndTilesets(
+        proto_cd, &proto_reg, &proto_ts, /*ensure_imported_tileset=*/false);
+    const auto *proto_monsters =
+        proto_ts.getTilesetRegistry().getTileset("Monsters");
+    const auto *proto_npcs = proto_ts.getTilesetRegistry().getTileset("NPCs");
+    const auto *proto_imported =
+        proto_ts.getTilesetRegistry().getTileset("Imported");
+    require(proto_monsters != nullptr && proto_npcs != nullptr &&
+                proto_imported != nullptr &&
+                proto_ts.getTilesetRegistry().getTileset("Others") == nullptr,
+            "Protobuf sync must create 'Monsters', 'NPCs', and 'Imported' without 'Others'");
+    require(proto_monsters->size() == 1u &&
+                proto_npcs->size() == 1u &&
+                proto_imported->size() == 2u &&
+                proto_monsters->containsBrushId(proto_reg.getBrushId(
+                    proto_reg.getBrushForCreature("StdDemon", false))) &&
+                proto_npcs->containsBrushId(proto_reg.getBrushId(
+                    proto_reg.getBrushForCreature("StdSam", true))) &&
+                proto_imported->containsBrushId(proto_reg.getBrushId(
+                    proto_reg.getBrushForCreature("MissingGoblin", false))) &&
+                proto_imported->containsBrushId(proto_reg.getBrushId(
+                    proto_reg.getBrushForCreature("CustomNpc", true))),
+            "Protobuf sync bucket placement mismatch");
+
+    BrushRegistry default_arg_reg;
+    TilesetService default_arg_ts(default_arg_reg);
+    (void)default_arg_ts.syncUnassignedCreatureBrushes(otb_cd.getCreatures());
+    require(default_arg_ts.getTilesetRegistry().getTileset("Others") != nullptr &&
+                default_arg_ts.getTilesetRegistry().getTileset("Monsters") ==
+                    nullptr &&
+                default_arg_ts.getTilesetRegistry().getTileset("NPCs") ==
+                    nullptr,
+            "Default syncUnassignedCreatureBrushes must use unified 'Others'");
   }
 
   // 4. ProtobufSpriteStore uncovered sheet gap -> std::nullopt

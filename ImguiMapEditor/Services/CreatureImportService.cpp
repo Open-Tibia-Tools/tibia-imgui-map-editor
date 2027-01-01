@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
+#include "Domain/FormatRules.h"
 #include "Domain/Outfit.h"
 #include "Domain/Tile.h"
 #include "IO/OtCreatureXmlReader.h"
@@ -63,8 +64,10 @@ size_t CreatureImportService::syncCreatureBrushesAndTilesets(
     if (ensure_imported_tileset) {
       (void)tileset_service->ensureCreatureTileset("Imported");
     }
+    const bool split_creatures = Domain::isProtobufServerFamily(
+        Domain::inferServerFamily(client_data.getDataSource()));
     return tileset_service->syncUnassignedCreatureBrushes(
-        client_data.getCreatures());
+        client_data.getCreatures(), split_creatures);
   }
   return 0;
 }

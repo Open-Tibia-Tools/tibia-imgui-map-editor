@@ -97,12 +97,14 @@ public:
 
   /**
    * Upsert CreatureBrushes for all creatures and append any unassigned brushes
-   * into the "Creature" palette ("Monsters"/"NPCs" for standard definitions,
-   * "Imported" for overrides, OT XML imports, and missing map creatures).
+   * into the "Creature" palette ("Monsters"/"NPCs" when `splitCreatures` is
+   * true, "Others" when false, or "Imported" for overrides, OT XML imports,
+   * and missing map creatures).
    * @return Number of new tileset entries added.
    */
   size_t syncUnassignedCreatureBrushes(
-      const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures);
+      const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures,
+      bool splitCreatures = false);
 
   [[nodiscard]] uint64_t getCatalogRevision() const noexcept {
     return catalogRevision_;

@@ -13,6 +13,8 @@
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/Outfit.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/Tileset.h"
@@ -154,6 +156,10 @@ inline void testAllBrushesCatalogXmlOnlyAndStubFiltering() {
     }
     requireCheck(cat.buckets[i].type == expectedSingle[singleIdx].first,
                  "Unexpected bucket order at index " + std::to_string(i));
+    if (cat.buckets[i].type == BrushType::Creature) {
+      requireCheck(cat.buckets[i].displayName == "Creatures",
+                   "Unified Creature bucket must be named 'Creatures'");
+    }
     requireCheck(cat.buckets[i].tileset != nullptr &&
                      cat.buckets[i].tileset->size() == 1 &&
                      cat.buckets[i].tileset->getBrushIds()[0] ==
@@ -395,6 +401,69 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   requireCheck(pwm.isPaletteWindowVisible("hardcoded:all_brushes") &&
                    bc.getCurrentBrush() == orphanPtr,
                "After re-binding via initialize(), fallback jump to hardcoded:all_brushes must work again");
+
+  // 7) Unified Creatures bucket on TFS/8.00 vs split Monsters/NPCs on Canary,
+  //    plus AllBrushesPaletteView cache invalidation on ctx.map switch.
+  {
+    BrushRegistry creatureReg;
+    BrushController creatureBc;
+    creatureBc.setBrushRegistry(&creatureReg);
+    AppLogic::CanvasModeCoordinator creatureMode(creatureBc);
+
+    Domain::Outfit outfit{};
+    outfit.lookType = 128;
+    IBrush *monsterBrush =
+        creatureReg.upsertCreatureBrush("Demon", outfit, false);
+    IBrush *npcBrush = creatureReg.upsertCreatureBrush("Sam", outfit, true);
+    requireCheck(monsterBrush != nullptr && npcBrush != nullptr,
+                 "Expected monster and NPC brushes");
+
+    const auto unifiedCat =
+        UI::buildAllBrushesCatalog(&creatureReg, nullptr, false, false);
+    requireCheck(unifiedCat.buckets.size() == 1u &&
+                     unifiedCat.buckets[0].type == BrushType::Creature &&
+                     unifiedCat.buckets[0].displayName == "Creatures" &&
+                     unifiedCat.buckets[0].tileset != nullptr &&
+                     unifiedCat.buckets[0].tileset->containsBrushId(
+                         creatureReg.getBrushId(monsterBrush)) &&
+                     unifiedCat.buckets[0].tileset->containsBrushId(
+                         creatureReg.getBrushId(npcBrush)),
+                 "Unified mode must name single creature bucket 'Creatures' containing both monster and NPC");
+
+    Domain::ChunkedMap tfsMap;
+    Domain::MapFormatProfile tfsProfile;
+    tfsProfile.server_family = Domain::ServerFamily::Tfs;
+    tfsProfile.spawn_mode = Domain::SpawnStorageMode::Unified;
+    tfsMap.setFormatProfile(tfsProfile);
+
+    Domain::ChunkedMap canaryMap;
+    Domain::MapFormatProfile canaryProfile;
+    canaryProfile.server_family = Domain::ServerFamily::Canary;
+    canaryProfile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+    canaryMap.setFormatProfile(canaryProfile);
+
+    UI::AllBrushesPaletteView splitView;
+    UI::HardcodedPaletteContext mapCtx;
+    mapCtx.brushRegistry = &creatureReg;
+    mapCtx.brushController = &creatureBc;
+    mapCtx.modeCoordinator = &creatureMode;
+    mapCtx.appSettings = &settings;
+
+    mapCtx.map = &tfsMap;
+    requireCheck(splitView.jumpToBrush(mapCtx, npcBrush) &&
+                     splitView.selectedBucketName() == "Creatures",
+                 "jumpToBrush on TFS/Unified map must land in 'Creatures'");
+
+    mapCtx.map = &canaryMap;
+    requireCheck(splitView.jumpToBrush(mapCtx, npcBrush) &&
+                     splitView.selectedBucketName() == "NPCs",
+                 "Switching ctx.map to Canary/Split must invalidate cache and land in 'NPCs'");
+
+    mapCtx.map = &tfsMap;
+    requireCheck(splitView.jumpToBrush(mapCtx, npcBrush) &&
+                     splitView.selectedBucketName() == "Creatures",
+                 "Switching ctx.map back to TFS/Unified must invalidate cache and land in 'Creatures'");
+  }
 
   std::cout << "[PASS] PPM jumpToBrush XML priority & All brushes fallback\n";
 }
