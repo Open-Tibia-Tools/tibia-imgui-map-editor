@@ -47,6 +47,7 @@ class TechnicalItemRegistry;
 
 namespace UI {
 
+class IconTextureCache;
 class IMapOverlayHost;
 
 /**
@@ -126,6 +127,9 @@ public:
   }
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
+  void setIconTextureCache(const IconTextureCache *icon_cache) noexcept {
+    icon_texture_cache_ = icon_cache;
+  }
   void setGpuContext(Rendering::GpuDevice *device,
                      Rendering::GpuPipelineCache *pipelines,
                      Rendering::GpuStagingRing *staging,
@@ -217,6 +221,7 @@ private:
   const Core::HighlightSettings *highlight_settings_ = nullptr;
   Brushes::BrushController *brush_controller_ = nullptr;
   Core::ICanvasModeService *mode_coordinator_ = nullptr;
+  const IconTextureCache *icon_texture_cache_ = nullptr;
   const Domain::Replace::ReplacePreviewSnapshot *replace_preview_ = nullptr;
   bool replace_preview_hold_before_ = false;
   std::shared_ptr<const Domain::ITileOverrideProvider> retained_tile_overrides_;

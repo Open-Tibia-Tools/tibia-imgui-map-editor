@@ -53,7 +53,14 @@ describeBrush(const Brushes::IBrush &brush) noexcept {
   case BrushType::Ground:         return {"Ground", Acc::Ground, Bdg::None};
   case BrushType::WallDecoration: return {"Wall decoration", Acc::WallDecoration, Bdg::None};
   case BrushType::Wall:           return {"Wall", Acc::Wall, Bdg::None};
-  case BrushType::Door:           return {"Door", Acc::Door, Bdg::None};
+  case BrushType::Door: {
+    const auto *db = Brushes::asBrush<Brushes::DoorBrush>(&brush);
+    const auto badge =
+        db ? indicatorToTooltipBadge(
+                 Brushes::doorTypeToTileIndicator(db->getDoorType()))
+           : Bdg::None;
+    return {"Door", Acc::Door, badge};
+  }
   case BrushType::Doodad:         return {"Doodad", Acc::Doodad, Bdg::None};
   case BrushType::Carpet:         return {"Carpet", Acc::Carpet, Bdg::None};
   case BrushType::Border:         return {"Border", Acc::Border, Bdg::None};

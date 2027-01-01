@@ -1,3 +1,4 @@
+#include "Core/TileIndicatorTypes.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuReadback.h"
 #include "Rendering/Core/GpuRenderTarget.h"
@@ -164,10 +165,30 @@ void testPNGIconCacheLoading() {
               npcSpawnInfo.height == 32,
           "place_npc_spawn 32x32 icon texture should be loaded");
 
+  for (const auto ind : {
+           MapEditor::Core::TileIndicatorType::DoorNormal,
+           MapEditor::Core::TileIndicatorType::DoorNormalAlt,
+           MapEditor::Core::TileIndicatorType::DoorLocked,
+           MapEditor::Core::TileIndicatorType::DoorQuest,
+           MapEditor::Core::TileIndicatorType::DoorMagic,
+           MapEditor::Core::TileIndicatorType::DoorArchway,
+           MapEditor::Core::TileIndicatorType::DoorWindow,
+           MapEditor::Core::TileIndicatorType::DoorHatchWindow,
+       }) {
+    const auto smallInfo = cache.getSmallIndicatorIcon(ind);
+    require(smallInfo.texture.isValid() && smallInfo.width == 16 &&
+                smallInfo.height == 16,
+            "Door small indicator icon texture should load at 16x16");
+  }
+
   testImGuiRenderIcon(ctx, eraserInfo);
   testRelativeLoadFromNestedWorkingDir(ctx.device());
 
   cache.clear();
+  require(!cache.getSmallIndicatorIcon(
+                    MapEditor::Core::TileIndicatorType::DoorNormal)
+               .texture.isValid(),
+          "cache.clear() must clear cached small indicator icons");
   ctx.assertZeroValidationErrors();
   std::cout << "PNG Icon Cache tests OK" << std::endl;
 }

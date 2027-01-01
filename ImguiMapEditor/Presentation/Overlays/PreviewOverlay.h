@@ -45,6 +45,10 @@ class SilhouetteOverlayRenderer;
 class TileMaskOverlayRenderer;
 }
 
+namespace MapEditor::UI {
+class IconTextureCache;
+} // namespace MapEditor::UI
+
 namespace MapEditor::Presentation {
 
 struct PreviewRenderRequest {
@@ -79,6 +83,7 @@ struct PreviewRenderRequest {
   Rendering::GpuFrameContext *gpuFrameContext = nullptr;
   Core::PreviewDetailTier detailTier = Core::PreviewDetailTier::FullWysiwyg;
   std::optional<Services::Preview::PreviewFootprintMaskView> footprintMask;
+  const UI::IconTextureCache *iconCache = nullptr;
 };
 
 /**

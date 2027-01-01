@@ -41,6 +41,7 @@ class PreviewTileOverrideProvider;
 
 namespace UI {
 
+class IconTextureCache;
 class MapPanelInput;
 class MapViewCamera;
 
@@ -59,6 +60,7 @@ struct MapPanelOverlayBuildContext {
   Brushes::BrushController *brush_controller = nullptr;
   const Core::IMapInputHandler *input_controller = nullptr;
   const Rendering::ISelectionDataProvider *selection_provider = nullptr;
+  const IconTextureCache *icon_texture_cache = nullptr;
   uint32_t active_house_id = 0u;
 };
 

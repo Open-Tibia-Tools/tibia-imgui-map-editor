@@ -74,6 +74,14 @@ enum class TooltipHeaderBadge : uint8_t {
   ZonePvP,
   OptionalBorder,
   Eraser,
+  DoorNormal,
+  DoorNormalAlt,
+  DoorLocked,
+  DoorQuest,
+  DoorMagic,
+  DoorArchway,
+  DoorWindow,
+  DoorHatchWindow,
 };
 
 struct TooltipColorSwatch {

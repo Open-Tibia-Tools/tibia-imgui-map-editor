@@ -2,11 +2,38 @@
 
 #include "Brushes/Core/BrushBase.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Core/TileIndicatorTypes.h"
 
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
 class WallBrush;
+
+[[nodiscard]] constexpr Core::TileIndicatorType
+doorTypeToTileIndicator(DoorType doorType) noexcept {
+  using TI = Core::TileIndicatorType;
+  switch (doorType) {
+  case DoorType::Normal:
+    return TI::DoorNormal;
+  case DoorType::NormalAlt:
+    return TI::DoorNormalAlt;
+  case DoorType::Locked:
+    return TI::DoorLocked;
+  case DoorType::Quest:
+    return TI::DoorQuest;
+  case DoorType::Magic:
+    return TI::DoorMagic;
+  case DoorType::Archway:
+    return TI::DoorArchway;
+  case DoorType::Window:
+    return TI::DoorWindow;
+  case DoorType::HatchWindow:
+    return TI::DoorHatchWindow;
+  case DoorType::Undefined:
+    return TI::None;
+  }
+  return TI::None;
+}
 
 class DoorBrush : public BrushBase {
 public:
@@ -66,8 +93,6 @@ private:
   DoorType doorType_;
   BrushRegistry &registry_;
   bool open_ = false;
-  mutable uint16_t cachedFallbackItemId_ = 0;
-  mutable uint64_t cachedFallbackEpoch_ = 0;
 };
 
 } // namespace MapEditor::Brushes

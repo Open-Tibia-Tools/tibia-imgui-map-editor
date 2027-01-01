@@ -193,6 +193,7 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       .anchorInvariantRigid = preview_service.isAnchorInvariantRigid(),
       .detailTier = frame_ctx.detail_tier,
       .footprintMask = footprint_mask,
+      .iconCache = ctx.icon_texture_cache,
   };
 }
 

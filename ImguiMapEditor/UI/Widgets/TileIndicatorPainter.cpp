@@ -294,6 +294,22 @@ tooltipBadgeToIndicator(TooltipHeaderBadge badge) noexcept {
     return T::OptionalBorder;
   case TooltipHeaderBadge::Eraser:
     return T::Eraser;
+  case TooltipHeaderBadge::DoorNormal:
+    return T::DoorNormal;
+  case TooltipHeaderBadge::DoorNormalAlt:
+    return T::DoorNormalAlt;
+  case TooltipHeaderBadge::DoorLocked:
+    return T::DoorLocked;
+  case TooltipHeaderBadge::DoorQuest:
+    return T::DoorQuest;
+  case TooltipHeaderBadge::DoorMagic:
+    return T::DoorMagic;
+  case TooltipHeaderBadge::DoorArchway:
+    return T::DoorArchway;
+  case TooltipHeaderBadge::DoorWindow:
+    return T::DoorWindow;
+  case TooltipHeaderBadge::DoorHatchWindow:
+    return T::DoorHatchWindow;
   case TooltipHeaderBadge::None:
   default:
     return T::None;
@@ -339,6 +355,22 @@ indicatorToTooltipBadge(Core::TileIndicatorType type) noexcept {
     return B::OptionalBorder;
   case T::Eraser:
     return B::Eraser;
+  case T::DoorNormal:
+    return B::DoorNormal;
+  case T::DoorNormalAlt:
+    return B::DoorNormalAlt;
+  case T::DoorLocked:
+    return B::DoorLocked;
+  case T::DoorQuest:
+    return B::DoorQuest;
+  case T::DoorMagic:
+    return B::DoorMagic;
+  case T::DoorArchway:
+    return B::DoorArchway;
+  case T::DoorWindow:
+    return B::DoorWindow;
+  case T::DoorHatchWindow:
+    return B::DoorHatchWindow;
   default:
     return B::None;
   }

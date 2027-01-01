@@ -2,6 +2,7 @@
 
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Types/DoorBrush.h"
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/SpawnBrush.h"
@@ -30,6 +31,11 @@ resolveBrushIndicator(const Brushes::IBrush *brush,
   using TI = Core::TileIndicatorType;
 
   switch (brush->getType()) {
+  case BT::Door:
+    if (const auto *db = Brushes::asBrush<Brushes::DoorBrush>(brush)) {
+      return Brushes::doorTypeToTileIndicator(db->getDoorType());
+    }
+    return TI::None;
   case BT::Spawn:
     if (const auto *sb = Brushes::asBrush<Brushes::SpawnBrush>(brush);
         sb && sb->isNpcSpawn()) {

@@ -260,8 +260,11 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
   const auto &emptyTiles = provider->getTiles();
   require(map.getRevision() == revEmptyBefore,
           "door preview on empty tile incremented map revision");
-  require(emptyTiles.size() == 1 && emptyTiles.front().is_invalid,
-          "door preview on empty tile must return 1 invalid fallback tile");
+  require(emptyTiles.size() == 1 && emptyTiles.front().is_invalid &&
+              emptyTiles.front().items.empty() &&
+              emptyTiles.front().indicator_type ==
+                  MapEditor::Core::TileIndicatorType::DoorNormal,
+          "door preview on empty tile must return 1 itemless invalid tile with DoorNormal indicator");
 
   const MapEditor::Domain::Position wallLeft{9, 10, 7};
   const MapEditor::Domain::Position wallPos{10, 10, 7};
@@ -281,8 +284,10 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
   require(map.getRevision() == revValidBefore,
           "door preview on wall tile incremented map revision");
   require(validTiles.size() == 1 && !validTiles.front().is_invalid &&
-              !validTiles.front().items.empty(),
-          "door preview on valid wall tile must return 1 valid door tile");
+              !validTiles.front().items.empty() &&
+              validTiles.front().indicator_type ==
+                  MapEditor::Core::TileIndicatorType::DoorNormal,
+          "door preview on valid wall tile must return 1 valid door tile with DoorNormal indicator");
   const uint32_t previewDoorId = validTiles.front().items.front().itemId;
   require(controller.applyBrush(wallPos), "door preview commit draw failed");
   const auto *committedTile = map.getTile(wallPos);

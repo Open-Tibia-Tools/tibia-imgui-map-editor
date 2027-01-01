@@ -8,8 +8,8 @@ namespace MapEditor::Core {
 // Unified tile indicator taxonomy (RME Redux parity).
 // Values 1..12 are GPU-rendered inside tile_batch/sprite_batch via the lower
 // 4 bits of instance flags (TileRenderFlags::INDICATOR_MASK).
-// Values 13..20 are UI-only badges for palettes, entity cards, tooltips, and
-// brush option buttons.
+// Values 13..28 are UI-only badges for palettes, entity cards, tooltips,
+// preview corner badges, and brush option buttons.
 enum class TileIndicatorType : uint8_t {
   None = 0,
 
@@ -27,7 +27,7 @@ enum class TileIndicatorType : uint8_t {
   InvalidZone = 11,
   NpcSpawn = 12,
 
-  // UI-only indicators (13..20)
+  // UI-only indicators (13..28)
   ZonePZ = 13,
   ZoneNoPvP = 14,
   ZoneNoLogout = 15,
@@ -36,6 +36,14 @@ enum class TileIndicatorType : uint8_t {
   GuildHall = 18,
   OptionalBorder = 19,
   Eraser = 20,
+  DoorNormal = 21,
+  DoorNormalAlt = 22,
+  DoorLocked = 23,
+  DoorQuest = 24,
+  DoorMagic = 25,
+  DoorArchway = 26,
+  DoorWindow = 27,
+  DoorHatchWindow = 28,
 };
 
 struct TileIndicatorVisual {
@@ -89,6 +97,22 @@ getTileIndicatorVisual(TileIndicatorType type) noexcept {
     return {"opt", "o", 0, 217, 255};
   case TileIndicatorType::Eraser:
     return {"erase", "x", 220, 60, 60};
+  case TileIndicatorType::DoorNormal:
+    return {"door", "d", 160, 110, 60};
+  case TileIndicatorType::DoorNormalAlt:
+    return {"alt", "da", 180, 130, 80};
+  case TileIndicatorType::DoorLocked:
+    return {"locked", "dl", 210, 55, 55};
+  case TileIndicatorType::DoorQuest:
+    return {"quest", "dq", 220, 180, 40};
+  case TileIndicatorType::DoorMagic:
+    return {"magic", "dm", 80, 150, 255};
+  case TileIndicatorType::DoorArchway:
+    return {"arch", "ar", 160, 160, 175};
+  case TileIndicatorType::DoorWindow:
+    return {"window", "wi", 120, 200, 220};
+  case TileIndicatorType::DoorHatchWindow:
+    return {"hatch", "hw", 140, 160, 120};
   case TileIndicatorType::None:
   default:
     return {"", "", 0, 0, 0};
@@ -101,6 +125,13 @@ isTechnicalIndicator(TileIndicatorType type) noexcept {
          type == TileIndicatorType::TechInvisibleWalkable ||
          type == TileIndicatorType::TechInvisibleWall ||
          type == TileIndicatorType::TechPrimalLight;
+}
+
+[[nodiscard]] constexpr bool
+isDoorIndicator(TileIndicatorType type) noexcept {
+  const auto v = static_cast<uint8_t>(type);
+  return v >= static_cast<uint8_t>(TileIndicatorType::DoorNormal) &&
+         v <= static_cast<uint8_t>(TileIndicatorType::DoorHatchWindow);
 }
 
 [[nodiscard]] constexpr bool
@@ -156,6 +187,14 @@ getTileIndicatorBitmapMask(TileIndicatorType type) noexcept {
   case TileIndicatorType::GuildHall:
   case TileIndicatorType::OptionalBorder:
   case TileIndicatorType::Eraser:
+  case TileIndicatorType::DoorNormal:
+  case TileIndicatorType::DoorNormalAlt:
+  case TileIndicatorType::DoorLocked:
+  case TileIndicatorType::DoorQuest:
+  case TileIndicatorType::DoorMagic:
+  case TileIndicatorType::DoorArchway:
+  case TileIndicatorType::DoorWindow:
+  case TileIndicatorType::DoorHatchWindow:
   default:
     return {0u, 0u, 0u, 0u, 0u, 0u, 0u};
   }

@@ -380,6 +380,7 @@ void OverlayManager::renderPreviewOverlay(
       .gpuFrameContext = frame_ctx_,
       .detailTier = req.detailTier,
       .footprintMask = req.footprintMask,
+      .iconCache = req.iconCache,
   });
 }
 

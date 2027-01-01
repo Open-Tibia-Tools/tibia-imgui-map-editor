@@ -9,6 +9,10 @@
 #include <imgui.h>
 #include <span>
 
+namespace MapEditor::UI {
+class IconTextureCache;
+} // namespace MapEditor::UI
+
 namespace MapEditor::Presentation {
 
 struct HighlightOverlayVisuals;
@@ -36,6 +40,7 @@ public:
     const Core::HighlightSettings *highlightSettings = nullptr;
     bool silhouettePrimaryActive = false;
     bool renderTileZoneWash = false;
+    const UI::IconTextureCache *iconCache = nullptr;
   };
 
   PreviewOverlayTileRenderer() = default;
@@ -58,7 +63,8 @@ private:
       const glm::vec2 &viewportSize, float zoom, bool showSpecialTiles,
       const HighlightOverlayVisuals *modernVisuals,
       const HighlightOverlayVisuals *invalidVisuals,
-      bool silhouettePrimaryActive) const;
+      bool silhouettePrimaryActive,
+      const UI::IconTextureCache *iconCache) const;
 };
 
 } // namespace MapEditor::Presentation
