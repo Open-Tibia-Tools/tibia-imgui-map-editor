@@ -141,8 +141,15 @@ void testUnifiedTfsSpawnCodecParity(const fs::path &root,
   require(s45 && s45->radius == 45, "radius=45 must not be clamped to 30");
   require(sinf && sinf->radius == 120, "radius=-1 must normalize to finite covering radius 120");
   const Creature *rat = map.getTile({102, 101, 7})->getCreature();
-  require(rat != nullptr && rat->name == "Rat" && rat->z == 7,
-          "Creature with z=5 must be forced onto spawnPos.z=7");
+  require(rat != nullptr && rat->name == "Rat" && rat->z == 7 &&
+              rat->spawn_time == Config::Spawn::MIN_SPAWN_TIME,
+          "Creature with z=5 must be forced onto spawnPos.z=7 and spawntime=5 silently normalized to 10");
+  require(std::ranges::none_of(
+              read_res.warnings,
+              [](const std::string &w) {
+                return w.find("spawntime") != std::string::npos;
+              }),
+          "Normalizing spawntime 5 -> 10 on load must not emit warnings");
   // P1-13: Missing direction defaults to North (0).
   require(rat && rat->direction == 0,
           "Missing XML direction must default to 0 (North)");
@@ -163,8 +170,8 @@ void testUnifiedTfsSpawnCodecParity(const fs::path &root,
   require(write_res.success, "UnifiedTfsSpawnCodec write failed: " + write_res.error);
   require(write_res.omitted_empty_spawns == 1u,
           "Empty <spawn> at (250,250,7) must be omitted (P2-08)");
-  require(!write_res.warnings.empty(),
-          "Clamping Rat spawntime 5 -> 10 must emit warning (P0-11)");
+  require(write_res.warnings.empty(),
+          "Normalized spawntime must not emit save warnings");
 
   const std::string out_text = readFile(out_xml);
   require(out_text.find("radius=\"45\"") != std::string::npos,
@@ -190,6 +197,17 @@ void testUnifiedTfsSpawnCodecParity(const fs::path &root,
   require(out_text.find("name=\"Rat\" x=\"2\" y=\"1\" z=\"7\" spawntime=\"10\" direction=\"0\"") !=
               std::string::npos,
           "Unified creature must emit z=7 (P2-11), clamped spawntime=10 (P0-11), direction=0 (P1-13)");
+
+  // Mutated in-memory spawntime < 10s must also normalize silently on write.
+  map.getTile({102, 101, 7})->getCreature()->spawn_time = 4;
+  const fs::path out_xml_clamped = root / "tfs_parity_out_clamped.xml";
+  const auto write_res_clamped = SpawnXmlWriter::write(out_xml_clamped, map, wopts);
+  require(write_res_clamped.success && write_res_clamped.warnings.empty(),
+          "In-memory spawntime < 10s must normalize silently on write");
+  require(readFile(out_xml_clamped)
+                  .find("name=\"Rat\" x=\"2\" y=\"1\" z=\"7\" spawntime=\"10\" direction=\"0\"") !=
+              std::string::npos,
+          "In-memory spawntime 4 must be written as 10");
 }
 
 void testSplitCanarySpawnCodecParity(const fs::path &root,
@@ -228,8 +246,16 @@ void testSplitCanarySpawnCodecParity(const fs::path &root,
   const Creature *orc = map.getTile({95, 50, 7})->getCreature();
   const Creature *rat = map.getTile({50, 50, 7})->getCreature();
   require(orc && orc->weight.has_value() && *orc->weight == 0u &&
-              orc->direction == 0 && orc->spawn_time == 3,
-          "Explicit weight=0 and direction=0 and spawntime=3 must be preserved (P1-13/P1-15)");
+              orc->direction == 0 &&
+              orc->spawn_time == Config::Spawn::MIN_SPAWN_TIME &&
+              rat && rat->spawn_time == Config::Spawn::MIN_SPAWN_TIME,
+          "Explicit weight=0 and direction=0 must be preserved and spawntime 2/3 silently normalized to 10");
+  require(std::ranges::none_of(
+              read_res.warnings,
+              [](const std::string &w) {
+                return w.find("spawntime") != std::string::npos;
+              }),
+          "SplitCanarySpawnCodec load must not emit warnings when normalizing spawntime < 10");
   require(rat && !rat->weight.has_value(),
           "Omitted weight must remain std::nullopt (P1-15)");
 
@@ -242,6 +268,12 @@ void testSplitCanarySpawnCodecParity(const fs::path &root,
   require(write_res.success, "SplitCanarySpawnCodec write failed: " + write_res.error);
   require(write_res.omitted_empty_spawns == 1u,
           "Empty <monster> container must be omitted (P2-08)");
+  require(std::ranges::none_of(
+              write_res.warnings,
+              [](const std::string &w) {
+                return w.find("spawntime") != std::string::npos;
+              }),
+          "SplitCanarySpawnCodec write must not emit spawntime warnings");
   bool saw_dup_write_warn = false;
   for (const auto &w : write_res.warnings) {
     if (w.find("Skipping duplicate monster name") != std::string::npos) {

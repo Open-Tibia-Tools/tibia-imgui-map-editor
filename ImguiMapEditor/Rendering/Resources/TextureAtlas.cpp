@@ -4,11 +4,74 @@
 #include "Rendering/Core/SpriteUploadStager.h"
 #include <SDL3/SDL_error.h>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Rendering {
+
+namespace {
+
+void downsampleAlphaWeighted2x2(const uint8_t *src, int src_w, int src_h,
+                               uint8_t *dst, int dst_w, int dst_h) noexcept {
+  for (int dy = 0; dy < dst_h; ++dy) {
+    const int sy0 = std::min(dy * 2, src_h - 1);
+    const int sy1 = std::min(sy0 + 1, src_h - 1);
+    for (int dx = 0; dx < dst_w; ++dx) {
+      const int sx0 = std::min(dx * 2, src_w - 1);
+      const int sx1 = std::min(sx0 + 1, src_w - 1);
+
+      const uint8_t *p00 =
+          src + (static_cast<size_t>(sy0) * static_cast<size_t>(src_w) +
+                 static_cast<size_t>(sx0)) *
+                    4u;
+      const uint8_t *p10 =
+          src + (static_cast<size_t>(sy0) * static_cast<size_t>(src_w) +
+                 static_cast<size_t>(sx1)) *
+                    4u;
+      const uint8_t *p01 =
+          src + (static_cast<size_t>(sy1) * static_cast<size_t>(src_w) +
+                 static_cast<size_t>(sx0)) *
+                    4u;
+      const uint8_t *p11 =
+          src + (static_cast<size_t>(sy1) * static_cast<size_t>(src_w) +
+                 static_cast<size_t>(sx1)) *
+                    4u;
+
+      const uint32_t a0 = p00[3];
+      const uint32_t a1 = p10[3];
+      const uint32_t a2 = p01[3];
+      const uint32_t a3 = p11[3];
+      const uint32_t sum_a = a0 + a1 + a2 + a3;
+
+      uint8_t *out =
+          dst + (static_cast<size_t>(dy) * static_cast<size_t>(dst_w) +
+                 static_cast<size_t>(dx)) *
+                    4u;
+      if (sum_a > 0u) {
+        const uint32_t half_a = sum_a / 2u;
+        out[0] = static_cast<uint8_t>(
+            (p00[0] * a0 + p10[0] * a1 + p01[0] * a2 + p11[0] * a3 + half_a) /
+            sum_a);
+        out[1] = static_cast<uint8_t>(
+            (p00[1] * a0 + p10[1] * a1 + p01[1] * a2 + p11[1] * a3 + half_a) /
+            sum_a);
+        out[2] = static_cast<uint8_t>(
+            (p00[2] * a0 + p10[2] * a1 + p01[2] * a2 + p11[2] * a3 + half_a) /
+            sum_a);
+        out[3] = static_cast<uint8_t>((sum_a + 2u) / 4u);
+      } else {
+        out[0] = 0u;
+        out[1] = 0u;
+        out[2] = 0u;
+        out[3] = 0u;
+      }
+    }
+  }
+}
+
+} // namespace
 
 TextureAtlas::~TextureAtlas() { shutdown(); }
 
@@ -18,7 +81,8 @@ TextureAtlas::TextureAtlas(TextureAtlas &&other) noexcept
       allocated_layers_(std::exchange(other.allocated_layers_, 0)),
       max_layers_(std::exchange(other.max_layers_, MAX_LAYERS)),
       version_(std::exchange(other.version_, 0)),
-      shelf_allocator_(std::move(other.shelf_allocator_)) {
+      shelf_allocator_(std::move(other.shelf_allocator_)),
+      mip_scratch_(std::move(other.mip_scratch_)) {
   other.shelf_allocator_.reset(other.max_layers_);
 }
 
@@ -31,6 +95,7 @@ TextureAtlas &TextureAtlas::operator=(TextureAtlas &&other) noexcept {
     max_layers_ = std::exchange(other.max_layers_, MAX_LAYERS);
     version_ = std::exchange(other.version_, 0);
     shelf_allocator_ = std::move(other.shelf_allocator_);
+    mip_scratch_ = std::move(other.mip_scratch_);
     other.shelf_allocator_.reset(other.max_layers_);
   }
   return *this;
@@ -55,7 +120,7 @@ bool TextureAtlas::initialize(GpuDevice &device, int initial_layers) {
           static_cast<uint32_t>(ATLAS_SIZE),
           static_cast<uint32_t>(initial_layers),
           SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER,
-          1u)) {
+          MIP_LEVELS)) {
     spdlog::error("TextureAtlas::initialize: failed to create {}x{}x{} 2D array",
                   ATLAS_SIZE, ATLAS_SIZE, initial_layers);
     return false;
@@ -77,6 +142,44 @@ void TextureAtlas::shutdown() noexcept {
   allocated_layers_ = 0;
   max_layers_ = MAX_LAYERS;
   shelf_allocator_.reset(max_layers_);
+  mip_scratch_.clear();
+}
+
+std::array<TextureAtlas::MipLevelView, TextureAtlas::MIP_LEVELS>
+TextureAtlas::generateMipChain(const uint8_t *mip0_rgba, int pixel_width,
+                               int pixel_height) {
+  std::array<MipLevelView, MIP_LEVELS> levels{};
+  levels[0] = MipLevelView{
+      .data = mip0_rgba,
+      .width = pixel_width,
+      .height = pixel_height,
+  };
+
+  std::array<size_t, MIP_LEVELS> offsets{};
+  size_t total_scratch = 0u;
+  for (uint32_t mip = 1u; mip < MIP_LEVELS; ++mip) {
+    const int w = std::max(1, levels[mip - 1u].width >> 1);
+    const int h = std::max(1, levels[mip - 1u].height >> 1);
+    levels[mip].width = w;
+    levels[mip].height = h;
+    offsets[mip] = total_scratch;
+    total_scratch +=
+        static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+  }
+
+  if (mip_scratch_.size() < total_scratch) {
+    mip_scratch_.resize(total_scratch);
+  }
+
+  for (uint32_t mip = 1u; mip < MIP_LEVELS; ++mip) {
+    uint8_t *dst = mip_scratch_.data() + offsets[mip];
+    const MipLevelView &prev = levels[mip - 1u];
+    downsampleAlphaWeighted2x2(prev.data, prev.width, prev.height, dst,
+                               levels[mip].width, levels[mip].height);
+    levels[mip].data = dst;
+  }
+
+  return levels;
 }
 
 bool TextureAtlas::expandTextureStorage(int new_allocated,
@@ -91,7 +194,7 @@ bool TextureAtlas::expandTextureStorage(int new_allocated,
           static_cast<uint32_t>(ATLAS_SIZE),
           static_cast<uint32_t>(new_allocated),
           SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER,
-          1u)) {
+          MIP_LEVELS)) {
     spdlog::error("TextureAtlas: failed to allocate expanded {}x{}x{} array",
                   ATLAS_SIZE, ATLAS_SIZE, new_allocated);
     return false;
@@ -116,19 +219,21 @@ bool TextureAtlas::expandTextureStorage(int new_allocated,
   }
 
   for (int layer = 0; layer < allocated_layers_; ++layer) {
-    SDL_GPUTextureLocation src_loc{};
-    src_loc.texture = texture_.handle();
-    src_loc.mip_level = 0u;
-    src_loc.layer = static_cast<Uint32>(layer);
+    for (uint32_t mip = 0u; mip < MIP_LEVELS; ++mip) {
+      const Uint32 dim = static_cast<Uint32>(ATLAS_SIZE >> mip);
+      SDL_GPUTextureLocation src_loc{};
+      src_loc.texture = texture_.handle();
+      src_loc.mip_level = mip;
+      src_loc.layer = static_cast<Uint32>(layer);
 
-    SDL_GPUTextureLocation dst_loc{};
-    dst_loc.texture = new_texture.handle();
-    dst_loc.mip_level = 0u;
-    dst_loc.layer = static_cast<Uint32>(layer);
+      SDL_GPUTextureLocation dst_loc{};
+      dst_loc.texture = new_texture.handle();
+      dst_loc.mip_level = mip;
+      dst_loc.layer = static_cast<Uint32>(layer);
 
-    SDL_CopyGPUTextureToTexture(active_pass, &src_loc, &dst_loc,
-                                static_cast<Uint32>(ATLAS_SIZE),
-                                static_cast<Uint32>(ATLAS_SIZE), 1u, false);
+      SDL_CopyGPUTextureToTexture(active_pass, &src_loc, &dst_loc, dim, dim, 1u,
+                                  false);
+    }
   }
 
   if (standalone_cmd != nullptr) {
@@ -251,34 +356,41 @@ bool TextureAtlas::uploadRegion(int pixel_x, int pixel_y, int layer,
                                 int pixel_width, int pixel_height,
                                 const uint8_t *rgba_data,
                                 SDL_GPUCopyPass *copy_pass) {
-  const uint64_t total_bytes_64 =
-      static_cast<uint64_t>(pixel_width) * static_cast<uint64_t>(pixel_height) *
-      4u;
-  if (total_bytes_64 == 0u || total_bytes_64 > UINT32_MAX) {
-    return false;
-  }
-  const uint32_t total_bytes = static_cast<uint32_t>(total_bytes_64);
+  const auto levels = generateMipChain(rgba_data, pixel_width, pixel_height);
 
-  SDL_GPUTextureRegion dst_region{};
-  dst_region.texture = texture_.handle();
-  dst_region.mip_level = 0u;
-  dst_region.layer = static_cast<Uint32>(layer);
-  dst_region.x = static_cast<Uint32>(pixel_x);
-  dst_region.y = static_cast<Uint32>(pixel_y);
-  dst_region.z = 0u;
-  dst_region.w = static_cast<Uint32>(pixel_width);
-  dst_region.h = static_cast<Uint32>(pixel_height);
-  dst_region.d = 1u;
-
-  if (copy_pass == nullptr) {
-    return device_->uploadTextureImmediate(
-        dst_region, rgba_data, total_bytes, static_cast<uint32_t>(pixel_width),
-        static_cast<uint32_t>(pixel_height));
+  struct PackedMip {
+    uint32_t offset = 0u;
+    uint32_t src_row_bytes = 0u;
+    uint32_t dst_row_bytes = 0u;
+    uint32_t pixels_per_row = 0u;
+  };
+  std::array<PackedMip, MIP_LEVELS> packed{};
+  uint64_t total_bytes_64 = 0u;
+  for (uint32_t mip = 0u; mip < MIP_LEVELS; ++mip) {
+    const uint64_t src_row_bytes_64 =
+        static_cast<uint64_t>(levels[mip].width) * 4u;
+    const uint64_t dst_row_bytes_64 =
+        (src_row_bytes_64 + 255u) & ~uint64_t{255u};
+    const uint64_t level_bytes_64 =
+        dst_row_bytes_64 * static_cast<uint64_t>(levels[mip].height);
+    const uint64_t aligned_offset_64 =
+        (total_bytes_64 + 511u) & ~uint64_t{511u};
+    if (level_bytes_64 == 0u ||
+        aligned_offset_64 + level_bytes_64 > UINT32_MAX) {
+      return false;
+    }
+    packed[mip] = PackedMip{
+        .offset = static_cast<uint32_t>(aligned_offset_64),
+        .src_row_bytes = static_cast<uint32_t>(src_row_bytes_64),
+        .dst_row_bytes = static_cast<uint32_t>(dst_row_bytes_64),
+        .pixels_per_row = static_cast<uint32_t>(dst_row_bytes_64 / 4u),
+    };
+    total_bytes_64 = aligned_offset_64 + level_bytes_64;
   }
 
   SDL_GPUTransferBufferCreateInfo tb_info{};
   tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-  tb_info.size = total_bytes;
+  tb_info.size = static_cast<Uint32>(total_bytes_64);
   GpuTransferBuffer staging(
       device_->handle(),
       SDL_CreateGPUTransferBuffer(device_->handle(), &tb_info));
@@ -294,16 +406,73 @@ bool TextureAtlas::uploadRegion(int pixel_x, int pixel_y, int layer,
     spdlog::error("TextureAtlas::uploadRegion: map failed: {}", SDL_GetError());
     return false;
   }
-  std::memcpy(mapped, rgba_data, total_bytes);
+  auto *mapped_bytes = static_cast<uint8_t *>(mapped);
+  for (uint32_t mip = 0u; mip < MIP_LEVELS; ++mip) {
+    uint8_t *dst_ptr = mapped_bytes + packed[mip].offset;
+    const uint8_t *src_ptr = levels[mip].data;
+    const uint32_t src_row_bytes = packed[mip].src_row_bytes;
+    const uint32_t dst_row_bytes = packed[mip].dst_row_bytes;
+    const int h = levels[mip].height;
+    if (dst_row_bytes == src_row_bytes) {
+      std::memcpy(dst_ptr, src_ptr,
+                  static_cast<size_t>(src_row_bytes) * static_cast<size_t>(h));
+    } else {
+      for (int row = 0; row < h; ++row) {
+        std::memcpy(dst_ptr + static_cast<size_t>(row) * dst_row_bytes,
+                    src_ptr + static_cast<size_t>(row) * src_row_bytes,
+                    src_row_bytes);
+      }
+    }
+  }
   SDL_UnmapGPUTransferBuffer(device_->handle(), staging.get());
 
-  SDL_GPUTextureTransferInfo src{};
-  src.transfer_buffer = staging.get();
-  src.offset = 0u;
-  src.pixels_per_row = static_cast<Uint32>(pixel_width);
-  src.rows_per_layer = static_cast<Uint32>(pixel_height);
+  SDL_GPUCommandBuffer *standalone_cmd = nullptr;
+  SDL_GPUCopyPass *active_pass = copy_pass;
+  if (active_pass == nullptr) {
+    standalone_cmd = SDL_AcquireGPUCommandBuffer(device_->handle());
+    if (standalone_cmd == nullptr) {
+      spdlog::error("TextureAtlas::uploadRegion: cmd buffer failed: {}",
+                    SDL_GetError());
+      return false;
+    }
+    active_pass = SDL_BeginGPUCopyPass(standalone_cmd);
+    if (active_pass == nullptr) {
+      spdlog::error("TextureAtlas::uploadRegion: copy pass failed: {}",
+                    SDL_GetError());
+      SDL_CancelGPUCommandBuffer(standalone_cmd);
+      return false;
+    }
+  }
 
-  SDL_UploadToGPUTexture(copy_pass, &src, &dst_region, false);
+  for (uint32_t mip = 0u; mip < MIP_LEVELS; ++mip) {
+    SDL_GPUTextureTransferInfo src{};
+    src.transfer_buffer = staging.get();
+    src.offset = packed[mip].offset;
+    src.pixels_per_row = packed[mip].pixels_per_row;
+    src.rows_per_layer = static_cast<Uint32>(levels[mip].height);
+
+    SDL_GPUTextureRegion dst_region{};
+    dst_region.texture = texture_.handle();
+    dst_region.mip_level = mip;
+    dst_region.layer = static_cast<Uint32>(layer);
+    dst_region.x = static_cast<Uint32>(pixel_x >> mip);
+    dst_region.y = static_cast<Uint32>(pixel_y >> mip);
+    dst_region.z = 0u;
+    dst_region.w = static_cast<Uint32>(levels[mip].width);
+    dst_region.h = static_cast<Uint32>(levels[mip].height);
+    dst_region.d = 1u;
+
+    SDL_UploadToGPUTexture(active_pass, &src, &dst_region, false);
+  }
+
+  if (standalone_cmd != nullptr) {
+    SDL_EndGPUCopyPass(active_pass);
+    if (!SDL_SubmitGPUCommandBuffer(standalone_cmd)) {
+      spdlog::error("TextureAtlas::uploadRegion: submit failed: {}",
+                    SDL_GetError());
+      return false;
+    }
+  }
   return true;
 }
 
@@ -387,15 +556,19 @@ TextureAtlas::addSpriteFromStager(SpriteUploadStager &stager,
 
   const int pixel_x = placement->slot_x * AtlasShelfAllocator::BASE_SLOT_SIZE;
   const int pixel_y = placement->slot_y * AtlasShelfAllocator::BASE_SLOT_SIZE;
-  if (!stager.stageRegion(
-          texture_.handle(), static_cast<uint32_t>(pixel_x),
-          static_cast<uint32_t>(pixel_y), static_cast<uint32_t>(pixel_width),
-          static_cast<uint32_t>(pixel_height), rgba_data, 4u,
-          static_cast<uint32_t>(placement->layer), 0u)) {
-    shelf_allocator_.free(placement->layer, placement->slot_x,
-                          placement->slot_y, placement->slot_w,
-                          placement->slot_h);
-    return std::nullopt;
+  const auto levels = generateMipChain(rgba_data, pixel_width, pixel_height);
+  for (uint32_t mip = 0u; mip < MIP_LEVELS; ++mip) {
+    if (!stager.stageRegion(
+            texture_.handle(), static_cast<uint32_t>(pixel_x >> mip),
+            static_cast<uint32_t>(pixel_y >> mip),
+            static_cast<uint32_t>(levels[mip].width),
+            static_cast<uint32_t>(levels[mip].height), levels[mip].data, 4u,
+            static_cast<uint32_t>(placement->layer), mip)) {
+      shelf_allocator_.free(placement->layer, placement->slot_x,
+                            placement->slot_y, placement->slot_w,
+                            placement->slot_h);
+      return std::nullopt;
+    }
   }
 
   return makeAtlasRegion(*placement, pixel_width, pixel_height);

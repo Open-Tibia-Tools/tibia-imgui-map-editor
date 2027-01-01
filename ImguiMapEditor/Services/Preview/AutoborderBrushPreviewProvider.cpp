@@ -38,13 +38,7 @@ void AutoborderBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
   if (cursor != anchor_) {
     anchor_ = cursor;
-    const bool isFloorBelow =
-        brush_ && brush_->getType() == ::MapEditor::Brushes::BrushType::Ground &&
-        brushSettings_ && brushSettings_->isDrawOnFloorBelow();
-    if (frameCtx_.detail_tier != Core::PreviewDetailTier::FootprintMaskLod ||
-        footprintCache_.hasCustomPositions() || isFloorBelow) {
-      needsRegen_ = true;
-    }
+    needsRegen_ = true;
   }
 }
 
@@ -140,8 +134,7 @@ void AutoborderBrushPreviewProvider::prepare() {
       brushSettings_->getRevision() != cachedSettingsRevision_) {
     needsRegen_ = true;
   }
-  if (frameCtx_.detail_tier != Core::PreviewDetailTier::FootprintMaskLod &&
-      map_ && map_->getRevision() != cachedMapRevision_) {
+  if (map_ && map_->getRevision() != cachedMapRevision_) {
     needsRegen_ = true;
   }
 
@@ -328,11 +321,6 @@ void AutoborderBrushPreviewProvider::buildPreview() {
   }
 
   const uint32_t seed = currentSeedValue();
-  if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
-    footprintCache_.ensureBuilt(anchor_, modifiers_, seed);
-    bounds_ = footprintCache_.getMaskBounds();
-    return;
-  }
 
   auto resolved = footprintCache_.resolvePlacementPositions({
       .anchor = anchor_,

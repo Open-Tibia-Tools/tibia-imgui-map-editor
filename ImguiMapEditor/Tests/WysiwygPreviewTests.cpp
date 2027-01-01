@@ -1,8 +1,11 @@
 #include "Rendering/Selection/UnifiedSilhouetteMask.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Core/HighlightSettings.h"
+#include "Core/RenderLodPolicy.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/CompositeTileOverrideProvider.h"
 #include "Domain/Creature.h"
@@ -13,6 +16,8 @@
 #include "Domain/Tile.h"
 #include "Presentation/Overlays/CreatureHudOverlay.h"
 #include "Presentation/Overlays/MissingGroundOverlay.h"
+#include "Presentation/Overlays/PreviewOverlay.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/AutoborderScratch.h"
@@ -20,8 +25,11 @@
 #include "Services/ClientDataService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/BrushPreviewFactory.h"
+#include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/Preview/PreviewTypes.h"
+#include "Services/Preview/RawBrushPreviewProvider.h"
+#include "Services/Preview/ZoneBrushPreviewProvider.h"
 #include "Services/ViewSettings.h"
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
@@ -34,6 +42,7 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -725,6 +734,190 @@ void testCreatureHudAndMissingGroundOverrideBehavior() {
           "Groundless virtual Replace in void must draw missing-ground marker");
 }
 
+void testLowZoomPreviewPreservesTilesAndOverlayPasses() {
+  TestFixtures fx;
+  ChunkedMap map;
+  map.createNew(128, 128, 1098);
+  const Position anchor{32, 32, 7};
+  for (int dy = -2; dy <= 2; ++dy) {
+    for (int dx = -2; dx <= 2; ++dx) {
+      map.getOrCreateTile({anchor.x + dx, anchor.y + dy, 7})
+          ->setGround(fx.makeItem(100));
+    }
+  }
+
+  Brushes::BrushRegistry reg;
+  reg.setClientDataService(&fx.client_data);
+  auto grass_b = std::make_unique<Brushes::GroundBrush>("grass", 101, reg);
+  auto *grass = grass_b.get();
+  grass->addGroundItem(101, 10);
+  reg.addBrush(std::move(grass_b));
+
+  auto doodad_b =
+      std::make_unique<Brushes::DoodadBrush>("bush", 201, reg, true);
+  {
+    Brushes::DoodadAlternative alt;
+    alt.addSingleItem({201u, 10u, std::nullopt});
+    doodad_b->addAlternative(std::move(alt));
+  }
+  auto *doodad = doodad_b.get();
+  reg.addBrush(std::move(doodad_b));
+
+  Services::BrushSettingsService bsettings;
+  bsettings.setStandardSize(1); // 3x3
+  bsettings.setBrushShape(Services::BrushShape::Square);
+
+  AutoborderBrushPreviewProvider abProv(grass, &bsettings, &map, &reg,
+                                        &fx.client_data);
+  DoodadBrushPreviewProvider doodadProv(*doodad, &bsettings, &map);
+  RawBrushPreviewProvider rawProv(202u, 0u, &bsettings, &map, &reg,
+                                  &fx.client_data);
+  ZoneBrushPreviewProvider zoneProv(0x8038D9FFu, &bsettings, false,
+                                    Core::TileIndicatorType::None, nullptr,
+                                    &map);
+
+  const ViewportTileBounds fullVp{
+      .min_x = 0, .min_y = 0, .max_x = 127, .max_y = 127};
+  const std::array<float, 5> lowZooms{0.21f, 0.20f, 0.17f, 0.10f, 0.03f};
+  for (size_t idx = 0; idx < lowZooms.size(); ++idx) {
+    const float zoom = lowZooms[idx];
+    const Position cursor{static_cast<int32_t>(anchor.x + idx), anchor.y, 7};
+    const auto tier = Core::RenderLodPolicy::resolvePreviewTier(zoom, 9u, 1u);
+    require(tier == Core::PreviewDetailTier::ViewportSpriteLod,
+            "low zoom must resolve to ViewportSpriteLod");
+    require(!Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom),
+            "sub-25% zoom must disable 8px silhouettes");
+
+    const PreviewFrameContext frameCtx{
+        .viewport_bounds = fullVp, .detail_tier = tier, .has_viewport = true};
+    for (IPreviewProvider *prov :
+         {static_cast<IPreviewProvider *>(&abProv),
+          static_cast<IPreviewProvider *>(&doodadProv),
+          static_cast<IPreviewProvider *>(&rawProv),
+          static_cast<IPreviewProvider *>(&zoneProv)}) {
+      prov->updateFrameContext(frameCtx);
+      prov->updateCursorPosition(cursor);
+      prov->prepareFootprint();
+      prov->prepare();
+      require(prov->getAnchorPosition() == cursor,
+              "provider must track anchor moves at low zoom");
+      require(!prov->getTiles().empty(),
+              "provider must keep preview tiles at 21%/20%/17%/10%/3% zoom");
+      require(prov->getFootprintMask().has_value(),
+              "provider must keep GPU footprint mask intact at low zoom");
+    }
+    require(!abProv.getTiles()[0].items.empty(),
+            "Autoborder preview must keep item sprites at low zoom");
+    require(!doodadProv.getTiles()[0].items.empty(),
+            "Doodad preview must keep item sprites at low zoom");
+    require(!rawProv.getTiles()[0].items.empty(),
+            "Raw preview must keep item sprites at low zoom");
+    require(zoneProv.getTiles()[0].zone_color == 0x8038D9FFu,
+            "Zone preview must keep zone color at low zoom");
+  }
+
+  // Independent session/provider zoom levels must not interfere with each other.
+  RawBrushPreviewProvider highZoomRaw(202u, 0u, &bsettings, &map, &reg,
+                                      &fx.client_data);
+  const auto lowTier = Core::RenderLodPolicy::resolvePreviewTier(0.03f, 9u, 1u);
+  const auto highTier = Core::RenderLodPolicy::resolvePreviewTier(1.0f, 9u, 1u);
+  require(lowTier == Core::PreviewDetailTier::ViewportSpriteLod &&
+              highTier == Core::PreviewDetailTier::FullWysiwyg,
+          "independent session zoom tiers mismatch");
+  rawProv.updateFrameContext(
+      {.viewport_bounds = fullVp, .detail_tier = lowTier, .has_viewport = true});
+  highZoomRaw.updateFrameContext(
+      {.viewport_bounds = fullVp, .detail_tier = highTier, .has_viewport = true});
+  rawProv.updateCursorPosition(anchor);
+  highZoomRaw.updateCursorPosition(anchor);
+  rawProv.prepare();
+  highZoomRaw.prepare();
+  require(rawProv.getAnchorPosition() == highZoomRaw.getAnchorPosition() &&
+              rawProv.getTiles().size() == 9u &&
+              highZoomRaw.getTiles().size() == 9u,
+          "independent low/high zoom providers must both keep full 3x3 tiles");
+
+  // Large Raw brush at 3% zoom clips to viewport instead of dropping everything.
+  Services::BrushSettingsService bigSettings;
+  bigSettings.setStandardSize(10); // 21x21
+  bigSettings.setBrushShape(Services::BrushShape::Square);
+  RawBrushPreviewProvider bigRaw(202u, 0u, &bigSettings, &map, &reg,
+                                 &fx.client_data);
+  const ViewportTileBounds tightVp{
+      .min_x = anchor.x - 1, .min_y = anchor.y - 1,
+      .max_x = anchor.x + 1, .max_y = anchor.y + 1};
+  const auto bigTier = Core::RenderLodPolicy::resolvePreviewTier(
+      0.03f, bigRaw.getEstimatedTileCount(), bigRaw.getEstimatedChunkCount());
+  require(bigTier == Core::PreviewDetailTier::ViewportSpriteLod,
+          "large brush at 3% zoom must resolve to ViewportSpriteLod");
+  bigRaw.updateFrameContext(
+      {.viewport_bounds = tightVp, .detail_tier = bigTier, .has_viewport = true});
+  bigRaw.updateCursorPosition(anchor);
+  bigRaw.prepare();
+  require(!bigRaw.getTiles().empty() && bigRaw.getTiles().size() < 21u * 21u,
+          "large brush at 3% zoom must clip to viewport while keeping visible tiles");
+
+  // Verify PreviewOverlay::render() executes the erase-mask pass (previously
+  // gated behind !skipSpritesForLod) at 21%/20%/17%/10%/3% zoom in both Classic
+  // and Modern modes, and safely rejects non-positive/NaN/Inf zoom.
+  // Keep zone_color == 0 and no special indicators so verts > 0 strictly proves
+  // renderEraseMaskPass() ran without masking from renderSpecialOverlaysPass().
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
+  Rendering::OverlaySpriteCache dummyCache(std::shared_ptr<IO::ISpriteSource>{});
+  PreviewTileData overlayTile(0, 0, 0);
+  overlayTile.addItem(101u, 0, 0.0f, std::nullopt, PreviewItemRole::Primary);
+  overlayTile.is_erase_preview = true;
+  overlayTile.zone_color = 0u;
+  const std::vector<PreviewTileData> overlayTiles{overlayTile};
+
+  auto measureOverlayVerts = [&](float zoom, Core::HighlightMode mode) -> int {
+    int verts = 0;
+    TestHarness::runImGuiFrame([&]() {
+      ImDrawList *dl = ImGui::GetForegroundDrawList();
+      const int before = dl->VtxBuffer.Size;
+      Core::HighlightSettings hs{};
+      hs.mode = mode;
+      hs.modern_pulse = false;
+      Presentation::PreviewOverlay overlay;
+      Presentation::PreviewRenderRequest req{};
+      req.drawList = dl;
+      req.clientData = &fx.client_data;
+      req.spriteCache = &dummyCache;
+      req.tiles = &overlayTiles;
+      req.anchorWorldPos = anchor;
+      req.cameraPos =
+          glm::vec2(static_cast<float>(anchor.x), static_cast<float>(anchor.y));
+      req.viewportPos = glm::vec2(0.0f, 0.0f);
+      req.viewportSize = glm::vec2(640.0f, 480.0f);
+      req.zoom = zoom;
+      req.style = PreviewStyle::Outline;
+      req.map = &map;
+      req.currentFloor = static_cast<int>(anchor.z);
+      req.previewRevision = 1u;
+      req.providerId = 1u;
+      req.highlightSettings = &hs;
+      req.detailTier = Core::RenderLodPolicy::resolvePreviewTier(zoom, 1u, 1u);
+      overlay.render(req);
+      verts = dl->VtxBuffer.Size - before;
+    });
+    return verts;
+  };
+
+  for (const Core::HighlightMode mode :
+       {Core::HighlightMode::Classic, Core::HighlightMode::Modern}) {
+    for (const float zoom : lowZooms) {
+      require(measureOverlayVerts(zoom, mode) > 0,
+              "PreviewOverlay must keep erase/overlay passes active at low zoom");
+    }
+    for (const float badZoom :
+         {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(),
+          std::numeric_limits<float>::infinity()}) {
+      require(measureOverlayVerts(badZoom, mode) == 0,
+              "PreviewOverlay must reject non-positive/NaN/Inf zoom safely");
+    }
+  }
+}
+
 } // namespace
 
 TME_TEST_MAIN(WysiwygPreviewTests) {
@@ -735,6 +928,7 @@ TME_TEST_MAIN(WysiwygPreviewTests) {
     testHybridCapsAndMetadataOnlyBypass();
     testUnifiedSilhouetteMaskWithOverridesVoidRoofAndDelete();
     testCreatureHudAndMissingGroundOverrideBehavior();
+    testLowZoomPreviewPreservesTilesAndOverlayPasses();
     std::cout << "WysiwygPreviewTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

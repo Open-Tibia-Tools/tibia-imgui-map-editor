@@ -331,10 +331,6 @@ void RawBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
   if (cursor != anchor_) {
     anchor_ = cursor;
-    if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod &&
-        customPositions_.empty()) {
-      return;
-    }
     if (frameCtx_.detail_tier == Core::PreviewDetailTier::ViewportSpriteLod ||
         isCursorDependent()) {
       needsRegen_ = true;
@@ -474,11 +470,6 @@ void RawBrushPreviewProvider::buildPreview() {
   }
 
   ensureFootprintMaskBuilt();
-  if (frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
-    cachedOffsetCount_ = cachedFootprintMask_.tileCount();
-    bounds_ = boundsFromTileMask(cachedFootprintMask_);
-    return;
-  }
 
   static constexpr std::array<std::pair<int, int>, 1> kSingleOffset{{{0, 0}}};
   std::vector<std::pair<int, int>> customOffsets;

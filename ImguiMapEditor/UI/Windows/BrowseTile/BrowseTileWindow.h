@@ -88,6 +88,8 @@ public:
     bool can_open_properties = false;
     bool can_pick_teleport = false;
     bool can_add_container_item = false;
+    bool read_only = false;
+    bool registries_busy = false;
     std::function<void(const FrameAction &)> on_action;
   };
 

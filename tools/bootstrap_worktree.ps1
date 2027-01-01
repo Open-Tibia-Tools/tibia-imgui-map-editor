@@ -111,7 +111,6 @@ if ($ccachePath) {
     $env:CCACHE_BASEDIR = $RepoRoot
     $env:CCACHE_NOHASHDIR = "1"
     $env:CCACHE_COMPRESS = "1"
-    $env:CCACHE_DEPEND = "1"
     $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
     $env:CCACHE_COMPILERCHECK = "content"
     if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = "10G" }
@@ -149,7 +148,10 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 if (-not (Test-Path $vswhere)) {
     throw "vswhere.exe not found at $vswhere"
 }
-$vsPath = & $vswhere -latest -products * -property installationPath
+$vsPath = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+if (-not $vsPath) {
+    $vsPath = (& $vswhere -all -prerelease -latest -products * -property installationPath | Select-Object -First 1)
+}
 if (-not $vsPath) {
     throw "Visual Studio installation not found."
 }
@@ -212,6 +214,25 @@ if (Test-Path $ccJsonSrc) {
 }
 
 if ($BuildCore -and -not $ConfigureOnly) {
+    if ($ccachePath) {
+        $rulesNinja = Join-Path $BuildPath "CMakeFiles\rules.ninja"
+        $msvcDepPrefix = $null
+        if (Test-Path $rulesNinja) {
+            foreach ($line in Get-Content -LiteralPath $rulesNinja -TotalCount 40) {
+                if ($line -match '^\s*msvc_deps_prefix\s*=\s*(.+?)\s*$') {
+                    $msvcDepPrefix = $Matches[1].Trim()
+                    break
+                }
+            }
+        }
+        if ($msvcDepPrefix) {
+            $env:CCACHE_MSVC_DEP_PREFIX = $msvcDepPrefix
+            $env:CCACHE_DEPEND = "1"
+        } else {
+            Remove-Item Env:CCACHE_MSVC_DEP_PREFIX -ErrorAction SilentlyContinue
+            Remove-Item Env:CCACHE_DEPEND -ErrorAction SilentlyContinue
+        }
+    }
     $jobs = if ($env:TME_BUILD_JOBS -and ($env:TME_BUILD_JOBS -as [int]) -gt 0 -and -not $PSBoundParameters.ContainsKey("MaxParallelJobs")) {
         [int]$env:TME_BUILD_JOBS
     } else {

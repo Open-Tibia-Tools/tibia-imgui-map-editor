@@ -257,20 +257,26 @@ bool EntityPropertiesController::syncWithMapEpoch(const ProcessContext &ctx) {
 }
 
 void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
-  container_pick_.syncOpenState(open_, ctx.active_session_id,
-                                ctx.find_item_dialog);
+  if (!ctx.read_only) {
+    container_pick_.syncOpenState(open_, ctx.active_session_id,
+                                  ctx.find_item_dialog);
+  }
   if (!open_) {
     return;
   }
   if (!ctx.window || !ctx.document || !ctx.document->getMap() ||
       ctx.active_session_id != session_id_) {
-    cancel(ctx.window, ctx.find_item_dialog);
+    if (!ctx.read_only) {
+      cancel(ctx.window, ctx.find_item_dialog);
+    }
     return;
   }
-  bindSessionFromProcess(ctx);
-  if (std::exchange(pending_window_focus_, false)) ctx.window->requestFocus();
-  if (!syncWithMapEpoch(ctx)) {
-    return;
+  if (!ctx.read_only) {
+    bindSessionFromProcess(ctx);
+    if (std::exchange(pending_window_focus_, false)) ctx.window->requestFocus();
+    if (!syncWithMapEpoch(ctx)) {
+      return;
+    }
   }
 
   const bool has_tp_provider =
@@ -285,16 +291,18 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
           has_tp_provider ? &ctx.teleport_preview_provider : nullptr,
       .max_spawn_radius = ctx.max_spawn_radius,
       .teleport_picking_active = isPickingTeleportDestination(),
-      .suppress_escape_close = teleport_pick_.consumeSuppressEscape(),
+      .suppress_escape_close =
+          ctx.read_only || teleport_pick_.consumeSuppressEscape(),
       .use_large_container_icons =
           ctx.app_settings ? ctx.app_settings->useLargeContainerIcons : true,
-      .modal_popup_open = hasPendingWarning() || pending_external_conflict_ ||
-                          switch_choice_pending_,
+      .modal_popup_open = ctx.read_only || hasPendingWarning() ||
+                          pending_external_conflict_ || switch_choice_pending_,
       .has_unsaved_changes = unsaved,
   };
   model_.populateRenderContext(*ctx.document->getMap(), win_ctx);
 
-  if (const auto action = ctx.window->render(win_ctx); action.hasAction()) {
+  const auto action = ctx.window->render(win_ctx);
+  if (!ctx.read_only && action.hasAction()) {
     handleWindowAction(action, ctx);
   }
 }

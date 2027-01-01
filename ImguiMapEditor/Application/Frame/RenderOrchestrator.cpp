@@ -300,75 +300,85 @@ void RenderOrchestrator::renderEditorState(
   auto *app_settings = sr ? &sr->getAppSettings() : nullptr;
   auto *view_settings = sr ? &sr->getViewSettings() : nullptr;
   const auto *technical_items = sr ? &sr->getTechnicalItems() : nullptr;
+  const bool registries_busy =
+      op_running && ctx.operation_coordinator &&
+      ctx.operation_coordinator->locksClientRegistries();
 
   if (ui && ui->ribbon_controller) {
     ImGui::BeginDisabled(top_modal_active);
-    ui->ribbon_controller->Render(op_running);
+    ui->ribbon_controller->Render(registries_busy);
     ImGui::EndDisabled();
-  }
-  if (op_running) {
-    return;
   }
 
   ImGui::BeginDisabled(top_modal_active);
 
   auto *current_map = session ? session->getMap() : nullptr;
   const auto *client_data =
-      ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+      (registries_busy || !ctx.version_manager)
+          ? nullptr
+          : ctx.version_manager->getClientData();
   auto *sprite_manager =
-      ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
+      (registries_busy || !ctx.version_manager)
+          ? nullptr
+          : ctx.version_manager->getSpriteManager();
 
   if (current_map && ui) {
     if (ui->map_panel && ui->minimap_window && view_settings) {
-      const auto cam_pos = ui->map_panel->getCameraPosition();
-      const auto vp_size = ui->map_panel->getViewportSize();
-      const float zoom = std::max(0.01f, ui->map_panel->getZoom());
-      const int16_t cam_floor = ui->map_panel->getCurrentFloor();
-      const float offset_tiles =
-          Core::FloorIterator::getFloorOffset(cam_floor, cam_floor) /
-          Config::Rendering::TILE_SIZE;
-      ui->minimap_window->syncWithCamera(
-          cam_pos.x + offset_tiles, cam_pos.y + offset_tiles, cam_floor,
-          vp_size.x / (Config::Rendering::TILE_SIZE * zoom),
-          vp_size.y / (Config::Rendering::TILE_SIZE * zoom));
-      ui->minimap_window->setViewSettings(view_settings);
+      if (!registries_busy) {
+        const auto cam_pos = ui->map_panel->getCameraPosition();
+        const auto vp_size = ui->map_panel->getViewportSize();
+        const float zoom = std::max(0.01f, ui->map_panel->getZoom());
+        const int16_t cam_floor = ui->map_panel->getCurrentFloor();
+        const float offset_tiles =
+            Core::FloorIterator::getFloorOffset(cam_floor, cam_floor) /
+            Config::Rendering::TILE_SIZE;
+        ui->minimap_window->syncWithCamera(
+            cam_pos.x + offset_tiles, cam_pos.y + offset_tiles, cam_floor,
+            vp_size.x / (Config::Rendering::TILE_SIZE * zoom),
+            vp_size.y / (Config::Rendering::TILE_SIZE * zoom));
+        ui->minimap_window->setViewSettings(view_settings);
+      }
       ui->minimap_window->render(&view_settings->show_minimap_window);
     }
 
-    PropertiesWiring::processBrowseTileFrame(ctx, session);
+    PropertiesWiring::processBrowseTileFrame(ctx, session, op_running,
+                                             registries_busy);
 
     if (ui->palette_window_manager) {
-      ui->palette_window_manager->renderAllWindows();
+      ui->palette_window_manager->renderAllWindows(registries_busy);
     }
     if (ui->brush_settings_panel && view_settings) {
-      ui->brush_settings_panel->render(&view_settings->show_brush_settings);
+      ui->brush_settings_panel->render(&view_settings->show_brush_settings,
+                                       registries_busy);
     }
   }
 
-  if (session && client_data) {
+  if (session && (client_data || registries_busy)) {
     if (ui && ui->search_results_panel) {
       const UI::Panels::SearchResultsPanelRenderContext panel_ctx{
-          .state = &session->getSearchState(),
+          .state = registries_busy ? nullptr : &session->getSearchState(),
           .client_data = client_data,
           .sprite_manager = sprite_manager,
-          .technical_items = technical_items,
+          .technical_items = registries_busy ? nullptr : technical_items,
           .current_mutation_epoch = session->getMapMutationEpoch(),
           .animation_mode = app_settings ? app_settings->uiAnimationMode
                                          : UiAnimationMode::OnHover,
           .elapsed_ms = ui_elapsed_ms,
       };
       const auto action = ui->search_results_panel->render(panel_ctx);
-      if (!ui->search_results_panel->isOpen() &&
-          session->getSearchPulseTarget().active) {
-        session->dismissSearchCanvasPulse();
-      }
-      if (!std::holds_alternative<std::monostate>(action) &&
-          ctx.search_mediator) {
-        ctx.search_mediator->handleSearchResultsAction(action);
+      if (!op_running) {
+        if (!ui->search_results_panel->isOpen() &&
+            session->getSearchPulseTarget().active) {
+          session->dismissSearchCanvasPulse();
+        }
+        if (!std::holds_alternative<std::monostate>(action) &&
+            ctx.search_mediator) {
+          ctx.search_mediator->handleSearchResultsAction(action);
+        }
       }
     }
 
-    if (ctx.dialogs) {
+    if (ctx.dialogs && !registries_busy) {
       const UI::Dialogs::FindItemDialogRenderContext find_ctx{
           .client_data = client_data,
           .sprite_manager = sprite_manager,
@@ -382,30 +392,34 @@ void RenderOrchestrator::renderEditorState(
           .app_settings = app_settings,
       };
       auto result = ctx.dialogs->find_item.render(find_ctx);
-      if (ctx.dialogs->find_item.consumeSettingsDirty() && sr) {
-        sr->save();
-      }
-      if (!std::holds_alternative<std::monostate>(result)) {
-        if (ctx.dialogs->entity_properties_controller.ownsFindItemPicker()) {
-          (void)ctx.dialogs->entity_properties_controller.handleFindItemResult(
-              result,
-              PropertiesWiring::buildEntityProcessContext(ctx, session,
-                                                          anim_ticks));
-        } else if (ctx.search_mediator) {
-          ctx.search_mediator->handleFindItemResult(std::move(result));
+      if (!op_running) {
+        if (ctx.dialogs->find_item.consumeSettingsDirty() && sr) {
+          sr->save();
+        }
+        if (!std::holds_alternative<std::monostate>(result)) {
+          if (ctx.dialogs->entity_properties_controller.ownsFindItemPicker()) {
+            (void)ctx.dialogs->entity_properties_controller
+                .handleFindItemResult(
+                    result,
+                    PropertiesWiring::buildEntityProcessContext(ctx, session,
+                                                                anim_ticks));
+          } else if (ctx.search_mediator) {
+            ctx.search_mediator->handleFindItemResult(std::move(result));
+          }
         }
       }
     }
-  } else if (ctx.dialogs && ctx.dialogs->find_item.isOpen()) {
+  } else if (!registries_busy && ctx.dialogs &&
+             ctx.dialogs->find_item.isOpen()) {
     ctx.dialogs->find_item.close(app_settings);
     if (ctx.dialogs->find_item.consumeSettingsDirty() && sr) {
       sr->save();
     }
   }
 
-  if (ctx.replace_mediator) {
+  if (ctx.replace_mediator && !registries_busy) {
     ctx.replace_mediator->renderEditorWindow(session, client_data,
-                                             sprite_manager);
+                                             sprite_manager, op_running);
   }
   ImGui::EndDisabled();
 }
@@ -423,10 +437,17 @@ void RenderOrchestrator::renderDialogs(
   auto *config = sr ? &sr->getConfig() : nullptr;
   auto *active =
       ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+  const bool registries_busy =
+      op_running && ctx.operation_coordinator &&
+      ctx.operation_coordinator->locksClientRegistries();
   const auto *client_data =
-      ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+      (registries_busy || !ctx.version_manager)
+          ? nullptr
+          : ctx.version_manager->getClientData();
   auto *sprite_manager =
-      ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
+      (registries_busy || !ctx.version_manager)
+          ? nullptr
+          : ctx.version_manager->getSpriteManager();
   const auto *client_version =
       ctx.version_manager ? ctx.version_manager->getLoadedClientSnapshot()
                           : nullptr;
@@ -530,22 +551,27 @@ void RenderOrchestrator::renderDialogs(
     }
   }
 
-  if (!op_running) {
-    PropertiesWiring::processDialogsFrame(ctx, active, anim_ticks);
-    dialogs.set_outfit.render(client_data, sprite_manager);
+  if (!registries_busy) {
+    PropertiesWiring::processDialogsFrame(ctx, active, anim_ticks,
+                                          /*read_only=*/op_running);
+    dialogs.set_outfit.render(client_data, sprite_manager, op_running);
 
-    dialogs.bulk_spawn_controller.processFrame(
-        Presentation::BulkSpawnDialogController::ProcessContext{
-            .dialog = &dialogs.bulk_spawn_value,
-            .document = active,
-            .history = active,
-            .active_session_id = active ? active->getID() : 0u,
-            .show_notifications = true,
-            .feedback = ctx.feedback_service,
-        });
+    if (!op_running) {
+      dialogs.bulk_spawn_controller.processFrame(
+          Presentation::BulkSpawnDialogController::ProcessContext{
+              .dialog = &dialogs.bulk_spawn_value,
+              .document = active,
+              .history = active,
+              .active_session_id = active ? active->getID() : 0u,
+              .show_notifications = true,
+              .feedback = ctx.feedback_service,
+          });
+    } else {
+      (void)dialogs.bulk_spawn_value.render();
+    }
 
     if (!active || !active->getMap()) {
-      if (dialogs.spawn_validator_dialog.isOpen()) {
+      if (!op_running && dialogs.spawn_validator_dialog.isOpen()) {
         dialogs.spawn_validator_dialog.detachMap();
         dialogs.spawn_validator_dialog.close();
       }
@@ -553,56 +579,78 @@ void RenderOrchestrator::renderDialogs(
       const auto active_sid = active->getID();
       UI::SpawnValidatorDialog::Context sv_ctx{
           .map = active->getMap(),
-          .history = &active->getHistoryManager(),
+          .history = op_running ? nullptr : &active->getHistoryManager(),
           .client_data = client_data,
           .session_id = active_sid,
-          .feedback_sink = ctx.feedback_service,
+          .read_only = op_running,
+          .feedback_sink = op_running ? nullptr : ctx.feedback_service,
           .on_jump_to_pos =
-              [mp = ui ? ui->map_panel.get() : nullptr](
-                  const Domain::Position &pos) {
-                if (mp) {
-                  mp->centerOnTile(pos);
-                }
-              },
-          .on_edit_spawn = [&ctx](Domain::Spawn *spawn,
-                                  const Domain::Position &pos) {
-            if (!spawn) return;
-            (void)PropertiesWiring::openEntityProperties(
-                ctx,
-                Services::Properties::PropertyTarget{
-                    .kind = Services::Properties::PropertyTargetKind::Spawn,
-                    .pos = pos,
-                    .instance_id = spawn->getInstanceId(),
-                });
-          },
-          .on_edit_creature = [&ctx](Domain::Creature *creature,
-                                     const std::string & /*name*/,
-                                     const Domain::Position &pos) {
-            if (!creature) return;
-            (void)PropertiesWiring::openEntityProperties(
-                ctx,
-                Services::Properties::PropertyTarget{
-                    .kind = Services::Properties::PropertyTargetKind::Creature,
-                    .pos = pos,
-                    .instance_id = creature->getInstanceId(),
-                });
-          },
+              op_running
+                  ? std::function<void(const Domain::Position &)>{}
+                  : std::function<void(const Domain::Position &)>(
+                        [mp = ui ? ui->map_panel.get() : nullptr](
+                            const Domain::Position &pos) {
+                          if (mp) {
+                            mp->centerOnTile(pos);
+                          }
+                        }),
+          .on_edit_spawn =
+              op_running
+                  ? std::function<void(Domain::Spawn *,
+                                       const Domain::Position &)>{}
+                  : std::function<void(Domain::Spawn *,
+                                       const Domain::Position &)>(
+                        [&ctx](Domain::Spawn *spawn,
+                               const Domain::Position &pos) {
+                          if (!spawn) return;
+                          (void)PropertiesWiring::openEntityProperties(
+                              ctx,
+                              Services::Properties::PropertyTarget{
+                                  .kind = Services::Properties::
+                                      PropertyTargetKind::Spawn,
+                                  .pos = pos,
+                                  .instance_id = spawn->getInstanceId(),
+                              });
+                        }),
+          .on_edit_creature =
+              op_running
+                  ? std::function<void(Domain::Creature *, const std::string &,
+                                       const Domain::Position &)>{}
+                  : std::function<void(Domain::Creature *, const std::string &,
+                                       const Domain::Position &)>(
+                        [&ctx](Domain::Creature *creature,
+                               const std::string & /*name*/,
+                               const Domain::Position &pos) {
+                          if (!creature) return;
+                          (void)PropertiesWiring::openEntityProperties(
+                              ctx,
+                              Services::Properties::PropertyTarget{
+                                  .kind = Services::Properties::
+                                      PropertyTargetKind::Creature,
+                                  .pos = pos,
+                                  .instance_id = creature->getInstanceId(),
+                              });
+                        }),
           .on_tiles_mutated =
-              [tabs = ctx.tab_manager,
-               active_sid](std::span<const Domain::Position> positions) {
-                if (!tabs || positions.empty()) {
-                  return;
-                }
-                if (auto *live = tabs->findSessionById(active_sid)) {
-                  live->notifyTilesMutated(positions);
-                }
-              },
+              op_running
+                  ? std::function<void(std::span<const Domain::Position>)>{}
+                  : std::function<void(std::span<const Domain::Position>)>(
+                        [tabs = ctx.tab_manager, active_sid](
+                            std::span<const Domain::Position> positions) {
+                          if (!tabs || positions.empty()) {
+                            return;
+                          }
+                          if (auto *live = tabs->findSessionById(active_sid)) {
+                            live->notifyTilesMutated(positions);
+                          }
+                        }),
       };
       dialogs.spawn_validator_dialog.render(sv_ctx);
     }
 
     if (ctx.replace_mediator) {
-      ctx.replace_mediator->renderModals(active, client_data, sprite_manager);
+      ctx.replace_mediator->renderModals(active, client_data, sprite_manager,
+                                         op_running);
     }
 
     dialogs.map_parity_validator_controller.render();

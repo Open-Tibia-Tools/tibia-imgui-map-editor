@@ -3,7 +3,6 @@
 #include "Brushes/BrushController.h"
 #include "Core/IEditorSessionView.h"
 #include "Core/IMapInputHandler.h"
-#include "Core/RenderLodPolicy.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -156,10 +155,7 @@ PreviewOverlayRequest MapPanelOverlayBuilder::buildPreviewOverlayRequest(
       modern_active_non_erase_stroke
           ? std::optional<Services::Preview::PreviewFootprintMaskView>{}
           : preview_service.getFootprintMask();
-  const bool skip_hover_tiles =
-      modern_active_non_erase_stroke ||
-      (frame_ctx.detail_tier == Core::PreviewDetailTier::FootprintMaskLod &&
-       footprint_mask.has_value());
+  const bool skip_hover_tiles = modern_active_non_erase_stroke;
   if (!skip_hover_tiles) {
     preview_service.prepare();
   }

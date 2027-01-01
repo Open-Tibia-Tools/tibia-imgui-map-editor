@@ -133,7 +133,7 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
 
     const bool any_popup_now =
         ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-    if (!hasBrowseFieldAction(action) &&
+    if (!ctx.read_only && !hasBrowseFieldAction(action) &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
         !ImGui::IsAnyItemActive() && !popup_was_open && !any_popup_now) {
       if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !had_popup_open_last_frame_) {
@@ -146,6 +146,9 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
   }
   ImGui::End();
 
+  if (ctx.read_only) {
+    return std::monostate{};
+  }
   if (!open_flag && !hasBrowseFieldAction(action)) {
     action = BrowseFieldCloseAction{};
   }

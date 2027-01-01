@@ -424,7 +424,9 @@ void PropertiesWiring::flushBrowseTileEdit(const AppWiringContext &ctx,
 }
 
 void PropertiesWiring::processBrowseTileFrame(const AppWiringContext &ctx,
-                                              AppLogic::EditorSession *active) {
+                                              AppLogic::EditorSession *active,
+                                              bool op_running,
+                                              bool registries_busy) {
   auto *browse_tile = ctx.ui ? ctx.ui->browse_tile_window.get() : nullptr;
   if (!ctx.dialogs || !browse_tile) {
     return;
@@ -438,14 +440,18 @@ void PropertiesWiring::processBrowseTileFrame(const AppWiringContext &ctx,
           .window = browse_tile,
           .document = active,
           .history = active,
-          .client_data = resolveClientData(ctx, active),
-          .sprite_manager = ctx.version_manager
+          .client_data =
+              registries_busy ? nullptr : resolveClientData(ctx, active),
+          .sprite_manager = (!registries_busy && ctx.version_manager)
                                 ? ctx.version_manager->getSpriteManager()
                                 : nullptr,
-          .technical_items = sr ? &sr->getTechnicalItems() : nullptr,
-          .brushes = resolveBrushRegistry(ctx),
-          .mutable_brushes = resolveMutableBrushRegistry(ctx),
-          .brush_controller = resolveBrushController(ctx),
+          .technical_items =
+              (!registries_busy && sr) ? &sr->getTechnicalItems() : nullptr,
+          .brushes = registries_busy ? nullptr : resolveBrushRegistry(ctx),
+          .mutable_brushes =
+              registries_busy ? nullptr : resolveMutableBrushRegistry(ctx),
+          .brush_controller =
+              registries_busy ? nullptr : resolveBrushController(ctx),
           .app_settings = app_settings,
           .view_settings = view_settings,
           .selection_settings =
@@ -491,29 +497,38 @@ void PropertiesWiring::processBrowseTileFrame(const AppWiringContext &ctx,
                     action, buildContextMenuDispatchContext(ctx, *active));
               },
           .show_notifications = true,
+          .read_only = op_running,
+          .registries_busy = registries_busy,
           .feedback = ctx.feedback_service,
       });
 }
 
 void PropertiesWiring::processDialogsFrame(
     const AppWiringContext &ctx, AppLogic::EditorSession *active,
-    const Rendering::AnimationTicks *anim_ticks) {
+    const Rendering::AnimationTicks *anim_ticks, bool read_only) {
   if (!ctx.dialogs) {
     return;
   }
 
-  ctx.dialogs->map_properties_controller.processFrame(
-      Presentation::MapPropertiesController::ProcessContext{
-          .dialog = &ctx.dialogs->map_properties,
-          .document = active,
-          .history = active,
-          .active_session_id = active ? active->getID() : 0u,
-          .show_notifications = true,
-          .feedback = ctx.feedback_service,
-      });
+  if (read_only) {
+    if (ctx.dialogs->map_properties.isOpen()) {
+      (void)ctx.dialogs->map_properties.render(/*modal_popup_open=*/true);
+    }
+  } else {
+    ctx.dialogs->map_properties_controller.processFrame(
+        Presentation::MapPropertiesController::ProcessContext{
+            .dialog = &ctx.dialogs->map_properties,
+            .document = active,
+            .history = active,
+            .active_session_id = active ? active->getID() : 0u,
+            .show_notifications = true,
+            .feedback = ctx.feedback_service,
+        });
+  }
 
-  ctx.dialogs->entity_properties_controller.processFrame(
-      buildEntityProcessContext(ctx, active, anim_ticks));
+  auto entity_ctx = buildEntityProcessContext(ctx, active, anim_ticks);
+  entity_ctx.read_only = read_only;
+  ctx.dialogs->entity_properties_controller.processFrame(entity_ctx);
 
   auto *sr = ctx.settings_registry;
   ctx.dialogs->browse_field_controller.processFrame(
@@ -542,6 +557,7 @@ void PropertiesWiring::processDialogsFrame(
                     action, buildContextMenuDispatchContext(ctx, *active));
               },
           .show_notifications = true,
+          .read_only = read_only,
           .feedback = ctx.feedback_service,
       });
 }

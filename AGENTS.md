@@ -6,11 +6,12 @@ Subdirectory rules: [Rendering/AGENTS.md](ImguiMapEditor/Rendering/AGENTS.md), [
 
 ## 1. Core Rules
 
+- **Zero Workarounds & Zero Technical Debt (non-negotiable)**: workarounds, symptom-masking guards, shadow booleans, dead enum/fallback branches, dual sources of truth, and "temporary" band-aids are strictly forbidden. When a bug, regression, or feature gap originates from underlying technical debt, refactor the root cause and eliminate the debt outright rather than patching around it. Reviewers treat violations as blocking `[P0]`/`[P1]` `REQUEST CHANGES` / `FAIL` findings.
 - **No business logic in `Application.cpp`**: composition root and main-loop wiring only.
 - **DRY**: check `Utils/`, `UI/Utils/`, `Rendering/Utils/`, and existing services before writing helpers.
 - **No singletons/globals**: inject dependencies explicitly via constructors or designated-initializer `Context` structs (non-owning refs/ptrs).
 - **~750-line soft guideline**: treat ~750 lines/file and ~150 lines/function (target 40-80) as **soft guidelines**. Extract collaborators when responsibilities mix; never split one class across `Foo2.cpp` (`check_arch.py` warns only).
-- **Review-ready (`arch-code-reviewer`)**: no hacks, shadow booleans, `if (newSvc) ... else legacy` fallbacks, dead code, unused `#include`s, changelog comments, or tautological tests. Design for the **3-month rule** (traits/polymorphism/tables, not shotgun surgery).
+- **Review-ready (`arch-code-reviewer`)**: no dead code, unused `#include`s, changelog comments, `if (newSvc) ... else legacy` fallbacks, or tautological tests. Design for the **3-month rule** (traits/polymorphism/tables, not shotgun surgery).
 - **Plan-then-apply & preview parity**: `AutoborderEngine::planInto(...)` emits a pure `TileDiffList` using `AutoborderScratch` without mutating `ChunkedMap`, shared by `applyPlannedIntentWithHistory()` and `AutoborderBrushPreviewProvider`. Deterministic seeds come from `PreviewService::getCurrentSeed()`.
 - **Single item-metadata source**: only `Services::ItemDefinitionResolver` merges OTB/SRV/DAT/XML into `Domain::ItemDefinitionStore`. Callers never branch on origin.
 - **Generated files (never hand-edit)**: `Services/Brushes/*LookupTable.inc` (`tools/generate_lookup_tables.py --check`); `shaders/compiled/**` and `Rendering/Resources/ShaderMetadata.h` (`tools/compile_shaders.py --check`).

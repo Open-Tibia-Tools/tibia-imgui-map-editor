@@ -514,13 +514,15 @@ void PaletteWindow::applyRenderAction(const PaletteWindowRenderAction &action) {
   }
 }
 
-bool PaletteWindow::render() {
+bool PaletteWindow::render(bool registries_busy) {
   if (!initialized_) {
     return true;
   }
   if (!visible_) {
-    renderer_.renderHardcodedModals(instanceId_, hardcodedPalettes_,
-                                    hardcodedCtx_);
+    if (!registries_busy) {
+      renderer_.renderHardcodedModals(instanceId_, hardcodedPalettes_,
+                                      hardcodedCtx_);
+    }
     return true;
   }
 
@@ -534,6 +536,13 @@ bool PaletteWindow::render() {
   const std::string title = renderer_.formatWindowTitle(
       instanceId_, activeDynamicName_, activeHardcodedId_,
       findHardcoded(activeHardcodedId_));
+  if (registries_busy) {
+    // Keep the dock node mounted using the canonical window title without
+    // reading cleared BrushRegistry/TilesetService/ClientDataService state.
+    ImGui::Begin(title.c_str(), &windowOpen);
+    ImGui::End();
+    return true;
+  }
   if (ImGui::Begin(title.c_str(), &windowOpen)) {
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
       wasFocusedThisFrame_ = true;

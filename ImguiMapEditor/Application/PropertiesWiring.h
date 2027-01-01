@@ -71,11 +71,14 @@ public:
                                   AppLogic::EditorSession &active);
 
   static void processBrowseTileFrame(const AppWiringContext &ctx,
-                                     AppLogic::EditorSession *active);
+                                     AppLogic::EditorSession *active,
+                                     bool op_running = false,
+                                     bool registries_busy = false);
 
   static void processDialogsFrame(
       const AppWiringContext &ctx, AppLogic::EditorSession *active,
-      const Rendering::AnimationTicks *anim_ticks = nullptr);
+      const Rendering::AnimationTicks *anim_ticks = nullptr,
+      bool read_only = false);
 };
 
 } // namespace MapEditor

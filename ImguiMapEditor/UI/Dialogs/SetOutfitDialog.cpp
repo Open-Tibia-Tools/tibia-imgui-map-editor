@@ -57,13 +57,16 @@ void SetOutfitDialog::close() {
 }
 
 void SetOutfitDialog::render(const Services::ClientDataService *client_data,
-                             Services::SpriteManager *sprite_manager) {
+                             Services::SpriteManager *sprite_manager,
+                             bool read_only) {
   if (!is_open_) {
     should_open_ = false;
     return;
   }
   if (!client_data) {
-    close();
+    if (!read_only) {
+      close();
+    }
     return;
   }
 
@@ -83,11 +86,14 @@ void SetOutfitDialog::render(const Services::ClientDataService *client_data,
                                       ImGuiWindowFlags_NoDocking |
                                       ImGuiWindowFlags_NoSavedSettings;
   if (ImGui::Begin(kModalId, &window_open, kFlags)) {
-    const bool esc = escape_guard_.consumeEscapeIfSafe(ImGui::IsWindowAppearing());
-    if (!window_open || esc) {
-      close();
-      ImGui::End();
-      return;
+    if (!read_only) {
+      const bool esc =
+          escape_guard_.consumeEscapeIfSafe(ImGui::IsWindowAppearing());
+      if (!window_open || esc) {
+        close();
+        ImGui::End();
+        return;
+      }
     }
 
     const float body_h = std::max(
@@ -114,7 +120,7 @@ void SetOutfitDialog::render(const Services::ClientDataService *client_data,
   }
   ImGui::End();
 
-  if (!window_open) {
+  if (!read_only && !window_open) {
     close();
   }
 }

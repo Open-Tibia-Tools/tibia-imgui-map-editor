@@ -47,11 +47,15 @@ jobs:
             wayland-protocols \
             libxkbcommon-dev \
             libdecor-0-dev \
+            libegl-dev \
+            libgl-dev \
             libvulkan-dev \
             libdbus-1-dev \
             libx11-dev \
             libxext-dev \
+            libxfixes-dev \
             libxrandr-dev \
+            libxrender-dev \
             libxinerama-dev \
             libxcursor-dev \
             libxi-dev \
@@ -98,14 +102,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CCACHE_DISABLE: '1'
         run: |
-          cmake -S ImguiMapEditor -B build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-            -DTME_ENABLE_IPO=OFF \
-            -DTME_BUILD_BENCHMARKS=OFF \
-            -DTME_BUILD_GPU_TESTS=OFF
+          python3 -B tools/run_cmake_ci.py --retries 3 --build-dir build -- \
+            cmake -S ImguiMapEditor -B build -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+              -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+              -DTME_ENABLE_IPO=OFF \
+              -DTME_BUILD_BENCHMARKS=OFF \
+              -DTME_BUILD_GPU_TESTS=OFF
 
       - name: Build instrumented targets
         run: cmake --build build --parallel

@@ -55,6 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B tools/test_agy_hook.py
+          python3 -B tools/test_run_cmake_ci.py
           python3 -B .github/scripts/test_triage.py --unit
           python3 -B tools/fix_data_xml.py --check
           python3 -B tools/check_docs.py
@@ -86,6 +87,8 @@ jobs:
             wayland-protocols \
             libxkbcommon-dev \
             libdecor-0-dev \
+            libegl-dev \
+            libgl-dev \
             libvulkan-dev \
             mesa-vulkan-drivers \
             vulkan-validationlayers \
@@ -93,7 +96,9 @@ jobs:
             libdbus-1-dev \
             libx11-dev \
             libxext-dev \
+            libxfixes-dev \
             libxrandr-dev \
+            libxrender-dev \
             libxinerama-dev \
             libxcursor-dev \
             libxi-dev \
@@ -140,37 +145,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CCACHE_DISABLE: '1'
         run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if [ "${attempt}" -gt 1 ]; then
-              rm -rf build/CMakeCache.txt build/CMakeFiles
-            fi
-            log_file="$(mktemp)"
-            if cmake -S ImguiMapEditor -B build -G Ninja \
+          python3 -B tools/run_cmake_ci.py --retries 3 --build-dir build -- \
+            cmake -S ImguiMapEditor -B build -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCMAKE_BUILD_TYPE=Release \
               -DTME_BUILD_BENCHMARKS=OFF \
               -DTME_ENABLE_IPO=${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && 'ON' || 'OFF' }} \
-              -DCMAKE_INSTALL_RPATH="\$ORIGIN:\$ORIGIN/lib" \
-              -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON 2>&1 | tee "${log_file}"; then
-              rm -f "${log_file}"
-              exit 0
-            fi
-            if [ "${attempt}" -eq 3 ]; then
-              rm -f "${log_file}"
-              echo "::error::CMake configure failed after 3 attempts."
-              exit 1
-            fi
-            if ! grep -Eiq '618|timed out|connection reset|Temporary failure|502|503|504' "${log_file}"; then
-              rm -f "${log_file}"
-              echo "::error::CMake configure failed with a non-transient error; not retrying."
-              exit 1
-            fi
-            rm -f "${log_file}"
-            echo "Transient network error during CMake configure (attempt ${attempt}/3); retrying..."
-            sleep $((attempt * 10))
-          done
+              '-DCMAKE_INSTALL_RPATH=$ORIGIN:$ORIGIN/lib' \
+              -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
 
       - name: Build Tibia Map Editor
         env:
@@ -343,11 +326,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CCACHE_DISABLE: '1'
         run: |
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            if ($attempt -gt 1) {
-              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build/CMakeCache.txt, build/CMakeFiles
-            }
-            $cfgOut = @()
+          python -B tools/run_cmake_ci.py --retries 3 --build-dir build -- `
             cmake -S ImguiMapEditor -B build -G Ninja `
               -DCMAKE_BUILD_TYPE=Release `
               -DTME_BUILD_BENCHMARKS=OFF `
@@ -356,20 +335,8 @@ jobs:
               -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
               -DVCPKG_TARGET_TRIPLET=x64-windows `
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache `
-              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded 2>&1 | Tee-Object -Variable cfgOut
-            if ($LASTEXITCODE -eq 0) {
-              exit 0
-            }
-            if ($attempt -eq 3) {
-              throw "CMake configure failed after 3 attempts."
-            }
-            $combined = ($cfgOut | Out-String)
-            if ($combined -notmatch '618|timed out|connection reset|Temporary failure|502|503|504') {
-              throw "CMake configure failed with a non-transient error; not retrying."
-            }
-            Write-Warning "Transient network error during CMake configure (attempt $attempt/3); retrying..."
-            Start-Sleep -Seconds ($attempt * 10)
-          }
+              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Tibia Map Editor
         shell: pwsh

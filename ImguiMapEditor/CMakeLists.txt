@@ -294,6 +294,7 @@ set(IO_SOURCES
     IO/Otbm/OtbmFastMetaParser.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterItems.cpp
+    IO/Otbm/OtbmTileAreaWriter.cpp
     IO/Otbm/OtbmItemAttrCodec.cpp
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
@@ -335,6 +336,7 @@ set(IO_SOURCES
     IO/Readers/DatReaderV860.cpp
     IO/Readers/DatReaderV1010.cpp
     IO/Compression/GzipCodec.cpp
+    IO/Compression/ParallelGzipWriter.cpp
     IO/Protobuf/CatalogContentCodec.cpp
     IO/Protobuf/CipBmpLzma.cpp
     IO/Protobuf/AppearancesCodec.cpp

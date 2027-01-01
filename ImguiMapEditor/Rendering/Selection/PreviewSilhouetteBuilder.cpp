@@ -153,7 +153,6 @@ void PreviewSilhouetteCache::clear() noexcept {
   clip_max_y = 0;
   anchor_invariant_rigid = false;
   has_occluders = false;
-  force_perimeter_lod = false;
   result.reset();
 }
 
@@ -172,8 +171,7 @@ void PreviewSilhouetteBuilder::build(const PreviewSilhouetteRequest &req,
   const float safe_zoom = (req.zoom > 0.0f) ? req.zoom : 1.0f;
   const float tile_px = Config::Rendering::TILE_SIZE * safe_zoom;
 
-  if (req.force_perimeter_lod || effective_tiles > kMaxSpritePrimaryTiles ||
-      tile_px < kMinSpriteTilePx) {
+  if (effective_tiles > kMaxSpritePrimaryTiles || tile_px < kMinSpriteTilePx) {
     if (!req.parts.empty() || !req.solid_rects.empty() ||
         !req.erase_footprint_rects.empty() || effective_tiles > 0u) {
       out.resolution = PreviewSilhouetteResult::Resolution::PerimeterOnlyLod;
@@ -412,8 +410,7 @@ PreviewSilhouetteBuilder::updateCached(const PreviewSilhouetteRequest &req,
       cache.erase_rect_count == req.erase_footprint_rects.size() &&
       cache.mask_step == mask_step &&
       cache.anchor_invariant_rigid == req.anchor_invariant_rigid &&
-      cache.has_occluders == req.has_occluders &&
-      cache.force_perimeter_lod == req.force_perimeter_lod;
+      cache.has_occluders == req.has_occluders;
 
   // Fast path 1: Rigid-body anchor translation for Paste / Drag (0 ms CPU,
   // 0 mask rebuilds, mask.revision unchanged; only mask.origin shifts).
@@ -484,7 +481,6 @@ PreviewSilhouetteBuilder::updateCached(const PreviewSilhouetteRequest &req,
   cache.clip_max_y = req.clip_max_y;
   cache.anchor_invariant_rigid = req.anchor_invariant_rigid;
   cache.has_occluders = req.has_occluders;
-  cache.force_perimeter_lod = req.force_perimeter_lod;
   return cache.result;
 }
 

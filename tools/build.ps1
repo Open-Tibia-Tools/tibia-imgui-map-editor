@@ -31,9 +31,12 @@ if ([System.IO.Path]::IsPathRooted($BuildDir)) {
 
 if (-not (Test-Path (Join-Path $BuildPath "build.ninja")) -or $Configure) {
     Write-Host "Bootstrapping build directory via tools/bootstrap_worktree.ps1..."
-    $bootArgs = @("-BuildDir", $BuildPath, "-ConfigureOnly")
-    if ($Jobs -gt 0) { $bootArgs += @("-MaxParallelJobs", $Jobs) }
-    & (Join-Path $PSScriptRoot "bootstrap_worktree.ps1") @bootArgs
+    $bootParams = @{
+        BuildDir      = $BuildPath
+        ConfigureOnly = $true
+    }
+    if ($Jobs -gt 0) { $bootParams["MaxParallelJobs"] = $Jobs }
+    & (Join-Path $PSScriptRoot "bootstrap_worktree.ps1") @bootParams
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -43,8 +46,7 @@ if ((Test-Path $localBin) -and (($env:PATH -split ';') -notcontains $localBin)) 
 }
 if ($env:TME_NO_CCACHE -eq "1") {
     $env:CCACHE_DISABLE = "1"
-} else {
-    Remove-Item Env:CCACHE_DISABLE -ErrorAction SilentlyContinue
+} elseif ($env:CCACHE_DISABLE -ne "1") {
     if (-not $env:CCACHE_DIR) {
         $sharedCache = if ($env:TME_SHARED_CACHE) { $env:TME_SHARED_CACHE } else { Join-Path $env:LOCALAPPDATA "tme-cache" }
         $env:CCACHE_DIR = Join-Path $sharedCache "ccache"
@@ -52,21 +54,43 @@ if ($env:TME_NO_CCACHE -eq "1") {
     $env:CCACHE_BASEDIR = $RepoRoot
     $env:CCACHE_NOHASHDIR = "1"
     $env:CCACHE_COMPRESS = "1"
-    $env:CCACHE_DEPEND = "1"
     $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
     $env:CCACHE_COMPILERCHECK = "content"
     if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = "10G" }
+    $rulesNinja = Join-Path $BuildPath "CMakeFiles\rules.ninja"
+    $msvcDepPrefix = $null
+    if (Test-Path $rulesNinja) {
+        foreach ($line in Get-Content -LiteralPath $rulesNinja -TotalCount 40) {
+            if ($line -match '^\s*msvc_deps_prefix\s*=\s*(.+?)\s*$') {
+                $msvcDepPrefix = $Matches[1].Trim()
+                break
+            }
+        }
+    }
+    if ($msvcDepPrefix) {
+        $env:CCACHE_MSVC_DEP_PREFIX = $msvcDepPrefix
+        $env:CCACHE_DEPEND = "1"
+    } else {
+        Remove-Item Env:CCACHE_MSVC_DEP_PREFIX -ErrorAction SilentlyContinue
+        Remove-Item Env:CCACHE_DEPEND -ErrorAction SilentlyContinue
+    }
 }
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) {
     throw "vswhere.exe not found at $vswhere"
 }
-$vsPath = & $vswhere -latest -products * -property installationPath
+$vsPath = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+if (-not $vsPath) {
+    $vsPath = (& $vswhere -all -prerelease -latest -products * -property installationPath | Select-Object -First 1)
+}
 if (-not $vsPath) {
     throw "Visual Studio installation not found."
 }
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+if (-not (Test-Path $vcvars)) {
+    throw "vcvarsall.bat not found at $vcvars"
+}
 
 $targetList = [System.Collections.Generic.List[string]]::new()
 $addUnique = {

@@ -47,7 +47,7 @@ public:
     modeCoordinator_ = coordinator;
   }
 
-  void render(bool *p_visible = nullptr);
+  void render(bool *p_visible = nullptr, bool registries_busy = false);
 
 private:
   Services::BrushSettingsService *service_;

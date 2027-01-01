@@ -44,11 +44,15 @@ jobs:
             wayland-protocols \
             libxkbcommon-dev \
             libdecor-0-dev \
+            libegl-dev \
+            libgl-dev \
             libvulkan-dev \
             libdbus-1-dev \
             libx11-dev \
             libxext-dev \
+            libxfixes-dev \
             libxrandr-dev \
+            libxrender-dev \
             libxinerama-dev \
             libxcursor-dev \
             libxi-dev \
@@ -88,12 +92,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cmake -S ImguiMapEditor -B build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DTME_BUILD_TESTS=OFF \
-            -DTME_BUILD_BENCHMARKS=OFF
+          python3 -B tools/run_cmake_ci.py --retries 3 --build-dir build -- \
+            cmake -S ImguiMapEditor -B build -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+              -DTME_BUILD_TESTS=OFF \
+              -DTME_BUILD_BENCHMARKS=OFF
 
       - name: Run clang-tidy on modified lines
         env:

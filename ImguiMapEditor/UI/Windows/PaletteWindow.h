@@ -88,7 +88,7 @@ public:
                    const Brushes::IBrush *brush);
   void requestFocus() noexcept { focusRequested_ = true; }
 
-  bool render();
+  bool render(bool registries_busy = false);
 
   bool isVisible() const { return visible_; }
   void setVisible(bool v) { visible_ = v; }

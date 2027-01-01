@@ -180,13 +180,7 @@ parseSpawnHeader(const pugi::xml_node &spawn_node, std::string_view path_utf8,
   if (const auto attr = node.attribute("spawntime")) {
     if (const auto st = parseXmlInt64(attr); st && *st >= 1 && fitsInt32(*st)) {
       const auto value = static_cast<int32_t>(*st);
-      if (value < min_time) {
-        pushWarning(warnings,
-                    std::format("SpawnXmlReader: Creature '{}' spawntime {}s is below {} minimum ({}s) at {},{},{}",
-                                name, value, Domain::serverFamilyDisplayName(rules.server_family),
-                                min_time, spawn_pos.x, spawn_pos.y, spawn_pos.z));
-      }
-      return value;
+      return std::max(value, min_time);
     }
     pushWarning(warnings,
                 std::format("SpawnXmlReader: Creature '{}' invalid spawntime ('{}') at {},{},{} - defaulting to {}",

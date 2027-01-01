@@ -52,6 +52,7 @@ public:
     const Brushes::BrushRegistry *brushes = nullptr;
     const Brushes::BrushController *brush_controller = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
+    bool read_only = false;
   };
 
   void open(uint64_t initial_selected_instance_id = 0) noexcept {

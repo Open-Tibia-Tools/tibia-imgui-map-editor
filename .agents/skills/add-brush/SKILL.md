@@ -11,6 +11,7 @@ description: >-
 1. **Brush implementation**: add or update under `ImguiMapEditor/Brushes/Types/` implementing `IBrush` (`ImguiMapEditor/Brushes/Core/IBrush.h`: `draw`, `undraw`, `ownsItem`, `canDraw`, `getTraits`, `getPreviewDescriptor`) or inheriting `BrushBase` (`ImguiMapEditor/Brushes/Core/BrushBase.h`). Reuse `ImguiMapEditor/Brushes/Types/BrushUtils.h`.
    - Treat `~750` lines/file and `~150` lines/function as **soft guidelines**: extract cohesive collaborator classes when responsibilities mix - never split one growing class across `FooOps2.cpp`.
    - Prefer `BrushTraits` / polymorphism over adding new `BrushType` `switch` / `dynamic_cast` cascades, and stick to active **C++20** idioms (no C-style casts/arrays, owning raw pointers, `mutable` hacks, or per-frame render-loop allocations).
+   - **Zero Workarounds & Zero Technical Debt (non-negotiable)**: workarounds, symptom-masking guards, shadow booleans, dead enum/fallback branches, dual sources of truth, and "temporary" band-aids are strictly forbidden. When a brush bug or gap stems from underlying technical debt, refactor the root cause and delete the debt outright (reviewers block violations as `[P0]`/`[P1]`).
    - If introducing a new `BrushType`, update `ImguiMapEditor/Brushes/Core/IBrush.h` (currently 20 values) and `ImguiMapEditor/Brushes/Enums/BrushEnums.cpp`.
 2. **Lookup tables (if needed)**: update `tools/generate_lookup_tables.py` and run:
    ```powershell

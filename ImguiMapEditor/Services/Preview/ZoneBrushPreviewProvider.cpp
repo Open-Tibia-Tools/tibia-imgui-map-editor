@@ -108,11 +108,6 @@ void ZoneBrushPreviewProvider::updateCursorPosition(
   const bool moved = !hasCursor_ || cursor != anchor_;
   hasCursor_ = true;
   anchor_ = cursor;
-  if (!singleTileOnly_ &&
-      frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod &&
-      customPositions_.empty()) {
-    return;
-  }
   if (moved && ((brush_ && map_) || !customPositions_.empty() ||
                 frameCtx_.detail_tier ==
                     Core::PreviewDetailTier::ViewportSpriteLod)) {
@@ -356,11 +351,6 @@ void ZoneBrushPreviewProvider::buildPreview() {
   const ValidityMode mode = resolveValidityMode();
   if (mode == ValidityMode::PerTileGround) {
     ensureOccupancySplitBuilt();
-  }
-  if (!singleTileOnly_ &&
-      frameCtx_.detail_tier == Core::PreviewDetailTier::FootprintMaskLod) {
-    bounds_ = boundsFromTileMask(cachedRelativeMask_);
-    return;
   }
   const bool clipToViewport =
       !singleTileOnly_ &&

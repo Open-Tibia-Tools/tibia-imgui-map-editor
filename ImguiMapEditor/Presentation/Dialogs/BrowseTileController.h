@@ -82,6 +82,8 @@ public:
     std::function<void(uint16_t)> on_select_raw;
     std::function<bool(const UI::MapContextAction &)> on_context_action;
     bool show_notifications = true;
+    bool read_only = false;
+    bool registries_busy = false;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 

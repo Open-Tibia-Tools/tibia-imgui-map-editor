@@ -335,7 +335,7 @@ void ReplaceMediator::syncPreviewOverlay(
 void ReplaceMediator::renderEditorWindow(
     AppLogic::EditorSession *session,
     const Services::ClientDataService *client_data,
-    Services::SpriteManager *sprite_manager) {
+    Services::SpriteManager *sprite_manager, bool read_only) {
   if (!ctx_.replace_dialog || !ctx_.replace_controller) {
     syncCanvasHotkeyBlock();
     return;
@@ -422,7 +422,7 @@ void ReplaceMediator::renderEditorWindow(
       .banner_message = state->banner_message,
       .selected_suggestion_item_id = state->selected_suggestion_item_id,
       .view_settings = app ? &ctx_.app_settings->replaceTool : nullptr,
-      .settings_dirty_out = &settings_dirty,
+      .settings_dirty_out = read_only ? nullptr : &settings_dirty,
       .ui_animation_mode = app ? app->uiAnimationMode : UiAnimationMode::OnHover,
       .show_decay_markers = !app || app->paletteShowDecayMarkers,
       .tooltips_enabled = !app || app->paletteTooltipEnabled,
@@ -432,37 +432,46 @@ void ReplaceMediator::renderEditorWindow(
                                : Services::AppSettings::DEFAULT_PALETTE_TOOLTIP_TILE_SIZE,
   };
 
-  const auto actions = ctx_.replace_dialog->render(rctx);
-  if (settings_dirty) {
-    settings_save_pending_ = true;
-  }
-  for (const auto &action : actions) {
-    dispatchAction(sid, action);
+  const auto actions = ctx_.replace_dialog->render(rctx, read_only);
+  if (!read_only) {
+    if (settings_dirty) {
+      settings_save_pending_ = true;
+    }
+    for (const auto &action : actions) {
+      dispatchAction(sid, action);
+    }
   }
 
   if (ctx_.oklab_tuning_dialog && ctx_.oklab_tuning_dialog->isOpen()) {
     if (!ctrl->isWindowOpen(sid)) {
-      ctx_.oklab_tuning_dialog->close();
+      if (!read_only) {
+        ctx_.oklab_tuning_dialog->close();
+      }
     } else if (const auto *cur = ctrl->findSessionState(sid)) {
       const auto res = ctx_.oklab_tuning_dialog->render({
           .params = cur->oklab_tuning,
           .last_rerank_gate_count = cur->suggestions.last_rerank_gate_count,
           .oklab_result_count = cur->suggestions.oklab_hybrid.size(),
       });
-      if (res.params_changed) {
+      if (!read_only && res.params_changed) {
         ctrl->setOklabTuningParams(sid, res.updated_params);
         syncOklabPrefsToAppSettings(res.updated_params);
       }
     }
   }
   syncCanvasHotkeyBlock();
-  flushDeferredSettingsSave();
+  if (!read_only) {
+    flushDeferredSettingsSave();
+  }
 }
 
 void ReplaceMediator::renderModals(AppLogic::EditorSession *session,
                                    const Services::ClientDataService * /*client_data*/,
-                                   Services::SpriteManager * /*sprite_manager*/) {
-  modals_.render(session ? session->getID() : 0u);
+                                   Services::SpriteManager * /*sprite_manager*/,
+                                   bool read_only) {
+  if (!read_only) {
+    modals_.render(session ? session->getID() : 0u);
+  }
   syncCanvasHotkeyBlock();
 }
 

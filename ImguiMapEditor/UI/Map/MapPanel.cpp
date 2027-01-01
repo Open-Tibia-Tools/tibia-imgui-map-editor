@@ -460,8 +460,7 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
       preview_tile_overrides_.clear();
     } else if (highlight_settings_ &&
                highlight_settings_->mode == Core::HighlightMode::Modern) {
-      if (detail_tier == Core::PreviewDetailTier::FootprintMaskLod ||
-          !Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom)) {
+      if (!Core::RenderLodPolicy::isSpriteSilhouetteAllowed(zoom)) {
         preview_tile_overrides_.clear();
       } else {
         preview_service.prepare();

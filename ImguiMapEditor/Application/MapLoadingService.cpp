@@ -126,6 +126,8 @@ struct Stage1MaterialsGuard {
       .cancellable = true,
       .determinate = true,
       .cancel_overrides_completion = true,
+      .resource_locks =
+          Core::UserFeedback::OperationResourceLock::ClientRegistries,
       .modal_open_delay = std::chrono::milliseconds{0},
       .owner_token = owner_token,
       .worker =

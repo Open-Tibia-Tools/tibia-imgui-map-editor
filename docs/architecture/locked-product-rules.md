@@ -30,6 +30,7 @@ This document is the canonical English specification of non-negotiable product r
 ## 3. Minimum Spawn Time = `10s` Globally
 
 - Enforce `MIN_SPAWN_TIME = 10` and `min_spawn_time_sec = 10` across all server families (`TFS`, `Canary`, `SRV`).
+- Positive XML spawntime values below 10s (1..9) encountered on load or write are silently normalized to 10s without emitting user-facing load/save warning modals.
 
 ## 4. Strict Canary/Crystal vs TFS Server-Family Split
 

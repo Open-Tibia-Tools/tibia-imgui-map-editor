@@ -648,6 +648,220 @@ void testTimeSlicedOwnerExpiryCancelsWithoutCommit() {
   std::cout << "[PASS] Time-sliced task owner_token expiry skips step/commit and cancels cleanly\n";
 }
 
+void testOperationResourceLocksLifecycle() {
+  struct DummyTimeSlicedTask final : ITimeSlicedTask {
+    int steps = 0;
+    [[nodiscard]] std::string title() const override { return "Dummy Task"; }
+    [[nodiscard]] bool isCancellable() const noexcept override { return true; }
+    bool begin(IProgressReporter &) override { return true; }
+    [[nodiscard]] TaskStepStatus step(Duration, IProgressReporter &) override {
+      return ++steps >= 2 ? TaskStepStatus::Completed : TaskStepStatus::Running;
+    }
+    void commit() override {}
+    void cancel() override {}
+    [[nodiscard]] std::string error() const override { return {}; }
+    [[nodiscard]] std::vector<std::string> warnings() const override {
+      return {};
+    }
+  };
+
+  require(hasOperationLock(
+              OperationResourceLock::None | OperationResourceLock::ClientRegistries,
+              OperationResourceLock::ClientRegistries),
+          "Bitwise OR must preserve ClientRegistries lock flag");
+  require((OperationResourceLock::ClientRegistries &
+           OperationResourceLock::ClientRegistries) ==
+              OperationResourceLock::ClientRegistries,
+          "Bitwise AND must match ClientRegistries lock flag");
+  require(!hasOperationLock(OperationResourceLock::None,
+                            OperationResourceLock::ClientRegistries),
+          "None must not report ClientRegistries lock");
+
+  // 1. Default async job has no resource lock.
+  {
+    OperationCoordinator coord;
+    require(coord.activeResourceLocks() == OperationResourceLock::None &&
+                !coord.locksClientRegistries(),
+            "Idle coordinator must hold no resource locks");
+    std::promise<void> entered;
+    std::atomic<bool> release{false};
+    std::atomic<bool> done{false};
+    require(coord.startAsync(AsyncOperationSpec{
+                .title = "Save Map",
+                .worker =
+                    [&](IProgressReporter &reporter) {
+                      entered.set_value();
+                      while (!release.load(std::memory_order_acquire) &&
+                             !reporter.isCancelled()) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                      }
+                      return JobState::Completed;
+                    },
+                .on_complete = [&](JobState) { done.store(true); },
+            }),
+            "Default async job must start");
+    require(coord.activeResourceLocks() == OperationResourceLock::None &&
+                !coord.locksClientRegistries(),
+            "Default async job must not lock ClientRegistries");
+    require(entered.get_future().wait_for(std::chrono::seconds{5}) ==
+                std::future_status::ready,
+            "Worker must enter");
+    release.store(true, std::memory_order_release);
+    waitUntilTickCompletes(coord, done);
+    require(coord.activeResourceLocks() == OperationResourceLock::None &&
+                !coord.locksClientRegistries(),
+            "Completed default async job must stay unlocked");
+  }
+
+  // 2. ClientRegistries lock stays active through Running/Cancelling, clears
+  //    before on_complete, and does not leak into a chained Stage-2 job.
+  {
+    OperationCoordinator coord;
+    std::promise<void> s1_entered;
+    std::promise<void> s2_entered;
+    std::atomic<bool> s2_release{false};
+    std::atomic<bool> s2_done{false};
+    OperationResourceLock locks_in_on_complete =
+        OperationResourceLock::ClientRegistries;
+    OperationResourceLock locks_during_s2 =
+        OperationResourceLock::ClientRegistries;
+    require(coord.startAsync(AsyncOperationSpec{
+                .title = "Stage 1 Client",
+                .cancellable = true,
+                .resource_locks = OperationResourceLock::ClientRegistries,
+                .worker =
+                    [&](IProgressReporter &reporter) {
+                      s1_entered.set_value();
+                      while (!reporter.isCancelled()) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                      }
+                      return JobState::Cancelled;
+                    },
+                .on_complete =
+                    [&](JobState) {
+                      locks_in_on_complete = coord.activeResourceLocks();
+                      require(coord.startAsync(AsyncOperationSpec{
+                                  .title = "Stage 2 Map",
+                                  .worker =
+                                      [&](IProgressReporter &reporter) {
+                                        s2_entered.set_value();
+                                        while (!s2_release.load(
+                                                   std::memory_order_acquire) &&
+                                               !reporter.isCancelled()) {
+                                          std::this_thread::sleep_for(
+                                              std::chrono::milliseconds{1});
+                                        }
+                                        return JobState::Completed;
+                                      },
+                                  .on_complete =
+                                      [&](JobState) { s2_done.store(true); },
+                              }),
+                              "Stage 2 chained job must start");
+                      locks_during_s2 = coord.activeResourceLocks();
+                    },
+            }),
+            "Stage 1 job must start");
+    require(coord.activeResourceLocks() ==
+                    OperationResourceLock::ClientRegistries &&
+                coord.locksClientRegistries(),
+            "Stage 1 must immediately report ClientRegistries lock");
+    require(s1_entered.get_future().wait_for(std::chrono::seconds{5}) ==
+                std::future_status::ready,
+            "Stage 1 worker must enter");
+    coord.requestCancel();
+    require(coord.activeResourceLocks() ==
+                    OperationResourceLock::ClientRegistries &&
+                coord.locksClientRegistries(),
+            "Cancelling Stage 1 must keep ClientRegistries lock until join");
+    for (int i = 0; i < 5000 && locks_in_on_complete != OperationResourceLock::None;
+         ++i) {
+      coord.tick();
+      if (locks_in_on_complete == OperationResourceLock::None) {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    require(locks_in_on_complete == OperationResourceLock::None,
+            "ClientRegistries lock must clear before on_complete fires");
+    require(s2_entered.get_future().wait_for(std::chrono::seconds{5}) ==
+                std::future_status::ready,
+            "Stage 2 worker must enter");
+    require(locks_during_s2 == OperationResourceLock::None,
+            "Chained Stage 2 job must not inherit Stage 1 ClientRegistries lock");
+    s2_release.store(true, std::memory_order_release);
+    waitUntilTickCompletes(coord, s2_done);
+    require(!coord.locksClientRegistries(),
+            "Coordinator must hold no lock after Stage 2 completes");
+  }
+
+  // 3. Failure clears ClientRegistries lock.
+  {
+    OperationCoordinator coord;
+    std::atomic<bool> done{false};
+    require(coord.startAsync(AsyncOperationSpec{
+                .title = "Stage 1 Failing",
+                .resource_locks = OperationResourceLock::ClientRegistries,
+                .worker =
+                    [](IProgressReporter &) -> JobState {
+                      throw std::runtime_error("boom");
+                    },
+                .on_complete = [&](JobState) { done.store(true); },
+            }),
+            "Failing locked job must start");
+    require(coord.locksClientRegistries(),
+            "Failing job must report ClientRegistries while active");
+    waitUntilTickCompletes(coord, done);
+    require(!coord.locksClientRegistries(),
+            "Failed locked job must clear ClientRegistries lock");
+  }
+
+  // 4. Time-sliced task holds no ClientRegistries lock.
+  {
+    OperationCoordinator coord;
+    require(coord.startTimeSlicedTask(TimeSlicedJobSpec{
+                .task = std::make_unique<DummyTimeSlicedTask>(),
+            }),
+            "Time-sliced task must start");
+    require(coord.activeResourceLocks() == OperationResourceLock::None &&
+                !coord.locksClientRegistries(),
+            "Time-sliced task must report no resource locks");
+    coord.tick();
+    coord.tick();
+    require(!coord.isRunning() &&
+                coord.activeResourceLocks() == OperationResourceLock::None,
+            "Coordinator must remain unlocked after time-sliced task finishes");
+  }
+
+  // 5. shutdown() clears ClientRegistries lock.
+  {
+    OperationCoordinator coord;
+    std::promise<void> entered;
+    require(coord.startAsync(AsyncOperationSpec{
+                .title = "Stage 1 Shutdown",
+                .resource_locks = OperationResourceLock::ClientRegistries,
+                .worker =
+                    [&](IProgressReporter &reporter) {
+                      entered.set_value();
+                      while (!reporter.isCancelled()) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                      }
+                      return JobState::Cancelled;
+                    },
+            }),
+            "Shutdown locked job must start");
+    require(entered.get_future().wait_for(std::chrono::seconds{5}) ==
+                std::future_status::ready,
+            "Shutdown locked worker must enter");
+    require(coord.locksClientRegistries(),
+            "Lock must be active before shutdown()");
+    coord.shutdown();
+    require(!coord.isRunning() && !coord.locksClientRegistries(),
+            "shutdown() must clear ClientRegistries lock");
+  }
+
+  std::cout << "[PASS] OperationResourceLock lifecycle (None, ClientRegistries, cancel, chain, failure, time-sliced, shutdown)\n";
+}
+
 } // namespace
 
 TME_TEST_MAIN(OperationCoordinatorTests) {
@@ -661,6 +875,7 @@ TME_TEST_MAIN(OperationCoordinatorTests) {
     testAtomicProgressChannelNoTornOrLostSnapshots();
     testShutdownCancelsAndJoinsWithoutCallback();
     testTimeSlicedOwnerExpiryCancelsWithoutCommit();
+    testOperationResourceLocksLifecycle();
     std::cout << "ALL OperationCoordinatorTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

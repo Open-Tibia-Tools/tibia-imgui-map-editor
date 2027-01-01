@@ -6,8 +6,10 @@
 #include "Rendering/Core/GpuTexture.h"
 #include "Rendering/Resources/AtlasShelfAllocator.h"
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace MapEditor::Rendering {
 
@@ -46,6 +48,12 @@ public:
   static constexpr int SPRITES_PER_LAYER = Config::Rendering::SPRITES_PER_LAYER;
   static constexpr int MAX_LAYERS = Config::Rendering::MAX_ATLAS_LAYERS;
   static constexpr int INITIAL_LAYERS = 2;
+  static constexpr uint32_t MIP_LEVELS = 6u;
+
+  static_assert(SPRITE_SIZE % (1 << (MIP_LEVELS - 1u)) == 0,
+                "TextureAtlas mip chain must divide base sprite slot evenly");
+  static_assert((ATLAS_SIZE >> (MIP_LEVELS - 1u)) >= 1,
+                "TextureAtlas mip chain exceeds atlas dimensions");
 
   TextureAtlas() = default;
   ~TextureAtlas();
@@ -116,6 +124,14 @@ public:
   [[nodiscard]] uint64_t getVersion() const noexcept { return version_; }
 
 private:
+  struct MipLevelView {
+    const uint8_t *data = nullptr;
+    int width = 0;
+    int height = 0;
+  };
+
+  [[nodiscard]] std::array<MipLevelView, MIP_LEVELS>
+  generateMipChain(const uint8_t *mip0_rgba, int pixel_width, int pixel_height);
   [[nodiscard]] std::optional<AtlasShelfAllocator::Placement>
   allocateSlot(int pixel_width, int pixel_height, SDL_GPUCopyPass *copy_pass,
                SpriteUploadStager *stager);
@@ -137,6 +153,7 @@ private:
   int max_layers_ = MAX_LAYERS;
   uint64_t version_ = 0;
   AtlasShelfAllocator shelf_allocator_;
+  std::vector<uint8_t> mip_scratch_;
 };
 
 } // namespace MapEditor::Rendering

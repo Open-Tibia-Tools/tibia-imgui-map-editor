@@ -95,6 +95,7 @@ public:
     std::function<bool(const UI::MapContextAction &)> on_context_action;
     Core::TeleportPreviewProvider teleport_preview_provider{};
     bool show_notifications = true;
+    bool read_only = false;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 
