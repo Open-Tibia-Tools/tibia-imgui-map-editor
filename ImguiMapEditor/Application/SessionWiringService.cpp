@@ -224,11 +224,13 @@ void SessionWiringService::deactivateWorkspace(uint32_t target_startup_client) {
     ctx_.dialogs->import_controller.cancelPending();
     ctx_.dialogs->import_monsters_controller.cancelPending();
     ctx_.dialogs->cleanup_controller.cancelPending();
+    ctx_.dialogs->remove_unreachable_controller.cancelPending();
     ctx_.dialogs->export_minimap_controller.cancelPending();
     ctx_.dialogs->import_map.close();
     ctx_.dialogs->import_monsters.close();
     ctx_.dialogs->export_minimap.close();
     ctx_.dialogs->set_outfit.close();
+    ctx_.dialogs->remove_unreachable_dialog.close();
     ctx_.dialogs->spawn_validator_dialog.resetSessionState();
     ctx_.dialogs->client_config_controller.clearLoadedClientContext();
     if (!ctx_.dialogs->client_config_controller.status().has_dirty) {

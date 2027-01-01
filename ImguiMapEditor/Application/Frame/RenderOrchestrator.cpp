@@ -648,6 +648,20 @@ void RenderOrchestrator::renderDialogs(
       dialogs.spawn_validator_dialog.render(sv_ctx);
     }
 
+    dialogs.remove_unreachable_controller.processFrame(
+        dialogs.remove_unreachable_dialog,
+        Presentation::RemoveUnreachableTilesController::Context{
+            .tab_manager = ctx.tab_manager,
+            .client_data = client_data,
+            .client_version = client_version,
+            .zone_codecs = zone_codecs,
+            .rendering_manager = ctx.rendering_manager,
+            .minimap_window = ui ? ui->minimap_window.get() : nullptr,
+            .feedback = ctx.feedback_service,
+            .operation_runner = ctx.operation_coordinator,
+        },
+        op_running);
+
     if (ctx.replace_mediator) {
       ctx.replace_mediator->renderModals(active, client_data, sprite_manager,
                                          op_running);

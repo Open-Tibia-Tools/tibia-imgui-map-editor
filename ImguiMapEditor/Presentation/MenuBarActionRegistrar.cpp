@@ -345,6 +345,7 @@ void MenuBarActionRegistrar::registerMapActions() {
 
     bindCallback("EDIT_TOWNS", callbacks_.on_edit_towns, has_session, EDIT_TOWNS, no_session);
     bindCallback("MAP_CLEANUP", callbacks_.on_clean_invalid_items, has_session, nullptr, no_session);
+    bindCallback("MAP_REMOVE_UNREACHABLE_TILES", callbacks_.on_remove_unreachable_tiles, has_session, nullptr, no_session);
     bindCallback("MAP_CLEAN_INVALID_ZONES", callbacks_.on_clean_invalid_zones, has_session, nullptr, no_session);
     bindCallback("MAP_PROPERTIES", callbacks_.on_map_properties, has_session, MAP_PROPERTIES, no_session);
     bindCallback("MAP_VALIDATE_SPAWNS", callbacks_.on_validate_spawns, has_session, nullptr, no_session);

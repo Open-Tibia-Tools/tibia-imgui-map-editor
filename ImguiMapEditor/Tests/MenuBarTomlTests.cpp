@@ -249,14 +249,15 @@ void testActionRegistrarBindings() {
         .callbacks = callbacks,
     });
 
-    require(registrar.actionCount() == 133u,
-            std::format("Expected 133 registered menu actions, got {}.", registrar.actionCount()));
+    require(registrar.actionCount() == 134u,
+            std::format("Expected 134 registered menu actions, got {}.", registrar.actionCount()));
     require(!registrar.hasActiveSession(), "Expected no active session without tab manager.");
 
-    constexpr std::array<std::string_view, 20> kSampleActions = {
+    constexpr std::array<std::string_view, 21> kSampleActions = {
         "NEW", "OPEN", "SWITCH_CLIENT", "UNDO", "REDO", "AUTOMAGIC",
         "ZOOM_IN", "FIND_ITEM", "SEARCH_ON_MAP_EVERYTHING", "EDIT_TOWNS",
-        "MAP_PARITY_VALIDATOR", "SEARCH_ON_SELECTION_EVERYTHING", "BORDER_IS_GROUND",
+        "MAP_REMOVE_UNREACHABLE_TILES", "MAP_PARITY_VALIDATOR",
+        "SEARCH_ON_SELECTION_EVERYTHING", "BORDER_IS_GROUND",
         "SHOW_ALL_FLOORS", "SHOW_ALL_FLOORS_CLIENT", "UI_TILE_ANIMATION_ALWAYS",
         "SHOW_ZONES", "JUMP_TO_ITEM_BRUSH", "FLOOR_0", "WIN_MINIMAP",
     };
