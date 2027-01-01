@@ -182,12 +182,7 @@ public:
   }
 
   bool isDirty() const { return dirty_; }
-  void setDirty(bool d = true) {
-    dirty_ = d;
-    if (d) {
-      ++content_version_;
-    }
-  }
+  void setDirty(bool d = true) noexcept;
 
   uint32_t getContentVersion() const { return content_version_; }
 
@@ -243,8 +238,9 @@ private:
 };
 
 [[nodiscard]] constexpr int32_t floorDivChunk(int32_t v) noexcept {
-  return (v >= 0) ? (v / Chunk::SIZE)
-                  : ((v - (Chunk::SIZE - 1)) / Chunk::SIZE);
+  const int32_t q = v / Chunk::SIZE;
+  const int32_t r = v % Chunk::SIZE;
+  return (r < 0) ? (q - 1) : q;
 }
 
 [[nodiscard]] constexpr uint64_t packChunkKey(int32_t cx, int32_t cy,

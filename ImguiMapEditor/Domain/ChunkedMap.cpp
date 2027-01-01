@@ -139,6 +139,7 @@ size_t ChunkedMap::getTileCount(int16_t floor) const {
 // ========== Management ==========
 
 void ChunkedMap::clear() {
+  instance_id_ = allocateInstanceId();
   for (auto &floor : floors_) {
     floor.clear();
   }

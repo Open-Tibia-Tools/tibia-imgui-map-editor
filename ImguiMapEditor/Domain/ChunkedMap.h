@@ -46,6 +46,7 @@ public:
     std::array<uint32_t, SUPERCHUNK_DIM> col_masks{};
     uint32_t row_mask = 0;
     uint16_t occupied_count = 0;
+    uint64_t content_version = 1;
   };
 
   Tile *getTile(int32_t x, int32_t y) const;
@@ -152,6 +153,43 @@ public:
   void clear();
   void invalidateSpawnSummary() noexcept { spawn_summary_dirty_ = true; }
   [[nodiscard]] const FloorSpawnSummary &getSpawnSummary() const;
+  [[nodiscard]] uint64_t getContentVersion() const noexcept {
+    return content_version_;
+  }
+  [[nodiscard]] uint64_t getOverflowContentVersion() const noexcept {
+    return overflow_content_version_;
+  }
+  [[nodiscard]] uint64_t getSuperchunkContentVersion(int32_t super_x,
+                                                     int32_t super_y) const noexcept {
+    if (!pages_ || super_x < 0 || super_x >= PAGE_DIM || super_y < 0 ||
+        super_y >= PAGE_DIM) {
+      return 0u;
+    }
+    const Superchunk *sc =
+        (*pages_)[(static_cast<size_t>(super_y) << PAGE_BITS) |
+                  static_cast<size_t>(super_x)]
+            .get();
+    return sc ? sc->content_version : 0u;
+  }
+  void notifyChunkCoordMutated(int32_t cx, int32_t cy) noexcept {
+    ++content_version_;
+    if ((static_cast<uint32_t>(cx) | static_cast<uint32_t>(cy)) <
+        static_cast<uint32_t>(FLAT_CHUNK_LIMIT)) {
+      if (pages_) {
+        const size_t page_idx =
+            (static_cast<size_t>(cy >> SUPERCHUNK_BITS) << PAGE_BITS) |
+            static_cast<size_t>(cx >> SUPERCHUNK_BITS);
+        if (Superchunk *sc = (*pages_)[page_idx].get()) {
+          sc->content_version = next_superchunk_version_++;
+        }
+      }
+    } else {
+      ++overflow_content_version_;
+    }
+  }
+  void notifyChunkMutated(int32_t world_x, int32_t world_y) noexcept {
+    notifyChunkCoordMutated(world_x >> 5, world_y >> 5);
+  }
 
 private:
   static uint64_t chunkKey(int32_t chunk_x, int32_t chunk_y) {
@@ -170,6 +208,9 @@ private:
   std::unique_ptr<std::array<std::unique_ptr<Superchunk>, PAGE_DIM * PAGE_DIM>>
       pages_;
   Core::FlatHashMap<uint64_t, std::unique_ptr<Chunk>> overflow_chunks_;
+  uint64_t content_version_ = 1;
+  uint64_t overflow_content_version_ = 1;
+  uint64_t next_superchunk_version_ = 2;
   mutable FloorSpawnSummary spawn_summary_;
   mutable bool spawn_summary_dirty_ = false;
 };
@@ -292,6 +333,24 @@ public:
 
   [[nodiscard]] uint64_t getInstanceId() const noexcept {
     return instance_id_;
+  }
+  [[nodiscard]] uint64_t getFloorContentVersion(int16_t floor) const noexcept {
+    return (floor < FLOOR_MIN || floor > FLOOR_MAX)
+               ? 0u
+               : floors_[floor].getContentVersion();
+  }
+  [[nodiscard]] uint64_t
+  getFloorOverflowContentVersion(int16_t floor) const noexcept {
+    return (floor < FLOOR_MIN || floor > FLOOR_MAX)
+               ? 0u
+               : floors_[floor].getOverflowContentVersion();
+  }
+  [[nodiscard]] uint64_t getSuperchunkContentVersion(int32_t super_x,
+                                                     int32_t super_y,
+                                                     int16_t floor) const noexcept {
+    return (floor < FLOOR_MIN || floor > FLOOR_MAX)
+               ? 0u
+               : floors_[floor].getSuperchunkContentVersion(super_x, super_y);
   }
 
   // ========== Format Profile & Pluggable Zones ==========
