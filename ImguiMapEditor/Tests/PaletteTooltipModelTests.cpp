@@ -6,6 +6,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
 #include "Domain/Tile.h"
+#include "Domain/Tileset/Tileset.h"
 #include "IO/ISpriteSource.h"
 #include "IO/ItemXmlReader.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
@@ -13,13 +14,16 @@
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "Tests/TestImGuiHarness.h"
 #include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/BrushTooltipCollector.h"
 #include "UI/Helpers/BrushTooltipLayout.h"
 #include "UI/Helpers/BrushTooltipModel.h"
+#include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Widgets/PaletteTooltipCard.h"
 #include "UI/Widgets/PaletteTooltipPainter.h"
+#include "UI/Widgets/TilesetGridCellRenderer.h"
 
 #include <algorithm>
 #include <array>
@@ -28,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -274,8 +279,7 @@ void testCollectorCreatureRawAndBadges() {
   ClientDataService cd;
   ItemType grass; grass.server_id = 4526; grass.client_id = 106; grass.name = "grass";
   ItemType lamp; lamp.server_id = 1740; lamp.client_id = 2500; lamp.name = "lamp"; lamp.flags = ItemFlag::HookSouth;
-  cd.getItemTypes().push_back(grass); cd.getItemTypes().push_back(lamp);
-  cd.rebuildItemIndexes();
+  cd.setItems({grass, lamp});
 
   Outfit dragonOutfit{}; dragonOutfit.lookType = 34;
   CreatureBrush dragon("Dragon", dragonOutfit);
@@ -479,6 +483,118 @@ void testSpriteGridSpan() {
   require(spW.spanX == 2 && spW.spanY == 1 && spH.spanX == 1 && spH.spanY == 2, "1x1 Protobuf 64x32 / 32x64 sprite span mismatch");
 }
 
+void testSealedCatalogTooltipAndTilesetRendererRegression() {
+  auto isTooltipWindowActive = []() noexcept {
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    if (!g) {
+      return false;
+    }
+    for (ImGuiWindow *w : g->Windows) {
+      if (w && (w->Flags & ImGuiWindowFlags_Tooltip) != 0 &&
+          w->LastFrameActive == g->FrameCount) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  ClientDataService cd;
+  ItemType grass;
+  grass.server_id = 4526u;
+  grass.client_id = 106u;
+  grass.group = ItemGroup::Ground;
+  grass.name = "grass";
+  grass.sprite_ids = {1u};
+  ItemType lamp;
+  lamp.server_id = 1740u;
+  lamp.client_id = 2500u;
+  lamp.name = "lamp";
+  lamp.flags = ItemFlag::HookSouth;
+  lamp.sprite_ids = {2u};
+  cd.setItems({grass, lamp});
+  cd.sealCatalog();
+  require(cd.getItemDefinitionStore().isCatalogSealed(),
+          "ClientDataService catalog must be sealed for Issue #42 regression");
+
+  BrushRegistry registry;
+  registry.setClientDataService(&cd);
+  RawBrush rawGrass(4526u, cd.getItemTypeByServerId(4526u));
+  registry.registerExternalBrush(&rawGrass);
+
+  Domain::Tileset::Tileset ts("SealedRegression");
+  ts.addBrushId(registry.getBrushId(&rawGrass));
+
+  PaletteGridModel model;
+  PaletteGridInputs inputs;
+  inputs.tileset = &ts;
+  inputs.currentPaletteName = "RAW";
+  inputs.brushRegistry = &registry;
+  inputs.clientData = &cd;
+  require(model.sync(inputs), "PaletteGridModel sync failed for sealed tooltip test");
+
+  AppSettings settings;
+  settings.paletteViewMode = PaletteViewMode::List;
+  settings.paletteTooltipEnabled = true;
+  settings.paletteTooltipDelayMs = 0;
+
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
+
+  // Direct PaletteTooltipCard::renderTooltip() for brush and rawItemId modes.
+  PaletteTooltipCard directCard;
+  TestHarness::runImGuiFrame([&] {
+    directCard.renderTooltip(PaletteTooltipRenderParams{
+        .brush = &rawGrass,
+        .brushRegistry = &registry,
+        .clientData = &cd,
+        .tileSize = 32,
+        .nowSeconds = 1.0,
+    });
+  });
+  require(isTooltipWindowActive() &&
+              cd.getItemDefinitionStore().isCatalogSealed(),
+          "Direct PaletteTooltipCard::renderTooltip(brush) must work on sealed catalog");
+
+  TestHarness::runImGuiFrame([&] {
+    directCard.renderTooltip(PaletteTooltipRenderParams{
+        .rawItemId = 4526u,
+        .brushRegistry = &registry,
+        .clientData = &cd,
+        .tileSize = 32,
+        .nowSeconds = 2.0,
+    });
+  });
+  require(isTooltipWindowActive() &&
+              cd.getItemDefinitionStore().isCatalogSealed(),
+          "Direct PaletteTooltipCard::renderTooltip(rawItemId) must work on sealed catalog");
+
+  // Real TilesetGridCellRenderer::render() (exact Issue #42 crash stack trace).
+  TilesetGridCellRenderer renderer;
+  const TilesetGridRenderContext renderCtx{
+      .model = &model,
+      .currentTileset = &ts,
+      .brushRegistry = &registry,
+      .clientData = &cd,
+      .settings = &settings,
+  };
+  auto renderListFrame = [&](ImVec2 mousePos) {
+    ImGui::GetIO().MousePos = mousePos;
+    TestHarness::runImGuiFrame([&] {
+      ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+      ImGui::SetNextWindowSize(ImVec2(320.0f, 200.0f), ImGuiCond_Always);
+      if (ImGui::Begin("SealedTilesetTooltipTest", nullptr,
+                       ImGuiWindowFlags_NoDecoration)) {
+        (void)renderer.render(renderCtx);
+      }
+      ImGui::End();
+    });
+  };
+  renderListFrame(ImVec2(80.0f, 28.0f));
+  renderListFrame(ImVec2(80.0f, 28.0f));
+  require(isTooltipWindowActive() &&
+              cd.getItemDefinitionStore().isCatalogSealed(),
+          "TilesetGridCellRenderer::render() hover tooltip must activate on sealed catalog");
+}
+
 } // namespace
 
 int main() try {
@@ -490,6 +606,7 @@ int main() try {
   testLayoutEngineInvariants();
   testHoverDelayStateMachineAndAppSettings();
   testSpriteGridSpan();
+  testSealedCatalogTooltipAndTilesetRendererRegression();
   std::cout << "PaletteTooltipModelTests PASSED\n";
   return 0;
 } catch (const std::exception &e) {

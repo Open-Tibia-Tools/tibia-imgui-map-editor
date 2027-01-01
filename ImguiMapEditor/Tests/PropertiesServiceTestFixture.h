@@ -37,7 +37,7 @@ public:
 
   MapEditor::Domain::ChunkedMap *getMap() override { return &map_; }
   const MapEditor::Domain::ChunkedMap *getMap() const override { return &map_; }
-  MapEditor::Services::ClientDataService *getClientData() const override {
+  const MapEditor::Services::ClientDataService *getClientData() const override {
     return client_;
   }
   const MapEditor::Services::ViewSettings *

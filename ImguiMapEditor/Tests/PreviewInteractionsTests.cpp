@@ -63,7 +63,7 @@ std::unique_ptr<Services::ClientDataService> loadCatalogFromDataPack(
     require(xml.success, "Failed to load " + Utils::fromUtf8Path(items_xml) + ": " + xml.error);
 
     auto cd = std::make_unique<Services::ClientDataService>();
-    auto& types = cd->getItemTypes();
+    std::vector<Domain::ItemType> types;
     types.reserve(xml.items.size());
     for (const auto& frag : xml.items) {
         if (frag.server_id == 0) continue;
@@ -83,7 +83,7 @@ std::unique_ptr<Services::ClientDataService> loadCatalogFromDataPack(
         }
         types.push_back(std::move(it));
     }
-    cd->rebuildItemIndexes();
+    cd->setItems(std::move(types));
     require(cd->loadPreviewItemsToml(toml_path),
             "loadPreviewItemsToml failed on " + Utils::fromUtf8Path(toml_path));
     return cd;
@@ -205,8 +205,7 @@ snow_footprint_pairs = [[50060, 50061]]
         d_closed.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
         d_static_open.server_id = 40002; d_static_open.client_id = 40002;
         d_static_open.group = Domain::ItemGroup::Door; d_static_open.item_type = Domain::ItemTypeEnum::Door;
-        sd_cd.getItemTypes() = {d_closed, d_static_open};
-        sd_cd.rebuildItemIndexes();
+        sd_cd.setItems({d_closed, d_static_open});
         Domain::PreviewInteractionConfig sd_cfg;
         sd_cfg.server_ids.static_door_ids = {40002};
         sd_cd.setPreviewInteractionConfig(std::move(sd_cfg));
@@ -339,9 +338,10 @@ void testReal1098OtbAndCanary1525ZeroNameHeuristics() {
             "Canary 15.25 swimming ground must resolve via client_ids");
 
     // Static door ID 5302 (solid white stone wall window) MUST NOT become walkable on RMB!
-    if (auto* w5302 = cd1525->getMutableItemDefinitionStore().getItemTypeByServerId(5302)) {
-        w5302->flags = w5302->flags | Domain::ItemFlag::Unpassable;
-    }
+    cd1525->getMutableItemDefinitionStore().updateItemByServerId(
+        5302, [](Domain::ItemType& w5302) {
+            w5302.flags = w5302.flags | Domain::ItemFlag::Unpassable;
+        });
     Domain::ChunkedMap win_map;
     win_map.getOrCreateTile(10, 10, 7)->emplaceGround(799, cd1525->getItemTypeByServerId(799));
     {
@@ -391,10 +391,9 @@ void testRuntimeInteractionsSimulator() {
     win_closed.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
     auto rope_spot = makeT(384, 386, Domain::ItemGroup::Ground);
 
-    cd.getItemTypes() = {grass, lamp_off, lamp_on, lever_a, lever_b, sw_raised, sw_pressed,
-                         snow_clean, snow_print, water_swim, draw_well, closed_hole, open_hole,
-                         win_open, win_closed, rope_spot};
-    cd.rebuildItemIndexes();
+    cd.setItems({grass, lamp_off, lamp_on, lever_a, lever_b, sw_raised, sw_pressed,
+                 snow_clean, snow_print, water_swim, draw_well, closed_hole, open_hole,
+                 win_open, win_closed, rope_spot});
     require(cd.loadPreviewItemsToml(dataRoot() / "preview_items.toml"),
             "Bundled preview_items.toml failed to load for simulator test");
 
@@ -595,8 +594,7 @@ void testAllFourItemDataSources() {
                           uint16_t exp_sw_a, uint16_t exp_sw_b, uint16_t exp_swim,
                           const char* label) {
         Services::ClientDataService cd;
-        cd.getItemTypes() = Services::ItemDefinitionResolver::resolve(src, frags, dat);
-        cd.rebuildItemIndexes();
+        cd.setItems(Services::ItemDefinitionResolver::resolve(src, frags, dat));
         require(cd.loadPreviewItemsToml(toml_path), std::string("TOML load failed for ") + label);
         const auto& cat = cd.getPreviewInteractions();
         require(cat.isUpLadder(exp_ladder), std::string(label) + ": ladder failed");
