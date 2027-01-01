@@ -78,22 +78,19 @@ public:
   int16_t getCurrentFloor() const {
     return static_cast<int16_t>(camera_.getCurrentFloor());
   }
-  void setCameraPosition(float x, float y) { camera_.setCameraPosition(x, y); }
-  void setCameraCenter(const Domain::Position &pos) {
-    camera_.setCameraCenter(pos);
-  }
-  void setCameraCenter(int32_t x, int32_t y, int16_t z) {
-    camera_.setCameraCenter(x, y, z);
-  }
+  void setCameraPosition(float x, float y);
   /// Switch to pos.z (clamped) and center the viewport on tile pos with
   /// upper-floor parallax compensation, syncing ViewSettings and ViewState.
   void centerOnTile(const Domain::Position &pos);
   void setMapBounds(int32_t w, int32_t h) { camera_.setMapBounds(w, h); }
   float getZoom() const { return camera_.getZoom(); }
-  void setZoom(float zoom) { camera_.setZoom(zoom); }
-  void setCurrentFloor(int16_t floor) { camera_.setCurrentFloor(floor); }
-  void floorUp() { camera_.floorUp(); }
-  void floorDown() { camera_.floorDown(); }
+  void setZoom(float zoom);
+  void zoomIn();
+  void zoomOut();
+  void zoomReset();
+  void setCurrentFloor(int16_t floor);
+  void floorUp();
+  void floorDown();
 
   Domain::Position getCameraCenter() const { return camera_.getCameraCenter(); }
 

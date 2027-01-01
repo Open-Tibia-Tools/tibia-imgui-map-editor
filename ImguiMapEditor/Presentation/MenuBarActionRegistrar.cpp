@@ -286,9 +286,27 @@ void MenuBarActionRegistrar::registerEditActions() {
 void MenuBarActionRegistrar::registerEditorActions() {
     using namespace Domain::Actions;
 
-    bindAction("ZOOM_IN", [this]() { view_settings_.zoomIn(); }, {}, ZOOM_IN);
-    bindAction("ZOOM_OUT", [this]() { view_settings_.zoomOut(); }, {}, ZOOM_OUT);
-    bindAction("ZOOM_NORMAL", [this]() { view_settings_.zoomReset(); }, {}, ZOOM_RESET);
+    bindAction("ZOOM_IN", [this]() {
+        if (map_panel_) {
+            map_panel_->zoomIn();
+        } else {
+            view_settings_.zoomIn();
+        }
+    }, {}, ZOOM_IN);
+    bindAction("ZOOM_OUT", [this]() {
+        if (map_panel_) {
+            map_panel_->zoomOut();
+        } else {
+            view_settings_.zoomOut();
+        }
+    }, {}, ZOOM_OUT);
+    bindAction("ZOOM_NORMAL", [this]() {
+        if (map_panel_) {
+            map_panel_->zoomReset();
+        } else {
+            view_settings_.zoomReset();
+        }
+    }, {}, ZOOM_RESET);
 }
 
 void MenuBarActionRegistrar::registerSearchActions() {
@@ -556,9 +574,10 @@ void MenuBarActionRegistrar::registerNavigateActions() {
         const std::string action_id = std::format("FLOOR_{}", floor);
         actions_[action_id] = MenuActionBinding{
             .execute = [this, floor]() {
-                view_settings_.current_floor = static_cast<int16_t>(floor);
                 if (map_panel_) {
                     map_panel_->setCurrentFloor(static_cast<int16_t>(floor));
+                } else {
+                    view_settings_.current_floor = static_cast<int16_t>(floor);
                 }
             },
             .is_enabled = has_session,

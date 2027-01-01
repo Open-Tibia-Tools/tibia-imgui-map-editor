@@ -78,11 +78,23 @@ bool handleViewAndOverlayAction(std::string_view action,
     using namespace Domain::Actions;
 
     if (action == ZOOM_IN) {
-        view_settings.zoomIn();
+        if (map_panel) {
+            map_panel->zoomIn();
+        } else {
+            view_settings.zoomIn();
+        }
     } else if (action == ZOOM_OUT) {
-        view_settings.zoomOut();
+        if (map_panel) {
+            map_panel->zoomOut();
+        } else {
+            view_settings.zoomOut();
+        }
     } else if (action == ZOOM_RESET) {
-        view_settings.zoomReset();
+        if (map_panel) {
+            map_panel->zoomReset();
+        } else {
+            view_settings.zoomReset();
+        }
     } else if (action == SHOW_GRID) {
         view_settings.show_grid = !view_settings.show_grid;
     } else if (action == GHOST_ITEMS) {
@@ -130,14 +142,16 @@ bool handleViewAndOverlayAction(std::string_view action,
     } else if (action == SHOW_PREVIEW) {
         // Animation toggle - currently maps to same as tooltips behavior
     } else if (action == FLOOR_UP) {
-        view_settings.floorUp();
         if (map_panel) {
-            map_panel->setCurrentFloor(view_settings.current_floor);
+            map_panel->floorUp();
+        } else {
+            view_settings.floorUp();
         }
     } else if (action == FLOOR_DOWN) {
-        view_settings.floorDown();
         if (map_panel) {
-            map_panel->setCurrentFloor(view_settings.current_floor);
+            map_panel->floorDown();
+        } else {
+            view_settings.floorDown();
         }
     } else if (action == SHOW_TECHNICAL_ITEMS) {
         view_settings.show_technical_items =

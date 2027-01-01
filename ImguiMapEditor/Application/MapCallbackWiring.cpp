@@ -22,8 +22,6 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
 #include "Controllers/MapInputController.h"
-#include "Core/Config.h"
-#include "Core/FloorIterator.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
@@ -90,15 +88,17 @@ void restoreSessionUiState(const AppWiringContext &ctx,
     session.setBrushSystem(ctx.brush_system);
   }
 
-  const auto &state = session.getViewState();
+  // Copy by value: setCurrentFloor()/setZoom() call syncCameraSettings(), which
+  // writes the previous tab's camera into session.getViewState().
+  const auto state = session.getViewState();
   if (ui && ui->map_panel) {
     if (session.getMap()) {
       ui->map_panel->setMapBounds(session.getMap()->getWidth(),
                                   session.getMap()->getHeight());
     }
+    ui->map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
     ui->map_panel->setZoom(state.zoom);
     ui->map_panel->setCameraPosition(state.camera_x, state.camera_y);
-    ui->map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
   }
   if (view_settings) {
     view_settings->map_lighting_enabled = state.lighting_enabled;
@@ -213,7 +213,7 @@ void wireTabAndSessionCallbacks(const AppWiringContext &ctx) {
       [rm = ctx.rendering_manager](
           AppLogic::EditorSession::SessionID session_id,
           std::span<const Domain::Position> positions) {
-        if (positions.empty() || !rm || session_id == 0u) {
+        if (!rm || positions.empty() || session_id == 0u) {
           return;
         }
         rm->invalidateTiles(session_id, positions);
@@ -324,11 +324,7 @@ void wireMinimapCallbacks(const AppWiringContext &ctx) {
         if (!map_panel) {
           return;
         }
-        const float off = Core::FloorIterator::getFloorOffset(z, z) /
-                          Config::Rendering::TILE_SIZE;
-        map_panel->setCurrentFloor(z);
-        map_panel->setCameraPosition(static_cast<float>(x) + 0.5f - off,
-                                     static_cast<float>(y) + 0.5f - off);
+        map_panel->centerOnTile(Domain::Position(x, y, z));
       });
   minimap->setExportMinimapCallback(
       [ctx]() { DialogCallbackWiring::openExportMinimap(ctx); });

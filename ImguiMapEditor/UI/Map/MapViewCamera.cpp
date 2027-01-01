@@ -10,48 +10,45 @@ namespace UI {
 MapViewCamera::MapViewCamera() = default;
 
 void MapViewCamera::setCameraPosition(float x, float y) {
-  float tsize = Config::Rendering::TILE_SIZE;
-  camera_pos_.x = x;
-  camera_pos_.y = y;
+  const float tsize = Config::Rendering::TILE_SIZE;
+  const float offset_tiles =
+      Core::FloorIterator::getFloorOffset(current_floor_, current_floor_) /
+      tsize;
+  float vis_x = x + offset_tiles;
+  float vis_y = y + offset_tiles;
 
-  if (map_max_x_ > 0 && map_max_y_ > 0 && viewport_size_.x > 0) {
-    float half_vp_x = viewport_size_.x / (2.0f * tsize * zoom_);
-    float half_vp_y = viewport_size_.y / (2.0f * tsize * zoom_);
-    float max_x = static_cast<float>(map_max_x_);
-    float max_y = static_cast<float>(map_max_y_);
+  if (map_max_x_ > 0 && map_max_y_ > 0 && viewport_size_.x > 0.0f &&
+      viewport_size_.y > 0.0f) {
+    const float half_vp_x = viewport_size_.x / (2.0f * tsize * zoom_);
+    const float half_vp_y = viewport_size_.y / (2.0f * tsize * zoom_);
+    const float max_x = static_cast<float>(map_max_x_);
+    const float max_y = static_cast<float>(map_max_y_);
 
     // If viewport is wider than map, center the camera
-    float min_x, min_y, clamp_max_x, clamp_max_y;
-    if (half_vp_x * 2 >= max_x) {
+    float min_x = 0.0f, min_y = 0.0f, clamp_max_x = 0.0f, clamp_max_y = 0.0f;
+    if (half_vp_x * 2.0f >= max_x) {
       min_x = clamp_max_x = max_x / 2.0f;
     } else {
       min_x = half_vp_x;
       clamp_max_x = max_x - half_vp_x;
     }
-    if (half_vp_y * 2 >= max_y) {
+    if (half_vp_y * 2.0f >= max_y) {
       min_y = clamp_max_y = max_y / 2.0f;
     } else {
       min_y = half_vp_y;
       clamp_max_y = max_y - half_vp_y;
     }
 
-    camera_pos_.x = std::clamp(camera_pos_.x, min_x, clamp_max_x);
-    camera_pos_.y = std::clamp(camera_pos_.y, min_y, clamp_max_y);
+    vis_x = std::clamp(vis_x, min_x, clamp_max_x);
+    vis_y = std::clamp(vis_y, min_y, clamp_max_y);
   } else {
-    // No bounds set — just prevent negative
-    camera_pos_.x = std::max(camera_pos_.x, 0.0f);
-    camera_pos_.y = std::max(camera_pos_.y, 0.0f);
+    // No bounds set - prevent negative visible world coordinates
+    vis_x = std::max(vis_x, 0.0f);
+    vis_y = std::max(vis_y, 0.0f);
   }
-}
 
-void MapViewCamera::setCameraCenter(const Domain::Position &pos) {
-  setCameraPosition(static_cast<float>(pos.x), static_cast<float>(pos.y));
-  current_floor_ =
-      std::clamp(pos.z, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR);
-}
-
-void MapViewCamera::setCameraCenter(int32_t x, int32_t y, int16_t z) {
-  setCameraCenter(Domain::Position(x, y, z));
+  camera_pos_.x = vis_x - offset_tiles;
+  camera_pos_.y = vis_y - offset_tiles;
 }
 
 void MapViewCamera::centerOnTile(const Domain::Position &pos) {
@@ -64,12 +61,21 @@ void MapViewCamera::centerOnTile(const Domain::Position &pos) {
 }
 
 Domain::Position MapViewCamera::getCameraCenter() const {
-  return Domain::Position(static_cast<int32_t>(camera_pos_.x),
-                          static_cast<int32_t>(camera_pos_.y), current_floor_);
+  const float offset_tiles =
+      Core::FloorIterator::getFloorOffset(current_floor_, current_floor_) /
+      Config::Rendering::TILE_SIZE;
+  return Domain::Position(
+      static_cast<int32_t>(std::floor(camera_pos_.x + offset_tiles)),
+      static_cast<int32_t>(std::floor(camera_pos_.y + offset_tiles)),
+      current_floor_);
 }
 
 void MapViewCamera::setZoom(float zoom) {
   zoom_ = std::clamp(zoom, Config::Camera::MIN_ZOOM, Config::Camera::MAX_ZOOM);
+  if (map_max_x_ > 0 && map_max_y_ > 0 && viewport_size_.x > 0.0f &&
+      viewport_size_.y > 0.0f) {
+    setCameraPosition(camera_pos_.x, camera_pos_.y);
+  }
 }
 
 void MapViewCamera::adjustZoom(float delta, const glm::vec2 &pivot_screen) {
