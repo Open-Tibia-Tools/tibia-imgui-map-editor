@@ -139,6 +139,8 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<int>("window.editor_close_action",
                       static_cast<int>(EditorCloseAction::ReturnToStartupMenu)));
   alwaysMakeBackup = config.get<bool>("editor.always_make_backup", false);
+  showLoadWarningsDialog =
+      config.get<bool>("editor.show_load_warnings_dialog", true);
 
   const float loadedReplaceW = config.get<float>(
       "replace_tool.window_width", ReplaceToolSettings::DEFAULT_WINDOW_WIDTH);
@@ -329,6 +331,7 @@ void AppSettings::saveToConfig(ConfigService &config) const {
   config.set("properties.useLargeContainerIcons", useLargeContainerIcons);
   config.set("window.editor_close_action", static_cast<int>(editorCloseAction));
   config.set("editor.always_make_backup", alwaysMakeBackup);
+  config.set("editor.show_load_warnings_dialog", showLoadWarningsDialog);
 
   const float sanitizedReplaceW =
       std::isfinite(replaceTool.window_width)

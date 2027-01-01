@@ -681,6 +681,7 @@ void ImportMonstersController::commitDefinitionImport(
             result.warnings.size()),
         .warnings = result.warnings,
         .source = "ImportMonsters",
+        .allow_suppress = true,
     });
   }
   Core::UserFeedback::postStatusOrLog(
@@ -803,6 +804,7 @@ void ImportMonstersController::commitSpawnImport(
             result.warnings.size()),
         .warnings = result.warnings,
         .source = "ImportMonsters",
+        .allow_suppress = true,
         .scope_session_id = session->getID(),
     });
   }

@@ -172,6 +172,7 @@ void FeedbackModalHost::render(
       opened_modal_id_ = 0u;
       needs_center_ = false;
       reset_scroll_ = false;
+      suppress_warnings_checked_ = false;
       Utils::drainPendingPopupModalClose(pending_close_popup_id_,
                                          ImGuiWindowFlags_NoSavedSettings);
     }
@@ -201,6 +202,7 @@ void FeedbackModalHost::render(
                                          ImGuiWindowFlags_NoSavedSettings);
     }
     alert_copied_ = false;
+    suppress_warnings_checked_ = false;
     active_popup_id_ = next_popup_id;
     opened_modal_id_ = snapshot->id;
     needs_center_ = true;
@@ -251,7 +253,8 @@ void FeedbackModalHost::render(
     (void)service.escapeFrontModal(resolved_id);
     break;
   case PendingResolution::WarningsClose:
-    (void)service.resolveFrontWarnings(resolved_id);
+    (void)service.resolveFrontWarnings(resolved_id, action.suppress_warnings);
+    suppress_warnings_checked_ = false;
     break;
   case PendingResolution::None:
     break;
@@ -521,6 +524,10 @@ FeedbackModalHost::renderWarningsModal(const ModalSnapshot &snapshot) {
 
   constexpr const char *kCopyAllLabel = ICON_FA_COPY " Copy All";
   constexpr const char *kCloseLabel = ICON_FA_XMARK " Close";
+  constexpr const char *kSuppressLabel =
+      "Don't show this dialog again (log to load-warnings.log)###SuppressLoadWarnings";
+  constexpr const char *kSuppressDisplayText =
+      "Don't show this dialog again (log to load-warnings.log)";
 
   const std::array<Utils::ModalButtonSpec, 2> footer_buttons{{
       {
@@ -536,10 +543,16 @@ FeedbackModalHost::renderWarningsModal(const ModalSnapshot &snapshot) {
   }};
   const float footer_min_w =
       Utils::computePatternAFooterMinWidth(footer_buttons, 108.0f);
+  const float suppress_min_w =
+      snapshot.allow_suppress
+          ? (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x +
+             ImGui::CalcTextSize(kSuppressDisplayText).x +
+             style.WindowPadding.x * 2.0f + 8.0f)
+          : 0.0f;
   const float max_w = std::max(320.0f, std::min(1440.0f * dpi, vp_max.x));
   const float max_h = std::max(260.0f, std::min(920.0f * dpi, vp_max.y));
-  const float min_w =
-      std::min(max_w, std::max(kMinWarningsWidth * dpi, footer_min_w));
+  const float min_w = std::min(
+      max_w, std::max({kMinWarningsWidth * dpi, footer_min_w, suppress_min_w}));
   const float min_h = std::min(max_h, kMinWarningsHeight * dpi);
   const float init_w = std::clamp(std::max(kDefaultWarningsWidth * dpi, min_w),
                                   min_w, max_w);
@@ -578,8 +591,13 @@ FeedbackModalHost::renderWarningsModal(const ModalSnapshot &snapshot) {
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
 
+    const float checkbox_reserve =
+        snapshot.allow_suppress
+            ? (ImGui::GetFrameHeight() + style.ItemSpacing.y * 2.0f)
+            : 0.0f;
     const float footer_reserve =
-        ImGui::GetFrameHeight() + style.ItemSpacing.y * 4.0f + 4.0f;
+        ImGui::GetFrameHeight() + style.ItemSpacing.y * 4.0f + 4.0f +
+        checkbox_reserve;
     const float list_h =
         std::max(120.0f, ImGui::GetContentRegionAvail().y - footer_reserve);
 
@@ -606,6 +624,15 @@ FeedbackModalHost::renderWarningsModal(const ModalSnapshot &snapshot) {
       ImGui::SetClipboardText(text.c_str());
     }
 
+    if (snapshot.allow_suppress) {
+      ImGui::Spacing();
+      ImGui::Checkbox(kSuppressLabel, &suppress_warnings_checked_);
+      Utils::SetTooltipOnHover(
+          "Disable this popup and append future load warnings to "
+          "load-warnings.log. Re-enable in Preferences -> Editor -> Map Safety "
+          "& Verification.");
+    }
+
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -617,12 +644,16 @@ FeedbackModalHost::renderWarningsModal(const ModalSnapshot &snapshot) {
       ImGui::SetClipboardText(text.c_str());
     } else if (clicked == 1 || isSafeEscapePressed()) {
       action.kind = PendingResolution::WarningsClose;
+      action.suppress_warnings =
+          snapshot.allow_suppress && suppress_warnings_checked_;
       ImGui::CloseCurrentPopup();
     }
 
     ImGui::EndPopup();
   } else if (was_open_before_begin && !keep_open) {
     action.kind = PendingResolution::WarningsClose;
+    action.suppress_warnings =
+        snapshot.allow_suppress && suppress_warnings_checked_;
   }
   return action;
 }

@@ -1,6 +1,7 @@
 #include "Services/StoragePaths.h"
 
 #include "Core/IPlatformPaths.h"
+#include "Services/Feedback/LoadWarningsLog.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <string>
@@ -209,6 +210,27 @@ std::filesystem::path StoragePaths::getVisualSimilarityCacheDir() const {
 
 std::filesystem::path StoragePaths::getImGuiIniPath() const {
     return getUserConfigDir() / "imgui.ini";
+}
+
+std::vector<std::filesystem::path> StoragePaths::getLoadWarningsLogPaths() const {
+    std::vector<std::filesystem::path> paths;
+    auto addUnique = [&paths](const std::filesystem::path& dir) {
+        if (dir.empty()) {
+            return;
+        }
+        const std::filesystem::path candidate =
+            (dir / UserFeedback::kLoadWarningsLogFileName).lexically_normal();
+        const std::string key = Utils::pathComparisonKey(candidate);
+        for (const auto& existing : paths) {
+            if (Utils::pathComparisonKey(existing) == key) {
+                return;
+            }
+        }
+        paths.push_back(candidate);
+    };
+    addUnique(getExecutableDir());
+    addUnique(getUserConfigDir());
+    return paths;
 }
 
 std::filesystem::path StoragePaths::getBundledDataDir() const {

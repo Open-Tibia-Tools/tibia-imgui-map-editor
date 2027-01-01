@@ -756,6 +756,7 @@ void ImportMapController::finalizeImportResult(
               combined_warnings.size()),
           .warnings = std::move(combined_warnings),
           .source = "ImportMap",
+          .allow_suppress = true,
       });
     }
   }
