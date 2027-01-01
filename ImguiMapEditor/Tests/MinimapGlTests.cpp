@@ -17,9 +17,11 @@
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
+#include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
+#include "UI/Windows/MinimapWindow.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <cmath>
@@ -231,6 +233,231 @@ void testMinimapRendererAndParity() {
             "GpuReadback failed on renderViewTo target");
     checkPixelRgb(tp_rgba, 480, 240, 176, gr, gg, gb, 1,
                   "renderViewTo center tile (20.5, 20.5) exact alignment");
+
+    // 4c. Non-tautological idle skip + multi-edit chunk sync (zero dropped edits)
+    Domain::ChunkedMap stroke_map;
+    stroke_map.getOrCreateTile(30, 30, 7)->emplaceGround(101, &c_green);
+    stroke_map.getOrCreateTile(33, 30, 7)->emplaceGround(101, &c_green);
+    stroke_map.getOrCreateTile(30, 33, 7)->emplaceGround(101, &c_green);
+    stroke_map.getOrCreateTile(33, 33, 7)->emplaceGround(101, &c_green);
+
+    renderer.setMap(&stroke_map, nullptr);
+    renderer.setFloor(7);
+    renderer.setShowAllFloors(false);
+    renderer.setZoomStep(8); // 1:1
+    renderer.setViewCenter(32.0, 32.0);
+    renderer.setUpdateDelayMs(0);
+
+    auto runUpdate = [&]() {
+      staging.reset();
+      require(staging.mapBatch(true), "GpuStagingRing::mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext frame_ctx;
+      frame_ctx.beginFrame(ctx.device().handle(), cmd, &staging);
+      renderer.update(frame_ctx, 64, 64);
+      frame_ctx.endFrame();
+      staging.unmapAll();
+      ctx.submitAndWait(cmd);
+    };
+
+    runUpdate();
+    const uint64_t passes_after_first = renderer.getRenderPassCount();
+    runUpdate();
+    runUpdate();
+    require(renderer.getRenderPassCount() == passes_after_first,
+            "Idle MinimapRenderer::update must skip GPU render pass");
+
+    std::vector<uint8_t> stroke_rgba;
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed on idle minimap target");
+    checkPixelRgb(stroke_rgba, 64, 30, 30, gr, gg, gb, 1, "Anchor (30,30) green");
+    checkPixelRgb(stroke_rgba, 64, 31, 31, 0, 0, 0, 0, "Corner (31,31) void");
+
+    // Paint across all 4 chunk boundaries + two separate edits in chunk (0,0).
+    const std::vector<Domain::Position> corner_positions = {
+        {2, 2, 7}, {20, 20, 7}, {31, 31, 7}, {32, 31, 7}, {31, 32, 7}, {32, 32, 7}};
+    for (const auto &p : corner_positions) {
+      stroke_map.getOrCreateTile(p)->emplaceGround(100, &c_red);
+    }
+    runUpdate();
+    require(renderer.getRenderPassCount() == passes_after_first + 1u,
+            "Dirty edit must trigger exactly one minimap render pass");
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed after chunk dirty update");
+    for (const auto &p : corner_positions) {
+      checkPixelRgb(stroke_rgba, 64, p.x, p.y, rr, rg, rb, 1, "Painted tile");
+    }
+    checkPixelRgb(stroke_rgba, 64, 30, 30, gr, gg, gb, 1, "Anchor (30,30) intact");
+    checkPixelRgb(stroke_rgba, 64, 33, 30, gr, gg, gb, 1, "Anchor (33,30) intact");
+    checkPixelRgb(stroke_rgba, 64, 30, 33, gr, gg, gb, 1, "Anchor (30,33) intact");
+    checkPixelRgb(stroke_rgba, 64, 33, 33, gr, gg, gb, 1, "Anchor (33,33) intact");
+
+    // Erase one corner tile and verify clear.
+    (void)stroke_map.removeTile(31, 31, 7);
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed after erase");
+    checkPixelRgb(stroke_rgba, 64, 31, 31, 0, 0, 0, 0, "Erased (31,31) cleared");
+    checkPixelRgb(stroke_rgba, 64, 32, 31, rr, rg, rb, 1, "Adjacent (32,31) intact");
+    checkPixelRgb(stroke_rgba, 64, 31, 32, rr, rg, rb, 1, "Adjacent (31,32) intact");
+    checkPixelRgb(stroke_rgba, 64, 32, 32, rr, rg, rb, 1, "Adjacent (32,32) intact");
+
+    // 4d. Failed staging must NOT commit versions or clear view_dirty_
+    stroke_map.getOrCreateTile(20, 20, 7)->emplaceGround(102, &c_blue, 1, true);
+    {
+      Rendering::GpuStagingRing uninit_staging;
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      Rendering::GpuFrameContext fail_ctx;
+      fail_ctx.beginFrame(ctx.device().handle(), cmd, &uninit_staging);
+      renderer.update(fail_ctx, 64, 64);
+      fail_ctx.endFrame();
+      ctx.submitAndWait(cmd);
+    }
+    // Retry with valid staging and NO further map edits.
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed after staging retry");
+    checkPixelRgb(stroke_rgba, 64, 20, 20, br, bg, bb, 1,
+                  "Failed staging must retry and render updated blue tile");
+
+    // 4e. Overview LOD dirty superchunk update after initial render
+    for (int dy = 0; dy < 16; ++dy) {
+      for (int dx = 0; dx < 16; ++dx) {
+        map.getOrCreateTile(32000 + dx, 32000 + dy, 7)
+            ->emplaceGround(102, &c_blue, 1, true);
+      }
+    }
+    renderer.setMap(&map, nullptr);
+    renderer.setFloor(7);
+    renderer.setShowAllFloors(false);
+    renderer.setZoomStep(0);
+    renderer.setViewCenter(32000.0, 32000.0);
+    require(renderer.captureCleanRgba(rgba, w, h),
+            "overview capture after dirty edit failed");
+    checkPixelRgb(rgba, w, 32, 32, br, bg, bb, 1,
+                  "Overview LOD dirty superchunk updated to blue");
+
+    // 4f. ClientDataService catalog epoch change invalidates cached minimap colors
+    Services::ClientDataService client_data;
+    Domain::ItemType item_red;
+    item_red.server_id = 500;
+    item_red.group = Domain::ItemGroup::Ground;
+    item_red.minimap_color = 180;
+    client_data.getMutableItemDefinitionStore().setItems({item_red});
+    client_data.rebuildItemIndexes();
+
+    Domain::ChunkedMap catalog_map;
+    catalog_map.getOrCreateTile(16, 16, 7)->setGround(
+        std::make_unique<Domain::Item>(500u));
+    renderer.setMap(&catalog_map, &client_data);
+    renderer.setFloor(7);
+    renderer.setShowAllFloors(false);
+    renderer.setZoomStep(8);
+    renderer.setViewCenter(16.0, 16.0);
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed for catalog red");
+    checkPixelRgb(stroke_rgba, 64, 32, 32, rr, rg, rb, 1,
+                  "Initial client_data minimap color red");
+
+    Domain::ItemType item_green = item_red;
+    item_green.minimap_color = 30;
+    client_data.getMutableItemDefinitionStore().setItems({item_green});
+    client_data.rebuildItemIndexes();
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed for catalog green");
+    checkPixelRgb(stroke_rgba, 64, 32, 32, gr, gg, gb, 1,
+                  "Rebuilt client_data must invalidate cached minimap color to green");
+
+    const size_t pages_before_capture = renderer.getCachedPageCount();
+    Domain::ItemType item_blue = item_red;
+    item_blue.minimap_color = 5;
+    client_data.getMutableItemDefinitionStore().setItems({item_blue});
+    client_data.rebuildItemIndexes();
+    require(renderer.captureCleanRgba(rgba, w, h),
+            "captureCleanRgba after catalog reload failed");
+    checkPixelRgb(rgba, w, 32, 32, br, bg, bb, 1,
+                  "captureCleanRgba after catalog reload must render blue");
+    require(renderer.getCachedPageCount() == pages_before_capture,
+            "captureCleanRgba must evict stale client_key pages on reload");
+
+    // 4g. MinimapWindow::forgetMap evicts pre-clear() pages even after map.clear()
+    UI::MinimapWindow mm_win;
+    mm_win.setGpuContext(&ctx.device(), &pipelines, &staging, nullptr);
+    Domain::ChunkedMap clear_map;
+    clear_map.getOrCreateTile(10, 10, 7)->emplaceGround(100, &c_red);
+    mm_win.setMap(&clear_map, nullptr);
+    mm_win.getRenderer().setViewCenter(10.0, 10.0);
+    mm_win.getRenderer().setViewportSize(64, 64);
+    require(mm_win.getRenderer().initialize(ctx.device(), pipelines, staging),
+            "MinimapWindow renderer init failed");
+    std::vector<uint8_t> clear_rgba;
+    int cw = 0, ch = 0;
+    require(mm_win.getRenderer().captureCleanRgba(clear_rgba, cw, ch),
+            "captureCleanRgba for clear_map failed");
+    require(mm_win.getRenderer().getCachedPageCount() == 1u,
+            "Expected 1 cached page before map.clear()");
+    clear_map.clear();
+    mm_win.forgetMap(&clear_map);
+    require(mm_win.getRenderer().getCachedPageCount() == 0u,
+            "forgetMap after map.clear() must evict pre-clear cached page");
+    mm_win.releaseGpuResources();
+
+    // 4h. Negative/overflow coordinate refresh on both fine page and overview LOD
+    Domain::ChunkedMap ov_map;
+    ov_map.getOrCreateTile(-10, -10, 7)->emplaceGround(100, &c_red);
+    for (int dy = 0; dy < 16; ++dy) {
+      for (int dx = 0; dx < 16; ++dx) {
+        ov_map.getOrCreateTile(-16 + dx, -16 + dy, 7)
+            ->emplaceGround(100, &c_red);
+      }
+    }
+    renderer.setMap(&ov_map, nullptr);
+    renderer.setFloor(7);
+    renderer.setShowAllFloors(false);
+    renderer.setZoomStep(8); // fine page (-1, -1)
+    renderer.setViewCenter(-10.0, -10.0);
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed for negative fine page");
+    checkPixelRgb(stroke_rgba, 64, 32, 32, rr, rg, rb, 1,
+                  "Negative overflow fine tile initially red");
+    ov_map.getOrCreateTile(-10, -10, 7)->emplaceGround(102, &c_blue, 1, true);
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed after negative fine edit");
+    checkPixelRgb(stroke_rgba, 64, 32, 32, br, bg, bb, 1,
+                  "Negative overflow fine tile updated to blue");
+
+    renderer.setZoomStep(0); // overview LOD (-1, -1)
+    renderer.setViewCenter(-16.0, -16.0);
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed for negative overview page");
+    checkPixelRgb(stroke_rgba, 64, 32, 32, rr, rg, rb, 1,
+                  "Negative overflow overview initially red");
+    for (int dy = 0; dy < 16; ++dy) {
+      for (int dx = 0; dx < 16; ++dx) {
+        ov_map.getOrCreateTile(-16 + dx, -16 + dy, 7)
+            ->emplaceGround(102, &c_blue, 1, true);
+      }
+    }
+    runUpdate();
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
+            "GpuReadback failed after negative overview edit");
+    checkPixelRgb(stroke_rgba, 64, 32, 32, br, bg, bb, 1,
+                  "Negative overflow overview updated to blue");
 
     renderer.shutdown();
   }
