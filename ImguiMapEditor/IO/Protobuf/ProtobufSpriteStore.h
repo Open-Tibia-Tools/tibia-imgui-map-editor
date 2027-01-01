@@ -22,11 +22,11 @@ namespace MapEditor::IO {
 /**
  * Thread-safe ISpriteSource backed by Protobuf `.bmp.lzma` sprite sheets
  * with an O(log N) sheet range index, single-flight decode deduplication, and
- * a bounded 256-sheet LRU cache.
+ * a bounded 512-sheet LRU cache.
  */
 class ProtobufSpriteStore final : public ISpriteSource {
 public:
-    static constexpr size_t kDecodedSheetCacheLimit = 256;
+    static constexpr size_t kDecodedSheetCacheLimit = 512;
 
     struct SheetDescriptor {
         uint32_t firstSpriteId = 0;
@@ -57,6 +57,10 @@ public:
     [[nodiscard]] bool hasSprite(uint32_t id) const noexcept;
 
     // ISpriteSource
+    [[nodiscard]] AsyncPreviewDecodeMode
+    asyncPreviewDecodeMode() const noexcept override {
+        return AsyncPreviewDecodeMode::SharedSourceWorkers;
+    }
     [[nodiscard]] uint32_t getSpriteCount() const override { return index_->max_sprite_id; }
     [[nodiscard]] uint32_t getSignature() const override { return 0u; }
     [[nodiscard]] bool isTransparent() const override { return true; }

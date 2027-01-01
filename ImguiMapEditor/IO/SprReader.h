@@ -98,6 +98,11 @@ public:
     std::shared_ptr<SpriteData> loadSprite(uint32_t sprite_id);
 
     // ISpriteSource interface
+    [[nodiscard]] AsyncPreviewDecodeMode
+    asyncPreviewDecodeMode() const noexcept override {
+        return AsyncPreviewDecodeMode::ThreadLocalReaderWorkers;
+    }
+
     [[nodiscard]] uint32_t getSpriteCount() const override {
         std::lock_guard lock(mutex_);
         return sprite_count_;

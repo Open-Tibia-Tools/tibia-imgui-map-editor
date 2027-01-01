@@ -668,34 +668,33 @@ void testBrushPreviewFallbackLabelsHeadless() {
   Brushes::RawBrush raw(100u, cd.getItemTypeByServerId(100u));
   const auto raw_prev =
       UI::Utils::ResolveBrushPreview(&raw, &cd, &headless_sm);
-  require(raw_prev.texture == nullptr && !raw_prev.fallbackLabel.empty(),
-          "Null item preview texture must populate fallbackLabel");
+  require(!raw_prev.region.isValid() && !raw_prev.fallbackLabel.empty(),
+          "Invalid item preview region must populate fallbackLabel");
 
   Brushes::CreatureBrush creature("Orc", Domain::Outfit{.lookType = 128u},
                                   false);
   const auto creature_prev =
       UI::Utils::ResolveBrushPreview(&creature, &cd, &headless_sm);
-  require(creature_prev.texture == nullptr &&
+  require(!creature_prev.region.isValid() &&
               creature_prev.fallbackLabel == "Orc",
-          "Null creature preview texture must populate fallbackLabel");
+          "Invalid creature preview region must populate fallbackLabel");
 
   ClientSpriteStubBrush sprite_stub;
   const auto sprite_prev_null =
       UI::Utils::ResolveBrushPreview(&sprite_stub, &cd, nullptr);
-  require(sprite_prev_null.texture == nullptr &&
+  require(!sprite_prev_null.region.isValid() &&
               sprite_prev_null.fallbackLabel == "StubSprite",
           "ClientSprite preview with null SpriteManager must populate fallbackLabel");
   const auto sprite_prev_invalid =
       UI::Utils::ResolveBrushPreview(&sprite_stub, &cd, &headless_sm);
-  require(sprite_prev_invalid.texture != nullptr &&
-              !sprite_prev_invalid.texture->isValid() &&
+  require(!sprite_prev_invalid.region.isValid() &&
               sprite_prev_invalid.fallbackLabel == "StubSprite",
           "ClientSprite preview with invalid headless texture must populate fallbackLabel");
 
   SymbolicStubBrush symbolic;
   const auto sym_prev =
       UI::Utils::ResolveBrushPreview(&symbolic, &cd, &headless_sm);
-  require(sym_prev.texture == nullptr && sym_prev.fallbackLabel == "Erase",
+  require(!sym_prev.region.isValid() && sym_prev.fallbackLabel == "Erase",
           "Symbolic brush preview must populate fallbackLabel");
 
   std::cout << "[PASS] BrushPreviewResolver fallbackLabel (headless null/invalid textures)\n";

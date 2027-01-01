@@ -1,6 +1,5 @@
 #include "UI/Widgets/PaletteSlotRenderer.h"
 
-#include "Rendering/Core/Texture.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushPreviewResolver.h"
@@ -261,15 +260,16 @@ void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
   const ImVec2 pMax(std::floor(iconMax.x), std::floor(iconMax.y));
   if (pMax.x <= pMin.x || pMax.y <= pMin.y) return;
 
-  if (preview.texture && preview.texture->isValid()) {
+  if (preview.region.isValid()) {
     const Utils::FittedRect fit = Utils::FitSpriteInSlot(
         pMin, pMax,
-        static_cast<float>(std::max<uint32_t>(1u, preview.texture->getWidth())),
-        static_cast<float>(std::max<uint32_t>(1u, preview.texture->getHeight())));
+        static_cast<float>(std::max<uint16_t>(1u, preview.region.width)),
+        static_cast<float>(std::max<uint16_t>(1u, preview.region.height)));
     dl->AddImage(
-        UI::toImTextureId(preview.texture->textureHandle()),
+        UI::toImTextureId(preview.region.texture),
         ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-        ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+        ImVec2(preview.region.u0, preview.region.v0),
+        ImVec2(preview.region.u1, preview.region.v1), IM_COL32_WHITE);
     return;
   }
 

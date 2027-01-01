@@ -3,7 +3,6 @@
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/SlotChrome.h"
@@ -45,25 +44,25 @@ void drawCenteredFallbackGlyph(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max,
   dl->AddText(pos, ImGui::ColorConvertFloat4ToU32(col), glyph);
 }
 
-void drawFittedHeaderTexture(ImDrawList *dl, const Rendering::Texture *tex,
+void drawFittedHeaderTexture(ImDrawList *dl, const Core::UiTextureRegion &reg,
                              ImVec2 box_min, ImVec2 box_max) {
   const Utils::FittedRect fit = Utils::FitSpriteInSlot(
       ImVec2(box_min.x + kHeaderIconPad, box_min.y + kHeaderIconPad),
       ImVec2(box_max.x - kHeaderIconPad, box_max.y - kHeaderIconPad),
-      static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-      static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+      static_cast<float>(std::max<uint16_t>(1u, reg.width)),
+      static_cast<float>(std::max<uint16_t>(1u, reg.height)));
   UI::addImageNearest(
-      dl, Core::TextureHandle::fromUint(tex->id()),
+      dl, reg.texture,
       ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-      ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+      ImVec2(reg.u0, reg.v0), ImVec2(reg.u1, reg.v1), IM_COL32_WHITE);
 }
 
-[[nodiscard]] Rendering::Texture *
-resolveCreatureHeaderTexture(const Domain::Creature &creature,
-                             const PropertyHeaderContext &ctx,
-                             int direction_override) {
+[[nodiscard]] Core::UiTextureRegion
+resolveCreatureHeaderRegion(const Domain::Creature &creature,
+                            const PropertyHeaderContext &ctx,
+                            int direction_override) {
   if (!ctx.client_data || !ctx.sprite_manager) {
-    return nullptr;
+    return {};
   }
   ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
       ctx.sprite_manager->getGeneration());
@@ -73,10 +72,10 @@ resolveCreatureHeaderTexture(const Domain::Creature &creature,
         ctx.client_data->resolveCreatureDisplayOutfit(
             creature.outfit, creature.name, creature.is_npc);
     if (effective.lookType != 0) {
-      if (auto *tex = OutfitWidgets::resolvePreviewTexture(
+      if (const Core::UiTextureRegion reg = OutfitWidgets::resolvePreviewTexture(
               effective, direction_override & 3, false, 0, ctx.client_data,
               ctx.sprite_manager)) {
-        return tex;
+        return reg;
       }
     }
   }
@@ -90,11 +89,11 @@ resolveCreatureHeaderTexture(const Domain::Creature &creature,
   if (Domain::hasAppearance(creature.outfit)) {
     return Utils::GetCreaturePreview(*ctx.client_data, *ctx.sprite_manager,
                                      creature.outfit, opts)
-        .texture;
+        .region;
   }
   return Utils::GetCreaturePreview(*ctx.client_data, *ctx.sprite_manager,
                                    creature.name, opts)
-      .texture;
+      .region;
 }
 
 } // namespace
@@ -116,21 +115,21 @@ void renderItemSlotIcon(ImDrawList *dl, const Domain::ItemType *type,
   if (ctx.sprite_manager && type) {
     ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
         ctx.sprite_manager->getGeneration());
-    if (const auto *tex =
+    if (const Core::UiTextureRegion reg =
             Utils::GetItemPreview(*ctx.sprite_manager, type, subtype, 0);
-        tex && tex->isValid()) {
+        reg.isValid()) {
       const Utils::FittedRect fit = Utils::FitSpriteInSlot(
           icon_min, icon_max,
-          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+          static_cast<float>(std::max<uint16_t>(1u, reg.width)),
+          static_cast<float>(std::max<uint16_t>(1u, reg.height)));
       const ImU32 tint =
           (alpha >= 0.999f)
               ? IM_COL32_WHITE
               : ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, alpha));
       UI::addImageNearest(
-          dl, Core::TextureHandle::fromUint(tex->id()),
+          dl, reg.texture,
           ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-          ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+          ImVec2(reg.u0, reg.v0), ImVec2(reg.u1, reg.v1), tint);
       return;
     }
   }
@@ -148,11 +147,11 @@ void renderItemSlotIcon(ImDrawList *dl, const Domain::Item &item,
   renderItemSlotIcon(dl, type, subtype, icon_min, icon_max, ctx, alpha_scale);
 }
 
-Rendering::Texture *
-resolveCreatureDirectionTexture(const Domain::Creature &creature,
-                                const PropertyHeaderContext &ctx,
-                                int direction) {
-  return resolveCreatureHeaderTexture(creature, ctx, direction);
+Core::UiTextureRegion
+resolveCreatureDirectionRegion(const Domain::Creature &creature,
+                               const PropertyHeaderContext &ctx,
+                               int direction) {
+  return resolveCreatureHeaderRegion(creature, ctx, direction);
 }
 
 void renderItemPropertyHeader(
@@ -242,10 +241,10 @@ void renderCreaturePropertyHeader(const Domain::Creature &creature,
   ImDrawList *dl = ImGui::GetWindowDrawList();
   drawHeaderBoxChrome(dl, box_min, box_max);
 
-  if (const auto *tex =
-          resolveCreatureHeaderTexture(creature, ctx, direction_override);
-      tex && tex->isValid()) {
-    drawFittedHeaderTexture(dl, tex, box_min, box_max);
+  if (const Core::UiTextureRegion reg =
+          resolveCreatureHeaderRegion(creature, ctx, direction_override);
+      reg.isValid()) {
+    drawFittedHeaderTexture(dl, reg, box_min, box_max);
   } else {
     drawCenteredFallbackGlyph(dl, box_min, box_max,
                               creature.is_npc ? ICON_FA_USER : ICON_FA_DRAGON);

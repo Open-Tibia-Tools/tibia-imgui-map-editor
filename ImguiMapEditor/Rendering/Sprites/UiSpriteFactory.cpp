@@ -3,10 +3,12 @@
 #include "Rendering/Core/GpuDevice.h"
 #include "Services/Visual/SpriteUtils.h"
 #include "UiOutfitSpriteCompositor.h"
+#include "UiSpriteAsyncCompositor.h"
 #include "UiSpriteFactoryInternal.h"
 #include "Utils/ImageBlending.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <numeric>
 
 namespace MapEditor::Services {
@@ -74,62 +76,32 @@ SpriteFrame compositeGridParts(const std::vector<DecodedGridPart> &parts,
 
 } // namespace UiSpriteDetail
 
-namespace {
-
-using UiSpriteDetail::compositeGridParts;
-using UiSpriteDetail::DecodedGridPart;
-
-bool gatherItemParts(IO::ISpriteSource *src, const Domain::ItemType &type,
-                     uint8_t px, uint8_t py, uint8_t pz, int frame,
-                     std::vector<DecodedGridPart> &out_parts,
-                     std::vector<int> &col_widths,
-                     std::vector<int> &row_heights,
-                     std::vector<bool> &occupied) {
-  out_parts.clear();
-  const int w = std::max<int>(1, type.width);
-  const int h = std::max<int>(1, type.height);
-  const int layers = std::max<int>(1, type.layers);
-  col_widths.assign(static_cast<size_t>(w), 32);
-  row_heights.assign(static_cast<size_t>(h), 32);
-  occupied.assign(static_cast<size_t>(w) * static_cast<size_t>(h), false);
-
-  bool any_visible = false;
-  for (int cy = 0; cy < h; ++cy) {
-    for (int cx = 0; cx < w; ++cx) {
-      for (int layer = 0; layer < layers; ++layer) {
-        const size_t idx = Visual::SpriteUtils::getSpriteIndex(
-            &type, cx, cy, layer, px, py, pz, frame);
-        if (idx >= type.sprite_ids.size()) {
-          continue;
-        }
-        const uint32_t sid = type.sprite_ids[idx];
-        if (sid == 0) {
-          continue;
-        }
-        auto decoded = Visual::SpriteUtils::loadDecodedSprite(src, sid);
-        if (!decoded || !decoded->valid() ||
-            !UiSpriteFactory::hasVisiblePixels(*decoded)) {
-          continue;
-        }
-        col_widths[static_cast<size_t>(cx)] = std::max(
-            col_widths[static_cast<size_t>(cx)], static_cast<int>(decoded->width));
-        row_heights[static_cast<size_t>(cy)] = std::max(
-            row_heights[static_cast<size_t>(cy)], static_cast<int>(decoded->height));
-        occupied[static_cast<size_t>(cy) * static_cast<size_t>(w) +
-                 static_cast<size_t>(cx)] = true;
-        out_parts.push_back(DecodedGridPart{cx, cy, std::move(*decoded)});
-        any_visible = true;
-      }
-    }
-  }
-  return any_visible;
-}
-
-} // namespace
-
 UiSpriteFactory::UiSpriteFactory(
     std::shared_ptr<IO::ISpriteSource> sprite_source)
     : sprite_source_(std::move(sprite_source)) {}
+
+UiSpriteFactory::~UiSpriteFactory() {
+  async_compositor_.reset();
+  atlas_.shutdown();
+}
+
+bool UiSpriteFactory::hasAsyncWorkers() const noexcept {
+  return async_compositor_ != nullptr && async_compositor_->hasWorkers();
+}
+
+bool UiSpriteFactory::canUseAsyncWorkers() const noexcept {
+  return sprite_source_ != nullptr &&
+         sprite_source_->asyncPreviewDecodeMode() !=
+             IO::AsyncPreviewDecodeMode::SynchronousOnly;
+}
+
+UiSpriteAsyncCompositor &UiSpriteFactory::ensureAsyncCompositor() {
+  if (!async_compositor_) {
+    async_compositor_ =
+        std::make_unique<UiSpriteAsyncCompositor>(sprite_source_);
+  }
+  return *async_compositor_;
+}
 
 void UiSpriteFactory::retireCachedTextures() noexcept {
   if (device_ != nullptr && device_->isValid()) {
@@ -145,6 +117,31 @@ void UiSpriteFactory::retireCachedTextures() noexcept {
   budget_frame_epoch_ = UINT64_MAX;
   animated_uploads_in_frame_ = 0u;
   total_uploads_in_frame_ = 0u;
+  atlas_uploads_in_frame_ = 0u;
+  sync_compose_ns_in_frame_ = 0;
+}
+
+void UiSpriteFactory::syncFrameEpoch() {
+  if (device_ == nullptr || !device_->isValid()) {
+    return;
+  }
+  const uint64_t epoch = device_->frameEpoch();
+  if (epoch == budget_frame_epoch_) {
+    return;
+  }
+  budget_frame_epoch_ = epoch;
+  animated_uploads_in_frame_ = 0u;
+  total_uploads_in_frame_ = 0u;
+  atlas_uploads_in_frame_ = 0u;
+  sync_compose_ns_in_frame_ = 0;
+
+  if (async_compositor_) {
+    std::vector<UiSpriteAsyncCompositor::CompletedFrame> completed;
+    async_compositor_->drainCompleted(completed);
+    for (auto &res : completed) {
+      frame_cache_.insert(res.key, std::move(res.frame));
+    }
+  }
 }
 
 void UiSpriteFactory::syncUploadBudget() noexcept {
@@ -156,6 +153,8 @@ void UiSpriteFactory::syncUploadBudget() noexcept {
     budget_frame_epoch_ = epoch;
     animated_uploads_in_frame_ = 0u;
     total_uploads_in_frame_ = 0u;
+    atlas_uploads_in_frame_ = 0u;
+    sync_compose_ns_in_frame_ = 0;
   }
 }
 
@@ -171,6 +170,7 @@ Rendering::Texture *UiSpriteFactory::findCachedTexture(uint64_t key) {
 void UiSpriteFactory::setGpuDevice(Rendering::GpuDevice *device) {
   if (device_ != device) {
     retireCachedTextures();
+    atlas_.setGpuDevice(device);
     device_ = device;
   }
 }
@@ -403,67 +403,9 @@ SpriteFrame UiSpriteFactory::composeItemFrame(
     return {};
   }
   const auto pat = Domain::calculateUiPattern(*type, subtype, fluid_mapping);
-  const int safe_frames = std::max<int>(1, type->frames);
-  const int req_frame = ((frame % safe_frames) + safe_frames) % safe_frames;
-
-  std::vector<DecodedGridPart> parts;
-  std::vector<int> col_widths, row_heights;
-  std::vector<bool> occupied;
-
-  uint8_t use_px = pat.x, use_py = pat.y, use_pz = pat.z;
-  int use_frame = req_frame;
-  bool ok = gatherItemParts(src, *type, use_px, use_py, use_pz, use_frame,
-                            parts, col_widths, row_heights, occupied);
-  if (!ok && (use_px != 0 || use_py != 0 || use_pz != 0)) {
-    use_px = use_py = use_pz = 0;
-    ok = gatherItemParts(src, *type, 0, 0, 0, use_frame, parts, col_widths,
-                         row_heights, occupied);
-  }
-  if (!ok && safe_frames > 1) {
-    for (int f = 0; f < safe_frames && !ok; ++f) {
-      if (f == use_frame) {
-        continue;
-      }
-      if (gatherItemParts(src, *type, use_px, use_py, use_pz, f, parts,
-                          col_widths, row_heights, occupied)) {
-        use_frame = f;
-        ok = true;
-      }
-    }
-  }
-  if (!ok) {
-    return {};
-  }
-
-  // For animated multi-tile sprites, union cell occupancy across all frames so icons never jump
-  const int w = std::max<int>(1, type->width);
-  const int h = std::max<int>(1, type->height);
-  if (safe_frames > 1 && (w > 1 || h > 1)) {
-    std::vector<DecodedGridPart> tmp_parts;
-    std::vector<int> tmp_cw, tmp_rh;
-    std::vector<bool> tmp_occ;
-    for (int f = 0; f < safe_frames; ++f) {
-      if (f == use_frame) {
-        continue;
-      }
-      if (gatherItemParts(src, *type, use_px, use_py, use_pz, f, tmp_parts,
-                          tmp_cw, tmp_rh, tmp_occ)) {
-        for (size_t i = 0; i < occupied.size(); ++i) {
-          occupied[i] = occupied[i] || tmp_occ[i];
-          if (i < col_widths.size()) {
-            col_widths[i] = std::max(col_widths[i], tmp_cw[i]);
-          }
-          if (i < row_heights.size()) {
-            row_heights[i] = std::max(row_heights[i], tmp_rh[i]);
-          }
-        }
-      }
-    }
-  }
-
-  const auto bounds =
-      computeOccupiedGridBounds(col_widths, row_heights, occupied);
-  return compositeGridParts(parts, col_widths, row_heights, bounds);
+  const ItemSpriteLayout layout =
+      ItemSpriteLayout::fromItemType(*type, pat.x, pat.y, pat.z, frame);
+  return composeItemFrameFromLayout(src, layout);
 }
 
 const SpriteFrame &UiSpriteFactory::getItemFrame(
@@ -655,6 +597,262 @@ Rendering::Texture *UiSpriteFactory::getOutfitTexture(
   return getOrUploadTexture(key, composed, is_anim);
 }
 
+Core::UiTextureRegion
+UiSpriteFactory::uploadFrameToAtlasOrFallback(uint64_t key,
+                                              const SpriteFrame &frame,
+                                              bool is_anim) {
+  if (device_ == nullptr || !device_->isValid() || frame.empty()) {
+    return {};
+  }
+  const bool uploads_open = device_->isFrameTextureUploadsOpen();
+  const bool oversized =
+      frame.width > static_cast<int>(Rendering::UiSpriteAtlas::kMaxSpriteDimension) ||
+      frame.height > static_cast<int>(Rendering::UiSpriteAtlas::kMaxSpriteDimension);
+  if (oversized) {
+    if (auto *cached_tex = findCachedTexture(key)) {
+      return cached_tex->fullRegion();
+    }
+    if (uploads_open && atlas_uploads_in_frame_ >= kMaxAtlasUploadsPerFrame) {
+      return {};
+    }
+    Rendering::Texture *tex = getOrUploadTexture(key, frame, is_anim);
+    if (!tex) {
+      return {};
+    }
+    if (uploads_open) {
+      ++atlas_uploads_in_frame_;
+    }
+    return tex->fullRegion();
+  }
+
+  if (uploads_open && atlas_uploads_in_frame_ >= kMaxAtlasUploadsPerFrame) {
+    return {};
+  }
+  const Core::UiTextureRegion region = atlas_.insert(
+      key, static_cast<uint16_t>(frame.width),
+      static_cast<uint16_t>(frame.height), frame.rgba.data(),
+      device_->frameEpoch());
+  if (region && uploads_open) {
+    ++atlas_uploads_in_frame_;
+  }
+  return region;
+}
+
+Core::UiTextureRegion UiSpriteFactory::lookupOrUploadCachedRegion(
+    uint64_t key, uint64_t key0, bool is_anim, uint64_t current_epoch,
+    bool &out_hit) {
+  if (auto region = atlas_.find(key, current_epoch)) {
+    out_hit = true;
+    return region;
+  }
+  if (auto *cached_tex = findCachedTexture(key)) {
+    out_hit = true;
+    return cached_tex->fullRegion();
+  }
+  if (const SpriteFrame *cached = frame_cache_.find(key)) {
+    out_hit = true;
+    if (cached->empty()) {
+      return {};
+    }
+    if (auto region = uploadFrameToAtlasOrFallback(key, *cached, is_anim)) {
+      return region;
+    }
+    if (is_anim) {
+      if (auto r0 = atlas_.find(key0, current_epoch)) {
+        return r0;
+      }
+      if (auto *t0 = findCachedTexture(key0)) {
+        return t0->fullRegion();
+      }
+    }
+    return {};
+  }
+  out_hit = false;
+  return {};
+}
+
+Core::UiTextureRegion UiSpriteFactory::resolveAnimFallbackRegion(
+    uint64_t key0, uint64_t current_epoch, bool &out_key0_known) {
+  if (auto r0 = atlas_.find(key0, current_epoch)) {
+    out_key0_known = true;
+    return r0;
+  }
+  if (auto *t0 = findCachedTexture(key0)) {
+    out_key0_known = true;
+    return t0->fullRegion();
+  }
+  if (const SpriteFrame *c0 = frame_cache_.find(key0)) {
+    out_key0_known = true;
+    if (!c0->empty() && atlas_uploads_in_frame_ < kMaxAtlasUploadsPerFrame) {
+      return uploadFrameToAtlasOrFallback(key0, *c0, false);
+    }
+    return {};
+  }
+  out_key0_known = false;
+  return {};
+}
+
+Core::UiTextureRegion UiSpriteFactory::getItemRegion(
+    const Domain::ItemType *type, std::optional<uint16_t> subtype, int frame,
+    std::optional<Domain::FluidMapping> fluid_mapping) {
+  if (device_ == nullptr || !device_->isValid() || !sprite_source_ || !type ||
+      type->sprite_ids.empty()) {
+    return {};
+  }
+  syncFrameEpoch();
+  const uint64_t current_epoch = device_->frameEpoch();
+
+  const Domain::FluidMapping eff_mapping =
+      fluid_mapping.value_or(fluid_mapping_);
+  const auto pat = Domain::calculateUiPattern(*type, subtype, eff_mapping);
+  const uint32_t key_id =
+      (type->server_id != 0) ? type->server_id : type->client_id;
+  const uint64_t key = makeItemKey(key_id, pat.x, pat.y, pat.z, frame);
+  const bool is_anim = (frame > 0);
+  const uint64_t key0 =
+      is_anim ? makeItemKey(key_id, pat.x, pat.y, pat.z, 0) : key;
+
+  bool cache_hit = false;
+  Core::UiTextureRegion cached_region =
+      lookupOrUploadCachedRegion(key, key0, is_anim, current_epoch, cache_hit);
+  if (cache_hit) {
+    return cached_region;
+  }
+
+  const bool uploads_open = device_->isFrameTextureUploadsOpen();
+  const bool can_sync =
+      !uploads_open || !canUseAsyncWorkers() ||
+      (sync_compose_ns_in_frame_ < kSyncComposeBudgetNs &&
+       atlas_uploads_in_frame_ < kMaxAtlasUploadsPerFrame);
+  if (can_sync) {
+    const auto t0 = uploads_open ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
+    const SpriteFrame &composed = frame_cache_.insert(
+        key, composeItemFrame(sprite_source_.get(), type, subtype, frame,
+                              eff_mapping));
+    if (uploads_open) {
+      sync_compose_ns_in_frame_ +=
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - t0)
+              .count();
+    }
+    return composed.empty() ? Core::UiTextureRegion{}
+                            : uploadFrameToAtlasOrFallback(key, composed,
+                                                           is_anim);
+  }
+
+  auto &async = ensureAsyncCompositor();
+  if (is_anim) {
+    bool key0_known = false;
+    Core::UiTextureRegion r0 =
+        resolveAnimFallbackRegion(key0, current_epoch, key0_known);
+    if (!key0_known) {
+      async.enqueueItem(
+          key0, ItemSpriteLayout::fromItemType(*type, pat.x, pat.y, pat.z, 0),
+          true);
+    }
+    async.enqueueItem(
+        key, ItemSpriteLayout::fromItemType(*type, pat.x, pat.y, pat.z, frame),
+        false);
+    return r0;
+  }
+
+  async.enqueueItem(
+      key, ItemSpriteLayout::fromItemType(*type, pat.x, pat.y, pat.z, frame),
+      true);
+  return {};
+}
+
+Core::UiTextureRegion UiSpriteFactory::getOutfitRegion(
+    const IO::DatItemFragment *outfit_data, const Domain::Outfit &outfit,
+    int dir, int body_frame, bool body_walking,
+    const IO::DatItemFragment *mount_data, int mount_frame,
+    bool mount_walking) {
+  if (device_ == nullptr || !device_->isValid() || !sprite_source_) {
+    return {};
+  }
+  const bool mount_only = UiOutfitSpriteCompositor::isMountOnlyRequest(
+      outfit_data, outfit, mount_data);
+  if (!mount_only && !outfit_data) {
+    return {};
+  }
+  syncFrameEpoch();
+  const uint64_t current_epoch = device_->frameEpoch();
+
+  const uint32_t outfit_id = (!mount_only && outfit_data) ? outfit_data->id : 0u;
+  const uint32_t mount_id = mount_data ? mount_data->id : 0u;
+  const int key_body_frame = mount_only ? 0 : body_frame;
+  const bool key_body_walk = !mount_only && body_walking;
+  const uint64_t key =
+      makeOutfitKey(outfit_id, outfit, dir, key_body_frame, mount_frame,
+                    key_body_walk, mount_walking, mount_id);
+  const bool is_anim = (key_body_frame > 0 || mount_frame > 0);
+  const uint64_t key0 =
+      is_anim ? makeOutfitKey(outfit_id, outfit, dir, 0, 0, key_body_walk,
+                              mount_walking, mount_id)
+              : key;
+
+  bool cache_hit = false;
+  Core::UiTextureRegion cached_region =
+      lookupOrUploadCachedRegion(key, key0, is_anim, current_epoch, cache_hit);
+  if (cache_hit) {
+    return cached_region;
+  }
+
+  const bool uploads_open = device_->isFrameTextureUploadsOpen();
+  const bool can_sync =
+      !uploads_open || !canUseAsyncWorkers() ||
+      (sync_compose_ns_in_frame_ < kSyncComposeBudgetNs &&
+       atlas_uploads_in_frame_ < kMaxAtlasUploadsPerFrame);
+  if (can_sync) {
+    const auto t0 = uploads_open ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
+    const SpriteFrame &composed = frame_cache_.insert(
+        key, composeOutfitFrame(sprite_source_.get(), outfit_data, outfit, dir,
+                                body_frame, body_walking, mount_data,
+                                mount_frame, mount_walking));
+    if (uploads_open) {
+      sync_compose_ns_in_frame_ +=
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - t0)
+              .count();
+    }
+    return composed.empty() ? Core::UiTextureRegion{}
+                            : uploadFrameToAtlasOrFallback(key, composed,
+                                                           is_anim);
+  }
+
+  auto &async = ensureAsyncCompositor();
+  if (is_anim) {
+    bool key0_known = false;
+    Core::UiTextureRegion r0 =
+        resolveAnimFallbackRegion(key0, current_epoch, key0_known);
+    if (!key0_known) {
+      async.enqueueOutfit(
+          key0,
+          UiOutfitSpriteCompositor::buildComposeSpec(
+              outfit_data, outfit, dir, 0, body_walking, mount_data, 0,
+              mount_walking),
+          true);
+    }
+    async.enqueueOutfit(
+        key,
+        UiOutfitSpriteCompositor::buildComposeSpec(
+            outfit_data, outfit, dir, body_frame, body_walking, mount_data,
+            mount_frame, mount_walking),
+        false);
+    return r0;
+  }
+
+  async.enqueueOutfit(
+      key,
+      UiOutfitSpriteCompositor::buildComposeSpec(
+          outfit_data, outfit, dir, body_frame, body_walking, mount_data,
+          mount_frame, mount_walking),
+      true);
+  return {};
+}
+
 void UiSpriteFactory::ensureGeneration(uint64_t generation) {
   if (frame_cache_.generation() != generation) {
     clearCache();
@@ -663,7 +861,12 @@ void UiSpriteFactory::ensureGeneration(uint64_t generation) {
 }
 
 void UiSpriteFactory::clearCache() {
+  if (async_compositor_) {
+    async_compositor_->cancelAll();
+  }
   frame_cache_.clear();
+  atlas_.clearLogicalEntries(
+      (device_ != nullptr && device_->isValid()) ? device_->frameEpoch() : 0u);
   retireCachedTextures();
 }
 

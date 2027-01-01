@@ -5,7 +5,6 @@
 #include "Domain/Creature.h"
 #include "Domain/FormatRules.h"
 #include "Domain/Spawn.h"
-#include "Rendering/Core/Texture.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
@@ -134,16 +133,17 @@ void renderSpawnHeader(const Domain::Spawn &spawn, bool split_spawns) {
                          std::floor(t_min.y + inset));
     const ImVec2 spr_max(std::floor(t_max.x - inset),
                          std::floor(t_max.y - inset));
-    if (const auto *tex = resolveCreatureDirectionTexture(creature, hdr_ctx, d);
-        tex && tex->isValid()) {
+    if (const Core::UiTextureRegion reg =
+            resolveCreatureDirectionRegion(creature, hdr_ctx, d);
+        reg.isValid()) {
       const Utils::FittedRect fit = Utils::FitSpriteInSlot(
           spr_min, spr_max,
-          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+          static_cast<float>(std::max<uint16_t>(1u, reg.width)),
+          static_cast<float>(std::max<uint16_t>(1u, reg.height)));
       UI::addImageNearest(
-          dl, Core::TextureHandle::fromUint(tex->id()),
+          dl, reg.texture,
           ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-          ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+          ImVec2(reg.u0, reg.v0), ImVec2(reg.u1, reg.v1), IM_COL32_WHITE);
     } else {
       const char *arrow = kDirectionArrows[static_cast<size_t>(d)];
       const ImVec2 asz = ImGui::CalcTextSize(arrow);

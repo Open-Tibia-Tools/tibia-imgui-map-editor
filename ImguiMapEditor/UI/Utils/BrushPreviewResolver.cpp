@@ -52,9 +52,9 @@ ResolvedBrushPreview resolveItemTypePreview(
       (animate && itemType->frames > 1)
           ? Rendering::ItemAnimation::getPhase(*itemType, elapsed_ms, 0, 0, 0)
           : 0;
-  if (auto *texture =
+  if (const Core::UiTextureRegion region =
           GetItemPreview(*spriteManager, itemType, std::nullopt, frame)) {
-    return {.texture = texture, .isItem = true, .previewId = previewId};
+    return {.region = region, .isItem = true, .previewId = previewId};
   }
   return {.fallbackLabel = fallbackLabelForBrush(brush)};
 }
@@ -69,7 +69,7 @@ ResolvedBrushPreview resolveServerItemPreview(
   auto res = resolveItemTypePreview(
       brush, clientData->getItemTypeByServerId(itemId), itemId, spriteManager,
       animate, elapsed_ms);
-  if (res.texture) {
+  if (res.region.isValid()) {
     res.resolvedServerId = itemId;
   }
   return res;
@@ -158,7 +158,7 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
       const auto resolved = resolveServerItemPreview(
           *brush, preview.numericId, clientData, spriteManager, animate,
           elapsed_ms);
-      if (resolved.texture) {
+      if (resolved.region.isValid()) {
         return resolved;
       }
     }
@@ -171,7 +171,7 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
         auto resolved = resolveItemTypePreview(
             *brush, itemType, preview.numericId, spriteManager, animate,
             elapsed_ms);
-        if (resolved.texture) {
+        if (resolved.region.isValid()) {
           resolved.resolvedServerId = resolveUnambiguousServerIdForClientId(
               preview.numericId, clientData);
           return resolved;
@@ -188,10 +188,9 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
         spriteManager->getOverlaySpriteCache().getTextureOrPlaceholder(
             preview.numericId);
     if (texture.isValid()) {
-      return {.texture = &texture, .previewId = preview.numericId};
+      return {.region = texture.fullRegion(), .previewId = preview.numericId};
     }
-    return {.texture = &texture,
-            .previewId = preview.numericId,
+    return {.previewId = preview.numericId,
             .fallbackLabel = fallbackLabelForBrush(*brush)};
   }
   case Brushes::BrushPreviewKind::Creature: {
@@ -206,8 +205,8 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
           {.animate = animate,
            .elapsed_ms = elapsed_ms,
            .outfit_already_resolved = true});
-      if (creaturePreview.texture) {
-        return {.texture = creaturePreview.texture,
+      if (creaturePreview.region.isValid()) {
+        return {.region = creaturePreview.region,
                 .isCreature = true,
                 .previewId = static_cast<uint32_t>(resolvedOutfit.lookType)};
       }
@@ -225,7 +224,7 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
   if (const auto itemId = fallbackServerItemId(*brush); itemId.has_value()) {
     const auto resolved = resolveServerItemPreview(
         *brush, *itemId, clientData, spriteManager, animate, elapsed_ms);
-    if (resolved.texture) {
+    if (resolved.region.isValid()) {
       return resolved;
     }
   }

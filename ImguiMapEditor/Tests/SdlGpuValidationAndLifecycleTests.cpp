@@ -44,6 +44,8 @@
 
 #include <SDL3/SDL.h>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -52,6 +54,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -1078,18 +1081,14 @@ void testUiSpriteFactoryBatchedFrameUploadsAndBudget(
       {.outfit_already_resolved = true});
   flushFrame();
 
-  require(raw_prev.texture != nullptr && raw_prev.texture->isValid() &&
-              raw_prev.fallbackLabel.empty(),
+  require(raw_prev.region.isValid() && raw_prev.fallbackLabel.empty(),
           "Valid RawBrush preview must leave fallbackLabel empty");
-  require(creature_prev.texture != nullptr &&
-              creature_prev.texture->isValid() &&
+  require(creature_prev.region.isValid() &&
               creature_prev.fallbackLabel.empty(),
           "Valid CreatureBrush preview must leave fallbackLabel empty");
-  require(sprite_prev.texture != nullptr && sprite_prev.texture->isValid() &&
-              sprite_prev.fallbackLabel.empty(),
+  require(sprite_prev.region.isValid() && sprite_prev.fallbackLabel.empty(),
           "Valid ClientSprite preview must leave fallbackLabel empty");
-  require(pre_resolved_creature.texture != nullptr &&
-              pre_resolved_creature.texture->isValid(),
+  require(pre_resolved_creature.region.isValid(),
           "GetCreaturePreview with outfit_already_resolved must succeed");
 
   sprite_mgr.shutdownGpu();
@@ -1100,6 +1099,398 @@ void testUiSpriteFactoryBatchedFrameUploadsAndBudget(
 
   std::cout << "[PASS] UiSpriteFactory batched uploads, 32/96 frame budget, "
                "safe mid-frame Texture reset, and valid fallbackLabel elision\n";
+}
+
+class SizedSolidSpriteSource final : public IO::ISpriteSource {
+public:
+  struct Spec {
+    uint16_t width = 32u;
+    uint16_t height = 32u;
+    std::array<uint8_t, 4> rgba{255u, 0u, 0u, 255u};
+  };
+
+  void addSpec(uint32_t sprite_id, Spec spec) {
+    if (sprite_id == 0u) {
+      return;
+    }
+    if (specs_.size() <= sprite_id) {
+      specs_.resize(static_cast<size_t>(sprite_id) + 1u);
+    }
+    specs_[sprite_id] = spec;
+    if (sprite_id > count_) {
+      count_ = sprite_id;
+    }
+  }
+
+  void setDecodeDelay(std::chrono::microseconds delay) noexcept {
+    decode_delay_ = delay;
+  }
+  void setAsyncMode(IO::AsyncPreviewDecodeMode mode) noexcept {
+    async_mode_ = mode;
+  }
+  uint32_t decodeCalls() const noexcept {
+    return decode_calls_.load(std::memory_order_relaxed);
+  }
+
+  IO::AsyncPreviewDecodeMode asyncPreviewDecodeMode() const noexcept override {
+    return async_mode_;
+  }
+  uint32_t getSpriteCount() const override { return count_; }
+  uint32_t getSignature() const override { return 0xA71A5202u; }
+  bool isTransparent() const override { return true; }
+  std::pair<uint16_t, uint16_t>
+  getSpriteDimensions(uint32_t sprite_id) const override {
+    if (sprite_id == 0u || sprite_id >= specs_.size()) {
+      return {32u, 32u};
+    }
+    return {specs_[sprite_id].width, specs_[sprite_id].height};
+  }
+  std::optional<IO::DecodedSprite>
+  loadDecodedSprite(uint32_t sprite_id) override {
+    if (sprite_id == 0u || sprite_id >= specs_.size()) {
+      return std::nullopt;
+    }
+    decode_calls_.fetch_add(1u, std::memory_order_relaxed);
+    if (decode_delay_.count() > 0) {
+      std::this_thread::sleep_for(decode_delay_);
+    }
+    const Spec &spec = specs_[sprite_id];
+    IO::DecodedSprite spr;
+    spr.width = spec.width;
+    spr.height = spec.height;
+    const size_t px_count =
+        static_cast<size_t>(spec.width) * static_cast<size_t>(spec.height);
+    spr.rgba_data.resize(px_count * 4u);
+    for (size_t i = 0; i < px_count; ++i) {
+      spr.rgba_data[i * 4u + 0u] = spec.rgba[0];
+      spr.rgba_data[i * 4u + 1u] = spec.rgba[1];
+      spr.rgba_data[i * 4u + 2u] = spec.rgba[2];
+      spr.rgba_data[i * 4u + 3u] = spec.rgba[3];
+    }
+    return spr;
+  }
+
+private:
+  std::vector<Spec> specs_;
+  uint32_t count_ = 0u;
+  IO::AsyncPreviewDecodeMode async_mode_ =
+      IO::AsyncPreviewDecodeMode::SynchronousOnly;
+  std::chrono::microseconds decode_delay_{0};
+  std::atomic<uint32_t> decode_calls_{0u};
+};
+
+void testUiSpriteAtlasSubregionGutterClearCacheAndAsyncWorkers(
+    TestSupport::GpuTestContext &ctx) {
+  constexpr uint32_t kPageDim = Rendering::UiSpriteAtlas::kPageDimension;
+  static_assert(kPageDim == 2048u, "Expected 2048x2048 UI sprite atlas page");
+
+  auto makeItem = [](uint32_t sid, uint32_t sprite_id) {
+    Domain::ItemType t;
+    t.server_id = sid;
+    t.client_id = sid;
+    t.width = 1;
+    t.height = 1;
+    t.layers = 1;
+    t.pattern_x = 1;
+    t.pattern_y = 1;
+    t.pattern_z = 1;
+    t.frames = 1;
+    t.sprite_ids = {sprite_id};
+    return t;
+  };
+  auto makeOutfit = [](uint32_t oid, uint32_t sprite_id) {
+    IO::DatItemFragment o;
+    o.id = oid;
+    o.width = 1;
+    o.height = 1;
+    o.layers = 1;
+    o.pattern_x = 1;
+    o.pattern_y = 1;
+    o.pattern_z = 1;
+    o.frames = 1;
+    o.has_frame_groups = false;
+    o.sprite_ids = {sprite_id};
+    return o;
+  };
+  auto flushAtlasUploads = [&]() {
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    if (ctx.device().hasPendingFrameTextureUploads()) {
+      SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+      require(cp != nullptr, "SDL_BeginGPUCopyPass failed for UiSpriteAtlas");
+      ctx.device().flushFrameTextureUploads(cp);
+      SDL_EndGPUCopyPass(cp);
+    }
+    ctx.submitAndWait(cmd);
+    ctx.device().endFrameTextureUploads();
+  };
+  auto verifyRegionAndGutter = [&](const std::vector<uint8_t> &page_rgba,
+                                   const Core::UiTextureRegion &reg,
+                                   uint16_t exp_w, uint16_t exp_h,
+                                   const std::array<uint8_t, 4> &exp_px,
+                                   const std::string &label) {
+    require(reg.isValid(), label + " region must be valid");
+    require(reg.width == exp_w && reg.height == exp_h,
+            label + " region dimensions mismatch");
+    const uint32_t x0 = static_cast<uint32_t>(std::lround(reg.u0 * kPageDim));
+    const uint32_t y0 = static_cast<uint32_t>(std::lround(reg.v0 * kPageDim));
+    const uint32_t x1 = static_cast<uint32_t>(std::lround(reg.u1 * kPageDim));
+    const uint32_t y1 = static_cast<uint32_t>(std::lround(reg.v1 * kPageDim));
+    require(x1 - x0 == exp_w && y1 - y0 == exp_h,
+            label + " UV sub-rect pixel span mismatch");
+    require(x0 >= 1u && y0 >= 1u && x1 < kPageDim && y1 < kPageDim,
+            label + " missing 1px gutter margin inside atlas page");
+
+    const std::array<std::pair<uint32_t, uint32_t>, 5> inner_pts = {{
+        {x0, y0},
+        {x1 - 1u, y0},
+        {x0, y1 - 1u},
+        {x1 - 1u, y1 - 1u},
+        {x0 + exp_w / 2u, y0 + exp_h / 2u},
+    }};
+    for (const auto [px, py] : inner_pts) {
+      require(nearRgba(sampleRgba(page_rgba, kPageDim, kPageDim, px, py),
+                       exp_px[0], exp_px[1], exp_px[2], exp_px[3], 0),
+              label + " interior RGBA mismatch");
+    }
+
+    for (uint32_t x = x0 - 1u; x <= x1; ++x) {
+      require(nearRgba(sampleRgba(page_rgba, kPageDim, kPageDim, x, y0 - 1u),
+                       0u, 0u, 0u, 0u, 0),
+              label + " top gutter pixel must be 0,0,0,0");
+      require(nearRgba(sampleRgba(page_rgba, kPageDim, kPageDim, x, y1), 0u, 0u,
+                       0u, 0u, 0),
+              label + " bottom gutter pixel must be 0,0,0,0");
+    }
+    for (uint32_t y = y0; y < y1; ++y) {
+      require(nearRgba(sampleRgba(page_rgba, kPageDim, kPageDim, x0 - 1u, y),
+                       0u, 0u, 0u, 0u, 0),
+              label + " left gutter pixel must be 0,0,0,0");
+      require(nearRgba(sampleRgba(page_rgba, kPageDim, kPageDim, x1, y), 0u, 0u,
+                       0u, 0u, 0),
+              label + " right gutter pixel must be 0,0,0,0");
+    }
+    return std::pair<uint32_t, uint32_t>{x0, y0};
+  };
+
+  ctx.clearValidationMessages();
+  ctx.device().flushDeferredReleases();
+
+  // (a) Pack distinct 32x32 and 64x64 item & outfit sprites onto 1 shared page.
+  {
+    auto src = std::make_shared<SizedSolidSpriteSource>();
+    constexpr std::array<SizedSolidSpriteSource::Spec, 7> kSpecs = {{
+        {32u, 32u, {210u, 40u, 30u, 255u}},   // id 1: item 32x32
+        {32u, 32u, {30u, 190u, 60u, 255u}},   // id 2: item 32x32
+        {64u, 64u, {40u, 80u, 230u, 255u}},   // id 3: item 64x64
+        {32u, 32u, {220u, 180u, 20u, 255u}},  // id 4: outfit 32x32
+        {64u, 64u, {180u, 40u, 220u, 255u}},  // id 5: outfit 64x64
+        {32u, 32u, {15u, 220u, 200u, 255u}},  // id 6: post-clear reuse 32x32
+        {64u, 64u, {250u, 120u, 10u, 255u}},  // id 7: post-clear reuse 64x64
+    }};
+    for (size_t i = 0; i < kSpecs.size(); ++i) {
+      src->addSpec(static_cast<uint32_t>(i + 1u), kSpecs[i]);
+    }
+
+    Services::UiSpriteFactory factory(src);
+    factory.setGpuDevice(&ctx.device());
+
+    const auto item1 = makeItem(100u, 1u);
+    const auto item2 = makeItem(101u, 2u);
+    const auto item3 = makeItem(102u, 3u);
+    const auto outfit4 = makeOutfit(200u, 4u);
+    const auto outfit5 = makeOutfit(201u, 5u);
+    Domain::Outfit look4{.lookType = 200u};
+    Domain::Outfit look5{.lookType = 201u};
+
+    require(ctx.device().beginFrameTextureUploads(),
+            "beginFrameTextureUploads failed for UiSpriteAtlas packing");
+    const auto r1 = factory.getItemRegion(&item1);
+    const auto r2 = factory.getItemRegion(&item2);
+    const auto r3 = factory.getItemRegion(&item3);
+    const auto r4 = factory.getOutfitRegion(&outfit4, look4, 0, 0, false);
+    const auto r5 = factory.getOutfitRegion(&outfit5, look5, 0, 0, false);
+    flushAtlasUploads();
+
+    require(factory.atlasPageCount() == 1u,
+            "Distinct 32x32 and 64x64 previews must share 1 atlas page");
+    require(factory.atlasRegionCount() == 5u,
+            "Expected 5 packed regions on UiSpriteAtlas");
+    require(r1.texture == r2.texture && r1.texture == r3.texture &&
+                r1.texture == r4.texture && r1.texture == r5.texture,
+            "All packed item/outfit regions must share the same SDL_GPUTexture");
+
+    auto *raw_page = reinterpret_cast<SDL_GPUTexture *>(
+        static_cast<uintptr_t>(r1.texture.raw));
+    std::vector<uint8_t> page_rgba;
+    require(GpuReadback::downloadTextureRgba(ctx.device(), raw_page, kPageDim,
+                                             kPageDim, page_rgba),
+            "GpuReadback failed for 2048x2048 UiSpriteAtlas page");
+    const auto p1 = verifyRegionAndGutter(page_rgba, r1, 32u, 32u,
+                                          kSpecs[0].rgba, "item1 32x32");
+    const auto p2 = verifyRegionAndGutter(page_rgba, r2, 32u, 32u,
+                                          kSpecs[1].rgba, "item2 32x32");
+    const auto p3 = verifyRegionAndGutter(page_rgba, r3, 64u, 64u,
+                                          kSpecs[2].rgba, "item3 64x64");
+    const auto p4 = verifyRegionAndGutter(page_rgba, r4, 32u, 32u,
+                                          kSpecs[3].rgba, "outfit4 32x32");
+    const auto p5 = verifyRegionAndGutter(page_rgba, r5, 64u, 64u,
+                                          kSpecs[4].rgba, "outfit5 64x64");
+
+    // (b) clearCache() retains the 2048x2048 page and reuses slots after 3 epochs.
+    factory.clearCache();
+    require(ctx.device().pendingDeferredTextureCount() == 0u,
+            "UiSpriteFactory::clearCache() must not defer/destroy atlas pages");
+    require(factory.atlasPageCount() == 1u,
+            "UiSpriteFactory::clearCache() must retain the 2048x2048 atlas page");
+    require(factory.atlasRegionCount() == 0u,
+            "UiSpriteFactory::clearCache() must clear logical atlas entries");
+
+    for (int i = 0; i < 3; ++i) {
+      ctx.device().advanceFrameAndCollectDeferred();
+    }
+
+    const auto item6 = makeItem(106u, 6u);
+    const auto item7 = makeItem(107u, 7u);
+    require(ctx.device().beginFrameTextureUploads(),
+            "beginFrameTextureUploads failed for post-clear slot reuse");
+    const auto r6 = factory.getItemRegion(&item6);
+    const auto r7 = factory.getItemRegion(&item7);
+    flushAtlasUploads();
+
+    require(factory.atlasPageCount() == 1u && factory.atlasRegionCount() == 2u,
+            "Post-clear uploads must stay on the single retained atlas page");
+    require(r6.texture == r1.texture && r7.texture == r1.texture,
+            "Post-clear regions must reuse the retained page handle");
+    require(GpuReadback::downloadTextureRgba(ctx.device(), raw_page, kPageDim,
+                                             kPageDim, page_rgba),
+            "GpuReadback failed for post-clear UiSpriteAtlas page");
+    const auto p6 = verifyRegionAndGutter(page_rgba, r6, 32u, 32u,
+                                          kSpecs[5].rgba, "item6 reused 32x32");
+    const auto p7 = verifyRegionAndGutter(page_rgba, r7, 64u, 64u,
+                                          kSpecs[6].rgba, "item7 reused 64x64");
+    require(p6 == p1 || p6 == p2 || p6 == p4,
+            "Post-clear 32x32 region must reuse a freed 32x32 slot");
+    require(p7 == p3 || p7 == p5,
+            "Post-clear 64x64 region must reuse a freed 64x64 slot");
+
+    factory.setGpuDevice(nullptr);
+    ctx.device().flushDeferredReleases();
+  }
+
+  // (c) SharedSourceWorkers async decode, drainCompleted, and clearCache cancellation.
+  {
+    constexpr size_t kAsyncCount = 16u;
+    constexpr size_t kCancelCount = 32u;
+    constexpr uint32_t kProbeId = 60u;
+    auto src = std::make_shared<SizedSolidSpriteSource>();
+    src->setAsyncMode(IO::AsyncPreviewDecodeMode::SharedSourceWorkers);
+    src->setDecodeDelay(std::chrono::milliseconds(1));
+    for (uint32_t id = 1u; id <= kProbeId; ++id) {
+      src->addSpec(id, {32u, 32u,
+                        {static_cast<uint8_t>(id * 7u),
+                         static_cast<uint8_t>(id * 13u), 180u, 255u}});
+    }
+
+    Services::UiSpriteFactory factory(src);
+    factory.setGpuDevice(&ctx.device());
+
+    std::vector<Domain::ItemType> async_items;
+    async_items.reserve(kAsyncCount);
+    for (size_t i = 0; i < kAsyncCount; ++i) {
+      async_items.push_back(
+          makeItem(static_cast<uint32_t>(500u + i), static_cast<uint32_t>(i + 1u)));
+    }
+
+    require(ctx.device().beginFrameTextureUploads(),
+            "beginFrameTextureUploads failed for async worker enqueue");
+    std::vector<Core::UiTextureRegion> regions(kAsyncCount);
+    for (size_t i = 0; i < kAsyncCount; ++i) {
+      regions[i] = factory.getItemRegion(&async_items[i]);
+    }
+    flushAtlasUploads();
+    require(factory.hasAsyncWorkers(),
+            "SharedSourceWorkers source exceeding sync budget must spawn async workers");
+
+    bool all_ready = false;
+    for (int poll = 0; poll < 400 && !all_ready; ++poll) {
+      ctx.device().advanceFrameAndCollectDeferred();
+      require(ctx.device().beginFrameTextureUploads(),
+              "beginFrameTextureUploads failed while draining async workers");
+      all_ready = true;
+      for (size_t i = 0; i < kAsyncCount; ++i) {
+        if (!regions[i].isValid()) {
+          regions[i] = factory.getItemRegion(&async_items[i]);
+        }
+        all_ready = all_ready && regions[i].isValid();
+      }
+      flushAtlasUploads();
+      if (!all_ready) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+    }
+    require(all_ready,
+            "All async SharedSourceWorkers previews must drain into valid atlas regions");
+    require(factory.atlasPageCount() == 1u &&
+                factory.atlasRegionCount() == kAsyncCount,
+            "Expected all 16 async previews on 1 atlas page");
+    require(src->decodeCalls() >= kAsyncCount,
+            "Expected SharedSourceWorkers to decode all requested sprites");
+
+    auto *async_page = reinterpret_cast<SDL_GPUTexture *>(
+        static_cast<uintptr_t>(regions.back().texture.raw));
+    std::vector<uint8_t> page_rgba;
+    require(GpuReadback::downloadTextureRgba(ctx.device(), async_page, kPageDim,
+                                             kPageDim, page_rgba),
+            "GpuReadback failed for async UiSpriteAtlas page");
+    const uint32_t last_id = static_cast<uint32_t>(kAsyncCount);
+    (void)verifyRegionAndGutter(
+        page_rgba, regions.back(), 32u, 32u,
+        {static_cast<uint8_t>(last_id * 7u),
+         static_cast<uint8_t>(last_id * 13u), 180u, 255u},
+        "async last item");
+
+    // Enqueue a batch of uncached items and cancel immediately via clearCache().
+    std::vector<Domain::ItemType> cancel_items;
+    cancel_items.reserve(kCancelCount);
+    for (size_t i = 0; i < kCancelCount; ++i) {
+      cancel_items.push_back(
+          makeItem(static_cast<uint32_t>(700u + i),
+                   static_cast<uint32_t>(20u + i)));
+    }
+    require(ctx.device().beginFrameTextureUploads(),
+            "beginFrameTextureUploads failed for async cancellation batch");
+    for (const auto &it : cancel_items) {
+      (void)factory.getItemRegion(&it);
+    }
+    factory.clearCache();
+    flushAtlasUploads();
+    require(factory.atlasRegionCount() == 0u &&
+                factory.atlasPageCount() == 1u &&
+                ctx.device().pendingDeferredTextureCount() == 0u,
+            "clearCache() during async decode must clear entries and keep page");
+
+    // Wait for any in-flight worker decodes, then trigger drainCompleted via a probe item.
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    const auto probe_item = makeItem(999u, kProbeId);
+    for (int f = 0; f < 3; ++f) {
+      ctx.device().advanceFrameAndCollectDeferred();
+      require(ctx.device().beginFrameTextureUploads(),
+              "beginFrameTextureUploads failed during post-cancel drain");
+      const auto probe_reg = factory.getItemRegion(&probe_item);
+      flushAtlasUploads();
+      require(probe_reg.isValid(), "Probe item after clearCache() must succeed");
+    }
+    require(factory.atlasRegionCount() == 1u,
+            "Cancelled async worker results must be dropped after clearCache()");
+
+    factory.setGpuDevice(nullptr);
+    ctx.device().flushDeferredReleases();
+  }
+
+  require(ctx.validationErrorCount() == 0u,
+          "UiSpriteAtlas subregion/clearCache/async test generated SDL_GPU validation errors");
+  std::cout << "[PASS] UiSpriteAtlas 2048x2048 packing, 1px gutter, clearCache "
+               "slot reuse, and SharedSourceWorkers async drain/cancel\n";
 }
 
 enum class OverlayTeardownMode {
@@ -1468,6 +1859,7 @@ TME_TEST_MAIN(SdlGpuValidationAndLifecycleTests) {
       testMinimapRendererEmptyMapReadback(ctx, pipeline_cache);
       testUiSpriteFactoryMidFrameLruEvictionKeepsTextureAliveForDraw(ctx);
       testUiSpriteFactoryBatchedFrameUploadsAndBudget(ctx);
+      testUiSpriteAtlasSubregionGutterClearCacheAndAsyncWorkers(ctx);
 
       pipeline_cache.shutdown();
       ctx.device().shutdown();

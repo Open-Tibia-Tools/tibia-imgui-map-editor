@@ -2,7 +2,6 @@
 #include "Domain/CreatureType.h"
 #include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Animation/ItemAnimation.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include <algorithm>
@@ -24,14 +23,14 @@ FittedRect FitSpriteInSlot(ImVec2 slot_min, ImVec2 slot_max, float tex_w,
   return FittedRect{ox, oy, ox + draw_w, oy + draw_h};
 }
 
-Rendering::Texture *GetItemPreview(
+Core::UiTextureRegion GetItemPreview(
     Services::SpriteManager &spriteManager, const Domain::ItemType *itemType,
     std::optional<uint16_t> subtype, int frame,
     std::optional<Domain::FluidMapping> fluid_mapping) {
   if (!itemType) {
-    return nullptr;
+    return {};
   }
-  return spriteManager.getUiSpriteFactory().getItemTexture(
+  return spriteManager.getUiSpriteFactory().getItemRegion(
       itemType, subtype, frame, fluid_mapping);
 }
 
@@ -96,10 +95,11 @@ GetCreaturePreview(const Services::ClientDataService &clientData,
                 ? Rendering::ItemAnimation::getPhase(*item_type,
                                                      options.elapsed_ms, 0, 0, 0)
                 : 0;
-        if (auto *tex = factory.getItemTexture(item_type, std::nullopt, frame)) {
-          result.texture = tex;
-          result.width = static_cast<float>(tex->getWidth());
-          result.height = static_cast<float>(tex->getHeight());
+        if (const Core::UiTextureRegion reg =
+                factory.getItemRegion(item_type, std::nullopt, frame)) {
+          result.region = reg;
+          result.width = static_cast<float>(reg.width);
+          result.height = static_cast<float>(reg.height);
           result.size = std::max(result.width, result.height);
         }
       }
@@ -125,12 +125,12 @@ GetCreaturePreview(const Services::ClientDataService &clientData,
         *mount_data, options.animate, options.elapsed_ms);
   }
 
-  if (auto *tex = factory.getOutfitTexture(
+  if (const Core::UiTextureRegion reg = factory.getOutfitRegion(
           outfit_data, effective, 2, body_res.frame, body_res.use_walking_group,
           mount_data, mount_res.frame, mount_res.use_walking_group)) {
-    result.texture = tex;
-    result.width = static_cast<float>(tex->getWidth());
-    result.height = static_cast<float>(tex->getHeight());
+    result.region = reg;
+    result.width = static_cast<float>(reg.width);
+    result.height = static_cast<float>(reg.height);
     result.size = std::max(result.width, result.height);
   }
   return result;

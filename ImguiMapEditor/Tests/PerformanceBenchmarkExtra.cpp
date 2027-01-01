@@ -356,6 +356,27 @@ void drawNpcPaletteWindow(const Services::ClientDataService &client_data,
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     if (pool_size > 0) {
+      const auto draw_preview = [&](const auto &p, int slot_idx) {
+        if constexpr (requires { p.region; }) {
+          if (!p.region.isValid()) return;
+          const int col = slot_idx % kCols;
+          const int row = slot_idx / kCols;
+          const ImVec2 p0(origin.x + static_cast<float>(col) * kSlotStep,
+                          origin.y + static_cast<float>(row) * kSlotStep);
+          const ImVec2 p1(p0.x + kSlotSize, p0.y + kSlotSize);
+          dl->AddImage(UI::toImTextureId(p.region.texture), p0, p1,
+                       ImVec2(p.region.u0, p.region.v0),
+                       ImVec2(p.region.u1, p.region.v1));
+        } else {
+          if (!p.texture || !p.texture->isValid()) return;
+          const int col = slot_idx % kCols;
+          const int row = slot_idx / kCols;
+          const ImVec2 p0(origin.x + static_cast<float>(col) * kSlotStep,
+                          origin.y + static_cast<float>(row) * kSlotStep);
+          const ImVec2 p1(p0.x + kSlotSize, p0.y + kSlotSize);
+          dl->AddImage(UI::toImTextureId(p.texture->textureHandle()), p0, p1);
+        }
+      };
       for (int slot = 0; slot < kSlotCount; ++slot) {
         const std::string &name = npc_names[(start_idx + static_cast<size_t>(slot)) % pool_size];
         const UI::Utils::CreaturePreviewResult preview =
@@ -364,14 +385,7 @@ void drawNpcPaletteWindow(const Services::ClientDataService &client_data,
                 {.kind = UI::Utils::CreaturePreviewKind::Npc,
                  .animate = true,
                  .elapsed_ms = elapsed_ms});
-        if (!preview.texture || !preview.texture->isValid()) continue;
-        const int col = slot % kCols;
-        const int row = slot / kCols;
-        const ImVec2 p0(origin.x + static_cast<float>(col) * kSlotStep,
-                        origin.y + static_cast<float>(row) * kSlotStep);
-        const ImVec2 p1(p0.x + kSlotSize, p0.y + kSlotSize);
-        dl->AddImage(UI::toImTextureId(preview.texture->textureHandle()), p0,
-                     p1);
+        draw_preview(preview, slot);
       }
     }
     ImGui::Dummy(ImVec2(kCols * kSlotStep, kRows * kSlotStep));

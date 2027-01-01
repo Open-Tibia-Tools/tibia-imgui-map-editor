@@ -601,9 +601,9 @@ void testMigratedSurfacesRenderInBothStyles() {
 
       // 5. Outfit browser card preserves exact widget geometry in both styles
       ImGui::SetCursorScreenPos(ImVec2(340.0f, 180.0f));
-      (void)OutfitWidgets::drawBrowserCard("##outfit_card", nullptr, "Citizen",
-                                           "#128 - Citizen", 78.0f, 64.0f, true,
-                                           &palColors);
+      (void)OutfitWidgets::drawBrowserCard("##outfit_card", Core::UiTextureRegion{},
+                                           "Citizen", "#128 - Citizen", 78.0f,
+                                           64.0f, true, &palColors);
       const ImVec2 card_sz = ImGui::GetItemRectSize();
       require(std::abs(card_sz.x - 78.0f) < 0.5f && card_sz.y >= 64.0f,
               "OutfitWidgets::drawBrowserCard must honor requested card geometry");

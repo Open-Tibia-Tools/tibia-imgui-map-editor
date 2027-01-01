@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Core/TextureHandle.h"
+#include "Core/UiTextureRegion.h"
 #include "Rendering/Core/GpuTexture.h"
 #include <SDL3/SDL_gpu.h>
+#include <algorithm>
 #include <cstdint>
 
 namespace MapEditor::Rendering {
@@ -34,6 +36,21 @@ public:
 
   [[nodiscard]] Core::TextureHandle textureHandle() const noexcept {
     return Core::TextureHandle::fromPtr(gpu_texture_.handle());
+  }
+  [[nodiscard]] Core::UiTextureRegion fullRegion() const noexcept {
+    if (!isValid()) {
+      return {};
+    }
+    return Core::UiTextureRegion{
+        .texture = textureHandle(),
+        .width = static_cast<uint16_t>(std::min<uint32_t>(getWidth(), 0xFFFFu)),
+        .height =
+            static_cast<uint16_t>(std::min<uint32_t>(getHeight(), 0xFFFFu)),
+        .u0 = 0.0f,
+        .v0 = 0.0f,
+        .u1 = 1.0f,
+        .v1 = 1.0f,
+    };
   }
   [[nodiscard]] uint64_t id() const noexcept {
     return static_cast<uint64_t>(
