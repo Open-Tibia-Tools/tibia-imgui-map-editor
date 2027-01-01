@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -42,21 +43,37 @@ uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
   return *cur;
 }
 
-bool indexMapDataChildren(const uint8_t *&cur, const uint8_t *end,
-                          std::vector<uint8_t> &scratch,
+bool indexMapDataChildren(const uint8_t *stream_begin, const uint8_t *&cur,
+                          const uint8_t *end, std::vector<uint8_t> &scratch,
                           Domain::ChunkedMap &map, OtbmReadResult &result,
                           std::vector<AreaSlice> &areas, std::string &error,
+                          const OtbmProgressCallback &progress,
                           const std::function<bool()> &is_cancelled,
                           bool &out_cancelled) {
   areas.reserve(2048);
   std::unordered_set<std::string> seen_waypoints;
   size_t visited = 0u;
+  int last_reported_pct = 12;
+  const size_t total_bytes =
+      (end > stream_begin) ? static_cast<size_t>(end - stream_begin) : 0u;
 
   while (cur < end && *cur == NODE_START) {
-    if ((visited++ & 0xFFu) == 0u && is_cancelled && is_cancelled()) {
-      out_cancelled = true;
-      error = "Map loading cancelled";
-      return false;
+    if ((visited++ & 0xFFu) == 0u) {
+      if (is_cancelled && is_cancelled()) {
+        out_cancelled = true;
+        error = "Map loading cancelled";
+        return false;
+      }
+      if (progress && total_bytes > 0u && cur >= stream_begin) {
+        const size_t done_bytes = static_cast<size_t>(cur - stream_begin);
+        const int pct = std::min(
+            20, 12 + static_cast<int>((8.0 * static_cast<double>(done_bytes)) /
+                                      static_cast<double>(total_bytes)));
+        if (pct > last_reported_pct) {
+          last_reported_pct = pct;
+          progress(pct, "Indexing tile areas...");
+        }
+      }
     }
     const uint8_t *node_start = cur;
     ++cur;
@@ -109,6 +126,7 @@ size_t parseTileAreasInParallel(
     const Domain::EffectiveFormatRules &effective_rules,
     const OtbmProgressCallback &progress,
     const std::function<bool()> &is_cancelled,
+    std::atomic<uint32_t> &shared_next_epoch,
     std::vector<OtbmWorkerBatch> &batches, bool &out_cancelled) {
   const size_t hw = std::max<size_t>(1u, std::thread::hardware_concurrency());
   const size_t num_workers =
@@ -148,10 +166,14 @@ size_t parseTileAreasInParallel(
   }
 
   batches.resize(num_workers);
+  for (auto &batch : batches) {
+    batch.shared_epoch_counter = &shared_next_epoch;
+  }
   std::atomic<bool> cancel_flag{false};
   std::atomic<size_t> areas_completed{0u};
+  std::atomic<int> last_reported_pct{20};
+  std::mutex progress_mutex;
   const size_t total_areas = areas.size();
-  int last_reported_pct = 20;
 
   auto workerFn = [&](size_t worker_id) {
     auto &batch = batches[worker_id];
@@ -180,13 +202,16 @@ size_t parseTileAreasInParallel(
       }
       const size_t done =
           areas_completed.fetch_add(1u, std::memory_order_relaxed) + 1u;
-      if (worker_id == 0u && progress && total_areas > 0u) {
-        const int pct =
-            20 + static_cast<int>((65.0 * static_cast<double>(done)) /
-                                  static_cast<double>(total_areas));
-        if (pct > last_reported_pct) {
-          last_reported_pct = std::min(85, pct);
-          progress(last_reported_pct, "Loading tiles...");
+      if (progress && total_areas > 0u) {
+        const int pct = std::min(
+            85, 20 + static_cast<int>((65.0 * static_cast<double>(done)) /
+                                      static_cast<double>(total_areas)));
+        if (pct > last_reported_pct.load(std::memory_order_relaxed)) {
+          std::lock_guard<std::mutex> lock(progress_mutex);
+          if (pct > last_reported_pct.load(std::memory_order_relaxed)) {
+            last_reported_pct.store(pct, std::memory_order_relaxed);
+            progress(pct, "Loading tiles...");
+          }
         }
       }
     }
@@ -426,8 +451,8 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
 
   std::vector<AreaSlice> areas;
   bool cancelled = false;
-  if (!indexMapDataChildren(cur, end, scratch, map, result, areas, err,
-                            options.is_cancelled, cancelled)) {
+  if (!indexMapDataChildren(cur, cur, end, scratch, map, result, areas, err,
+                            progress, options.is_cancelled, cancelled)) {
     return failRead(result, std::move(err), cancelled);
   }
 
@@ -435,11 +460,14 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
     progress(20, "Loading tiles...");
   }
 
+  std::atomic<uint32_t> shared_next_epoch{1u};
   std::vector<OtbmWorkerBatch> batches;
   const size_t num_workers = parseTileAreasInParallel(
       areas, Domain::otbmVersionFromRaw(result.version.raw_version),
       options.client_data, effective_codecs, effective_rules, progress,
-      options.is_cancelled, batches, cancelled);
+      options.is_cancelled, shared_next_epoch, batches, cancelled);
+  map.advanceTileEpochFloor(
+      shared_next_epoch.load(std::memory_order_relaxed));
 
   areas.clear();
   areas.shrink_to_fit();
@@ -466,12 +494,17 @@ OtbmReadResult OtbmFastReader::read(const std::filesystem::path &path,
       Domain::StackOrderQuirks::LastDuplicateTileWins);
 
   OtbmFastDetail::MergedZoneEntries merged_zones;
-  for (auto &batch : batches) {
+  for (size_t b = 0; b < batches.size(); ++b) {
     if (options.is_cancelled && options.is_cancelled()) {
       return failRead(result, "Map loading cancelled", true);
     }
-    OtbmFastDetail::mergeBatchIntoMap(batch, map, result, merged_zones,
+    OtbmFastDetail::mergeBatchIntoMap(batches[b], map, result, merged_zones,
                                       last_duplicate_tile_wins);
+    if (progress) {
+      const int pct =
+          85 + static_cast<int>((14u * (b + 1u)) / batches.size());
+      progress(std::min(99, pct), "Assembling map chunks...");
+    }
   }
 
   hydrateZoneStores(merged_zones, effective_codecs, map, result);

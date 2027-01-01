@@ -48,6 +48,7 @@ namespace MapEditor::Brushes::Xml {
 class TilesetXmlReader {
 public:
   struct PendingPlaceholder {
+    Domain::Tileset::Tileset *tileset = nullptr;
     std::string tilesetName;
     std::filesystem::path tilesetSourceFile;
     Core::BrushId placeholderBrushId = Core::InvalidBrushId;
@@ -69,6 +70,10 @@ public:
    * @return true if loading succeeded
    */
   bool loadTilesetFile(const std::filesystem::path &path);
+
+  void setDeferPlaceholderResolution(bool defer) noexcept {
+    defer_placeholder_resolution_ = defer;
+  }
 
   /**
    * Extract any still-unresolved placeholder references so callers can resolve
@@ -119,6 +124,7 @@ private:
   const Domain::ItemDefinitionStore *item_definitions_ = nullptr;
   std::unordered_set<std::string> loaded_files_;
   std::vector<PendingPlaceholder> pending_placeholders_;
+  bool defer_placeholder_resolution_ = false;
 };
 
 } // namespace MapEditor::Brushes::Xml

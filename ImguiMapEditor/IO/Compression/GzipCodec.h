@@ -25,7 +25,8 @@ public:
     [[nodiscard]] static bool decompressFile(const std::filesystem::path& path,
                                              std::vector<uint8_t>& out,
                                              std::string& error,
-                                             const std::function<bool()>& is_cancelled = {});
+                                             const std::function<bool()>& is_cancelled = {},
+                                             const std::function<void(int)>& on_progress = {});
 
     [[nodiscard]] static bool decompressPrefix(const std::filesystem::path& path,
                                                size_t max_bytes,

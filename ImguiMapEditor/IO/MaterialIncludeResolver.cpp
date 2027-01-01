@@ -69,14 +69,14 @@ void appendMaterialSectionIncludes(
     return;
   }
 
-  const std::string base_key = Utils::pathComparisonKey(base_dir);
+  const std::string base_key = Utils::lexicalPathKey(base_dir);
   auto tryAdd = [&](const std::filesystem::path &cand) {
     std::error_code file_ec;
     if (cand.empty() || !std::filesystem::is_regular_file(cand, file_ec) ||
         file_ec) {
       return;
     }
-    const std::string key = Utils::pathComparisonKey(cand);
+    const std::string key = Utils::lexicalPathKey(cand);
     if (seen_keys.insert(key).second) {
       out_paths.push_back(cand);
     } else {
@@ -126,7 +126,7 @@ void appendMaterialSectionIncludes(
         }
         const std::filesystem::path folder_path =
             base_dir / Utils::toUtf8Path(folder_sv);
-        if (Utils::pathComparisonKey(folder_path) == base_key) {
+        if (Utils::lexicalPathKey(folder_path) == base_key) {
           emitWarning(
               warnings,
               std::format(

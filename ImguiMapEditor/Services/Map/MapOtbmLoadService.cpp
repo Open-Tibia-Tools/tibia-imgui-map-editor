@@ -306,7 +306,10 @@ OtbmMapLoadResult MapOtbmLoadService::load(const OtbmMapLoadRequest &request) {
     request.progress(95, "Finalizing loaded map...");
   }
 
-  if (request.brush_registry) {
+  if (request.client_data &&
+      request.client_data->getItemDefinitionStore().hasBorderBindings()) {
+    result.optional_borders_reconstructed = otbm_result.optional_border_tiles;
+  } else if (request.brush_registry) {
     result.optional_borders_reconstructed =
         reconstructOptionalBorderFlags(*loaded_map, *request.brush_registry);
     if (result.optional_borders_reconstructed > 0) {

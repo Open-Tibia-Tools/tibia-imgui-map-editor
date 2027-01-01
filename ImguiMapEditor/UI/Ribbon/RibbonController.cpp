@@ -13,7 +13,7 @@ void RibbonController::AddPanel(std::unique_ptr<IRibbonPanel> panel) {
     }
 }
 
-void RibbonController::Render() {
+void RibbonController::Render(bool registries_busy) {
     if (panels_.empty()) {
         return;
     }
@@ -35,7 +35,9 @@ void RibbonController::Render() {
         ImGui::SetNextWindowSize(ImVec2(250, kDefaultRibbonHeight), ImGuiCond_FirstUseEver);
         
         if (ImGui::Begin(panel->GetPanelID(), nullptr, panel_flags)) {
-            panel->Render();
+            if (!registries_busy) {
+                panel->Render();
+            }
         }
         ImGui::End();
     }

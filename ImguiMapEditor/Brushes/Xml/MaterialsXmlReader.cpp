@@ -13,6 +13,7 @@
 #include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 #include <limits>
@@ -58,9 +59,10 @@ MaterialsXmlReader::MaterialsXmlReader(
       paletteRegistry_(paletteRegistry), hooks_(std::move(hooks)) {}
 
 MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
-  MaterialsLoadReport report;
+  MaterialsLoadReport report{};
   pendingPlaceholders_.clear();
   sectionLoadedFiles_.clear();
+  last_progress_pct_ = 0;
 
   std::error_code ec;
   if (!fs::exists(path, ec) || ec) {
@@ -83,17 +85,29 @@ MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
   spdlog::info("[MaterialsXmlReader] Loading materials from: {}",
                Utils::toGenericUtf8Path(path));
 
+  if (isCancelled()) {
+    report.cancelled = true;
+    return report;
+  }
+  reportProgress(5, "Loading borders and brushes...");
+
   std::vector<pugi::xml_node> tilesetNodes;
   std::vector<pugi::xml_node> paletteNodes;
   for (pugi::xml_node child : root.children()) {
+    if (isCancelled()) {
+      report.cancelled = true;
+      return report;
+    }
     if (child.type() != pugi::node_element) {
       continue;
     }
     const std::string_view nodeName = child.name();
 
     if (Utils::equalsIgnoreCaseAscii(nodeName, "borders")) {
+      reportProgress(10, "Loading borders...");
       processBordersNode(child, basePath);
     } else if (Utils::equalsIgnoreCaseAscii(nodeName, "brushes")) {
+      reportProgress(25, "Loading brushes...");
       processBrushesNode(child, basePath);
     } else if (Utils::equalsIgnoreCaseAscii(nodeName, "creatures")) {
       if (processCreaturesNode(child, basePath)) {
@@ -112,20 +126,40 @@ MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
     }
   }
 
+  if (isCancelled()) {
+    report.cancelled = true;
+    return report;
+  }
+
   // Defer tilesets and palettes until all metaitems, borders, brushes,
   // creatures, and items have finished loading regardless of XML section order.
   if (!tilesetNodes.empty() && hooks_.before_tilesets) {
     hooks_.before_tilesets(report);
   }
   for (const pugi::xml_node tilesetNode : tilesetNodes) {
+    if (isCancelled()) {
+      report.cancelled = true;
+      return report;
+    }
+    reportProgress(60, "Loading tilesets...");
     if (processTilesetsNode(tilesetNode, basePath)) {
       report.loaded_tilesets = true;
     }
   }
   for (const pugi::xml_node paletteNode : paletteNodes) {
+    if (isCancelled()) {
+      report.cancelled = true;
+      return report;
+    }
+    reportProgress(88, "Loading palettes...");
     if (processPalettesNode(paletteNode, basePath)) {
       report.loaded_palettes = true;
     }
+  }
+
+  if (isCancelled()) {
+    report.cancelled = true;
+    return report;
   }
 
   if (!pendingPlaceholders_.empty()) {
@@ -139,6 +173,7 @@ MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
   }
 
   report.ok = true;
+  reportProgress(100, "Materials loaded");
   spdlog::info("[MaterialsXmlReader] Materials loading complete");
   return report;
 }
@@ -219,7 +254,7 @@ void MaterialsXmlReader::processBordersNode(const pugi::xml_node &node,
       }
       brushRegistry_.registerBorderTemplate(borderId, std::move(block));
     }
-  });
+  }, 10, 25, "Loading borders...");
 }
 
 void MaterialsXmlReader::processBrushesNode(const pugi::xml_node &node,
@@ -229,7 +264,8 @@ void MaterialsXmlReader::processBrushesNode(const pugi::xml_node &node,
   BrushXmlReader reader({&brushRegistry_});
 
   processIncludes(node, basePath,
-                  [&reader](const fs::path &file) { reader.loadFile(file); });
+                  [&reader](const fs::path &file) { reader.loadFile(file); },
+                  25, 55, "Loading brushes...");
 }
 
 bool MaterialsXmlReader::processCreaturesNode(const pugi::xml_node &node,
@@ -280,6 +316,7 @@ bool MaterialsXmlReader::processTilesetsNode(const pugi::xml_node &node,
 
   TilesetXmlReader reader(brushRegistry_, tilesetRegistry_,
                           hooks_.item_definitions);
+  reader.setDeferPlaceholderResolution(true);
   bool loadedAny = false;
 
   processIncludes(node, basePath, [&reader, &loadedAny](const fs::path &file) {
@@ -288,7 +325,11 @@ bool MaterialsXmlReader::processTilesetsNode(const pugi::xml_node &node,
     if (reader.loadTilesetFile(file)) {
       loadedAny = true;
     }
-  });
+  }, 60, 88, "Loading tilesets...");
+
+  if (isCancelled()) {
+    return loadedAny;
+  }
 
   auto remaining = reader.takePendingPlaceholders();
   pendingPlaceholders_.insert(pendingPlaceholders_.end(),
@@ -313,13 +354,22 @@ bool MaterialsXmlReader::processPalettesNode(const pugi::xml_node &node,
     if (reader.load(file, basePath)) {
       loadedAny = true;
     }
-  });
+  }, 88, 98, "Loading palettes...");
   return loadedAny;
+}
+
+void MaterialsXmlReader::reportProgress(int pct, std::string_view stage) {
+  const int monotonic = std::max(last_progress_pct_, std::clamp(pct, 0, 100));
+  last_progress_pct_ = monotonic;
+  if (hooks_.progress) {
+    hooks_.progress(monotonic, std::string(stage));
+  }
 }
 
 void MaterialsXmlReader::processIncludes(
     const pugi::xml_node &node, const fs::path &basePath,
-    std::function<void(const fs::path &)> fileProcessor) {
+    std::function<void(const fs::path &)> fileProcessor,
+    int progressStart, int progressEnd, std::string_view stageLabel) {
   std::vector<fs::path> resolvedFiles;
   const std::string_view sectionName = node.name();
   const bool optionalFolder =
@@ -329,8 +379,18 @@ void MaterialsXmlReader::processIncludes(
       sectionLoadedFiles_[Utils::toLowerAscii(sectionName)];
   IO::appendMaterialSectionIncludes(node, basePath, sectionName, optionalFolder,
                                     sectionLoadedFiles, resolvedFiles);
-  for (const auto &xmlFile : resolvedFiles) {
-    fileProcessor(xmlFile);
+  const size_t total = resolvedFiles.size();
+  for (size_t i = 0; i < total; ++i) {
+    if (isCancelled()) {
+      return;
+    }
+    fileProcessor(resolvedFiles[i]);
+    if (progressStart >= 0 && progressEnd >= progressStart && total > 0u) {
+      const int pct =
+          progressStart +
+          static_cast<int>(((progressEnd - progressStart) * (i + 1u)) / total);
+      reportProgress(pct, stageLabel);
+    }
   }
 }
 

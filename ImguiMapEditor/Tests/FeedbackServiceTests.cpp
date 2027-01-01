@@ -1,9 +1,15 @@
 #include "Core/Feedback/IFeedbackSink.h"
 #include "Core/ScopedOwnerToken.h"
 #include "Presentation/StatusBar.h"
+#include "Services/AppSettings.h"
+#include "Services/ConfigService.h"
 #include "Services/Feedback/FeedbackService.h"
+#include "Services/Feedback/LoadWarningsLog.h"
+#include "Services/StoragePaths.h"
+#include "Tests/FeedbackTestSupport.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
+#include "Tests/TestTempDir.h"
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/FeedbackModalHost.h"
 #include "UI/Dialogs/ProgressModal.h"
@@ -11,10 +17,14 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "Tests/TestEntry.h"
 
+#include <array>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -493,6 +503,173 @@ void testHeadlessImGuiComponents() {
   require(notice_rendered.find("Saved world.otbm (42 tiles)") !=
               std::string::npos,
           "StatusBar must display active transient status notice");
+
+  // 6. FeedbackModalHost: suppressible Warnings checkbox via Close & titlebar X
+  {
+    TestHarness::ScopedTempDir tmp("tme_warnings_suppress_ui");
+    const std::filesystem::path log_path = tmp.path / "load-warnings.log";
+    FeedbackService sup_svc;
+    UI::FeedbackModalHost sup_host;
+    int suppressed_cb_count = 0;
+    sup_svc.setLoadWarningsLogPaths({log_path});
+    sup_svc.setOnLoadWarningsSuppressed([&]() { ++suppressed_cb_count; });
+
+    auto stepSupHost = [&]() { runImGuiFrame([&]() { sup_host.render(sup_svc); }); };
+
+    // Close button with checkbox checked suppresses future allow_suppress=true reports.
+    sup_svc.postWarnings({.title = "Map Loader Warnings",
+                          .summary = "Loaded 'test.otbm' with 1 warning(s).",
+                          .warnings = {"Missing creature: Rat"},
+                          .source = "MapLoad",
+                          .allow_suppress = true});
+    stepSupHost();
+    stepSupHost();
+    ImGuiWindow *w_sup = activePopupWindow();
+    require(w_sup != nullptr && sup_host.isModalOpen(),
+            "Suppressible warnings modal must open");
+    const ImGuiID chk_id = w_sup->GetID(
+        "Don't show this dialog again (log to load-warnings.log)###SuppressLoadWarnings");
+    activateItem(w_sup, chk_id, stepSupHost);
+    activateItem(w_sup, w_sup->GetID(ICON_FA_XMARK " Close"), stepSupHost);
+    stepSupHost();
+    require(!sup_host.isModalOpen() && !sup_svc.hasPendingModals(),
+            "Closing suppressible warnings modal must clear queue");
+    require(!sup_svc.showLoadWarningsDialog() && suppressed_cb_count == 1,
+            "Checking suppress box + Close must disable dialogs and notify callback");
+
+    // Subsequent allow_suppress=true warnings go to load-warnings.log with no modal.
+    sup_svc.postWarnings({.title = "Map Loader Warnings",
+                          .summary = "Loaded 'next.otbm' with 1 warning(s).",
+                          .warnings = {"Logged silently"},
+                          .source = "MapLoad",
+                          .allow_suppress = true});
+    require(!sup_svc.hasPendingModals(),
+            "Suppressed load warnings must not queue a modal when log is writable");
+    std::ifstream in(log_path, std::ios::binary);
+    const std::string log_text((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+    require(log_text.find("Logged silently") != std::string::npos,
+            "Suppressed load warnings must be appended to load-warnings.log");
+
+    // Non-suppressible warnings (e.g. save warnings) still open modal.
+    sup_svc.postWarnings({.title = "Map Save Warnings",
+                          .warnings = {"Save warning stays visible"},
+                          .source = "MapSave",
+                          .allow_suppress = false});
+    require(sup_svc.hasPendingModals(),
+            "allow_suppress=false warnings must still open modal when load warnings are suppressed");
+    stepSupHost();
+    stepSupHost();
+    ImGuiWindow *w_save = activePopupWindow();
+    require(w_save != nullptr, "Save warnings modal must render");
+    activateItem(w_save, w_save->GetID(ICON_FA_XMARK " Close"), stepSupHost);
+
+    // Titlebar X with checkbox checked also suppresses future load warnings.
+    sup_svc.setShowLoadWarningsDialog(true);
+    sup_svc.postWarnings({.title = "Import Map Warnings",
+                          .warnings = {"Import warning"},
+                          .source = "ImportMap",
+                          .allow_suppress = true});
+    stepSupHost();
+    stepSupHost();
+    ImGuiWindow *w_imp = activePopupWindow();
+    require(w_imp != nullptr, "Import warnings modal must open");
+    const ImGuiID chk2_id = w_imp->GetID(
+        "Don't show this dialog again (log to load-warnings.log)###SuppressLoadWarnings");
+    activateItem(w_imp, chk2_id, stepSupHost);
+    activateItem(w_imp, w_imp->GetID("#CLOSE"), stepSupHost);
+    stepSupHost();
+    require(!sup_svc.showLoadWarningsDialog() && suppressed_cb_count == 2,
+            "Checking suppress box + titlebar X must disable dialogs and notify callback");
+  }
+}
+
+void testLoadWarningsLogAndAppSettingsRoundTrip() {
+  TestHarness::ScopedTempDir tmp("tme_load_warnings_log");
+  const std::filesystem::path log_path = tmp.path / "load-warnings.log";
+  const std::filesystem::path rotated_path = tmp.path / "load-warnings.log.1";
+
+  // 1) Empty / whitespace-only entries produce Empty status.
+  const std::vector<std::string> empty_warns{"", "\r\n"};
+  const auto empty_res = tryAppendLoadWarnings(
+      std::array{log_path}, "2027-01-01 12:00:00", "Test", "", empty_warns);
+  require(empty_res.status == LoadWarningsLogStatus::Empty,
+          "Blank warnings must return LoadWarningsLogStatus::Empty");
+
+  // 2) Append & rotate to .1 when file size >= max_bytes.
+  const std::vector<std::string> w1{"First warning\r\nSecond warning"};
+  const auto res1 = tryAppendLoadWarnings(
+      std::array{log_path}, "2027-01-01 12:00:00", "Map Loader Warnings",
+      "Loaded map", w1, /*max_bytes=*/64u);
+  require(res1.status == LoadWarningsLogStatus::Written && res1.line_count == 2u,
+          "First log write must succeed with 2 lines");
+  const std::vector<std::string> w2{"Third warning after rotate"};
+  const auto res2 = tryAppendLoadWarnings(
+      std::array{log_path}, "2027-01-01 12:01:00", "Map Loader Warnings", "",
+      w2, /*max_bytes=*/64u);
+  require(res2.status == LoadWarningsLogStatus::Written &&
+              std::filesystem::exists(rotated_path),
+          "Exceeding max_bytes must rotate previous log to .1");
+  {
+    std::ifstream in_rot(rotated_path, std::ios::binary);
+    const std::string rot_text((std::istreambuf_iterator<char>(in_rot)),
+                               std::istreambuf_iterator<char>());
+    require(rot_text.find("First warning") != std::string::npos &&
+                rot_text.find("Second warning") != std::string::npos,
+            "Rotated .1 log must retain prior warnings");
+    std::ifstream in_cur(log_path, std::ios::binary);
+    const std::string cur_text((std::istreambuf_iterator<char>(in_cur)),
+                               std::istreambuf_iterator<char>());
+    require(cur_text.find("Third warning after rotate") != std::string::npos,
+            "New log file must contain post-rotation warning");
+  }
+
+  // 3) Unwritable/empty log path falls back to showing modal with allow_suppress=false.
+  FeedbackService fb;
+  fb.setLoadWarningsLogPaths({});
+  fb.setShowLoadWarningsDialog(false);
+  fb.postWarnings({.title = "Map Loader Warnings",
+                   .warnings = {"Fallback must appear"},
+                   .source = "MapLoad",
+                   .allow_suppress = true});
+  const auto fallback = fb.frontModal();
+  require(fallback != nullptr && fallback->kind == ModalKind::Warnings &&
+              !fallback->allow_suppress,
+          "Failed log write must fall back to modal with allow_suppress=false");
+
+  // 4) AppSettings persistence round-trip for editor.show_load_warnings_dialog.
+  Services::ConfigService cfg;
+  Services::AppSettings settings;
+  settings.loadFromConfig(cfg);
+  require(settings.showLoadWarningsDialog,
+          "AppSettings::showLoadWarningsDialog must default to true");
+  settings.showLoadWarningsDialog = false;
+  settings.saveToConfig(cfg);
+  Services::AppSettings reloaded;
+  reloaded.loadFromConfig(cfg);
+  require(!reloaded.showLoadWarningsDialog,
+          "editor.show_load_warnings_dialog=false must round-trip via ConfigService");
+
+  // 5) StoragePaths::getLoadWarningsLogPaths() ordering, dedup & SSOT filename.
+  {
+    TestSupport::IsolatedStorageEnv env("tme_load_warnings_paths");
+    const auto paths = env.storage_paths.getLoadWarningsLogPaths();
+    require(paths.size() == 2u,
+            "Distinct exe and pref dirs must yield 2 load-warnings.log candidates");
+    require(paths[0] == (env.platform_paths.base_dir / kLoadWarningsLogFileName)
+                            .lexically_normal(),
+            "Executable dir load-warnings.log must be first candidate");
+    require(paths[1] == (env.platform_paths.pref_dir / kLoadWarningsLogFileName)
+                            .lexically_normal(),
+            "User config dir load-warnings.log must be second candidate");
+
+    TestSupport::TempPlatformPaths same_paths(env.tmp.path, env.tmp.path);
+    Services::StoragePaths dedup_storage(&same_paths);
+    const auto deduped = dedup_storage.getLoadWarningsLogPaths();
+    require(deduped.size() == 1u &&
+                deduped[0].filename() == kLoadWarningsLogFileName,
+            "Identical exe and pref dirs must deduplicate to 1 load-warnings.log path");
+  }
 }
 
 } // namespace
@@ -503,6 +680,7 @@ TME_TEST_MAIN(FeedbackServiceTests) {
     testStatusLastWriteWinsAndTtl();
     testModalPriorityChainingOwnershipAndCancellation();
     testHeadlessImGuiComponents();
+    testLoadWarningsLogAndAppSettingsRoundTrip();
     std::cout << "FeedbackServiceTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

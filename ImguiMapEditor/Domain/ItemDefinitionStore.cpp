@@ -18,12 +18,14 @@ std::vector<ItemType> &ItemDefinitionStore::getItemTypes() {
 
 void ItemDefinitionStore::setItems(std::vector<ItemType> items) {
   catalog_sealed_ = false;
+  has_border_bindings_ = false;
   items_ = std::move(items);
   rebuildIndexes();
 }
 
 void ItemDefinitionStore::clear() {
   catalog_sealed_ = false;
+  has_border_bindings_ = false;
   items_.clear();
   server_id_flat_.clear();
   client_id_flat_.clear();
@@ -34,9 +36,11 @@ void ItemDefinitionStore::clear() {
 }
 
 void ItemDefinitionStore::clearBorderBindings() {
+  has_border_bindings_ = false;
   for (auto &item : items_) {
     item.border_base_ground_id = 0;
     item.is_registered_border = false;
+    item.is_optional_border = false;
   }
 }
 
@@ -44,6 +48,13 @@ void ItemDefinitionStore::setRegisteredBorder(uint32_t server_id,
                                               bool registered) {
   if (ItemType *type = getItemTypeByServerId(server_id)) {
     type->is_registered_border = registered;
+  }
+}
+
+void ItemDefinitionStore::setOptionalBorder(uint32_t server_id,
+                                            bool optional) {
+  if (ItemType *type = getItemTypeByServerId(server_id)) {
+    type->is_optional_border = optional;
   }
 }
 

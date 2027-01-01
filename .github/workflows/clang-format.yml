@@ -20,6 +20,7 @@ jobs:
   clang-format:
     name: Check C++ Formatting
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
 
     steps:
       - name: Checkout repository
@@ -35,9 +36,10 @@ jobs:
 
       - name: Check modified C++ lines with git-clang-format (advisory)
         continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
           MERGE_BASE="$(git merge-base "${BASE_SHA}" HEAD)"
           rc=0
           DIFF_OUT="$(git clang-format --diff "${MERGE_BASE}" \

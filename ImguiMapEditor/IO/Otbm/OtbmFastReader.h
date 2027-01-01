@@ -7,9 +7,11 @@
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -103,6 +105,39 @@ struct OtbmWorkerBatch {
   std::string error;
   size_t tile_count = 0;
   size_t item_count = 0;
+  size_t optional_border_tiles = 0;
+
+  std::atomic<uint32_t> *shared_epoch_counter = nullptr;
+  uint32_t next_epoch = 0u;
+  uint32_t end_epoch = 0u;
+
+  [[nodiscard]] uint32_t allocateTileEpoch() noexcept {
+    constexpr uint32_t kEpochBlockSize = 4096u;
+    constexpr uint32_t kMaxEpoch = std::numeric_limits<uint32_t>::max();
+    if (next_epoch >= end_epoch) {
+      if (shared_epoch_counter) {
+        uint32_t base = shared_epoch_counter->fetch_add(
+            kEpochBlockSize, std::memory_order_relaxed);
+        if (base == 0u) {
+          base = 1u;
+        }
+        next_epoch = base;
+        end_epoch = (kMaxEpoch - base >= kEpochBlockSize)
+                        ? (base + kEpochBlockSize)
+                        : kMaxEpoch;
+      } else {
+        if (next_epoch == 0u) {
+          next_epoch = 1u;
+        }
+        end_epoch = kMaxEpoch;
+      }
+    }
+    const uint32_t epoch = next_epoch++;
+    if (next_epoch == 0u) {
+      next_epoch = 1u;
+    }
+    return epoch;
+  }
 
   // Single-entry chunk lookup cache (hits >95% within a TileArea)
   int32_t last_cx = INT32_MIN;

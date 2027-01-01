@@ -105,7 +105,17 @@ TilesetService::TilesetService(::MapEditor::Brushes::BrushRegistry &brushRegistr
 
 TilesetService::~TilesetService() = default;
 
-bool TilesetService::loadTilesets(const std::filesystem::path &dataPath) {
+void TilesetService::clear() {
+  tilesetRegistry_.clear();
+  paletteRegistry_.clear();
+  pendingPlaceholders_.clear();
+  clientData_ = nullptr;
+  loaded_ = false;
+  ++catalogRevision_;
+}
+
+bool TilesetService::loadTilesets(const std::filesystem::path &dataPath,
+                                  ClientDataService *targetClientData) {
   // Look for tileset XML files in the data directory
   std::filesystem::path tilesetsPath = dataPath / "tilesets";
 
@@ -116,10 +126,14 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath) {
     return false;
   }
 
+  ClientDataService *effectiveClientData =
+      targetClientData ? targetClientData : clientData_;
   // Pass owned tilesetRegistry_ to reader
   ::MapEditor::Brushes::Xml::TilesetXmlReader reader(
       brushRegistry_, tilesetRegistry_,
-      clientData_ ? &clientData_->getItemDefinitionStore() : nullptr);
+      effectiveClientData ? &effectiveClientData->getItemDefinitionStore()
+                          : nullptr);
+  reader.setDeferPlaceholderResolution(true);
   int loadedCount = 0;
 
   for (const auto &xmlFile : IO::XmlUtils::collectXmlFiles(tilesetsPath, true)) {
@@ -129,6 +143,8 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath) {
   }
 
   auto remaining = reader.takePendingPlaceholders();
+  (void)::MapEditor::Brushes::Xml::TilesetXmlReader::resolvePendingPlaceholders(
+      remaining, tilesetRegistry_, brushRegistry_);
   pendingPlaceholders_.insert(pendingPlaceholders_.end(),
                               std::make_move_iterator(remaining.begin()),
                               std::make_move_iterator(remaining.end()));
@@ -199,15 +215,40 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
     return {};
   }
 
-  tilesetRegistry_.clear();
-  paletteRegistry_.clear();
-  pendingPlaceholders_.clear();
-  brushRegistry_.clearMaterials();
-  brushRegistry_.setClientDataService(clientData_);
+  ClientDataService *effectiveClientData =
+      options.target_client_data ? options.target_client_data : clientData_;
+
+  if (!options.precleared) {
+    tilesetRegistry_.clear();
+    paletteRegistry_.clear();
+    pendingPlaceholders_.clear();
+    brushRegistry_.clearMaterials();
+    brushRegistry_.setClientDataService(effectiveClientData);
+  }
+
+  // Pre-seed known creature brushes after clearing so <tilesets> resolves
+  // creature references in O(1) instead of creating deferred placeholders.
+  if (options.skip_bundled_creatures && effectiveClientData &&
+      !effectiveClientData->getCreatures().empty()) {
+    const auto &creatures = effectiveClientData->getCreatures();
+    for (size_t i = 0; i < creatures.size(); ++i) {
+      if ((i & 0x3Fu) == 0u && options.is_cancelled &&
+          options.is_cancelled()) {
+        pendingPlaceholders_.clear();
+        loaded_ = false;
+        ++catalogRevision_;
+        return {.cancelled = true};
+      }
+      if (const auto &creature = creatures[i]; creature) {
+        (void)brushRegistry_.upsertCreatureBrush(
+            creature->name, creature->outfit, creature->is_npc);
+      }
+    }
+  }
 
   ::MapEditor::Brushes::Xml::MaterialsXmlReader::DataHooks hooks{
       .load_creatures =
-          [cd = clientData_, skip = options.skip_bundled_creatures](
+          [cd = effectiveClientData, skip = options.skip_bundled_creatures](
               const std::filesystem::path &file,
               const ::MapEditor::Brushes::Xml::MaterialsXmlReader::DataHooks::
                   CreatureVisitor &visit) {
@@ -226,7 +267,7 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
             return true;
           },
       .load_items =
-          [cd = clientData_, skip = options.skip_bundled_items](
+          [cd = effectiveClientData, skip = options.skip_bundled_items](
               const std::filesystem::path &file) {
             if (skip || !cd) {
               return false;
@@ -234,25 +275,34 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
             return cd->loadItemData(file);
           },
       .on_metaitem =
-          [cd = clientData_](uint16_t id) {
+          [cd = effectiveClientData](uint16_t id) {
             if (cd) {
               cd->getMutableItemDefinitionStore().ensureMetaItem(id);
             }
           },
       .before_tilesets = std::move(beforeTilesets),
       .item_definitions =
-          clientData_ ? &clientData_->getItemDefinitionStore() : nullptr,
+          effectiveClientData ? &effectiveClientData->getItemDefinitionStore()
+                              : nullptr,
+      .progress = std::move(options.progress),
+      .is_cancelled = std::move(options.is_cancelled),
   };
 
   ::MapEditor::Brushes::Xml::MaterialsXmlReader reader(
       brushRegistry_, tilesetRegistry_, paletteRegistry_, std::move(hooks));
   const auto report = reader.load(materialsPath);
+  if (report.cancelled) {
+    pendingPlaceholders_.clear();
+    loaded_ = false;
+    ++catalogRevision_;
+    return report;
+  }
   pendingPlaceholders_ = reader.takePendingPlaceholders();
   loaded_ = report.ok;
-  if (loaded_ && clientData_) {
+  if (loaded_ && effectiveClientData) {
     brushRegistry_.bindBorderMetadataToStore(
-        clientData_->getMutableItemDefinitionStore());
-    logDoodadDataDiagnostics(brushRegistry_, *clientData_);
+        effectiveClientData->getMutableItemDefinitionStore());
+    logDoodadDataDiagnostics(brushRegistry_, *effectiveClientData);
   }
   ++catalogRevision_;
   return report;

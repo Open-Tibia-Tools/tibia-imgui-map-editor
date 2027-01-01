@@ -181,6 +181,14 @@ void PreferencesEditorTab::renderMapSafetySection(
       "When enabled, in-place Save (Ctrl+S) archives the previous map and "
       "sidecar files as <name>.<YYYY-MM-DD-HH-MM-SS>.<ext> in the map folder. "
       "Save As never archives backups.");
+  if (ImGui::Checkbox(
+          "Show load warnings in a dialog (otherwise write load-warnings.log)",
+          &app_settings.showLoadWarningsDialog)) {
+    ctx.notifySettingsChanged();
+  }
+  Utils::SetTooltipOnHover(
+      "Displays non-fatal warnings after loading or importing maps and "
+      "creatures instead of logging them to load-warnings.log.");
   ImGui::Spacing();
 }
 

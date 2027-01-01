@@ -1,0 +1,14 @@
+# Default owner for repository areas
+*                                       @karolak6612
+
+# CI, build, governance, and agent rules
+/.github/                               @karolak6612
+/AGENTS.md                              @karolak6612
+/.agents/                               @karolak6612
+/tools/                                 @karolak6612
+
+# High-risk core subsystems
+/ImguiMapEditor/Rendering/              @karolak6612
+/ImguiMapEditor/shaders/                @karolak6612
+/ImguiMapEditor/IO/                     @karolak6612
+/ImguiMapEditor/Services/Autoborder/    @karolak6612

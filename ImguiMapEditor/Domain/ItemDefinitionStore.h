@@ -52,7 +52,12 @@ public:
   void clear();
   void clearBorderBindings();
   void setRegisteredBorder(uint32_t server_id, bool registered);
+  void setOptionalBorder(uint32_t server_id, bool optional);
   void setBorderBaseGroundId(uint32_t server_id, uint16_t base_ground_id);
+  void markBorderBindingsApplied() noexcept { has_border_bindings_ = true; }
+  [[nodiscard]] bool hasBorderBindings() const noexcept {
+    return has_border_bindings_;
+  }
   void ensureMetaItem(uint16_t server_id);
 
   /**
@@ -100,6 +105,7 @@ private:
   uint32_t max_server_id_ = 0;
   uint32_t max_client_id_ = 0;
   bool catalog_sealed_ = false;
+  bool has_border_bindings_ = false;
 };
 
 } // namespace MapEditor::Domain

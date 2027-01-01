@@ -16,18 +16,46 @@ param(
     [switch]$Test,
     [string]$TestFilter = "",
     [switch]$Headless,
-    [switch]$Configure
+    [switch]$Configure,
+    [string]$BuildDir = "build-ninja",
+    [int]$Jobs = 0
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$BuildDir = Join-Path $RepoRoot "build-ninja"
+if ([System.IO.Path]::IsPathRooted($BuildDir)) {
+    $BuildPath = [System.IO.Path]::GetFullPath($BuildDir)
+} else {
+    $BuildPath = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $BuildDir))
+}
 
-if (-not (Test-Path (Join-Path $BuildDir "build.ninja")) -or $Configure) {
-    Write-Host "Running full configure/build via build_ninja.bat..."
-    $buildBat = Join-Path $RepoRoot "build_ninja.bat"
-    & $buildBat
+if (-not (Test-Path (Join-Path $BuildPath "build.ninja")) -or $Configure) {
+    Write-Host "Bootstrapping build directory via tools/bootstrap_worktree.ps1..."
+    $bootArgs = @("-BuildDir", $BuildPath, "-ConfigureOnly")
+    if ($Jobs -gt 0) { $bootArgs += @("-MaxParallelJobs", $Jobs) }
+    & (Join-Path $PSScriptRoot "bootstrap_worktree.ps1") @bootArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+$localBin = Join-Path $env:USERPROFILE ".local\bin"
+if ((Test-Path $localBin) -and (($env:PATH -split ';') -notcontains $localBin)) {
+    $env:PATH = "$localBin;$env:PATH"
+}
+if ($env:TME_NO_CCACHE -eq "1") {
+    $env:CCACHE_DISABLE = "1"
+} else {
+    Remove-Item Env:CCACHE_DISABLE -ErrorAction SilentlyContinue
+    if (-not $env:CCACHE_DIR) {
+        $sharedCache = if ($env:TME_SHARED_CACHE) { $env:TME_SHARED_CACHE } else { Join-Path $env:LOCALAPPDATA "tme-cache" }
+        $env:CCACHE_DIR = Join-Path $sharedCache "ccache"
+    }
+    $env:CCACHE_BASEDIR = $RepoRoot
+    $env:CCACHE_NOHASHDIR = "1"
+    $env:CCACHE_COMPRESS = "1"
+    $env:CCACHE_DEPEND = "1"
+    $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
+    $env:CCACHE_COMPILERCHECK = "content"
+    if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = "10G" }
 }
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -40,26 +68,20 @@ if (-not $vsPath) {
 }
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
 
-# Export shared ccache settings so cross-worktree cache hits remain warm on incremental builds.
-if ($env:TME_NO_CCACHE -ne "1") {
-    $ccacheCmd = Get-Command ccache.exe -ErrorAction SilentlyContinue
-    $ccacheExe = if ($ccacheCmd) { $ccacheCmd.Source } elseif (Test-Path "$env:USERPROFILE\.local\bin\ccache.exe") { "$env:USERPROFILE\.local\bin\ccache.exe" } else { $null }
-    if ($ccacheExe) {
-        $env:CCACHE_BASEDIR = $RepoRoot
-        $env:CCACHE_NOHASHDIR = "1"
-        $env:CCACHE_COMPRESS = "1"
-        $env:CCACHE_DEPEND = "1"
-        $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
-        $env:CCACHE_COMPILERCHECK = "content"
-        if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = "10G" }
+$targetList = [System.Collections.Generic.List[string]]::new()
+$addUnique = {
+    param([string]$name)
+    if (-not $name) { return }
+    foreach ($existing in $targetList) {
+        if ($existing -ieq $name) { return }
     }
+    $targetList.Add($name)
 }
 
-$targetList = [System.Collections.Generic.List[string]]::new()
-if ($Core) { $targetList.Add("TibiaMapEditorCore") }
-if ($App) { $targetList.Add("TibiaMapEditor") }
+if ($Core) { & $addUnique "TibiaMapEditorCore" }
+if ($App) { & $addUnique "TibiaMapEditor" }
 if ($AllTests) {
-    $ninjaTargets = & ninja -C $BuildDir -t targets all 2>$null
+    $ninjaTargets = & ninja -C $BuildPath -t targets all 2>$null
     $runnerCandidates = if ($Headless) {
         @("TmeEngineTestsRunner", "TmeCoreTestsRunner")
     } else {
@@ -70,30 +92,25 @@ if ($AllTests) {
         $ninjaTargets | Where-Object { $_ -match "^$([regex]::Escape($runner))(\.exe)?:" }
     })
     if ($matchedRunners.Count -gt 0) {
-        foreach ($r in $matchedRunners) {
-            if (-not $targetList.Contains($r)) { $targetList.Add($r) }
-        }
+        foreach ($r in $matchedRunners) { & $addUnique $r }
     } else {
-        $testsJson = & ctest --test-dir $BuildDir --show-only=json-v1 | ConvertFrom-Json
+        $showArgs = @("--test-dir", $BuildPath, "--show-only=json-v1")
+        if ($Headless) { $showArgs += @("-LE", "gpu") }
+        $testsJson = & ctest @showArgs | ConvertFrom-Json
         foreach ($t in $testsJson.tests) {
-            if ($Headless) {
-                $labels = @($t.properties | Where-Object { $_.name -eq "LABELS" } | ForEach-Object { $_.value })
-                if ($labels -contains "gpu") { continue }
-            }
-            $targetList.Add($t.name)
+            & $addUnique $t.name
         }
     }
 }
 foreach ($t in $Targets) {
-    if ($t -and -not $targetList.Contains($t)) {
-        $targetList.Add($t)
-    }
+    & $addUnique $t
 }
 if ($targetList.Count -eq 0) {
-    $targetList.Add("TibiaMapEditor")
+    & $addUnique "TibiaMapEditor"
 }
 
-if ($targetList.Contains("TibiaMapEditor")) {
+$buildsApp = @($targetList | Where-Object { $_ -ieq "TibiaMapEditor" }).Count -gt 0
+if ($buildsApp) {
     $running = Get-Process -Name "TibiaMapEditor" -ErrorAction SilentlyContinue
     if ($running) {
         Write-Warning "TibiaMapEditor.exe is currently running (PID $($running.Id -join ', ')). Close it first or pass -Core / test targets to avoid LNK1104."
@@ -101,32 +118,81 @@ if ($targetList.Contains("TibiaMapEditor")) {
     }
 }
 
+$effectiveJobs = if ($Jobs -gt 0) {
+    $Jobs
+} elseif ($env:TME_BUILD_JOBS -and ($env:TME_BUILD_JOBS -as [int]) -gt 0) {
+    [int]$env:TME_BUILD_JOBS
+} else {
+    0
+}
+$parallelArg = if ($effectiveJobs -gt 0) { "--parallel $effectiveJobs" } else { "--parallel" }
+
 $targetArgs = ($targetList | ForEach-Object { $_ }) -join " "
-Write-Host "Building: $targetArgs"
+Write-Host "Building: $targetArgs ($parallelArg)"
 $tmpCmd = Join-Path ([System.IO.Path]::GetTempPath()) ("tme_build_" + [guid]::NewGuid().ToString("N") + ".cmd")
+$buildExit = 1
 try {
-    $cmdBody = "@echo off`r`ncall `"$vcvars`" x64 >nul || exit /b %ERRORLEVEL%`r`ncmake --build `"$BuildDir`" --target $targetArgs --parallel`r`n"
-    [System.IO.File]::WriteAllText($tmpCmd, $cmdBody, [System.Text.Encoding]::ASCII)
+    $cmdBody = "@echo off`r`nchcp 65001 >nul`r`ncall `"$vcvars`" x64 >nul || exit /b %ERRORLEVEL%`r`ncmake --build `"$BuildPath`" --target $targetArgs $parallelArg`r`n"
+    [System.IO.File]::WriteAllText($tmpCmd, $cmdBody, [System.Text.UTF8Encoding]::new($false))
     & cmd.exe /d /c $tmpCmd
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $buildExit = $LASTEXITCODE
 } finally {
     Remove-Item -LiteralPath $tmpCmd -Force -ErrorAction SilentlyContinue
 }
+if ($buildExit -ne 0) { exit $buildExit }
 
+$ccSrc = Join-Path $BuildPath "compile_commands.json"
+$ccDst = Join-Path $RepoRoot "compile_commands.json"
+if (Test-Path $ccSrc) {
+    $needsCopy = (-not (Test-Path $ccDst)) -or ((Get-Item $ccSrc).LastWriteTimeUtc -gt (Get-Item $ccDst).LastWriteTimeUtc)
+    if ($needsCopy) {
+        Copy-Item -Path $ccSrc -Destination $ccDst -Force
+    }
+}
+
+$verifyPath = Join-Path $BuildPath ".tme_last_verify.json"
+$existingVerify = @{}
+if (Test-Path $verifyPath) {
+    try {
+        $parsed = Get-Content $verifyPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($prop in $parsed.PSObject.Properties) {
+            $existingVerify[$prop.Name] = $prop.Value
+        }
+    } catch {}
+}
+$gitHead = (& git -C $RepoRoot rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -ne 0) { $gitHead = "" } else { $gitHead = $gitHead.Trim() }
+$nowIso = [DateTime]::UtcNow.ToString("o")
+
+$existingVerify["gitHead"] = $gitHead
+$existingVerify["lastBuildTimestamp"] = $nowIso
+$existingVerify["lastBuildExitCode"] = $buildExit
+$existingVerify["lastBuildTargets"] = @($targetList)
+$existingVerify["buildDir"] = $BuildPath
+
+$ctestExit = 0
 if ($Test) {
-    $ctestArgs = @("--test-dir", $BuildDir, "--output-on-failure")
+    $ctestArgs = @("--test-dir", $BuildPath, "--output-on-failure")
     if ($Headless) { $ctestArgs += @("-LE", "gpu") }
+    $nonTests = @("TibiaMapEditorCore", "TibiaMapEditor", "TmeEngineTestsRunner", "TmeEngineGpuTestsRunner", "TmeCoreTestsRunner", "TmeCoreGpuTestsRunner")
+    $onlyTests = @($targetList | Where-Object { $nonTests -notcontains $_ })
     if ($TestFilter) {
         $ctestArgs += @("-R", $TestFilter)
-    } elseif (-not $AllTests) {
-        $nonTests = @("TibiaMapEditorCore", "TibiaMapEditor", "TmeEngineTestsRunner", "TmeEngineGpuTestsRunner", "TmeCoreTestsRunner", "TmeCoreGpuTestsRunner")
-        $onlyTests = @($targetList | Where-Object { $nonTests -notcontains $_ })
-        if ($onlyTests.Count -gt 0) {
-            $regex = "^(" + (($onlyTests | ForEach-Object { [regex]::Escape($_) }) -join "|") + ")$"
-            $ctestArgs += @("-R", $regex)
-        }
+    } elseif (-not $AllTests -and $onlyTests.Count -gt 0) {
+        $regex = "^(" + (($onlyTests | ForEach-Object { [regex]::Escape($_) }) -join "|") + ")$"
+        $ctestArgs += @("-R", $regex)
     }
     Write-Host "Running: ctest $($ctestArgs -join ' ')"
     & ctest @ctestArgs
-    exit $LASTEXITCODE
+    $ctestExit = $LASTEXITCODE
+    $existingVerify["lastTestTimestamp"] = [DateTime]::UtcNow.ToString("o")
+    $existingVerify["lastTestExitCode"] = $ctestExit
+    $existingVerify["lastTestHeadless"] = [bool]$Headless
+    $existingVerify["lastTestFilter"] = $TestFilter
+    $existingVerify["testsPassed"] = if ($ctestExit -eq 0) { @($onlyTests) } else { @() }
+    $existingVerify["allTests"] = [bool]$AllTests
 }
+
+$verifyJson = ($existingVerify | ConvertTo-Json -Depth 4)
+[System.IO.File]::WriteAllText($verifyPath, $verifyJson + "`n", [System.Text.UTF8Encoding]::new($false))
+exit $ctestExit

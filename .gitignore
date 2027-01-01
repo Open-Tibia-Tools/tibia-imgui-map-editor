@@ -1,17 +1,22 @@
 # ============================================================
-# Build Directories
+# Build Directories & Packaging Outputs
 # ============================================================
 /build
 /build-ninja
+/dist/
+/vcpkg/
+/.ccache/
 /ImguiMapEditor/build
 /ImguiMapEditor/build-release
 /ImguiMapEditor/build-ninja
 /ImguiMapEditor/out
 
 # ============================================================
-# Build Artifacts & Logs
+# Build Artifacts, Shaders & Logs
 # ============================================================
 *.log
+*.spv.tmp
+*.diagsession
 build*.txt
 compile_commands.json
 __pycache__/
@@ -22,6 +27,7 @@ __pycache__/
 # ============================================================
 /.vs
 /ImguiMapEditor/.qoder
+/imgui.ini
 CMakeUserPresets.json
 /ImguiMapEditor/CMakeUserPresets.json
 
@@ -43,6 +49,8 @@ CMakeUserPresets.json
 # ============================================================
 /RME_Readonly
 /Map_Viewer_Readonly
+/OTCLIENT_Readonly
+/ActionScript_ObjectBuilder_source
 
 # ============================================================
 # Generated VS Solution
@@ -60,6 +68,8 @@ gha-creds-*.json
 # ============================================================
 /.agent
 .gemini/
+/tools/mapforge/
+/.agents/skills/mapforge/
 
 # ============================================================
 # User-Writable Runtime Configs
@@ -69,18 +79,7 @@ data/clients_saved.toml
 data/visual_similarity_cache/*.bin
 
 # ============================================================
-# Misc / Project-Specific
+# Local Sample Data
 # ============================================================
 /sec_files
 /ImguiMapEditor/sample_data
-/ActionScript_ObjectBuilder_source
-
-# ============================================================
-# Unorganized (auto-appended)
-# ============================================================
-/OTCLIENT_Readonly
-*.diagsession
-/imgui.ini
-/tools/mapforge/
-/.agents/skills/mapforge/
-

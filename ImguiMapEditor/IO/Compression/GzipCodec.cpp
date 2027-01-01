@@ -51,7 +51,8 @@ bool inflateFileInternal(const std::filesystem::path& path,
                          bool stop_at_limit,
                          std::vector<uint8_t>& out,
                          std::string& error,
-                         const std::function<bool()>& is_cancelled = {}) {
+                         const std::function<bool()>& is_cancelled = {},
+                         const std::function<void(int)>& on_progress = {}) {
     out.clear();
     error.clear();
 
@@ -98,6 +99,8 @@ bool inflateFileInternal(const std::filesystem::path& path,
     std::vector<uint8_t> in_buf(kIoChunkBytes);
     bool saw_stream_end = false;
     size_t out_written = 0;
+    uintmax_t total_compressed_read = 0;
+    int last_pct = -1;
 
     while (true) {
         if (is_cancelled && is_cancelled()) {
@@ -120,6 +123,15 @@ bool inflateFileInternal(const std::filesystem::path& path,
                     return false;
                 }
                 break;
+            }
+            if (!stop_at_limit && on_progress && file_size > 0u) {
+                total_compressed_read += static_cast<uintmax_t>(got);
+                const int pct = static_cast<int>(
+                    std::min<uintmax_t>(100u, (total_compressed_read * 100u) / file_size));
+                if (pct > last_pct) {
+                    last_pct = pct;
+                    on_progress(pct);
+                }
             }
             guard.zs.next_in = in_buf.data();
             guard.zs.avail_in = static_cast<uInt>(got);
@@ -217,8 +229,9 @@ bool GzipCodec::isGzipFile(const std::filesystem::path& path) {
 bool GzipCodec::decompressFile(const std::filesystem::path& path,
                                std::vector<uint8_t>& out,
                                std::string& error,
-                               const std::function<bool()>& is_cancelled) {
-    return inflateFileInternal(path, kDefaultMaxDecompressedBytes, false, out, error, is_cancelled);
+                               const std::function<bool()>& is_cancelled,
+                               const std::function<void(int)>& on_progress) {
+    return inflateFileInternal(path, kDefaultMaxDecompressedBytes, false, out, error, is_cancelled, on_progress);
 }
 
 bool GzipCodec::decompressPrefix(const std::filesystem::path& path,

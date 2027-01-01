@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -38,6 +39,7 @@ namespace MapEditor::Brushes::Xml {
  */
 struct MaterialsLoadReport {
   bool ok = false;
+  bool cancelled = false;
   bool loaded_creatures = false;
   bool loaded_items = false;
   bool loaded_tilesets = false;
@@ -52,6 +54,8 @@ struct MaterialsDataHooks {
   std::function<void(uint16_t)> on_metaitem;
   std::function<void(const MaterialsLoadReport &)> before_tilesets;
   const Domain::ItemDefinitionStore *item_definitions = nullptr;
+  std::function<void(int, const std::string &)> progress;
+  std::function<bool()> is_cancelled;
 };
 
 /**
@@ -120,12 +124,20 @@ private:
    */
   void processIncludes(
       const pugi::xml_node &node, const std::filesystem::path &basePath,
-      std::function<void(const std::filesystem::path &)> fileProcessor);
+      std::function<void(const std::filesystem::path &)> fileProcessor,
+      int progressStart = -1, int progressEnd = -1,
+      std::string_view stageLabel = {});
+
+  [[nodiscard]] bool isCancelled() const noexcept {
+    return hooks_.is_cancelled && hooks_.is_cancelled();
+  }
+  void reportProgress(int pct, std::string_view stage);
 
   Brushes::BrushRegistry &brushRegistry_;
   Domain::Tileset::TilesetRegistry &tilesetRegistry_;
   Domain::Palette::PaletteRegistry &paletteRegistry_;
   DataHooks hooks_;
+  int last_progress_pct_ = 0;
   std::vector<TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
   std::unordered_map<std::string, std::unordered_set<std::string>>
       sectionLoadedFiles_;

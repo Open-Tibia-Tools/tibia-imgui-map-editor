@@ -1,0 +1,8 @@
+# LeakSanitizer suppressions for third-party display, font, and Vulkan driver allocations
+leak:libX11
+leak:libwayland
+leak:libvulkan
+leak:libdbus
+leak:libfontconfig
+leak:libfreetype
+leak:libglib

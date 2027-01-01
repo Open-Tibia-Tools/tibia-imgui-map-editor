@@ -15,6 +15,7 @@
 #include "Application/MapCallbackWiring.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Application/PersistenceManager.h"
 #include "Application/PlatformManager.h"
 #include "Application/PropertiesWiring.h"
 #include "Application/ReplaceMediator.h"
@@ -40,6 +41,34 @@ void CallbackMediator::wireAll(const AppWiringContext &ctx) {
   MapCallbackWiring::wire(ctx);
   UiCallbackWiring::wire(ctx);
   PropertiesWiring::wire(ctx);
+
+  if (ctx.feedback_service) {
+    if (ctx.platform_manager) {
+      ctx.feedback_service->setLoadWarningsLogPaths(
+          ctx.platform_manager->getStoragePaths().getLoadWarningsLogPaths());
+    }
+    if (ctx.settings_registry) {
+      ctx.feedback_service->setShowLoadWarningsDialog(
+          ctx.settings_registry->getAppSettings().showLoadWarningsDialog);
+      ctx.feedback_service->setOnLoadWarningsSuppressed(
+          [sr = ctx.settings_registry, bs = ctx.brush_system,
+           vm = ctx.version_manager, fb = ctx.feedback_service]() {
+            if (!sr) {
+              return;
+            }
+            sr->getAppSettings().showLoadWarningsDialog = false;
+            PersistenceManager::savePreferences(*sr, bs, vm);
+            if (fb) {
+              fb->postStatus({
+                  .severity = Core::UserFeedback::Severity::Info,
+                  .summary = "Load warning dialogs disabled (logging to "
+                             "load-warnings.log). Re-enable in Preferences.",
+                  .source = "MapLoad",
+              });
+            }
+          });
+    }
+  }
 
   if (ctx.operation_coordinator) {
     ctx.operation_coordinator->setFeedbackSink(ctx.feedback_service);

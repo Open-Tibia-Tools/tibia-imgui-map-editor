@@ -35,7 +35,7 @@ public:
      * Render the ribbon and all its panels.
      * Call this once per frame from the main render loop.
      */
-    void Render();
+    void Render(bool registries_busy = false);
 
 private:
     /**

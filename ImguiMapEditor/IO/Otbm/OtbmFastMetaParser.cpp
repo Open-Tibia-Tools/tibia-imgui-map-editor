@@ -35,6 +35,7 @@ using ScopedFile = std::unique_ptr<std::FILE, FileCloser>;
 
 bool readFileToVector(const std::filesystem::path &path,
                       std::vector<uint8_t> &out, std::string &error,
+                      const OtbmProgressCallback &progress = nullptr,
                       const std::function<bool()> &is_cancelled = {}) {
   std::error_code ec;
   const uintmax_t fsize = std::filesystem::file_size(path, ec);
@@ -69,6 +70,7 @@ bool readFileToVector(const std::filesystem::path &path,
   out.resize(static_cast<size_t>(fsize));
   constexpr size_t kReadChunkBytes = 4u * 1024u * 1024u;
   size_t total_read = 0u;
+  int last_pct = -1;
   while (total_read < out.size()) {
     if (is_cancelled && is_cancelled()) {
       error = "Cancelled";
@@ -84,6 +86,14 @@ bool readFileToVector(const std::filesystem::path &path,
       return false;
     }
     total_read += got;
+    if (progress && !out.empty()) {
+      const int pct = static_cast<int>(
+          std::min<size_t>(10u, (total_read * 10u) / out.size()));
+      if (pct > last_pct) {
+        last_pct = pct;
+        progress(pct, "Reading OTBM file...");
+      }
+    }
   }
   return true;
 }
@@ -177,10 +187,22 @@ bool loadRawOtbmBytes(const std::filesystem::path &path,
     if (progress) {
       progress(2, "Decompressing GZIP OTBM...");
     }
-    if (!GzipCodec::decompressFile(path, raw_bytes, error, is_cancelled)) {
+    int last_gz_pct = 2;
+    auto gz_progress = progress
+                           ? std::function<void(int)>([&progress, &last_gz_pct](int pct) {
+                               const int mapped =
+                                   2 + (std::clamp(pct, 0, 100) * 8) / 100;
+                               if (mapped > last_gz_pct) {
+                                 last_gz_pct = mapped;
+                                 progress(mapped, "Decompressing GZIP OTBM...");
+                               }
+                             })
+                           : std::function<void(int)>{};
+    if (!GzipCodec::decompressFile(path, raw_bytes, error, is_cancelled,
+                                   gz_progress)) {
       return false;
     }
-  } else if (!readFileToVector(path, raw_bytes, error, is_cancelled)) {
+  } else if (!readFileToVector(path, raw_bytes, error, progress, is_cancelled)) {
     return false;
   }
 
@@ -237,7 +259,7 @@ bool parseOtbmHeaderAndMapData(const uint8_t *&cur, const uint8_t *end,
   ++cur;
 
   if (progress) {
-    progress(5, "Parsing header...");
+    progress(11, "Parsing header...");
   }
 
   FastPayload root = readNodePayload(cur, end, scratch);
@@ -569,6 +591,7 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
 
   size_t batch_tiles = batch.tile_count;
   size_t batch_items = batch.item_count;
+  size_t batch_opt_borders = batch.optional_border_tiles;
   std::unordered_set<Domain::Position> dropped_positions;
   std::unordered_set<Domain::Position> overwritten_positions;
 
@@ -584,7 +607,7 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
           const int32_t cy =
               static_cast<int32_t>(static_cast<uint32_t>(key & 0xFFFFFFFFu));
           if (map.getChunk(cx, cy, z) == nullptr) {
-            map.insertOrMergeChunk(cx, cy, z, std::move(chunk));
+            map.insertPreStampedChunk(cx, cy, z, std::move(chunk));
             return;
           }
 
@@ -601,6 +624,9 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
               if (existing_has_content && !last_duplicate_tile_wins) {
                 if (batch_tiles > 0) {
                   --batch_tiles;
+                }
+                if (src_tile->hasOptionalBorder() && batch_opt_borders > 0u) {
+                  --batch_opt_borders;
                 }
                 const size_t dropped_items = countItemsOnTile(*src_tile);
                 batch_items = (batch_items >= dropped_items)
@@ -623,6 +649,10 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
               if (existing->getHouseId() != 0u) {
                 map.removeHouseTile(existing->getHouseId(), pos);
               }
+              if (existing->hasOptionalBorder() &&
+                  result.optional_border_tiles > 0u) {
+                --result.optional_border_tiles;
+              }
               const size_t prev_items = countItemsOnTile(*existing);
               result.item_count = (result.item_count >= prev_items)
                                       ? (result.item_count - prev_items)
@@ -641,6 +671,7 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
 
   result.tile_count += batch_tiles;
   result.item_count += batch_items;
+  result.optional_border_tiles += batch_opt_borders;
 
   if (!overwritten_positions.empty()) {
     for (const Domain::Position &pos : overwritten_positions) {

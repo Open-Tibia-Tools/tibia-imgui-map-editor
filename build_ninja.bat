@@ -102,7 +102,7 @@ if not defined VKD (
 echo OK - vcpkg found at: %VKD%
 
 if not defined TME_SHARED_CACHE (
-    set "TME_SHARED_CACHE=%LOCALAPPDATA%\TibiaMapEditorBuildCache"
+    set "TME_SHARED_CACHE=%LOCALAPPDATA%\tme-cache"
 )
 if not exist "%TME_SHARED_CACHE%" mkdir "%TME_SHARED_CACHE%"
 
@@ -124,12 +124,18 @@ if exist "!SHARED_VCPKG_READY!" (
     set "SHARED_VCPKG_FLAG=-DVCPKG_MANIFEST_INSTALL=OFF"
     echo OK - Reusing shared vcpkg_installed: !SHARED_VCPKG!
 ) else (
+    set "SHARED_VCPKG_FLAG=-DVCPKG_MANIFEST_INSTALL=ON"
     echo INFO - First populate of shared vcpkg_installed: !SHARED_VCPKG!
 )
 
-set "SHARED_IMGUI=%TME_SHARED_CACHE%\imgui-v1.93.1-docking"
+set "SHARED_IMGUI=%TME_SHARED_CACHE%\imgui-src"
+if defined FETCHCONTENT_SOURCE_DIR_IMGUI (
+    if exist "%FETCHCONTENT_SOURCE_DIR_IMGUI%\imgui.h" (
+        set "SHARED_IMGUI=%FETCHCONTENT_SOURCE_DIR_IMGUI%"
+    )
+)
 if not exist "%SHARED_IMGUI%\imgui.h" (
-    set "IMGUI_TMP=%TME_SHARED_CACHE%\imgui-v1.93.1-docking.tmp.%RANDOM%%RANDOM%"
+    set "IMGUI_TMP=%TME_SHARED_CACHE%\imgui-src.tmp.%RANDOM%%RANDOM%"
     set "IMGUI_SEED="
     if defined TME_IMGUI_SEED_DIR (
         if exist "%TME_IMGUI_SEED_DIR%\imgui.h" set "IMGUI_SEED=%TME_IMGUI_SEED_DIR%"
@@ -162,18 +168,21 @@ if not exist "%SHARED_IMGUI%\imgui.h" (
 )
 echo OK - Shared ImGui: %SHARED_IMGUI%
 
-set "CCACHE_FLAG="
+set "CMAKE_CACHE_ARGS="
 if "!FULL_BUILD!"=="1" (
-    set "CCACHE_FLAG=-DCMAKE_CXX_COMPILER_LAUNCHER="
+    set "CMAKE_CACHE_ARGS=-DCMAKE_CXX_COMPILER_LAUNCHER= -DCMAKE_C_COMPILER_LAUNCHER="
 ) else if not "%TME_NO_CCACHE%"=="1" (
     set "CCACHE_EXE="
-    for /f "usebackq tokens=*" %%c in (`where ccache.exe 2^>nul`) do (
-        if not defined CCACHE_EXE set "CCACHE_EXE=%%c"
-    )
+    if exist "%USERPROFILE%\.local\bin\ccache.exe" set "CCACHE_EXE=%USERPROFILE%\.local\bin\ccache.exe"
     if not defined CCACHE_EXE (
-        if exist "%USERPROFILE%\.local\bin\ccache.exe" set "CCACHE_EXE=%USERPROFILE%\.local\bin\ccache.exe"
+        for /f "usebackq tokens=*" %%c in (`where ccache.exe 2^>nul`) do (
+            if not defined CCACHE_EXE set "CCACHE_EXE=%%c"
+        )
     )
     if defined CCACHE_EXE (
+        set "CCACHE_FWD=!CCACHE_EXE:\=/!"
+        if not defined CCACHE_DIR set "CCACHE_DIR=%TME_SHARED_CACHE%\ccache"
+        if not exist "!CCACHE_DIR!" mkdir "!CCACHE_DIR!"
         set "CCACHE_BASEDIR=%PROJECT_ROOT%"
         set "CCACHE_NOHASHDIR=1"
         set "CCACHE_COMPRESS=1"
@@ -181,10 +190,10 @@ if "!FULL_BUILD!"=="1" (
         set "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
         set "CCACHE_COMPILERCHECK=content"
         if not defined CCACHE_MAXSIZE set "CCACHE_MAXSIZE=10G"
-        set "CCACHE_FLAG=-DCMAKE_CXX_COMPILER_LAUNCHER="!CCACHE_EXE:\=/!""
-        echo OK - Using ccache: !CCACHE_EXE!
+        set "CMAKE_CACHE_ARGS=-DCMAKE_CXX_COMPILER_LAUNCHER="!CCACHE_FWD!" -DCMAKE_C_COMPILER_LAUNCHER="!CCACHE_FWD!" -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
+        echo OK - Using ccache: !CCACHE_EXE! [CCACHE_DIR=!CCACHE_DIR!]
     ) else (
-        echo INFO - ccache not found; compiling without compiler cache.
+        echo NOTE - ccache not found; building uncached.
     )
 )
 
@@ -213,7 +222,10 @@ if "!FULL_BUILD!"=="1" (
 set "SHARED_VCPKG_CMAKE=!SHARED_VCPKG:\=/!"
 set "SHARED_IMGUI_CMAKE=!SHARED_IMGUI:\=/!"
 
-if exist "!SHARED_VCPKG_READY!" goto vcpkg_lock_done
+if exist "!SHARED_VCPKG_READY!" (
+    set "SHARED_VCPKG_FLAG=-DVCPKG_MANIFEST_INSTALL=OFF"
+    goto vcpkg_lock_done
+)
 if not exist "%TME_SHARED_CACHE%\vcpkg_installed" mkdir "%TME_SHARED_CACHE%\vcpkg_installed"
 :wait_vcpkg_lock
 mkdir "!SHARED_VCPKG_LOCK!" >nul 2>&1
@@ -234,6 +246,7 @@ if exist "!SHARED_VCPKG_READY!" (
 )
 :vcpkg_lock_done
 
+set "CCACHE_DISABLE=1"
 cmake -G Ninja ^
       -S "%SOURCE_DIR%" ^
       -B "%BUILD_DIR%" ^
@@ -245,16 +258,17 @@ cmake -G Ninja ^
       !SHARED_VCPKG_FLAG! ^
       -DFETCHCONTENT_SOURCE_DIR_IMGUI="!SHARED_IMGUI_CMAKE!" ^
       !TME_MODE_FLAGS! ^
-      !CCACHE_FLAG! ^
+      !CMAKE_CACHE_ARGS! ^
       >> "%LOG_FILE%" 2>&1
+set "CFG_ERR=!ERRORLEVEL!"
+set "CCACHE_DISABLE="
 
-set "CMAKE_CFG_RC=!ERRORLEVEL!"
-if !CMAKE_CFG_RC! neq 0 (
+if !CFG_ERR! neq 0 (
     if "!SHARED_VCPKG_LOCK_HELD!"=="1" rmdir "!SHARED_VCPKG_LOCK!" >nul 2>&1
     echo ERROR: CMake configuration failed.
     echo See %LOG_FILE% for details.
     echo --- Last 30 lines of log: ---
-    powershell -NoProfile -Command "Get-Content '%LOG_FILE%' | Select-Object -Last 30"
+    powershell -NoProfile -Command "Get-Content -LiteralPath $env:LOG_FILE | Select-Object -Last 30"
     exit /b 1
 )
 if "!SHARED_VCPKG_LOCK_HELD!"=="1" (
@@ -272,7 +286,7 @@ echo [5/6] Building TibiaMapEditor...
 tasklist /FI "IMAGENAME eq TibiaMapEditor.exe" 2>nul | find /I "TibiaMapEditor.exe" >nul
 if !ERRORLEVEL! equ 0 (
     echo ERROR: TibiaMapEditor.exe is currently running. Close it before running build_ninja.bat,
-    echo        or use `.\tools\build.ps1 -AllTests -Test` to build/test without relinking the exe.
+    echo        or use .\tools\build.ps1 -AllTests -Test to build/test without relinking the exe.
     exit /b 1
 )
 cmake --build "%BUILD_DIR%" --parallel >> "%LOG_FILE%" 2>&1
@@ -284,7 +298,7 @@ if !ERRORLEVEL! neq 0 (
     echo.
     echo See %LOG_FILE% for full build output.
     echo --- Last 40 lines of log: ---
-    powershell -NoProfile -Command "Get-Content '%LOG_FILE%' | Select-Object -Last 40"
+    powershell -NoProfile -Command "Get-Content -LiteralPath $env:LOG_FILE | Select-Object -Last 40"
     exit /b 1
 )
 echo OK - Build complete.

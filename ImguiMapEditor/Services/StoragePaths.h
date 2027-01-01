@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string_view>
+#include <vector>
 
 namespace MapEditor::Core {
 class IPlatformPaths;
@@ -34,6 +35,7 @@ public:
     [[nodiscard]] std::filesystem::path getReplaceRulesTomlPath() const;
     [[nodiscard]] std::filesystem::path getVisualSimilarityCacheDir() const;
     [[nodiscard]] std::filesystem::path getImGuiIniPath() const;
+    [[nodiscard]] std::vector<std::filesystem::path> getLoadWarningsLogPaths() const;
     [[nodiscard]] std::filesystem::path getBundledDataDir() const;
     [[nodiscard]] std::filesystem::path findBundledShadersDir() const;
     [[nodiscard]] std::filesystem::path findBundledFile(std::string_view relative_path) const;

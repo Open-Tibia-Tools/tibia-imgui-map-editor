@@ -1,4 +1,6 @@
 #include "Services/Feedback/FeedbackService.h"
+#include "Services/Feedback/LoadWarningsLog.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <format>
@@ -137,8 +139,20 @@ void FeedbackService::requestChoice(ChoiceRequest request) {
   enqueueModalLocked(std::move(item), request.priority);
 }
 
+void FeedbackService::setLoadWarningsLogPaths(
+    std::vector<std::filesystem::path> paths) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  load_warnings_log_paths_ = std::move(paths);
+}
+
+void FeedbackService::setOnLoadWarningsSuppressed(
+    std::function<void()> callback) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  on_load_warnings_suppressed_ = std::move(callback);
+}
+
 void FeedbackService::postWarnings(WarningsReportRequest request) {
-  if (request.warnings.empty()) {
+  if (splitNonEmptyWarningLines(request.warnings).empty()) {
     return;
   }
 
@@ -152,6 +166,36 @@ void FeedbackService::postWarnings(WarningsReportRequest request) {
           : request.summary;
   logToSpdlog(Severity::Warning, request.source, log_summary);
 
+  bool allow_suppress = request.allow_suppress;
+  if (request.allow_suppress &&
+      !show_load_warnings_dialog_.load(std::memory_order_acquire)) {
+    std::vector<std::filesystem::path> log_paths;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      log_paths = load_warnings_log_paths_;
+    }
+    LoadWarningsLogResult log_res;
+    {
+      std::lock_guard<std::mutex> io_lock(load_warnings_log_mutex_);
+      log_res = tryAppendLoadWarnings(log_paths, formatCurrentLocalTimestamp(),
+                                      title, request.summary, request.warnings);
+    }
+    if (log_res.status == LoadWarningsLogStatus::Written) {
+      spdlog::warn("[{}] {}: {} warning line(s) written to {}",
+                   request.source.empty() ? "Feedback" : request.source, title,
+                   log_res.line_count, Utils::fromUtf8Path(log_res.path));
+      return;
+    }
+    if (log_res.status == LoadWarningsLogStatus::Empty) {
+      return;
+    }
+    spdlog::error(
+        "[{}] Could not write load warnings to {}, showing dialog instead",
+        request.source.empty() ? "Feedback" : request.source,
+        Utils::fromUtf8Path(log_res.path));
+    allow_suppress = false;
+  }
+
   std::lock_guard<std::mutex> lock(mutex_);
   const uint64_t id = next_modal_id_++;
   auto snap = std::make_shared<ModalSnapshot>();
@@ -161,6 +205,7 @@ void FeedbackService::postWarnings(WarningsReportRequest request) {
   snap->title = title;
   snap->message = std::move(request.summary);
   snap->details = std::move(request.warnings);
+  snap->allow_suppress = allow_suppress;
 
   QueuedModal item{};
   item.id = id;
@@ -299,23 +344,34 @@ bool FeedbackService::escapeFrontModal(uint64_t expected_modal_id) {
   return true;
 }
 
-bool FeedbackService::resolveFrontWarnings(uint64_t expected_modal_id) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  pruneExpiredFrontLocked();
-  if (modals_.empty()) {
-    return false;
+bool FeedbackService::resolveFrontWarnings(uint64_t expected_modal_id,
+                                           bool suppress_future) {
+  std::function<void()> on_suppressed;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pruneExpiredFrontLocked();
+    if (modals_.empty()) {
+      return false;
+    }
+    const QueuedModal &front = modals_.front();
+    if (front.kind != ModalKind::Warnings) {
+      return false;
+    }
+    if (expected_modal_id != 0u && front.id != expected_modal_id) {
+      return false;
+    }
+    if (suppress_future && front.snapshot && front.snapshot->allow_suppress) {
+      show_load_warnings_dialog_.store(false, std::memory_order_release);
+      on_suppressed = on_load_warnings_suppressed_;
+    }
+    if (active_modal_id_ == front.id) {
+      active_modal_id_ = 0u;
+    }
+    modals_.pop_front();
   }
-  const QueuedModal &front = modals_.front();
-  if (front.kind != ModalKind::Warnings) {
-    return false;
+  if (on_suppressed) {
+    on_suppressed();
   }
-  if (expected_modal_id != 0u && front.id != expected_modal_id) {
-    return false;
-  }
-  if (active_modal_id_ == front.id) {
-    active_modal_id_ = 0u;
-  }
-  modals_.pop_front();
   return true;
 }
 

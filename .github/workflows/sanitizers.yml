@@ -1,0 +1,120 @@
+name: Sanitizers (ASan + UBSan)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 0'
+  pull_request:
+    paths:
+      - 'ImguiMapEditor/Domain/**'
+      - 'ImguiMapEditor/IO/**'
+      - 'ImguiMapEditor/Brushes/**'
+      - 'ImguiMapEditor/Services/**'
+      - '.lsan.supp'
+      - '.github/workflows/sanitizers.yml'
+
+concurrency:
+  group: sanitizers-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  VCPKG_COMMIT_ID: 'e2ed80c4ecc681bdce3db921466e766f11af053a'
+  VCPKG_DEFAULT_TRIPLET: x64-linux
+
+jobs:
+  sanitizers-linux:
+    name: Linux ASan + UBSan Tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            ccache \
+            pkg-config \
+            libwayland-dev \
+            wayland-protocols \
+            libxkbcommon-dev \
+            libdecor-0-dev \
+            libvulkan-dev \
+            libdbus-1-dev \
+            libx11-dev \
+            libxext-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxmu-dev \
+            libxtst-dev \
+            libsecret-1-dev \
+            libgcrypt20-dev \
+            libsystemd-dev \
+            autoconf \
+            automake \
+            autoconf-archive \
+            libtool \
+            libltdl-dev \
+            nasm \
+            curl \
+            zip \
+            unzip \
+            tar
+
+      - name: Setup vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          vcpkg-commit-id: ${{ env.VCPKG_COMMIT_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache vcpkg installed packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/vcpkg_installed
+          key: vcpkg-installed-v2-${{ runner.os }}-ubuntu26.04-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('ImguiMapEditor/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-installed-v2-${{ runner.os }}-ubuntu26.04-${{ env.VCPKG_COMMIT_ID }}-
+            vcpkg-installed-v2-${{ runner.os }}-ubuntu26.04-
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          key: ccache-asan-${{ runner.os }}-ubuntu26.04
+          max-size: 2G
+          save: ${{ github.ref == 'refs/heads/Development' || github.ref == 'refs/heads/main' }}
+
+      - name: Configure CMake (ASan + UBSan)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CCACHE_DISABLE: '1'
+        run: |
+          cmake -S ImguiMapEditor -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DTME_ENABLE_IPO=OFF \
+            -DTME_BUILD_BENCHMARKS=OFF \
+            -DTME_BUILD_GPU_TESTS=OFF
+
+      - name: Build instrumented targets
+        run: cmake --build build --parallel
+
+      - name: Run headless tests under ASan + UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          LSAN_OPTIONS="suppressions=$PWD/.lsan.supp" \
+            LD_LIBRARY_PATH="$PWD/build/vcpkg_installed/x64-linux/lib:${LD_LIBRARY_PATH:-}" \
+            ctest --test-dir build -LE gpu --output-on-failure --no-tests=error

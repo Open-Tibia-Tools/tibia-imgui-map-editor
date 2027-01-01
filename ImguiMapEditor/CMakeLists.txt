@@ -358,6 +358,7 @@ set(SERVICES_SOURCES
     Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
     Services/Feedback/FeedbackService.cpp
+    Services/Feedback/LoadWarningsLog.cpp
     Services/BrushFootprintCalculator.cpp
     Services/BrushSettingsService.cpp
     Services/ClientVersionRegistry.cpp

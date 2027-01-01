@@ -53,6 +53,56 @@ struct CreatureLookupKeyHash {
   return CreatureLookupKey{is_npc, Utils::toLowerAscii(name)};
 }
 
+using CreatureKeySet =
+    std::unordered_set<CreatureLookupKey, CreatureLookupKeyHash>;
+
+const Domain::CreatureType *ensureCreatureInCatalog(
+    ClientDataService &client_data, const std::string &name, bool is_npc,
+    SidecarCreatureCommitResult &result) {
+  if (name.empty()) {
+    return nullptr;
+  }
+  if (const Domain::CreatureType *existing =
+          client_data.getCreatureType(name, is_npc)) {
+    return existing;
+  }
+  const Domain::CreatureType *added =
+      client_data.addMissingCreatureType(name, is_npc);
+  if (added != nullptr) {
+    ++result.missing_synthesized;
+    result.catalog_mutated = true;
+  }
+  return added;
+}
+
+void commitTileCreatures(Domain::Tile *tile, ClientDataService &client_data,
+                         const CreatureKeySet &upserted_local_keys,
+                         bool mark_dirty_on_change,
+                         SidecarCreatureCommitResult &result) {
+  if (!tile || !tile->hasCreature()) {
+    return;
+  }
+  bool tile_updated = false;
+  tile->forEachCreatureMutable([&](Domain::Creature &c) {
+    const Domain::CreatureType *ct =
+        ensureCreatureInCatalog(client_data, c.name, c.is_npc, result);
+    const bool from_local =
+        upserted_local_keys.contains(makeCreatureLookupKey(c.name, c.is_npc));
+    if (ct && (from_local || !Domain::hasAppearance(c.outfit))) {
+      if (!mark_dirty_on_change || c.outfit != ct->outfit) {
+        c.setOutfit(ct->outfit);
+        tile_updated = true;
+      }
+    }
+    for (const auto &alt : c.alternatives) {
+      (void)ensureCreatureInCatalog(client_data, alt.name, c.is_npc, result);
+    }
+  });
+  if (mark_dirty_on_change && tile_updated) {
+    tile->markDirty();
+  }
+}
+
 struct ResolvedSidecar {
   std::filesystem::path path;
   std::string relative_name;
@@ -187,7 +237,9 @@ void collectMissingCreaturesAndStampReadOnly(
     local_lookup[makeCreatureLookupKey(def.name, def.is_npc)] = &def;
   }
 
-  std::unordered_set<CreatureLookupKey, CreatureLookupKeyHash> recorded_missing;
+  CreatureKeySet recorded_missing;
+  summary.creature_positions_indexed = true;
+  summary.creature_tile_positions.clear();
   auto recordIfMissing = [&](const std::string &name, bool is_npc) {
     if (name.empty() || !client_data) {
       return;
@@ -205,33 +257,40 @@ void collectMissingCreaturesAndStampReadOnly(
     }
   };
 
-  map.forEachTileMutable([&](Domain::Tile *tile) {
-    if (!tile || !tile->hasCreature()) {
+  map.forEachChunkMutable([&](Domain::Chunk *chunk, int16_t) {
+    if (!chunk || !chunk->hasCreatures()) {
       return;
     }
-    tile->forEachCreatureMutable([&](Domain::Creature &c) {
-      const CreatureLookupKey key = makeCreatureLookupKey(c.name, c.is_npc);
-      const Domain::CreatureType *local_def = nullptr;
-      if (const auto it = local_lookup.find(key); it != local_lookup.end()) {
-        local_def = it->second;
+    chunk->forEachTileMutable([&](Domain::Tile *tile) {
+      if (!tile || !tile->hasCreature()) {
+        return;
       }
-      const Domain::CreatureType *ct =
-          local_def ? local_def
-                    : (client_data ? client_data->getCreatureType(c.name, c.is_npc)
-                                   : nullptr);
-      if (ct) {
-        // Only stamp from read-only client_data here; map-local overrides are
-        // stamped after DAT sanitization in applySidecarCreatureCommit.
-        if (!local_def && !Domain::hasAppearance(c.outfit)) {
-          c.setOutfit(ct->outfit);
+      summary.creature_tile_positions.push_back(tile->getPosition());
+      tile->forEachCreatureMutable([&](Domain::Creature &c) {
+        const CreatureLookupKey key = makeCreatureLookupKey(c.name, c.is_npc);
+        const Domain::CreatureType *local_def = nullptr;
+        if (const auto it = local_lookup.find(key); it != local_lookup.end()) {
+          local_def = it->second;
         }
-      } else {
-        recordIfMissing(c.name, c.is_npc);
-      }
+        const Domain::CreatureType *ct =
+            local_def ? local_def
+                      : (client_data
+                             ? client_data->getCreatureType(c.name, c.is_npc)
+                             : nullptr);
+        if (ct) {
+          // Only stamp from read-only client_data here; map-local overrides are
+          // stamped after DAT sanitization in applySidecarCreatureCommit.
+          if (!local_def && !Domain::hasAppearance(c.outfit)) {
+            c.setOutfit(ct->outfit);
+          }
+        } else {
+          recordIfMissing(c.name, c.is_npc);
+        }
 
-      for (const auto &alt : c.alternatives) {
-        recordIfMissing(alt.name, c.is_npc);
-      }
+        for (const auto &alt : c.alternatives) {
+          recordIfMissing(alt.name, c.is_npc);
+        }
+      });
     });
   });
 }
@@ -560,8 +619,7 @@ SidecarCreatureCommitResult MapSidecarLoader::applySidecarCreatureCommit(
     const SidecarLoadSummary &summary) {
   SidecarCreatureCommitResult result;
 
-  std::unordered_set<CreatureLookupKey, CreatureLookupKeyHash>
-      upserted_local_keys;
+  CreatureKeySet upserted_local_keys;
   for (const auto &def : summary.map_local_creatures) {
     if (client_data.upsertCreatureType(def, /*standard=*/false) != nullptr) {
       ++result.map_local_upserted;
@@ -571,51 +629,31 @@ SidecarCreatureCommitResult MapSidecarLoader::applySidecarCreatureCommit(
   }
 
   for (const auto &missing : summary.missing_creatures) {
-    if (!missing.name.empty() &&
-        client_data.getCreatureType(missing.name, missing.is_npc) == nullptr) {
-      if (client_data.addMissingCreatureType(missing.name, missing.is_npc) !=
-          nullptr) {
-        ++result.missing_synthesized;
-        result.catalog_mutated = true;
-      }
-    }
+    (void)ensureCreatureInCatalog(client_data, missing.name, missing.is_npc,
+                                  result);
   }
 
   if (summary.loaded_creatures <= 0 && !result.catalog_mutated) {
     return result;
   }
 
-  map.forEachTileMutable([&](Domain::Tile *tile) {
-    if (!tile || !tile->hasCreature()) {
-      return;
+  auto commitTile = [&](Domain::Tile *tile) {
+    commitTileCreatures(tile, client_data, upserted_local_keys,
+                        /*mark_dirty_on_change=*/false, result);
+  };
+
+  if (summary.creature_positions_indexed) {
+    for (const Domain::Position &pos : summary.creature_tile_positions) {
+      commitTile(map.getTile(pos));
     }
-    tile->forEachCreatureMutable([&](Domain::Creature &c) {
-      const Domain::CreatureType *ct =
-          client_data.getCreatureType(c.name, c.is_npc);
-      if (!ct) {
-        ct = client_data.addMissingCreatureType(c.name, c.is_npc);
-        if (ct) {
-          ++result.missing_synthesized;
-          result.catalog_mutated = true;
-        }
+  } else {
+    map.forEachChunkMutable([&](Domain::Chunk *chunk, int16_t) {
+      if (!chunk || !chunk->hasCreatures()) {
+        return;
       }
-      const bool from_local =
-          upserted_local_keys.contains(makeCreatureLookupKey(c.name, c.is_npc));
-      if (ct && (from_local || !Domain::hasAppearance(c.outfit))) {
-        c.setOutfit(ct->outfit);
-      }
-      for (const auto &alt : c.alternatives) {
-        if (!alt.name.empty() &&
-            client_data.getCreatureType(alt.name, c.is_npc) == nullptr) {
-          if (client_data.addMissingCreatureType(alt.name, c.is_npc) !=
-              nullptr) {
-            ++result.missing_synthesized;
-            result.catalog_mutated = true;
-          }
-        }
-      }
+      chunk->forEachTileMutable(commitTile);
     });
-  });
+  }
 
   return result;
 }
@@ -630,7 +668,7 @@ SidecarCreatureCommitResult MapSidecarLoader::applyImportedCreatureCommit(
     return result;
   }
 
-  std::unordered_set<CreatureLookupKey, CreatureLookupKeyHash> merged_keys;
+  CreatureKeySet merged_keys;
   for (const Domain::Position &pos : merged_creature_positions) {
     const Domain::Tile *tile = target_map.getTile(pos);
     if (!tile || !tile->hasCreature()) {
@@ -651,8 +689,7 @@ SidecarCreatureCommitResult MapSidecarLoader::applyImportedCreatureCommit(
     return result;
   }
 
-  std::unordered_set<CreatureLookupKey, CreatureLookupKeyHash>
-      upserted_local_keys;
+  CreatureKeySet upserted_local_keys;
   for (const auto &def : summary.map_local_creatures) {
     if (def.name.empty()) {
       continue;
@@ -680,52 +717,14 @@ SidecarCreatureCommitResult MapSidecarLoader::applyImportedCreatureCommit(
     if (!merged_keys.contains(key)) {
       continue;
     }
-    if (client_data.getCreatureType(missing.name, missing.is_npc) == nullptr) {
-      if (client_data.addMissingCreatureType(missing.name, missing.is_npc) !=
-          nullptr) {
-        ++result.missing_synthesized;
-        result.catalog_mutated = true;
-      }
-    }
+    (void)ensureCreatureInCatalog(client_data, missing.name, missing.is_npc,
+                                  result);
   }
 
   for (const Domain::Position &pos : merged_creature_positions) {
-    Domain::Tile *tile = target_map.getTile(pos);
-    if (!tile || !tile->hasCreature()) {
-      continue;
-    }
-    bool tile_updated = false;
-    tile->forEachCreatureMutable([&](Domain::Creature &c) {
-      const CreatureLookupKey key = makeCreatureLookupKey(c.name, c.is_npc);
-      const Domain::CreatureType *ct =
-          client_data.getCreatureType(c.name, c.is_npc);
-      if (!ct && !c.name.empty()) {
-        ct = client_data.addMissingCreatureType(c.name, c.is_npc);
-        if (ct) {
-          ++result.missing_synthesized;
-          result.catalog_mutated = true;
-        }
-      }
-      const bool from_local = upserted_local_keys.contains(key);
-      if (ct && (from_local || !Domain::hasAppearance(c.outfit)) &&
-          c.outfit != ct->outfit) {
-        c.setOutfit(ct->outfit);
-        tile_updated = true;
-      }
-      for (const auto &alt : c.alternatives) {
-        if (!alt.name.empty() &&
-            client_data.getCreatureType(alt.name, c.is_npc) == nullptr) {
-          if (client_data.addMissingCreatureType(alt.name, c.is_npc) !=
-              nullptr) {
-            ++result.missing_synthesized;
-            result.catalog_mutated = true;
-          }
-        }
-      }
-    });
-    if (tile_updated) {
-      tile->markDirty();
-    }
+    commitTileCreatures(target_map.getTile(pos), client_data,
+                        upserted_local_keys, /*mark_dirty_on_change=*/true,
+                        result);
   }
 
   return result;

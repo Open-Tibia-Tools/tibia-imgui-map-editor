@@ -1,11 +1,14 @@
 #include "Application/ClientDataWorkerLoader.h"
 #include "Application/Coordination/OperationCoordinator.h"
+#include "Application/MapClientDataSynchronizer.h"
 #include "Application/MapConversionHandler.h"
 #include "Application/MapLoadingService.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapSaveCoordinator.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Xml/TilesetXmlReader.h"
 #include "Core/IPlatformPaths.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
@@ -14,7 +17,11 @@
 #include "Domain/ItemType.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
+#include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/Otbm/OtbmWriter.h"
+#include "IO/SecReader.h"
+#include "Services/Map/MapOtbmLoadService.h"
+#include "Services/Map/MapSidecarLoader.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
@@ -31,6 +38,7 @@
 #include "Utils/PathUtf8.h"
 #include "Tests/TestEntry.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -42,6 +50,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1129,6 +1138,701 @@ void testClientDataWorkerLoaderNoCwdDataShadowing() {
   std::cout << "[PASS] ClientDataWorkerLoader avoids CWD data/ shadowing and respects version_data_path precedence\n";
 }
 
+void testImmediateProgressModalAndChainingDelay() {
+  using Clock = AppLogic::OperationCoordinator::Clock;
+  auto fake_now = Clock::time_point{std::chrono::seconds{10}};
+  AppLogic::OperationCoordinator coord(
+      AppLogic::OperationCoordinator::kDefaultDeferredOpenDelay,
+      [&fake_now]() { return fake_now; });
+
+  // 1) Default job without modal_open_delay keeps 150ms deferred open.
+  std::atomic<bool> release_default{false};
+  require(coord.startAsync(AsyncOperationSpec{
+              .title = "Default Delay",
+              .worker =
+                  [&release_default](IProgressReporter &r) {
+                    while (!release_default.load(std::memory_order_acquire) &&
+                           !r.isCancelled()) {
+                      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                    }
+                    return JobState::Completed;
+                  },
+          }),
+          "startAsync default delay job failed");
+  require(!coord.shouldShowProgressModal(),
+          "Default job must stay hidden at 0ms");
+  fake_now += std::chrono::milliseconds{149};
+  require(!coord.shouldShowProgressModal(),
+          "Default job must stay hidden at 149ms");
+  fake_now += std::chrono::milliseconds{1};
+  require(coord.shouldShowProgressModal(),
+          "Default job must show modal at 150ms");
+  release_default.store(true, std::memory_order_release);
+  drainCoordinator(coord);
+
+  // 2) Map/client loading shows ProgressModal at 0ms and stays visible across
+  //    Stage 1 -> Stage 2 chaining.
+  TestHarness::ScopedTempDir tmp("tme_immediate_progress_modal");
+  const fs::path ver_dir = tmp.path / "data" / "srv_pack";
+  const fs::path client_dir = tmp.path / "srv_client";
+  const fs::path sec_dir = tmp.path / "sec_world";
+  writeMinimalSrvClient(client_dir);
+  writeMaterialsWithMetaItems(ver_dir);
+  writeFile(sec_dir / "0010-0010-07.sec", "1-2: Content={100, 102}\n");
+
+  LocalPlatformPaths paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage(&paths);
+  Services::ClientVersionRegistry registry(storage);
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  FeedbackService feedback;
+
+  Domain::ClientVersion cv;
+  cv.setIndex(1u);
+  cv.setVersion(1098u);
+  cv.setName("Synthetic SRV Instant");
+  cv.setClientPath(client_dir);
+  cv.setDataSource(Domain::ItemDataSource::SRV);
+  cv.setDataDirectory("srv_pack");
+  cv.setCustomItemsDbPath(client_dir / "items.srv");
+  cv.setDatFormat(Domain::DatFormat::Format1057);
+  cv.setExtendedOverride(true);
+  cv.setFrameDurationsOverride(false);
+  cv.setFrameGroupsOverride(false);
+  require(registry.addClient(cv), "addClient failed");
+  const uint32_t idx = registry.getAllVersions().back()->getIndex();
+
+  AppLogic::MapLoadingService loading(registry, brush_registry,
+                                      tileset_service);
+  Core::ScopedOwner owner;
+  ScopedClientUnbindGuard unbind_guard{brush_registry, tileset_service};
+  AppLogic::OperationCoordinator instant_coord(
+      AppLogic::OperationCoordinator::kDefaultDeferredOpenDelay,
+      [&fake_now]() { return fake_now; });
+
+  auto sec_plan = loading.prepareSecPlan(sec_dir, idx, nullptr);
+  require(sec_plan.ok, "prepareSecPlan failed");
+  require(loading.startSecLoad(instant_coord, owner.token(), &feedback,
+                               std::move(sec_plan), nullptr,
+                               [](AppLogic::MapLoadingResult) {}),
+          "startSecLoad failed");
+  require(instant_coord.shouldShowProgressModal(),
+          "SEC Stage 1 must show ProgressModal immediately at 0ms");
+  drainCoordinator(instant_coord);
+
+  // Also verify New Map startup load shows ProgressModal at 0ms.
+  Domain::NewMapConfig cfg;
+  cfg.map_name = "instant_new.otbm";
+  cfg.map_width = 32;
+  cfg.map_height = 32;
+  cfg.client_index = idx;
+  auto new_plan = loading.prepareNewMapPlan(cfg, idx);
+  require(new_plan.ok, "prepareNewMapPlan failed");
+  require(loading.startNewMapLoad(instant_coord, owner.token(), &feedback,
+                                  std::move(new_plan),
+                                  [](AppLogic::MapLoadingResult) {}),
+          "startNewMapLoad failed");
+  require(instant_coord.shouldShowProgressModal(),
+          "New Map load must show ProgressModal immediately at 0ms");
+  drainCoordinator(instant_coord);
+
+  // Verify OTBM Stage 1 -> Stage 2 chaining stays visible at 0ms.
+  const fs::path otbm_path = tmp.path / "instant_world.otbm";
+  {
+    Domain::ChunkedMap src_map;
+    src_map.createNew(32, 32, 1098,
+                      Domain::toRawOtbmVersion(Domain::OtbmVersion::V3), 3, 57,
+                      "Instant OTBM");
+    src_map.getOrCreateTile(1, 1, 7)->setGround(
+        std::make_unique<Domain::Item>(100u));
+    const auto wr = IO::OtbmWriter::write(otbm_path, src_map);
+    require(wr.success, "OtbmWriter failed: " + wr.error);
+  }
+  auto otbm_plan = loading.prepareOtbmPlan(otbm_path, idx, nullptr, true);
+  require(otbm_plan.ok, "prepareOtbmPlan failed");
+  require(loading.startOtbmLoad(instant_coord, owner.token(), &feedback,
+                                std::move(otbm_plan), nullptr,
+                                [](AppLogic::MapLoadingResult) {}),
+          "startOtbmLoad failed");
+  require(instant_coord.shouldShowProgressModal(),
+          "OTBM Stage 1 must show ProgressModal immediately at 0ms");
+  bool saw_stage2_instant = false;
+  uint64_t prev_job = 0u;
+  while (instant_coord.isRunning()) {
+    const uint64_t cur_job = instant_coord.currentJobId();
+    if (prev_job != 0u && cur_job != prev_job) {
+      saw_stage2_instant = instant_coord.shouldShowProgressModal();
+    }
+    prev_job = cur_job;
+    instant_coord.tick();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(saw_stage2_instant,
+          "OTBM Stage 2 chained immediately after Stage 1 must keep ProgressModal visible at 0ms");
+
+  std::cout << "[PASS] Immediate ProgressModal (0ms) and Stage 1->2 chaining delay\n";
+}
+
+void testSidecarCreaturePositionIndexingAndCommit() {
+  TestHarness::ScopedTempDir tmp("tme_sidecar_creature_index");
+  const fs::path otbm_path = tmp.path / "creatures_test.otbm";
+  const fs::path spawn_path = tmp.path / "creatures_test-spawn.xml";
+  writeFile(spawn_path,
+            "<spawns>\n"
+            "  <spawn centerx=\"10\" centery=\"10\" centerz=\"7\" radius=\"2\">\n"
+            "    <monster name=\"TestWolf\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\"/>\n"
+            "  </spawn>\n"
+            "</spawns>\n");
+
+  Domain::ChunkedMap map;
+  map.createNew(32, 32, 1098,
+                Domain::toRawOtbmVersion(Domain::OtbmVersion::V3), 3, 57,
+                "Sidecar Index Test");
+  map.setSpawnFile("creatures_test-spawn.xml");
+  map.getOrCreateTile(10, 10, 7)->setGround(std::make_unique<Domain::Item>(100u));
+  map.getOrCreateTile(15, 15, 7)->setGround(std::make_unique<Domain::Item>(100u));
+
+  Services::ClientDataService client_data;
+  std::vector<std::string> warnings;
+  const auto summary = Services::MapSidecarLoader::loadAll(
+      otbm_path, map,
+      Services::SidecarLoadOptions{
+          .client_data = &client_data,
+          .scan_map_local_creatures = false,
+      },
+      warnings);
+  require(summary.loaded_creatures == 1, "Expected 1 creature loaded from spawn XML");
+  require(summary.creature_positions_indexed,
+          "MapSidecarLoader::loadAll must set creature_positions_indexed=true");
+  require(summary.creature_tile_positions.size() == 1u &&
+              summary.creature_tile_positions[0] == Domain::Position(10, 10, 7),
+          "Indexed creature_tile_positions must contain (10, 10, 7)");
+
+  const auto commit = Services::MapSidecarLoader::applySidecarCreatureCommit(
+      map, client_data, summary);
+  require(commit.missing_synthesized == 1u && commit.catalog_mutated,
+          "Indexed sidecar commit must synthesize missing TestWolf placeholder");
+  const auto *tile = map.getTile(10, 10, 7);
+  require(tile && tile->hasCreature(), "Expected TestWolf on tile (10, 10, 7)");
+
+  // Also verify creature_positions_indexed=false fallback scans via forEachTileMutable.
+  Services::ClientDataService fallback_cd;
+  Services::SidecarLoadSummary unindexed_summary;
+  unindexed_summary.loaded_creatures = 1;
+  unindexed_summary.creature_positions_indexed = false;
+  const auto fb_commit = Services::MapSidecarLoader::applySidecarCreatureCommit(
+      map, fallback_cd, unindexed_summary);
+  require(fb_commit.missing_synthesized == 1u && fb_commit.catalog_mutated &&
+              fallback_cd.getCreatureType("TestWolf", false) != nullptr,
+          "Fallback commit with creature_positions_indexed=false must still register TestWolf");
+  std::cout << "[PASS] MapSidecarLoader indexes creature_tile_positions for targeted main-thread commit\n";
+}
+
+void testStage1CancelAndWorkerMaterialsCleanup() {
+  TestHarness::ScopedTempDir tmp("tme_stage1_materials_cleanup");
+  const fs::path ver_dir = tmp.path / "data" / "srv_pack";
+  const fs::path client_dir = tmp.path / "srv_client";
+  const fs::path sec_dir = tmp.path / "sec_world";
+  writeMinimalSrvClient(client_dir);
+  writeFile(ver_dir / "borders" / "borders.xml",
+            "<materials>\n"
+            "  <border id=\"1\" group=\"1\">\n"
+            "    <borderitem edge=\"n\" item=\"100\"/>\n"
+            "  </border>\n"
+            "</materials>\n");
+  writeFile(ver_dir / "materials.xml",
+            "<materials>\n"
+            "  <metaitem id=\"80\"/>\n"
+            "  <borders><include file=\"borders/borders.xml\"/></borders>\n"
+            "</materials>\n");
+  writeFile(sec_dir / "0010-0010-07.sec", "1-2: Content={100}\n");
+
+  LocalPlatformPaths paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage(&paths);
+  Services::ClientVersionRegistry registry(storage);
+  Brushes::BrushRegistry brush_registry;
+  Services::TilesetService tileset_service(brush_registry);
+  FeedbackService feedback;
+
+  Domain::ClientVersion cv;
+  cv.setIndex(1u);
+  cv.setVersion(1098u);
+  cv.setName("Synthetic SRV Cleanup");
+  cv.setClientPath(client_dir);
+  cv.setDataSource(Domain::ItemDataSource::SRV);
+  cv.setDataDirectory("srv_pack");
+  cv.setCustomItemsDbPath(client_dir / "items.srv");
+  cv.setDatFormat(Domain::DatFormat::Format1057);
+  cv.setExtendedOverride(true);
+  cv.setFrameDurationsOverride(false);
+  cv.setFrameGroupsOverride(false);
+  require(registry.addClient(cv), "addClient failed");
+  const uint32_t idx = registry.getAllVersions().back()->getIndex();
+
+  AppLogic::MapLoadingService loading(registry, brush_registry,
+                                      tileset_service);
+  Core::ScopedOwner owner;
+  StageGateRunner runner;
+
+  auto plan = loading.prepareSecPlan(sec_dir, idx, nullptr);
+  require(plan.ok, "prepareSecPlan failed");
+  require(loading.startSecLoad(runner, owner.token(), &feedback,
+                               std::move(plan), nullptr,
+                               [](AppLogic::MapLoadingResult) {}),
+          "startSecLoad failed");
+  for (int i = 0;
+       i < 2000 && !runner.first_worker_returned.load(std::memory_order_acquire);
+       ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  require(runner.first_worker_returned.load(std::memory_order_acquire),
+          "Stage 1 worker must finish before late cancel");
+  require(brush_registry.getBorderTemplate(1u) != nullptr &&
+              !brush_registry.getNamedBrushes().empty(),
+          "Stage 1 worker must populate borders/brushes before commit");
+  runner.requestCancel();
+  drainCoordinator(runner.inner);
+
+  require(brush_registry.getClientDataService() == nullptr,
+          "Late-cancelled Stage 1 must leave BrushRegistry unbound");
+  require(brush_registry.getBorderTemplate(1u) == nullptr &&
+              brush_registry.getNamedBrushes().empty(),
+          "Late-cancelled Stage 1 must clear populated BrushRegistry materials");
+  require(!tileset_service.isLoaded(),
+          "Late-cancelled Stage 1 must clear TilesetService via Stage1MaterialsGuard");
+
+  // Also test GZIP OTBM + >=16 TileAreas multi-worker monotonic progress.
+  auto checkMonotonicProgress = [](const fs::path &path, const char *label) {
+    std::vector<int> reported_pcts;
+    IO::OtbmReadOptions read_opts;
+    read_opts.progress = [&reported_pcts](int pct, const std::string &) {
+      if (reported_pcts.empty() || pct != reported_pcts.back()) {
+        reported_pcts.push_back(pct);
+      }
+    };
+    const auto read_res = IO::OtbmReader::read(path, read_opts);
+    require(read_res.success,
+            std::string(label) + " OtbmReader::read failed: " + read_res.error);
+    require(reported_pcts.size() >= 4u && reported_pcts.back() == 100,
+            std::string(label) + " must emit incremental progress up to 100%");
+    for (size_t i = 1; i < reported_pcts.size(); ++i) {
+      require(reported_pcts[i] >= reported_pcts[i - 1],
+              std::string(label) + " progress must be non-decreasing");
+    }
+    return reported_pcts;
+  };
+
+  const fs::path multi_area_gz = tmp.path / "multi_area_gz.otbm";
+  {
+    Domain::ChunkedMap src_map;
+    src_map.createNew(2048, 2048, 1098,
+                      Domain::toRawOtbmVersion(Domain::OtbmVersion::V4), 4, 4,
+                      "Multi-Area GZIP World");
+    // Spread tiles across 20 distinct 256x256 TileAreas (>= 16 triggers workers).
+    for (int j = 0; j < 4; ++j) {
+      for (int i = 0; i < 5; ++i) {
+        src_map.getOrCreateTile(i * 256 + 1, j * 256 + 1, 7)
+            ->setGround(std::make_unique<Domain::Item>(100u));
+      }
+    }
+    IO::OtbmWriteOptions write_opts;
+    write_opts.compress_gzip = true;
+    const auto wr = IO::OtbmWriter::write(
+        multi_area_gz, src_map, Domain::OtbmVersion::V4, nullptr,
+        IO::OtbmConversionMode::None, Domain::OtbmWriteTarget::Otbm, nullptr,
+        write_opts);
+    require(wr.success, "GZIP OtbmWriter failed: " + wr.error);
+  }
+  const auto gz_pcts = checkMonotonicProgress(multi_area_gz, "GZIP multi-area");
+  require(std::any_of(gz_pcts.begin(), gz_pcts.end(),
+                      [](int p) { return p >= 2 && p <= 10; }),
+          "GZIP OTBM read must report decompression progress in [2, 10]");
+  require(std::any_of(gz_pcts.begin(), gz_pcts.end(),
+                      [](int p) { return p > 20 && p <= 85; }),
+          "Multi-area OTBM must report parallel tile loading progress in (20, 85]");
+  std::cout << "[PASS] Stage 1 worker materials cleanup & GZIP/multi-area OtbmReader monotonic progress\n";
+}
+
+void testLexicalPathKeyAndTilesetLookup() {
+  const fs::path base = fs::current_path() / "lexical_test_dir";
+  const fs::path a = base / "tilesets" / "items" / "Nature.xml";
+  const fs::path b = base / "tilesets" / "items" / "." / "Nature.xml";
+  const fs::path c = base / "tilesets" / "raw" / ".." / "items" / "Nature.xml";
+  require(Utils::lexicalPathKey(a) == Utils::lexicalPathKey(b) &&
+              Utils::lexicalPathKey(a) == Utils::lexicalPathKey(c),
+          "lexicalPathKey must normalize '.' and '..' segments identically");
+
+  const fs::path dir_slash = base / "tilesets/";
+  const fs::path dir_clean = base / "tilesets";
+  require(Utils::lexicalPathKey(dir_slash) == Utils::lexicalPathKey(dir_clean),
+          "lexicalPathKey must strip trailing separators");
+
+#ifdef _WIN32
+  const fs::path upper = base / "TILESETS" / "ITEMS" / "NATURE.XML";
+  require(Utils::lexicalPathKey(a) == Utils::lexicalPathKey(upper),
+          "lexicalPathKey must case-fold ASCII paths on Windows");
+#endif
+
+  // Non-ASCII UTF-8 path normalization (Polish diacritics).
+  const fs::path utf_a =
+      base / Utils::toUtf8Path("G\xC5\x82\xC3\xB3wna mapa") / "test.xml";
+  const fs::path utf_b =
+      base / Utils::toUtf8Path("G\xC5\x82\xC3\xB3wna mapa") / "." / "test.xml";
+  require(!Utils::lexicalPathKey(utf_a).empty() &&
+              Utils::lexicalPathKey(utf_a) == Utils::lexicalPathKey(utf_b),
+          "lexicalPathKey must handle UTF-8 non-ASCII segments");
+
+  Domain::Tileset::TilesetRegistry ts_reg;
+  auto ts = std::make_unique<Domain::Tileset::Tileset>("Nature");
+  auto *ts_ptr = ts.get();
+  ts_reg.registerTileset(std::move(ts));
+  require(ts_reg.getTileset("Nature") == ts_ptr,
+          "TilesetRegistry::getTileset must find registered tileset in O(1)");
+  ts_reg.updateTilesetSourceFile(*ts_ptr, a);
+  require(ts_reg.getTilesetBySourceFile(b) == ts_ptr &&
+              ts_reg.getTilesetBySourceFile(c) == ts_ptr,
+          "TilesetRegistry::getTilesetBySourceFile must match normalized lexicalPathKey");
+  // Duplicate sourceKey preserves first-wins; renaming the first owner restores
+  // the second duplicate as the active entry in tilesetsBySourceKey_.
+  auto ts_dup = std::make_unique<Domain::Tileset::Tileset>("NatureDup");
+  auto *ts_dup_ptr = ts_dup.get();
+  ts_dup->setSourceFile(a);
+  ts_reg.registerTileset(std::move(ts_dup));
+  require(ts_reg.getTilesetBySourceFile(a) == ts_ptr,
+          "registerTileset must preserve first-wins on duplicate sourceKey");
+  ts_reg.updateTilesetSourceFile(*ts_ptr, dir_clean / "Renamed.xml");
+  require(ts_reg.getTilesetBySourceFile(a) == ts_dup_ptr &&
+              ts_reg.getTilesetBySourceFile(dir_clean / "Renamed.xml") == ts_ptr,
+          "Renaming first duplicate owner must restore remaining duplicate sourceKey");
+  ts_reg.updateTilesetSourceFile(*ts_dup_ptr, dir_clean / "Dup.xml");
+  require(ts_reg.getTilesetBySourceFile(a) == nullptr &&
+              ts_reg.getTilesetBySourceFile(dir_clean / "Dup.xml") == ts_dup_ptr,
+          "updateTilesetSourceFile must remove stale source-key entry once last owner leaves");
+  std::cout << "[PASS] lexicalPathKey & O(1) TilesetRegistry lookups\n";
+}
+
+void testInlineOptionalBordersAndWorkerEntityTokens() {
+  TestHarness::ScopedTempDir tmp("tme_inline_opt_borders");
+  Brushes::BrushRegistry brush_reg;
+  Services::ClientDataService client_data;
+  auto &store = client_data.getMutableItemDefinitionStore();
+  Domain::ItemDefinition ground_normal;
+  ground_normal.server_id = 100;
+  ground_normal.client_id = 100;
+  ground_normal.group = Domain::ItemGroup::Ground;
+  Domain::ItemDefinition ground_opt;
+  ground_opt.server_id = 101;
+  ground_opt.client_id = 101;
+  ground_opt.group = Domain::ItemGroup::Ground;
+  Domain::ItemDefinition item_opt;
+  item_opt.server_id = 102;
+  item_opt.client_id = 102;
+  item_opt.group = Domain::ItemGroup::None;
+  Domain::ItemDefinition ground_border_non_opt;
+  ground_border_non_opt.server_id = 103;
+  ground_border_non_opt.client_id = 103;
+  ground_border_non_opt.group = Domain::ItemGroup::Ground;
+  store.setItems({ground_normal, ground_opt, item_opt, ground_border_non_opt});
+
+  Brushes::BorderBlock opt_block;
+  opt_block.setOptional(true);
+  opt_block.setGroundEquivalent(100);
+  opt_block.addItem(Brushes::EdgeType::N, 101, 1);
+  opt_block.addItem(Brushes::EdgeType::S, 102, 1);
+  brush_reg.registerBorderTemplate(77, std::move(opt_block));
+  Brushes::BorderBlock non_opt_block;
+  non_opt_block.setOptional(false);
+  non_opt_block.setGroundEquivalent(100);
+  non_opt_block.addItem(Brushes::EdgeType::N, 103, 1);
+  brush_reg.registerBorderTemplate(78, std::move(non_opt_block));
+  brush_reg.bindBorderMetadataToStore(store);
+
+  require(store.hasBorderBindings() &&
+              !store.getItemTypeByServerId(100)->isOptionalBorder() &&
+              store.getItemTypeByServerId(101)->isOptionalBorder() &&
+              store.getItemTypeByServerId(102)->isOptionalBorder() &&
+              !store.getItemTypeByServerId(103)->isOptionalBorder(),
+          "bindBorderMetadataToStore must populate isOptionalBorder flags");
+  require(brush_reg.isOptionalBorderItem(101) &&
+              brush_reg.isOptionalBorderItem(102) &&
+              !brush_reg.isOptionalBorderItem(100) &&
+              !brush_reg.isOptionalBorderItem(103),
+          "BrushRegistry bitset fast-path must match optional border membership");
+
+  std::vector<uint8_t> bytes = {'O', 'T', 'B', 'M'};
+  auto pushU8 = [&](uint8_t v) { bytes.push_back(v); };
+  auto pushU16 = [&](uint16_t v) {
+    bytes.push_back(static_cast<uint8_t>(v & 0xFFu));
+    bytes.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+  };
+  auto pushU32 = [&](uint32_t v) {
+    pushU16(static_cast<uint16_t>(v & 0xFFFFu));
+    pushU16(static_cast<uint16_t>((v >> 16) & 0xFFFFu));
+  };
+  // Root + MapData
+  pushU8(0xFE); pushU8(0x00); pushU32(2); pushU16(2048); pushU16(2048); pushU32(3); pushU32(57);
+  pushU8(0xFE); pushU8(0x02);
+  // TileArea 0: (0,0,7)
+  pushU8(0xFE); pushU8(0x04); pushU16(0); pushU16(0); pushU8(7);
+  // Tile (1,1): inline optional ground 101
+  pushU8(0xFE); pushU8(0x05); pushU8(1); pushU8(1); pushU8(9); pushU16(101); pushU8(0xFF);
+  // Tile (2,1): inline normal ground 100 + stacked optional item 102
+  pushU8(0xFE); pushU8(0x05); pushU8(2); pushU8(1); pushU8(9); pushU16(100);
+  pushU8(0xFE); pushU8(0x06); pushU16(102); pushU8(0xFF);
+  pushU8(0xFF);
+  // Tile (3,1): inline optional ground 101 + child non-optional ground 100 (ReplaceGround clears flag)
+  pushU8(0xFE); pushU8(0x05); pushU8(3); pushU8(1); pushU8(9); pushU16(101);
+  pushU8(0xFE); pushU8(0x06); pushU16(100); pushU8(0xFF);
+  pushU8(0xFF);
+  // Tile (4,1): inline optional ground 101 + stacked optional item 102 + child non-optional ground 100 (flag stays set)
+  pushU8(0xFE); pushU8(0x05); pushU8(4); pushU8(1); pushU8(9); pushU16(101);
+  pushU8(0xFE); pushU8(0x06); pushU16(102); pushU8(0xFF);
+  pushU8(0xFE); pushU8(0x06); pushU16(100); pushU8(0xFF);
+  pushU8(0xFF);
+  // Tile (5,1): PlaceAsGround base+border healing (101 opt ground base=100 -> 103 non-opt border ground base=100)
+  pushU8(0xFE); pushU8(0x05); pushU8(5); pushU8(1); pushU8(9); pushU16(101);
+  pushU8(0xFE); pushU8(0x06); pushU16(103); pushU8(0xFF);
+  pushU8(0xFF);
+  // Tile (6,1): intra-area duplicate tile, first optional 101, second non-optional 100 (LastDuplicateTileWins)
+  pushU8(0xFE); pushU8(0x05); pushU8(6); pushU8(1); pushU8(9); pushU16(101); pushU8(0xFF);
+  pushU8(0xFE); pushU8(0x05); pushU8(6); pushU8(1); pushU8(9); pushU16(100); pushU8(0xFF);
+  pushU8(0xFF);
+  // TileAreas 1..18 (spread across distinct 256x256 regions to trigger multi-worker >= 16)
+  for (int idx = 1; idx <= 18; ++idx) {
+    const uint16_t bx = static_cast<uint16_t>((idx % 5) * 256);
+    const uint16_t by = static_cast<uint16_t>(((idx / 5) + 1) * 256);
+    pushU8(0xFE); pushU8(0x04); pushU16(bx); pushU16(by); pushU8(7);
+    pushU8(0xFE); pushU8(0x05); pushU8(1); pushU8(1); pushU8(9);
+    pushU16((idx % 3 == 0) ? 101u : 100u); // 6 optional border tiles (idx = 3,6,9,12,15,18)
+    pushU8(0xFF);
+    pushU8(0xFF);
+  }
+  // TileArea 19: cross-area duplicate of (1,1,7) overwritten with non-optional 100
+  pushU8(0xFE); pushU8(0x04); pushU16(0); pushU16(0); pushU8(7);
+  pushU8(0xFE); pushU8(0x05); pushU8(1); pushU8(1); pushU8(9); pushU16(100); pushU8(0xFF);
+  pushU8(0xFF);
+  // Close MapData, Root
+  pushU8(0xFF); pushU8(0xFF);
+
+  const fs::path otbm_path = tmp.path / "opt_inline.otbm";
+  {
+    std::ofstream out(otbm_path, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+  }
+
+  // Expected optional border tiles:
+  // (2,1,7) + (4,1,7) + 6 from TileAreas 3,6,9,12,15,18 = 8 total.
+  // ((1,1,7) overwritten cross-area; (3,1,7) ReplaceGround; (5,1,7) PlaceAsGround healing; (6,1,7) intra-area dup.)
+  IO::OtbmReadOptions opts;
+  opts.client_data = &store;
+  Domain::EffectiveFormatRules rules;
+  rules.stack_quirks = Domain::StackOrderQuirks::LastGroundWinsAlways |
+                       Domain::StackOrderQuirks::LastDuplicateTileWins;
+  opts.rules = rules;
+  const auto res = IO::OtbmReader::read(otbm_path, opts);
+  require(res.success && res.map != nullptr, "Inline opt OTBM read failed: " + res.error);
+  require(res.optional_border_tiles == 8u,
+          "Expected exactly 8 optional border tiles across multi-worker & duplicates");
+  require(!res.map->getTile(1, 1, 7)->hasOptionalBorder(),
+          "Tile (1,1,7) cross-area overwrite with non-optional ground must clear flag");
+  require(res.map->getTile(2, 1, 7)->hasOptionalBorder(),
+          "Tile (2,1,7) stacked optional border item must be flagged");
+  require(!res.map->getTile(3, 1, 7)->hasOptionalBorder(),
+          "Tile (3,1,7) ReplaceGround with non-optional ground must clear optional border flag");
+  require(res.map->getTile(4, 1, 7)->hasOptionalBorder(),
+          "Tile (4,1,7) ReplaceGround must keep optional border flag when stacked optional item remains");
+  require(!res.map->getTile(5, 1, 7)->hasOptionalBorder(),
+          "Tile (5,1,7) PlaceAsGround legacy border healing must clear optional border flag");
+  require(!res.map->getTile(6, 1, 7)->hasOptionalBorder(),
+          "Tile (6,1,7) intra-area duplicate overwrite must clear optional border flag");
+
+  std::unordered_set<uint64_t> seen_ids;
+  res.map->forEachTile([&](const Domain::Tile *t) {
+    if (const auto *g = t->getGround()) {
+      const uint64_t id = g->getInstanceId();
+      require((id >> 32) != 0u && seen_ids.insert(id).second,
+              "Every loaded ground item must have a unique non-zero epoch EntityInstanceToken");
+    }
+    for (const auto &it : t->getItems()) {
+      const uint64_t id = it->getInstanceId();
+      require((id >> 32) != 0u && seen_ids.insert(id).second,
+              "Every loaded stacked item must have a unique non-zero epoch EntityInstanceToken");
+    }
+  });
+
+  // Post-load tile/item creation must not collide with worker-allocated epochs.
+  auto *post_tile = res.map->getOrCreateTile(10, 10, 7);
+  require(post_tile != nullptr, "Failed to create post-load tile");
+  post_tile->setGround(std::make_unique<Domain::Item>(100u));
+  const uint64_t post_id = post_tile->getGround()->getInstanceId();
+  require((post_id >> 32) != 0u && !seen_ids.contains(post_id),
+          "advanceTileEpochFloor must keep post-load item epochs disjoint from worker epochs");
+
+  // insertPreStampedChunk must preserve PR #43 floor/superchunk version bumps.
+  const uint64_t floor_ver_before = res.map->getFloorContentVersion(7);
+  const uint64_t super_ver_before = res.map->getSuperchunkContentVersion(0, 0, 7);
+  auto stamped = std::make_unique<Domain::Chunk>();
+  stamped->world_x = 0;
+  stamped->world_y = 0;
+  stamped->emplaceTile(20, 20, Domain::Position(20, 20, 7), false)
+      ->setGround(std::make_unique<Domain::Item>(100u));
+  res.map->insertPreStampedChunk(0, 0, 7, std::move(stamped));
+  require(res.map->getFloorContentVersion(7) > floor_ver_before &&
+              res.map->getSuperchunkContentVersion(0, 0, 7) > super_ver_before,
+          "insertPreStampedChunk must bump floor and superchunk content versions");
+
+  // Verify MapOtbmLoadService::load uses inline counts when hasBorderBindings() is true.
+  // Note: client_data defaults to ItemDataSource::OTB, which takes precedence over
+  // client_version in buildFormatDetectionInput().
+  Domain::ClientVersion cv;
+  cv.setVersion(1525);
+  cv.setDataSource(Domain::ItemDataSource::Protobuf);
+  Services::OtbmMapLoadRequest svc_req;
+  svc_req.path = otbm_path;
+  svc_req.client_data = &client_data;
+  svc_req.client_version = &cv;
+  svc_req.brush_registry = &brush_reg;
+  svc_req.map_client_version = 1525;
+  const auto svc_res = Services::MapOtbmLoadService::load(svc_req);
+  require(svc_res.success && svc_res.map != nullptr,
+          "MapOtbmLoadService::load failed: " + svc_res.error);
+  size_t actual_opt_tiles = 0u;
+  svc_res.map->forEachTile([&](const Domain::Tile *t) {
+    if (t && t->hasOptionalBorder()) {
+      ++actual_opt_tiles;
+    }
+  });
+  require(actual_opt_tiles >= 8u &&
+              svc_res.optional_borders_reconstructed == actual_opt_tiles,
+          "MapOtbmLoadService inline optional border count must match flagged tiles on map");
+  require(Services::MapOtbmLoadService::reconstructOptionalBorderFlags(
+              *svc_res.map, brush_reg) == 0u,
+          "MapOtbmLoadService::load inline optional border stamping must leave 0 missed tiles");
+
+  // Also verify SecTileParser post-loop optional border recompute.
+  const fs::path sec_dir = tmp.path / "sec_opt_inline";
+  writeFile(sec_dir / "0010-0010-07.sec",
+            "1-1: Content={101}\n"
+            "2-1: Content={100, 102}\n"
+            "3-1: Content={101, 100}\n");
+  Domain::ChunkedMap sec_map;
+  const auto sec_res = IO::SecReader::read(sec_dir, sec_map, &store);
+  require(sec_res.success, "SecReader::read failed: " + sec_res.error);
+  require(sec_map.getTile(321, 321, 7) &&
+              sec_map.getTile(321, 321, 7)->hasOptionalBorder(),
+          "SEC optional ground tile must set optional_border");
+  require(sec_map.getTile(322, 321, 7) &&
+              sec_map.getTile(322, 321, 7)->hasOptionalBorder(),
+          "SEC stacked optional border item must set optional_border");
+  require(sec_map.getTile(323, 321, 7) &&
+              !sec_map.getTile(323, 321, 7)->hasOptionalBorder(),
+          "SEC later non-optional ground in same Content={} must clear optional_border");
+  std::cout << "[PASS] Inline optional border stamping, PlaceAsGround/ReplaceGround, SEC recompute, multi-worker epochs & duplicates\n";
+}
+
+void testPreSeededCreatureBrushesAndDeferredPlaceholderResolution() {
+  TestHarness::ScopedTempDir tmp("tme_preseeded_creatures");
+  const fs::path data_dir = tmp.path / "data" / "pack";
+  writeFile(data_dir / "materials.xml",
+            "<materials>\n"
+            "  <tilesets><include file=\"tilesets/creatures.xml\"/></tilesets>\n"
+            "  <palettes><include file=\"palettes.xml\"/></palettes>\n"
+            "</materials>\n");
+  writeFile(data_dir / "tilesets" / "creatures.xml",
+            "<tileset name=\"Monsters\">\n"
+            "  <creature name=\"PreSeededGoblin\"/>\n"
+            "  <brush name=\"deferred_ground\"/>\n"
+            "</tileset>\n");
+  writeFile(data_dir / "palettes.xml",
+            "<palettes><palette name=\"Creature\">"
+            "  <tileset><include file=\"tilesets/creatures.xml\"/></tileset>"
+            "</palette></palettes>\n");
+
+  LocalPlatformPaths paths{tmp.path, tmp.path / "cfg"};
+  Services::StoragePaths storage(&paths);
+  Services::ClientVersionRegistry ver_reg(storage);
+  Brushes::BrushRegistry brush_reg;
+  Services::TilesetService tileset_svc(brush_reg);
+  AppLogic::MapClientDataSynchronizer sync(ver_reg, brush_reg, tileset_svc);
+
+  AppLogic::ClientDataWorkerOutput worker_out;
+  worker_out.success = true;
+  worker_out.version_data_path = data_dir;
+  worker_out.has_override_creatures_xml = true;
+  worker_out.client_data = std::make_unique<Services::ClientDataService>();
+  Domain::CreatureType goblin;
+  goblin.name = "PreSeededGoblin";
+  goblin.is_npc = false;
+  goblin.outfit.lookType = 61;
+  require(worker_out.client_data->upsertCreatureType(goblin, false) != nullptr,
+          "Failed to seed PreSeededGoblin");
+
+  Domain::ClientVersion cv;
+  cv.setDataDirectory("pack");
+  sync.prepareForAsyncClientLoad();
+  sync.populateMaterialsOnWorker(worker_out, cv, {}, {});
+  require(worker_out.success && worker_out.materials_populated,
+          "populateMaterialsOnWorker failed");
+
+  auto *goblin_brush = brush_reg.getBrushForCreature("PreSeededGoblin", false);
+  require(goblin_brush != nullptr &&
+              goblin_brush->getType() == Brushes::BrushType::Creature,
+          "Pre-seeded creature brush must resolve immediately without placeholder");
+
+  // Also verify precleared=false fallback via commitWorkerOutput preserves pre-seeded brushes.
+  AppLogic::ClientDataWorkerOutput fallback_out;
+  fallback_out.success = true;
+  fallback_out.materials_populated = false;
+  fallback_out.version_data_path = data_dir;
+  fallback_out.has_override_creatures_xml = true;
+  fallback_out.client_data = std::make_unique<Services::ClientDataService>();
+  require(fallback_out.client_data->upsertCreatureType(goblin, false) != nullptr,
+          "Failed to seed fallback PreSeededGoblin");
+  const auto committed = sync.commitWorkerOutput(std::move(fallback_out), cv);
+  require(committed.success, "commitWorkerOutput fallback failed");
+  const auto *fb_monsters =
+      tileset_svc.getTilesetRegistry().getTileset("Monsters");
+  auto *fb_goblin = brush_reg.getBrushForCreature("PreSeededGoblin", false);
+  require(fb_monsters && fb_goblin &&
+              fb_monsters->containsBrushId(brush_reg.getBrushId(fb_goblin)),
+          "precleared=false fallback must pre-seed creature brush before parsing tilesets");
+
+  // Also verify direct PendingPlaceholder::tileset resolution when brush is added late.
+  Domain::Tileset::TilesetRegistry ts_reg;
+  Brushes::BrushRegistry ph_reg;
+  Brushes::Xml::TilesetXmlReader reader(ph_reg, ts_reg);
+  reader.setDeferPlaceholderResolution(true);
+  require(reader.loadTilesetFile(data_dir / "tilesets" / "creatures.xml"),
+          "loadTilesetFile failed");
+  auto pending = reader.takePendingPlaceholders();
+  require(!pending.empty() && pending[0].tileset != nullptr,
+          "PendingPlaceholder must store direct Tileset pointer");
+  ph_reg.addBrush(std::make_unique<Brushes::GroundBrush>("deferred_ground", 0, ph_reg));
+  const size_t resolved =
+      Brushes::Xml::TilesetXmlReader::resolvePendingPlaceholders(
+          pending, ts_reg, ph_reg);
+  require(resolved >= 1u,
+          "resolvePendingPlaceholders must resolve deferred_ground via direct Tileset*");
+
+  // Verify ScopedListenerSuppression blocks lifecycle callbacks while active.
+  int cleared_events = 0;
+  const auto lid = ph_reg.addLifecycleListener({
+      .onRegistryCleared = [&]() { ++cleared_events; },
+  });
+  {
+    Brushes::BrushRegistry::ScopedListenerSuppression suppress(ph_reg);
+    ph_reg.clearMaterials();
+  }
+  require(cleared_events == 0,
+          "ScopedListenerSuppression must suppress onRegistryCleared while in scope");
+  ph_reg.clearMaterials();
+  require(cleared_events == 1,
+          "Lifecycle callbacks must resume after ScopedListenerSuppression exits");
+  ph_reg.removeLifecycleListener(lid);
+  std::cout << "[PASS] Pre-seeded creature brushes (precleared=true/false) & direct PendingPlaceholder::tileset resolution\n";
+}
+
 } // namespace
 
 TME_TEST_MAIN(MapLoadingServiceAsyncTests) {
@@ -1142,6 +1846,12 @@ TME_TEST_MAIN(MapLoadingServiceAsyncTests) {
     testBusyRunnerRejectionReportsWarningAndFailsCallback();
     testOtbmTwoStageCancelFailureAndOwnerExpiry();
     testClientDataWorkerLoaderNoCwdDataShadowing();
+    testImmediateProgressModalAndChainingDelay();
+    testSidecarCreaturePositionIndexingAndCommit();
+    testStage1CancelAndWorkerMaterialsCleanup();
+    testLexicalPathKeyAndTilesetLookup();
+    testInlineOptionalBordersAndWorkerEntityTokens();
+    testPreSeededCreatureBrushesAndDeferredPlaceholderResolution();
     std::cout << "ALL MapLoadingServiceAsyncTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

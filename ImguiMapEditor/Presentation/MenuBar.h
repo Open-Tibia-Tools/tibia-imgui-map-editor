@@ -67,7 +67,7 @@ public:
     void setDefinition(Domain::MenuBarDefinition definition);
 
     /** Render the complete menu bar inside ImGui::BeginMainMenuBar/EndMainMenuBar. */
-    void render();
+    void render(bool registries_busy = false);
 
     // Action callbacks - set by Application orchestrator
     void setNewMapCallback(ActionCallback cb) { callbacks_.on_new_map = std::move(cb); }
@@ -190,6 +190,7 @@ private:
     const Domain::Palette::PaletteRegistry* palette_registry_ = nullptr;
     Core::UserFeedback::IFeedbackSink* feedback_sink_ = nullptr;
     ThemeType* current_theme_ = nullptr;
+    bool registries_busy_ = false;
 
     Domain::MenuBarDefinition definition_;
     std::vector<RenderedTopMenu> rendered_menus_;

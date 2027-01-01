@@ -26,6 +26,10 @@ struct AsyncOperationSpec {
   // instead of committing and chaining follow-up stages.
   bool cancel_overrides_completion = false;
 
+  // Optional override for deferred progress-modal open delay (nullopt uses the
+  // coordinator's default delay, e.g. 150 ms). Pass 0ms for instant feedback.
+  std::optional<std::chrono::milliseconds> modal_open_delay;
+
   // Optional session scope passed to the pre-lock hook (0 = workspace-wide).
   std::optional<uint64_t> session_id;
 
@@ -45,6 +49,7 @@ struct TimeSlicedJobSpec {
   std::string title; // Optional override; defaults to task->title()
   std::string initial_stage = "Starting...";
   std::optional<bool> cancellable; // Intersected with task->isCancellable()
+  std::optional<std::chrono::milliseconds> modal_open_delay;
   std::optional<uint64_t> session_id;
   std::optional<Core::ScopedOwnerToken> owner_token;
   std::chrono::steady_clock::duration frame_budget{
