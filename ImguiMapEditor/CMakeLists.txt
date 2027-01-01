@@ -344,8 +344,11 @@ set(IO_SOURCES
     IO/Sec/SecItemParser.cpp
 )
 
-set(SERVICES_SOURCES
+set(CORE_FOUNDATION_SOURCES
     Core/KeyCodes.cpp
+)
+
+set(SERVICES_SOURCES
     Utils/PathUtf8.cpp
     Utils/ImageFileLoader.cpp
     Utils/HighlightPalette.cpp
@@ -831,6 +834,7 @@ set(BRUSHES_SOURCES
 )
 
 set(ENGINE_SOURCES
+    ${CORE_FOUNDATION_SOURCES}
     ${DOMAIN_SOURCES}
     ${IO_SOURCES}
     ${SERVICES_SOURCES}
@@ -1061,6 +1065,7 @@ function(add_tme_test target_name source_file)
     if(DEFINED ARG_SKIP_RETURN_CODE)
         set_tests_properties(${target_name} PROPERTIES SKIP_RETURN_CODE ${ARG_SKIP_RETURN_CODE})
     endif()
+    set_tests_properties(${target_name} PROPERTIES ENVIRONMENT "TME_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
 endfunction()
 
 add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
@@ -1235,7 +1240,7 @@ add_tme_test(LocalAssetsGpuTests Tests/LocalAssetsGpuTests.cpp LABELS rendering 
 get_property(_tme_macros GLOBAL PROPERTY TME_TEST_SOURCE_DIR_MACROS)
 set(_tme_macro_header "#pragma once\n\n")
 foreach(_macro IN LISTS _tme_macros)
-    string(APPEND _tme_macro_header "#ifndef ${_macro}\n#define ${_macro} \"${CMAKE_CURRENT_SOURCE_DIR}\"\n#endif\n")
+    string(APPEND _tme_macro_header "#ifndef ${_macro}\n#define ${_macro} ::MapEditor::TestEntry::resolveTestSourceDir()\n#endif\n")
 endforeach()
 file(CONFIGURE OUTPUT "${_tme_test_gen_dir}/TmeTestSourceDirs.h" CONTENT "${_tme_macro_header}" @ONLY)
 unset(_tme_macros)
@@ -1341,10 +1346,10 @@ endif()
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorEngine PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/PchEngine.h"
+        <PchEngine.h>
     )
     target_precompile_headers(TibiaMapEditorCore PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/PchUi.h"
+        <PchUi.h>
     )
     if(TARGET TmeGpuTestContext)
         target_precompile_headers(TmeGpuTestContext REUSE_FROM TibiaMapEditorEngine)
