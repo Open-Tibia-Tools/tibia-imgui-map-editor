@@ -3,7 +3,7 @@ name: AI Issue & PR Triage
 on:
   issues:
     types: [opened]
-  pull_request_target:
+  pull_request:
     types: [opened]
   push:
     branches:
@@ -29,6 +29,7 @@ concurrency:
 jobs:
   triage:
     name: AI Triage (EmbeddingGemma-2)
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-26.04
 
     steps:

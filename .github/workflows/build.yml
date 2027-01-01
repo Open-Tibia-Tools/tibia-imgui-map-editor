@@ -198,7 +198,7 @@ jobs:
           cat << 'EOF' > dist/tibia-imgui-map-editor-linux/run.sh
           #!/bin/sh
           SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-          export LD_LIBRARY_PATH="$SCRIPT_DIR:$SCRIPT_DIR/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$SCRIPT_DIR:$SCRIPT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           exec "$SCRIPT_DIR/TibiaMapEditor" "$@"
           EOF
           chmod +x dist/tibia-imgui-map-editor-linux/run.sh

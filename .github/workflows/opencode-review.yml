@@ -7,12 +7,6 @@ on:
       - reopened
       - synchronize
       - ready_for_review
-  pull_request_target:
-    types:
-      - opened
-      - reopened
-      - synchronize
-      - ready_for_review
   workflow_dispatch:
     inputs:
       pr_number:
@@ -22,16 +16,13 @@ on:
 
 jobs:
   review:
-    # 1. Non-draft same-repo pull_request events
-    # 2. Non-draft fork pull_request_target events (review-only via API; no PR head checkout)
-    # 3. Manual workflow_dispatch
+    # 1. Non-draft same-repo pull_request events (excluding Dependabot)
+    # 2. Manual workflow_dispatch
     if: >-
       (github.event_name == 'pull_request' &&
        github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'pull_request_target' &&
-       github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo.full_name != github.repository) ||
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.actor != 'dependabot[bot]') ||
       (github.event_name == 'workflow_dispatch')
     concurrency:
       group: ${{ github.workflow }}-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
@@ -68,6 +59,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run OpenCode PR Review
+        continue-on-error: true
         uses: dceoy/opencode-action@cda16d479232f0998a3046425dc43747f1c4c66e # v1.1.0
         env:
           # Free opencode/*-free models use public access when OPENCODE_API_KEY is unset;
