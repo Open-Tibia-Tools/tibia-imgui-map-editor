@@ -12,6 +12,7 @@
 #include "Utils/PathUtf8.h"
 #include <cstdint>
 #include <memory>
+#include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 #include <system_error>
 #include <unordered_set>

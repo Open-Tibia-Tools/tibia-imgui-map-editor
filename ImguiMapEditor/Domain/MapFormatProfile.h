@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Domain/FluidColorMap.h"
+#include "Domain/FluidMapping.h"
 #include "Domain/OtbmVersion.h"
 #include <cstdint>
 #include <string>

@@ -1,6 +1,7 @@
 #include "Services/TechnicalItemRegistry.h"
 
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 
 #include <algorithm>
 #include <format>
@@ -83,11 +84,11 @@ void TechnicalItemRegistry::loadFromConfig(const ConfigService &config) {
         std::format("technical_items.{}.client_ids", name);
 
     bool changed = false;
-    if (const auto *arr = config.getArray(serverKey)) {
+    if (const auto *arr = getConfigArray(config, serverKey)) {
       categories_[i].serverIds = parseIdArray(*arr);
       changed = true;
     }
-    if (const auto *arr = config.getArray(clientKey)) {
+    if (const auto *arr = getConfigArray(config, clientKey)) {
       categories_[i].clientIds = parseIdArray(*arr);
       changed = true;
     }

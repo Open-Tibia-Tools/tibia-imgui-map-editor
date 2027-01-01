@@ -1,6 +1,5 @@
 #pragma once
 #include "Interfaces/IRibbonPanel.h"
-#include <imgui.h>
 #include <vector>
 #include <memory>
 

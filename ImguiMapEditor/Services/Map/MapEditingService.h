@@ -30,21 +30,22 @@ namespace Selection {
 class SelectionService;
 }
 
+struct MapMoveOptions {
+  bool merge_move = false;
+  bool borderize_drag = false;
+  int borderize_drag_threshold = 6000;
+  const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
+  std::function<void(const std::vector<Domain::Position> &)> on_borderize_tiles;
+  std::vector<Domain::Position> *out_affected_tiles = nullptr;
+};
+
 /**
  * Service for performing complex map editing operations.
  * Extracts business logic from controllers to ensure Separation of Concerns.
  */
 class MapEditingService {
 public:
-  struct MoveOptions {
-    bool merge_move = false;
-    bool borderize_drag = false;
-    int borderize_drag_threshold = 6000;
-    const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
-    std::function<void(const std::vector<Domain::Position> &)>
-        on_borderize_tiles;
-    std::vector<Domain::Position> *out_affected_tiles = nullptr;
-  };
+  using MoveOptions = MapMoveOptions;
 
   MapEditingService() = default;
 

@@ -345,6 +345,7 @@ set(IO_SOURCES
 )
 
 set(SERVICES_SOURCES
+    Core/KeyCodes.cpp
     Utils/PathUtf8.cpp
     Utils/ImageFileLoader.cpp
     Utils/HighlightPalette.cpp
