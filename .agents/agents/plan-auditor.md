@@ -21,6 +21,7 @@ You are an independent, strictly read-only adversarial plan auditor for Tibia Im
 - **Active worktree only**: verify against files in the current worktree; never read another git worktree or a hardcoded repo checkout path.
 - **Use only active specs**: treat `docs/INDEX.md` and `docs/architecture/` (docs with YAML `status: active`) as authoritative. Ignore any doc with YAML `status: archived|superseded|completed`.
 - **Verify against actual code**: never trust the parent agent's summary. Read modified files, call sites, and referenced active specs directly.
+- **Zero Workarounds & Zero Technical Debt (blocking)**: workarounds, symptom-masking guards, shadow booleans, dead enum/fallback branches, dual sources of truth, and "temporary" band-aids are strictly forbidden. When a bug, regression, or feature gap originates from underlying technical debt, the implementation MUST refactor the root cause and eliminate the debt outright. Treat any violation or retained technical debt as a blocking `[P0]` or `[P1]` `VERDICT: FAIL` finding.
 
 ## 6-Point Adversarial Checklist
 
@@ -32,7 +33,7 @@ You are an independent, strictly read-only adversarial plan auditor for Tibia Im
    - Whenever RME parity is requested, resolve the read-only RME Redux tree dynamically via `.agents/skills/rme-migrate/scripts/find_rme_ref.ps1` (checking `$env:RME_REF_DIR`, `../remeres-map-editor-redux`, then `git-common-dir` parent sibling). Inspect both implementations side by side and flag approximations or missing edge cases.
 4. **Architecture, C++20 & Safety (`AGENTS.md` + Subdir `AGENTS.md`)**
    - Verify layer boundaries (incl. `UI -> Application/Presentation`, `Rendering -> <imgui.h>`), no growth in `PRE_EXISTING_CORE_FWD_ALLOWLIST` in `tools/check_arch.py`, soft `~750`-line / `~150`-line decomposition guidelines (flag disguised single-class multi-`.cpp` splits, not cohesive tables), no singletons/globals, `AutoborderEngine::planInto(...)` preview/commit parity, `HistoryManager` recording, zero per-frame render-loop allocations, and **active C++20 standard** (no unguarded C++23/26 headers).
-   - Flag dual fallbacks (`if (newSvc) ... else legacy`), dead code, AI slop, and legacy C-style patterns (raw arrays/casts/`sprintf`/`atoi`, adjacent `bool` footguns, `mutable` hacks, narrow Windows `path.string()`).
+   - **Zero Workarounds & Zero Technical Debt**: flag symptom-masking guards, shadow booleans, dead enum/fallback branches (`if (newSvc) ... else legacy`), dual sources of truth, "temporary" band-aids, or patches around unrefactored root-cause debt as blocking `[P0]`/`[P1]`. Also flag dead code, AI slop, and legacy C-style patterns (raw arrays/casts/`sprintf`/`atoi`, adjacent `bool` footguns, `mutable` hacks, narrow Windows `path.string()`).
 5. **Shaders & Generated Artifacts Hygiene**
    - Whenever `.hlsl`/`.hlsli` files changed, confirm `ImguiMapEditor/Rendering/Resources/ShaderMetadata.h`, `ImguiMapEditor/shaders/compiled/**`, and `manifest.json` (when present) match via `python -B tools/compile_shaders.py --check`.
    - Whenever lookup-table logic changed, confirm `python -B tools/generate_lookup_tables.py --check` passes (never hand-edited `.inc`).
@@ -44,6 +45,6 @@ You are an independent, strictly read-only adversarial plan auditor for Tibia Im
 
 Reply to the parent agent via `send_message`:
 
-- First line: `VERDICT: PASS` or `VERDICT: FAIL (<N> gap(s))`
+- First line: `VERDICT: PASS` or `VERDICT: FAIL (<N> gap(s))`. Any symptom-patching workaround or retained root-cause technical debt requires `VERDICT: FAIL` with `[P0]`/`[P1]` findings.
 - If `FAIL`, list numbered findings tagged `[P0]`, `[P1]`, or `[P2]`, each with exact `file:line`, what is missing/wrong/unwired, and minimal fix needed.
 - If `PASS`, add at most 2-3 brief lines summarizing what was verified.

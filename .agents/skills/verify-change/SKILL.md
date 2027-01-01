@@ -36,4 +36,5 @@ description: >-
    - **New `.cpp` added**: confirm it compiles without relying on `PchEngine.h` or `PchUi.h` (self-contained `#include`s).
    - **Lookup generator changed**: confirm `python -B tools/generate_lookup_tables.py --check` passes.
    - **HLSL changed**: confirm `python -B tools/compile_shaders.py --check` passes (note whether `shadercross` ran full recompile comparison or hash/manifest check).
+   - **Zero Workarounds & Zero Technical Debt**: reject symptom-masking guards, shadow booleans, dead enum/fallback branches, dual sources of truth, and "temporary" band-aids; verify any bug, regression, or feature gap originating from technical debt refactored and eliminated the root cause outright (reviewers fail violations as blocking `[P0]`/`[P1]`).
    - **Pre-review hygiene**: check soft `~750`-line / `~150`-line guidelines, active **C++20** standard (no unguarded C++23/26 headers), zero dead code / unused `#include`s / render-loop allocations, and real non-tautological tests (incl. `undo()` + `redo()`).

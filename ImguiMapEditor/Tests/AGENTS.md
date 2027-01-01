@@ -9,6 +9,7 @@ Standalone CTest executables using throw-on-failure `require(...)` (no GTest/Cat
   - `LocalAssetsTests` and `LocalAssetsGpuTests` carry `local_assets` with `SKIP_RETURN_CODE 77` when `TME_TESTY_DIR` is unset.
 - **Fast iteration**: `.\tools\build.ps1 <TargetName> -Test` compiles and runs one test without building `TibiaMapEditor.exe` (avoids `LNK1104`).
 - **Test quality bar**:
+  - **Zero Workarounds & Zero Technical Debt**: never silence failing tests by weakening assertions, bypassing broken production paths, adding dead fallback hooks, shadow booleans, or "temporary" band-aids. Refactor the root-cause production debt outright and test the real path; reviewers block violations as `[P0]`/`[P1]`.
   - Exercise real production paths - never re-implement production logic inside the test or write tautological assertions that cannot fail.
   - Assert meaningful failure/error paths and both **`undo()` and `redo()`** for map-mutating operations.
   - Keep fixtures self-contained (temp dirs cleaned up cleanly); never mutate checked-in `data/` or read another git worktree.
