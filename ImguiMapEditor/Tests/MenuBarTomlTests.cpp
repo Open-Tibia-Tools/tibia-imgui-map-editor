@@ -10,6 +10,7 @@
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <filesystem>
@@ -367,7 +368,7 @@ void testActionRegistrarBindings() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MenuBarTomlTests) {
     try {
         testBundledMenuBarToml();
         testCyclicSubmenu();

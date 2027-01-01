@@ -27,6 +27,7 @@
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/BrowseTile/TileEntityInspector.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -728,7 +729,7 @@ void testFormatCapabilitiesAndFluidPropagation() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrowseTileInspectorUiTests) {
   try {
     testSelectionSyncPpmInlineControlsAndContainerQuickAdd();
     testInlineSpawnRosterInBrowseTile();

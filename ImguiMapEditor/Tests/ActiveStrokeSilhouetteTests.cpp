@@ -24,6 +24,7 @@
 #include "Tests/SilhouetteTestHelpers.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Tests/TestImGuiHarness.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <imgui.h>
@@ -690,7 +691,7 @@ void testAlertStackTierOrderingOnBottomAndOnTop() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ActiveStrokeSilhouetteTests) {
   try {
     testUShapedGroundStrokeMergedContourAnd25dOcclusion();
     testLargeViewportClippedStrokeSharedAlignmentAndLod();

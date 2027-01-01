@@ -33,6 +33,7 @@
 #include "UI/Utils/UIUtils.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StringCopy.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <cstdint>
@@ -686,7 +687,7 @@ void testMapSaveReloadSidecarsAndMinimapExport(const fs::path &root) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PathUtf8AndSpecialCharsTests) {
   try {
     TestHarness::ScopedTempDir tmp("tme_path_utf8_special");
     testUtf8HelpersAndWin1252();

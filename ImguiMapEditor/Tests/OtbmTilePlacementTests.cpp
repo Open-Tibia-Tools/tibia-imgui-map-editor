@@ -1,3 +1,4 @@
+#include "Tests/TestEntry.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
@@ -516,7 +517,7 @@ void testOtbmLoadTopOrderSortAndGroundChildSafety(const fs::path &dir) {
 
 #include "OtbmRealData760BorderTests.h"
 
-int main() {
+TME_TEST_MAIN(OtbmTilePlacementTests) {
   try {
     TempDirGuard tmp("tme-otbm-tile-placement-tests");
     const ItemDefinitionStore store = makePlacementStore();

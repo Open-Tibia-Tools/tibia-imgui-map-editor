@@ -22,6 +22,7 @@
 #include "UI/Core/ImGuiContextData.h"
 #include "UI/Core/Typography.h"
 #include "UI/Map/MapViewCamera.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -629,7 +630,7 @@ void testAboveGroundFloor6OverFloor7(SpawnTestRig &rig) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SpawnFloorOcclusionGlTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;

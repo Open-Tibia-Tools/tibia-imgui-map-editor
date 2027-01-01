@@ -17,6 +17,7 @@
 #include "Tests/BucketFillTestHelpers.h"
 #include "Tests/BucketRegionRoomOverlayCases.h"
 #include "Tests/TestBrushModeHelper.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -435,7 +436,7 @@ void testSharedTemplateDisambiguationAndStartRadius() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BucketRegionCollectorTests) {
   try {
     testGroundAndBorderCollectorAccents();
     BucketRegionRoomOverlayCases::runAll();

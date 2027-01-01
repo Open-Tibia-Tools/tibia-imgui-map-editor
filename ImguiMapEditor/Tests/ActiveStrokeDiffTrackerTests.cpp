@@ -25,6 +25,7 @@
 #include "Services/Preview/PreviewService.h"
 #include "Tests/SilhouetteTestHelpers.h"
 #include "Tests/TestBrushModeHelper.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <iostream>
 #include <memory>
@@ -662,7 +663,7 @@ void testTier0MaskSweptRasterizerAndAbOffHistory() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ActiveStrokeDiffTrackerTests) {
   try {
     testUShapedGroundDragOverGrass();
     testWallHollowUnionInteriorRestoration();

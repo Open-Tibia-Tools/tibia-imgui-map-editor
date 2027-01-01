@@ -20,6 +20,7 @@
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
 #include "UI/Map/MapContextMenu.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -735,7 +736,7 @@ void testBulkSpawnDialogAndControllerLifecycle() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BulkSpawnOperationsTests) {
   try {
     testSelectionBucketCreatureTracking();
     testSummarizeSelectedSpawnsAndCreatures();

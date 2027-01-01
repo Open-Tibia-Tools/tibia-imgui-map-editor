@@ -12,6 +12,7 @@
 #include "OtbmParityRegressionHelpers.h"
 #include "OtbmParitySidecarTests.h"
 #include "OtbmWave2AParityTests.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
@@ -252,7 +253,7 @@ void testIdConverterFixesAndStoreCollision(const fs::path &dir,
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(OtbmParityRegressionTests) {
   try {
     TempDirGuard tmp("tme-otbm-parity-regression-tests");
     const ItemDefinitionStore store = makeParityStore();

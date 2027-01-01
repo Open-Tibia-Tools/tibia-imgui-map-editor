@@ -11,6 +11,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -623,7 +624,7 @@ void testBottomOrderSplitAndColocatedMonsterNpc() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PixelPerfectSelectionTests) {
   try {
     testAlphaFallthroughAndTallSeOverhang();
     testReverseFourStagePriorityAndVisibilityGating();

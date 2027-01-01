@@ -22,6 +22,7 @@
 #include "Services/ViewSettings.h"
 #include "Domain/History/HistoryManager.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <stdexcept>
 #include <cassert>
@@ -42,7 +43,7 @@ makeOwnedItem(MapEditor::Brushes::BrushRegistry &registry,
 }
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DoodadContextSmoke) {
   try {
     MapEditor::Brushes::BrushRegistry registry;
     MapEditor::Domain::ChunkedMap map;

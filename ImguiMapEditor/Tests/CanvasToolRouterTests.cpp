@@ -32,6 +32,7 @@
 #include "UI/Map/MapPanel.h"
 #include "UI/Map/Tools/CanvasToolRouter.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -678,7 +679,7 @@ void testImGuiShortcutsAndEscapeLayering() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CanvasToolRouterTests) {
   try {
     testToolStateAndMagicWandCoexistence();
     testStyleASelectionMaskAndContextMenuFill();

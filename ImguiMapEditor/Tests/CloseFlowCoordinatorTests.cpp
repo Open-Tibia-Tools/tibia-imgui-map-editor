@@ -23,6 +23,7 @@
 #include "Tests/TestTempDir.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -651,7 +652,7 @@ void testCloseTabPreservesSiblingDirtyEntityPropertiesAndSaveTokenCancelUnblocks
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CloseFlowCoordinatorTests) {
   try {
     testSingleDirtyTabSaveDiscardCancel();
     testThreeDirtyTabsSequentialPriorityFrontAndFocus();

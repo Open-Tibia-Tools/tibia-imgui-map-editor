@@ -28,6 +28,7 @@
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/IPreviewProvider.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -469,7 +470,7 @@ void testTownTempleBrushGuardsCancelPreviewAndNoOp(const TestItems &fx) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TechnicalEraserNavTests) {
   try {
     TestItems fx;
     testUndoRedoAndItemSpecialAttributes(fx);

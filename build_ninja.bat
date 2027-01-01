@@ -3,9 +3,16 @@ setlocal enabledelayedexpansion
 
 REM ============================================================
 REM  Tibia Map Editor Ninja Build Script
-REM  Builds x64 Release with Ninja and generates compile_commands.json
+REM  Default: Fast dev x64 Release (app-only, IPO=OFF, shared
+REM           cross-worktree vcpkg/ImGui cache, ccache, lld-link)
+REM  --full : Full build (all tests + benchmarks, IPO=ON, no ccache)
 REM  All detailed output is logged to build_ninja.log
 REM ============================================================
+
+set "FULL_BUILD=0"
+for %%a in (%*) do (
+    if /I "%%~a"=="--full" set "FULL_BUILD=1"
+)
 
 set "SCRIPT_DIR=%~dp0"
 set "PROJECT_ROOT=%SCRIPT_DIR:~0,-1%"
@@ -16,13 +23,17 @@ set "LOG_FILE=%PROJECT_ROOT%\build_ninja.log"
 REM Start fresh log
 echo ============================================================ > "%LOG_FILE%"
 echo   Tibia Map Editor - Build Log                           >> "%LOG_FILE%"
-echo   Started: %DATE% %TIME%                                  >> "%LOG_FILE%"
+echo   Started: %DATE% %TIME%  (FULL_BUILD=%FULL_BUILD%)      >> "%LOG_FILE%"
 echo ============================================================ >> "%LOG_FILE%"
 echo. >> "%LOG_FILE%"
 
 echo.
 echo ========================================================
-echo   Tibia Map Editor Ninja Build (x64 Release)
+if "!FULL_BUILD!"=="1" (
+    echo   Tibia Map Editor Ninja Build (x64 Release FULL + IPO)
+) else (
+    echo   Tibia Map Editor Ninja Build (x64 Release Fast Dev)
+)
 echo   Log: build_ninja.log
 echo ========================================================
 echo.
@@ -74,7 +85,7 @@ if !ERRORLEVEL! neq 0 (
     exit /b 1
 )
 
-echo [3/6] Locating vcpkg...
+echo [3/6] Locating vcpkg and shared cross-worktree cache...
 set "VKD="
 if defined VCPKG_ROOT (
     if exist "%VCPKG_ROOT%\.vcpkg-root" set "VKD=%VCPKG_ROOT%"
@@ -89,6 +100,94 @@ if not defined VKD (
     exit /b 1
 )
 echo OK - vcpkg found at: %VKD%
+
+if not defined TME_SHARED_CACHE (
+    set "TME_SHARED_CACHE=%LOCALAPPDATA%\TibiaMapEditorBuildCache"
+)
+if not exist "%TME_SHARED_CACHE%" mkdir "%TME_SHARED_CACHE%"
+
+set "VCPKG_HASH="
+for /f "usebackq tokens=*" %%h in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 '%SOURCE_DIR%\vcpkg.json').Hash.Substring(0,12).ToLowerInvariant()"`) do (
+    set "VCPKG_HASH=%%h"
+)
+if "!VCPKG_HASH!"=="" (
+    echo ERROR: Failed to hash vcpkg.json.
+    exit /b 1
+)
+
+set "SHARED_VCPKG=%TME_SHARED_CACHE%\vcpkg_installed\!VCPKG_HASH!"
+set "SHARED_VCPKG_READY=%SHARED_VCPKG%\.tme-vcpkg-ready"
+set "SHARED_VCPKG_FLAG="
+if exist "!SHARED_VCPKG_READY!" (
+    set "SHARED_VCPKG_FLAG=-DVCPKG_MANIFEST_INSTALL=OFF"
+    echo OK - Reusing shared vcpkg_installed: !SHARED_VCPKG!
+) else (
+    echo INFO - First populate of shared vcpkg_installed: !SHARED_VCPKG!
+)
+
+set "SHARED_IMGUI=%TME_SHARED_CACHE%\imgui-v1.93.1-docking"
+if not exist "%SHARED_IMGUI%\imgui.h" (
+    set "IMGUI_TMP=%TME_SHARED_CACHE%\imgui-v1.93.1-docking.tmp.%RANDOM%%RANDOM%"
+    set "IMGUI_SEED="
+    if defined TME_IMGUI_SEED_DIR (
+        if exist "%TME_IMGUI_SEED_DIR%\imgui.h" set "IMGUI_SEED=%TME_IMGUI_SEED_DIR%"
+    )
+    if not defined IMGUI_SEED (
+        if exist "E:\Github\tibia-imgui-map-editor\build-ninja\_deps\imgui-src\imgui.h" (
+            set "IMGUI_SEED=E:\Github\tibia-imgui-map-editor\build-ninja\_deps\imgui-src"
+        )
+    )
+    if defined IMGUI_SEED (
+        echo INFO - Seeding shared ImGui from !IMGUI_SEED!...
+        robocopy "!IMGUI_SEED!" "!IMGUI_TMP!" /E /NFL /NDL /NJH /NJS /NP >> "%LOG_FILE%" 2>&1
+        if !ERRORLEVEL! geq 8 (
+            if exist "!IMGUI_TMP!" rmdir /S /Q "!IMGUI_TMP!"
+            echo ERROR: Failed to copy ImGui seed directory.
+            exit /b 1
+        )
+    ) else (
+        echo INFO - Cloning shared ImGui v1.93.1-docking...
+        git clone --branch v1.93.1-docking --depth 1 https://github.com/ocornut/imgui.git "!IMGUI_TMP!" >> "%LOG_FILE%" 2>&1
+        if !ERRORLEVEL! neq 0 (
+            if exist "!IMGUI_TMP!" rmdir /S /Q "!IMGUI_TMP!"
+            echo ERROR: Failed to clone ImGui v1.93.1-docking.
+            exit /b 1
+        )
+    )
+    if not exist "%SHARED_IMGUI%\imgui.h" (
+        move "!IMGUI_TMP!" "%SHARED_IMGUI%" >nul 2>&1
+        if !ERRORLEVEL! neq 0 (
+            if exist "!IMGUI_TMP!" rmdir /S /Q "!IMGUI_TMP!"
+        )
+    ) else (
+        if exist "!IMGUI_TMP!" rmdir /S /Q "!IMGUI_TMP!"
+    )
+)
+echo OK - Shared ImGui: %SHARED_IMGUI%
+
+set "CCACHE_FLAG="
+if "!FULL_BUILD!"=="0" if not "%TME_NO_CCACHE%"=="1" (
+    set "CCACHE_EXE="
+    for /f "usebackq tokens=*" %%c in (`where ccache.exe 2^>nul`) do (
+        if not defined CCACHE_EXE set "CCACHE_EXE=%%c"
+    )
+    if not defined CCACHE_EXE (
+        if exist "%USERPROFILE%\.local\bin\ccache.exe" set "CCACHE_EXE=%USERPROFILE%\.local\bin\ccache.exe"
+    )
+    if defined CCACHE_EXE (
+        set "CCACHE_BASEDIR=%PROJECT_ROOT%"
+        set "CCACHE_NOHASHDIR=1"
+        set "CCACHE_COMPRESS=1"
+        set "CCACHE_DEPEND=1"
+        set "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+        set "CCACHE_COMPILERCHECK=content"
+        if not defined CCACHE_MAXSIZE set "CCACHE_MAXSIZE=10G"
+        set "CCACHE_FLAG=-DCMAKE_CXX_COMPILER_LAUNCHER="!CCACHE_EXE:\=/!""
+        echo OK - Using ccache: !CCACHE_EXE!
+    ) else (
+        echo INFO - ccache not found; compiling without compiler cache.
+    )
+)
 
 echo [4/6] Configuring CMake (Ninja)...
 if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
@@ -106,6 +205,15 @@ if exist "%BUILD_DIR%\CMakeCache.txt" (
     )
 )
 
+if "!FULL_BUILD!"=="1" (
+    set "TME_MODE_FLAGS=-DTME_EXCLUDE_TESTS_FROM_ALL=OFF -DTME_ENABLE_IPO=ON -DTME_BUILD_BENCHMARKS=ON"
+) else (
+    set "TME_MODE_FLAGS=-DTME_EXCLUDE_TESTS_FROM_ALL=ON -DTME_ENABLE_IPO=OFF -DTME_BUILD_BENCHMARKS=OFF"
+)
+
+set "SHARED_VCPKG_CMAKE=!SHARED_VCPKG:\=/!"
+set "SHARED_IMGUI_CMAKE=!SHARED_IMGUI:\=/!"
+
 cmake -G Ninja ^
       -S "%SOURCE_DIR%" ^
       -B "%BUILD_DIR%" ^
@@ -113,6 +221,11 @@ cmake -G Ninja ^
       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ^
       -DCMAKE_TOOLCHAIN_FILE="%VKD%\scripts\buildsystems\vcpkg.cmake" ^
       -DVCPKG_TARGET_TRIPLET=x64-windows ^
+      -DVCPKG_INSTALLED_DIR="!SHARED_VCPKG_CMAKE!" ^
+      !SHARED_VCPKG_FLAG! ^
+      -DFETCHCONTENT_SOURCE_DIR_IMGUI="!SHARED_IMGUI_CMAKE!" ^
+      !TME_MODE_FLAGS! ^
+      !CCACHE_FLAG! ^
       >> "%LOG_FILE%" 2>&1
 
 if !ERRORLEVEL! neq 0 (
@@ -121,6 +234,11 @@ if !ERRORLEVEL! neq 0 (
     echo --- Last 30 lines of log: ---
     powershell -NoProfile -Command "Get-Content '%LOG_FILE%' | Select-Object -Last 30"
     exit /b 1
+)
+if not exist "!SHARED_VCPKG_READY!" (
+    if exist "!SHARED_VCPKG!\x64-windows" (
+        type nul > "!SHARED_VCPKG_READY!"
+    )
 )
 echo OK - Configuration complete.
 

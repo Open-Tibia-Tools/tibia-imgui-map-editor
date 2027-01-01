@@ -15,6 +15,7 @@
 #include "Tests/MapParityValidatorUiExtraCases.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Dialogs/MapParityValidatorDialog.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <imgui.h>
@@ -359,7 +360,7 @@ void testDialogCachesFilteredAndSortedIndicesAcrossSteadyFrames() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MapParityValidatorUiTests) {
   try {
     testDialogFilteringSortingAndCallbacks();
     testControllerOnDemandOnlyAndFixHistoryUndoRedo();

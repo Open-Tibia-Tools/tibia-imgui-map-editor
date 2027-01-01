@@ -20,6 +20,7 @@
 #include "UI/Map/MapPanel.h"
 #include "UI/Map/MapViewCamera.h"
 #include "UI/Windows/MinimapWindow.h"
+#include "Tests/TestEntry.h"
 #include <limits>
 #include <cmath>
 #include <cstdint>
@@ -686,7 +687,7 @@ void testMenuBarCameraAndFloorSsot() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MinimapTests) {
   try {
     testItemDefinitionResolverMinimapColor();
     testTileMinimapColor();

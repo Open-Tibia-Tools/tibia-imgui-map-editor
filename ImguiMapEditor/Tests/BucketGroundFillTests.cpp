@@ -25,6 +25,7 @@
 #include "Services/Map/GroundFloodFill.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -580,7 +581,7 @@ void testSpringLoadedBucketHold() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BucketGroundFillTests) {
   try {
     testUncapped80x80BaseWallAndStackedCarpet();
     testRoomConstrainedGroundBucketAndShiftOverride();

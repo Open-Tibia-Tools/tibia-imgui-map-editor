@@ -37,6 +37,7 @@
 #include "Services/TilesetService.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/XmlClientDataFixture.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -677,7 +678,7 @@ void testTenServerAuditRegressions(const fs::path &root) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ServerParityWavesRegressionTests) {
   try {
     TestHarness::ScopedTempDir tmp("tme_server_parity_waves");
     testWave1HeaderAndVersionRules(tmp.path);

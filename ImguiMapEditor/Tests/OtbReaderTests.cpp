@@ -1,4 +1,5 @@
 #include "IO/OtbReader.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -221,7 +222,7 @@ void testSyntheticOtbAttributes(const fs::path& dir) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(OtbReaderTests) {
     try {
         TempDirGuard tmp("tme-otb-reader-tests");
         testSyntheticOtbAttributes(tmp.path);

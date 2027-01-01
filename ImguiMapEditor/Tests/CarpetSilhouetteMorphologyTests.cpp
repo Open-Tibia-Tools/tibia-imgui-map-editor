@@ -10,6 +10,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <initializer_list>
 #include <iostream>
@@ -337,7 +338,7 @@ void testPineTreeOverSealedGapAndUpperRoofOcclusion() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CarpetSilhouetteMorphologyTests) {
   try {
     testSparseInsetGravelBorder();
     testHollow3x3RingPreservesCenterHole();

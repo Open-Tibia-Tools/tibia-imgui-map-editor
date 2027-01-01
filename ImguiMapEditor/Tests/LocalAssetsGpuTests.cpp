@@ -64,6 +64,7 @@
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_gpu.h>
@@ -654,7 +655,7 @@ bool testAsyncWorldOtbmLoadAndRender1525(const fs::path &client_dir,
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(LocalAssetsGpuTests) {
   try {
     const auto root_dir =
         ::TestSupport::LocalAssets::requireLocalAssetsRootOrSkip(

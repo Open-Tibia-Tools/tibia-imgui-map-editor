@@ -1,3 +1,4 @@
+#include "Tests/TestEntry.h"
 #include "Application/AppStateManager.h"
 #include "Application/Coordination/OperationCoordinator.h"
 #include "Application/MapOperationHandler.h"
@@ -749,7 +750,7 @@ void testExternalDataDirAndExplicitFailClosed(const fs::path& tmp) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ClientConfigRemediationTests) {
     try {
         TempDirGuard tmp("tme-client-config-remediation-tests");
         RemediationCoreTests::testAtomicFileWrites(tmp.path);

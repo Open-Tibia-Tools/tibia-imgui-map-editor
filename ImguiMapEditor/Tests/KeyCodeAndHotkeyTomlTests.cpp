@@ -10,6 +10,7 @@
 #include "UI/Core/ImGuiKeyMap.h"
 #include "UI/Widgets/HotkeyEditorModal.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include "Tests/TestEntry.h"
 
 #include <filesystem>
 #include <fstream>
@@ -451,7 +452,7 @@ void testHotkeyRegistryFreshMissingAndCorruptedRecovery() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(KeyCodeAndHotkeyTomlTests) {
   try {
     testKeyCodeAndMagicEnumRoundtrip();
     testHotkeyTomlRoundtrip();

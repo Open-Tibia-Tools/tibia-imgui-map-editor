@@ -20,6 +20,7 @@
 #include "Services/Map/Fill/BucketRegionCollector.h"
 #include "Services/Map/Fill/SurfaceFillStrategies.h"
 #include "Services/Preview/PreviewService.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -470,7 +471,7 @@ void testDefaultOnCarpetStackModeBucketFillEraseAndSwap() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SurfaceBucketAlignedTests) {
   try {
     testTableBucketSwapMaskAndEmptyBrushRejection();
     testCarpetBucketSwapEmptyRejectionAndVoidPrune();

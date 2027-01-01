@@ -22,6 +22,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/GpuTestContext.h"
 #include "UI/Windows/MinimapWindow.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <cmath>
@@ -665,7 +666,7 @@ void testMinimapRendererAndParity() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MinimapGlTests) {
   try {
     testMinimapRendererAndParity();
     std::cout << "All MinimapGlTests passed.\n";

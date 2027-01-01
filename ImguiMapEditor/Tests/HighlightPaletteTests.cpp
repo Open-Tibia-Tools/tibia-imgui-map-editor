@@ -8,6 +8,7 @@
 #include "UI/Widgets/HighlightPreferencesSection.h"
 #include "Utils/HighlightPalette.h"
 #include "Utils/OklabColor.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -514,7 +515,7 @@ void testPreferencesImGuiSmoke() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(HighlightPaletteTests) {
   try {
     testHighlightSettingsDefaultsAndHex();
     testOklabRoundTripAndGamutClamp();

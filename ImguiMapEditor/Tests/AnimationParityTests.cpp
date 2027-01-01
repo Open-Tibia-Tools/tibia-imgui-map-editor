@@ -6,6 +6,7 @@
 #include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <chrono>
@@ -355,7 +356,7 @@ void testSettingsTomlRoundTrip() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(AnimationParityTests) {
   try {
     testLegacyAndAsyncSyncItemAnimation();
     testSentinelStartFrameParity();

@@ -13,6 +13,7 @@
 #include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -645,7 +646,7 @@ void testAllFourItemDataSources() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PreviewInteractionsTests) {
     try {
         testBundledTomlValidationLayeringAndClear();
         testReal1098OtbAndCanary1525ZeroNameHeuristics();

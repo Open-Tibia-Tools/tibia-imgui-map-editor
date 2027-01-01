@@ -12,6 +12,7 @@
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Widgets/Properties/ContainerGridWidget.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <imgui.h>
@@ -684,7 +685,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ContainerPropertiesUiTests) {
   try {
     testControllerPickupableEnforcement();
     testFe5TibiaContainerStackRollbackAndAtomicCommit();

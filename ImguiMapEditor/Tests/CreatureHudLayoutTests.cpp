@@ -15,6 +15,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/CreatureHudRenderTests.h"
 #include "Tests/IngamePreviewHudTests.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <chrono>
@@ -565,7 +566,7 @@ void testBaselineTypographyAndHiDpiLayout() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CreatureHudLayoutTests) {
   try {
     testConstantsAndPalette();
     testNameBarLayoutAnchorAndZoom();

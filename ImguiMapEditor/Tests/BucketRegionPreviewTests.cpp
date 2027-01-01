@@ -22,6 +22,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -414,7 +415,7 @@ void testRegionReuseViewportCutoffAndSearchRangeCache() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BucketRegionPreviewTests) {
   try {
     testLegacyBucketPreviewKeysIgnoredAndHighlightIntegration();
     testOverlaySpriteCacheAndHeadlessRender();

@@ -7,6 +7,24 @@
   },
   "configurePresets": [
     {
+      "name": "x64-Dev",
+      "displayName": "x64 Dev (Fast)",
+      "generator": "Ninja",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "TME_EXCLUDE_TESTS_FROM_ALL": "ON",
+        "TME_ENABLE_IPO": "OFF",
+        "TME_BUILD_BENCHMARKS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
+      }
+    },
+    {
       "name": "x64-Debug",
       "displayName": "x64 Debug",
       "generator": "Ninja",
@@ -63,6 +81,10 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "build-dev",
+      "configurePreset": "x64-Dev"
+    },
     {
       "name": "build-debug",
       "configurePreset": "x64-Debug"

@@ -52,6 +52,7 @@
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <chrono>
@@ -987,7 +988,7 @@ void testMapPropertiesTabAConvertedCopyTargetsTabAAndPreservesDraftOnCancel() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SafetyGuardsTests) {
   try {
     testDuplicateOpenPathDedup();
     testSessionIdBackgroundAttributionAndZeroInvalidateAllOnSetModified();
