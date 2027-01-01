@@ -316,7 +316,7 @@ uint16_t WallBrush::getPreviewItemId() const {
 }
 
 void WallBrush::rebuildAround(Domain::ChunkedMap &map,
-                              const Domain::Position &center) const {
+                              Domain::Position center) const {
   WallConnectivityRebuilder(registry_).rebuildAround(*this, map, center);
 }
 

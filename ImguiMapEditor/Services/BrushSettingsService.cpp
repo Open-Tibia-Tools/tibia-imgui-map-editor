@@ -2,6 +2,8 @@
 
 #include "Services/ConfigService.h"
 #include <algorithm>
+#include <cstdio>
+#include <exception>
 #include <string>
 
 namespace MapEditor::Services {
@@ -91,6 +93,24 @@ constexpr const char *kFloorBelowOffsetYKey = "brush.floor_below_offset_y";
 BrushSettingsService::BrushSettingsService() {
   footprint_calculator_.rebuildIfNeeded(shape_, normalizeAxisValue(size_x_),
                                         normalizeAxisValue(size_y_), exact_);
+}
+
+BrushSettingsService::~BrushSettingsService() noexcept {
+  auto destroying = std::move(listeners_);
+  listeners_.clear();
+  for (const auto &entry : destroying) {
+    if (!entry.on_destroying) {
+      continue;
+    }
+    try {
+      entry.on_destroying();
+    } catch (const std::exception &e) {
+      std::fputs("[BrushSettingsService] Listener threw during destruction: ",
+                 stderr);
+      std::fputs(e.what(), stderr);
+      std::fputc('\n', stderr);
+    }
+  }
 }
 
 void BrushSettingsService::setBrushShape(BrushShape shape) {
@@ -437,12 +457,17 @@ int BrushSettingsService::previousLegacySize() const {
 
 BrushSettingsService::ListenerId
 BrushSettingsService::addSettingsChangedListener(
-    OnSettingsChangedCallback callback) {
-  if (!callback) {
+    OnSettingsChangedCallback callback,
+    OnSettingsDestroyingCallback onDestroying) {
+  if (!callback && !onDestroying) {
     return 0;
   }
   const ListenerId id = next_listener_id_++;
-  listeners_.emplace_back(id, std::move(callback));
+  listeners_.push_back(ListenerEntry{
+      .id = id,
+      .on_changed = std::move(callback),
+      .on_destroying = std::move(onDestroying),
+  });
   return id;
 }
 
@@ -451,7 +476,7 @@ void BrushSettingsService::removeSettingsChangedListener(ListenerId id) {
     return;
   }
   std::erase_if(listeners_,
-                [id](const auto &entry) { return entry.first == id; });
+                [id](const ListenerEntry &entry) { return entry.id == id; });
 }
 
 void BrushSettingsService::loadFromConfig(const ConfigService &config) {
@@ -548,9 +573,9 @@ void BrushSettingsService::notifyChanged() {
   }
   std::vector<OnSettingsChangedCallback> snapshot;
   snapshot.reserve(listeners_.size());
-  for (const auto &[id, callback] : listeners_) {
-    if (callback) {
-      snapshot.push_back(callback);
+  for (const auto &entry : listeners_) {
+    if (entry.on_changed) {
+      snapshot.push_back(entry.on_changed);
     }
   }
   for (const auto &callback : snapshot) {

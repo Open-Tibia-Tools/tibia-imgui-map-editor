@@ -84,7 +84,7 @@ public:
       std::span<const Domain::Position> sortedVirtualPresence = {}) const;
   void expandStraightRunAffected(const Domain::ChunkedMap &map,
                                  std::vector<Domain::Position> &affected) const;
-  void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center,
+  void rebuildAround(Domain::ChunkedMap &map, Domain::Position center,
                      const DrawContext *ctx = nullptr) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
                    std::mt19937 *rng = nullptr,

@@ -241,7 +241,7 @@ void collectGroundRegion(const BucketRegionInput &in,
   if (out.constrained_to_room && !seed.matchEmpty) {
     const size_t interiorCount = out.tiles.size();
     for (size_t i = 0; i < interiorCount; ++i) {
-      const auto &pos = out.tiles[i];
+      const Domain::Position pos = out.tiles[i];
       for (int32_t dy = -1; dy <= 1; ++dy) {
         for (int32_t dx = -1; dx <= 1; ++dx) {
           if (dx == 0 && dy == 0) {

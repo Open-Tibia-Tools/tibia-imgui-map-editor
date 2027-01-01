@@ -15,7 +15,9 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
+#include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
@@ -24,6 +26,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Outfit.h"
 #include "Domain/Tile.h"
 #include "Domain/HotkeyDefinitions.h"
 #include "IO/HotkeyTomlReader.h"
@@ -358,6 +361,101 @@ void testListenersReentrancyAndRandomizeDefault() {
   service.setBrushSizeX(7);
   require(postDestroyCount == 1,
           "Destroyed BrushController must not crash settings notification");
+
+  // Reversed destruction order: BrushSettingsService destroyed before
+  // BrushController, PreviewService, BrushRegistry, and built-in brushes.
+  {
+    using MapEditor::Brushes::CreatureBrush;
+    using MapEditor::Brushes::DrawContext;
+    using MapEditor::Brushes::GroundBrush;
+    using MapEditor::Domain::Item;
+    using MapEditor::Domain::ItemGroup;
+    using MapEditor::Domain::ItemType;
+    using MapEditor::Domain::Outfit;
+    using MapEditor::Services::ClientDataService;
+    ChunkedMap revMap;
+    revMap.createNew(16, 16, 1098);
+    HistoryManager revHistory;
+    ClientDataService revCd;
+    std::vector<ItemType> items;
+    ItemType groundType;
+    groundType.server_id = 100;
+    groundType.client_id = 100;
+    groundType.group = ItemGroup::Ground;
+    items.push_back(groundType);
+    revCd.setItems(std::move(items));
+    revMap.getOrCreateTile({2, 2, 7})->emplaceGround(
+        100, revCd.getItemTypeByServerId(100));
+    auto *t3 = revMap.getOrCreateTile({3, 3, 7});
+    t3->emplaceGround(100, revCd.getItemTypeByServerId(100));
+    t3->addItemDirect(std::make_unique<Item>(200));
+
+    BrushRegistry revRegistry;
+    revRegistry.setClientDataService(&revCd);
+    Outfit outfit{};
+    outfit.lookType = 128;
+    auto creaturePtr = std::make_unique<CreatureBrush>("RevOrc", outfit, false);
+    auto *creatureBrush = creaturePtr.get();
+    revRegistry.addBrush(std::move(creaturePtr));
+    auto groundPtr =
+        std::make_unique<GroundBrush>("rev_ground", 100, revRegistry);
+    groundPtr->addGroundItem(100, 10);
+    auto *groundBrush = groundPtr.get();
+    revRegistry.addBrush(std::move(groundPtr));
+
+    PreviewService outlivingPreview;
+    BrushPreviewFactory revFactory;
+    BrushController outlivingController;
+    outlivingController.initialize(&revMap, &revHistory, &revCd);
+    outlivingController.setBrushRegistry(&revRegistry);
+    outlivingController.setPreviewService(&outlivingPreview);
+    outlivingController.setPreviewFactory(&revFactory);
+    {
+      BrushSettingsService scopedSettings;
+      scopedSettings.setAutoCreateSpawn(true);
+      outlivingController.setBrushSettingsService(&scopedSettings);
+      require(outlivingController.getBrushSettingsService() == &scopedSettings,
+              "Precondition: BrushController bound to scopedSettings");
+      ::TestHarness::setTestBrush(outlivingController, creatureBrush);
+      require(creatureBrush->canDraw(revMap, {2, 2, 7}),
+              "Selected CreatureBrush must see scoped auto_create_spawn");
+      ::TestHarness::setTestBrush(outlivingController, groundBrush);
+      require(!creatureBrush->canDraw(revMap, {2, 2, 7}),
+              "Unselected CreatureBrush must clear stale settings pointer");
+      require(outlivingPreview.hasPreview(),
+              "Precondition: GroundBrush preview active before settings die");
+    }
+    require(outlivingController.getBrushSettingsService() == nullptr,
+            "Destroying BrushSettingsService must detach from BrushController");
+    require(!outlivingPreview.hasPreview(),
+            "Destroying BrushSettingsService must clear active preview");
+    outlivingPreview.prepare();
+    require(outlivingController.getSpawnBrush()->draw(
+                revMap, revMap.getTile({2, 2, 7}), DrawContext{}) &&
+                outlivingController.getEraserBrush()->draw(
+                    revMap, revMap.getTile({3, 3, 7}), DrawContext{}),
+            "Built-in SpawnBrush and EraserBrush must work safely after settings detach");
+  }
+
+  // Listener resilience during ~BrushSettingsService(): re-entrant remove and
+  // throwing onDestroying callback must not prevent later listeners detaching.
+  {
+    int cDestroyed = 0;
+    {
+      BrushSettingsService destroyingService;
+      BrushSettingsService::ListenerId idA = 0;
+      idA = destroyingService.addSettingsChangedListener(
+          []() {},
+          [&]() { destroyingService.removeSettingsChangedListener(idA); });
+      destroyingService.addSettingsChangedListener(
+          []() {},
+          []() { throw std::runtime_error("test onDestroying failure"); });
+      destroyingService.addSettingsChangedListener(
+          []() {}, [&]() { ++cDestroyed; });
+    }
+    require(cDestroyed == 1,
+            "Later onDestroying listener must run despite re-entrant remove and throw");
+  }
 }
 
 void testControllerLifecycleVariationSpaceAndSpawnIsolation() {

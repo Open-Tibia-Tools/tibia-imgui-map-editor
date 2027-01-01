@@ -31,6 +31,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -625,7 +626,9 @@ void testIssue45Tfs362AutoMatchPrefersOtbOverCanary(const fs::path& tmp) {
     MapEditor::AppLogic::MapLoadingService loadingSvc(registry, brushReg, tilesetSvc);
     MapEditor::AppLogic::MapCompatibilityCoordinator coord(registry, loadingSvc);
 
-    const std::string corruptHouse("ants-npc.xml\r\x0f\x00cants-house.xml", 30);
+    using namespace std::string_view_literals;
+    const std::string corruptHouse("ants-npc.xml\r\x0f\0"
+                                   "cants-house.xml"sv);
     const fs::path missingDir = testRoot / "missing_sidecar";
     for (OtbmVersion ver : {OtbmVersion::V2, OtbmVersion::V3}) {
         const fs::path mapPath =

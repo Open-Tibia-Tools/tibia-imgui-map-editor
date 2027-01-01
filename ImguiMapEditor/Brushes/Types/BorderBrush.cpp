@@ -84,9 +84,10 @@ bool BorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
   const bool autoBorder =
       !ctx.brushSettings || ctx.brushSettings->getAutoBorder();
-  if (autoBorder && isHollowAt(map, tile->getPosition())) {
+  const Domain::Position pos = tile->getPosition();
+  if (autoBorder && isHollowAt(map, pos)) {
     if (eraseFromTile(*tile)) {
-      rebuildAround(map, tile->getPosition(), &ctx);
+      rebuildAround(map, pos, &ctx);
       map.markChanged();
       return true;
     }
@@ -96,7 +97,7 @@ bool BorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     return false;
   }
   if (autoBorder) {
-    rebuildAround(map, tile->getPosition(), &ctx);
+    rebuildAround(map, pos, &ctx);
   }
   map.markChanged();
   return true;
@@ -366,7 +367,7 @@ bool BorderBrush::isHollowAt(
 }
 
 void BorderBrush::rebuildAround(Domain::ChunkedMap &map,
-                                const Domain::Position &center,
+                                Domain::Position center,
                                 const DrawContext *ctx) const {
   std::mt19937 *rng = ctx ? ctx->rng : nullptr;
   const bool includeForeign = (ctx != nullptr && isReplaceMode(*ctx));

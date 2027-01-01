@@ -37,6 +37,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -573,7 +574,9 @@ void testThreeTierMapFormatDetector(const fs::path &root) {
   // 5) Issue #45: stale missing *-monster.xml on V2/V3 (3.62) TFS maps with corrupt
   //    attr 13 and no attr 23/24/gzip must NOT be misclassified as Canary.
   {
-    const std::string corrupt_house("ants-npc.xml\r\x0f\x00cants-house.xml", 30);
+    using namespace std::string_view_literals;
+    const std::string corrupt_house("ants-npc.xml\r\x0f\0"
+                                    "cants-house.xml"sv);
     const fs::path missing_dir = root / "det_issue45_missing";
     fs::create_directories(missing_dir);
 

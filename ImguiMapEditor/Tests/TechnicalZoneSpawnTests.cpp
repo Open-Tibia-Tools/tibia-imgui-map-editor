@@ -160,8 +160,8 @@ void testCanaryStoreToolBrushAndPreview(const ItemType &ground) {
   require(!canaryTool->canDraw(*map, p2) && !canaryTool->draw(*map, p2, &hist),
           "CanaryZoneToolBehavior must reject deleted zone ID");
 
-  BrushController bc;
   BrushSettingsService settings;
+  BrushController bc;
   bc.setBrushSettingsService(&settings);
   bc.setZoneToolRegistry(&tools);
   bc.initialize(map.get(), &hist, nullptr);

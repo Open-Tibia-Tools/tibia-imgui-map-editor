@@ -22,8 +22,10 @@ public:
   EraserBrush() noexcept;
   ~EraserBrush() override = default;
 
-  void setBrushRegistry(const BrushRegistry *registry) { registry_ = registry; }
-  void setSettingsService(const IBrushSettings *settings) {
+  void setBrushRegistry(const BrushRegistry *registry) noexcept {
+    registry_ = registry;
+  }
+  void setSettingsService(const IBrushSettings *settings) noexcept {
     settings_ = settings;
   }
 

@@ -94,13 +94,13 @@ bool WaypointBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
     return false;
   }
 
-  const bool removed = map.removeWaypointAt(tile->getPosition());
+  const Domain::Position pos = tile->getPosition();
+  const bool removed = map.removeWaypointAt(pos);
   tile->setWaypointBrushId(InvalidBrushId);
 
   if (removed) {
     spdlog::trace("[WaypointBrush] Removed waypoint from ({},{},{})",
-                  tile->getPosition().x, tile->getPosition().y,
-                  tile->getPosition().z);
+                  pos.x, pos.y, pos.z);
     map.markChanged();
   }
   return removed;

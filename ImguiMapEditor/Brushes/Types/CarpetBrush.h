@@ -2,6 +2,7 @@
 
 #include "Brushes/Core/BrushBase.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Domain/Position.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -72,7 +73,7 @@ public:
   bool eraseForContext(Domain::Tile &tile, const DrawContext &ctx) const;
   void expandStraightRunAffected(const Domain::ChunkedMap &map,
                                  std::vector<Domain::Position> &affected) const;
-  void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center,
+  void rebuildAround(Domain::ChunkedMap &map, Domain::Position center,
                      const DrawContext *ctx = nullptr) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
                    std::mt19937 *rng = nullptr,

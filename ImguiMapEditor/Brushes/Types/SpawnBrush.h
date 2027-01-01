@@ -55,7 +55,7 @@ public:
   [[nodiscard]] Domain::SpawnKind getTargetKind() const noexcept {
     return targetKind_;
   }
-  void setSettingsService(IBrushSettings *service) {
+  void setSettingsService(IBrushSettings *service) noexcept {
     settingsService_ = service;
   }
 

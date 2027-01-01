@@ -69,7 +69,7 @@ void BuiltinBrushSet::bindRegistry(BrushRegistry *previousRegistry,
 }
 
 void BuiltinBrushSet::setBrushSettingsService(
-    IBrushSettings *service) {
+    IBrushSettings *service) noexcept {
   spawnBrush_.setSettingsService(service);
   npcSpawnBrush_.setSettingsService(service);
   eraserBrush_.setSettingsService(service);

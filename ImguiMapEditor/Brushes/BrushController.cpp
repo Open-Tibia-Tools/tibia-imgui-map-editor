@@ -79,10 +79,16 @@ void BrushController::setBrushSettingsService(
   selection_.setBrushSettingsService(service);
   builtins_->setBrushSettingsService(service);
   if (service) {
-    settingsListenerId_ = service->addSettingsChangedListener([this]() {
-      stroke_.refreshActiveWallPushPullPreview();
-      selection_.invalidatePreview();
-    });
+    settingsListenerId_ = service->addSettingsChangedListener(
+        [this]() {
+          stroke_.refreshActiveWallPushPullPreview();
+          selection_.invalidatePreview();
+        },
+        [this]() noexcept {
+          settingsListenerId_ = 0;
+          selection_.detachBrushSettingsService();
+          builtins_->setBrushSettingsService(nullptr);
+        });
   }
 }
 

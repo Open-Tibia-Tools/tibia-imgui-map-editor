@@ -239,7 +239,7 @@ float dogEarTriangleSize(float iconWidth) noexcept {
   return std::round(6.0f + std::max(0.0f, iconWidth - 32.0f) * (4.0f / 64.0f));
 }
 
-const char *brushCategoryLabel(Brushes::BrushType type) noexcept {
+std::string_view brushCategoryLabel(Brushes::BrushType type) noexcept {
   switch (type) {
   case Brushes::BrushType::Raw:
     return "RAW Item";
@@ -343,7 +343,7 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
   }
 
   if (meta.displayName.empty()) {
-    meta.displayName = meta.typeLabel;
+    meta.displayName = std::string(meta.typeLabel);
   }
 
   splitDisplayLabels(meta.displayName, meta.labelLine1, meta.labelLine2);

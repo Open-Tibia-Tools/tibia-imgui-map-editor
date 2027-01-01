@@ -3,6 +3,7 @@
 #include "Brushes/Core/BrushBase.h"
 #include "Brushes/Data/WallNode.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Domain/Position.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -59,7 +60,7 @@ public:
 
   uint16_t getPreviewItemId() const override;
   void rebuildAround(Domain::ChunkedMap &map,
-                     const Domain::Position &center) const;
+                     Domain::Position center) const;
   void rebuildTiles(Domain::ChunkedMap &map,
                     std::span<const Domain::Position> positions,
                     std::mt19937 *rng = nullptr) const;

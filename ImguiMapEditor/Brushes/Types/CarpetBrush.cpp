@@ -23,7 +23,7 @@ namespace {
 void rebuildAroundWithForeign(const CarpetBrush &self,
                               const BrushRegistry &registry,
                               Domain::ChunkedMap &map,
-                              const Domain::Position &center,
+                              Domain::Position center,
                               const DrawContext *ctx) {
   std::mt19937 *rng = ctx ? ctx->rng : nullptr;
 
@@ -372,7 +372,7 @@ void CarpetBrush::expandStraightRunAffected(
 }
 
 void CarpetBrush::rebuildAround(Domain::ChunkedMap &map,
-                                const Domain::Position &center,
+                                Domain::Position center,
                                 const DrawContext *ctx) const {
   if (ctx != nullptr && isEffectiveStackMode(*ctx)) {
     return;

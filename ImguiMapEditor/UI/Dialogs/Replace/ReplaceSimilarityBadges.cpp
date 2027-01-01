@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <string_view>
 
 namespace MapEditor::UI::Dialogs {
 namespace {
@@ -129,15 +130,16 @@ void renderFallbackTooltip(const ReplaceDialogRenderContext &ctx,
     if (brush) {
       ImGui::TextUnformatted(brush->getName().data(),
                              brush->getName().data() + brush->getName().size());
-      const char *cat = brushCategoryLabel(brush->getType());
+      const std::string_view cat = brushCategoryLabel(brush->getType());
+      const std::string_view label =
+          !cat.empty() ? cat : std::string_view("Brush");
       if (const uint16_t pid = brush->getPreviewItemId(); pid != 0u) {
         *std::format_to_n(meta.data(), meta.size() - 1u, "{} | Preview SID: {}",
-                          cat ? cat : "Brush", pid)
+                          label, pid)
              .out = '\0';
       } else {
-        *std::format_to_n(meta.data(), meta.size() - 1u, "{}",
-                          cat ? cat : "Brush")
-             .out = '\0';
+        *std::format_to_n(meta.data(), meta.size() - 1u, "{}", label).out =
+            '\0';
       }
     } else {
       const Domain::ItemType *type =
