@@ -1173,7 +1173,7 @@ void testRenderingManagerMultiSessionReleaseWithInFlightSubmission() {
   // Tear down via SessionLifecycleManager::destroyPendingSessions() (which waits for GPU idle).
   AppLogic::SessionLifecycleManager lifecycle;
   lifecycle.setSessionDestroyCallback([&minimap](const AppLogic::EditorSession &s) {
-    minimap.forgetMap(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(s.getMap())));
+    minimap.forgetMap(s.getMap());
   });
   lifecycle.queueSessionsForDestruction(tab_mgr.extractAllSessions());
   lifecycle.destroyPendingSessions(rm);

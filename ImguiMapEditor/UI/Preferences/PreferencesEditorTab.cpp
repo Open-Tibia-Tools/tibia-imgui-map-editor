@@ -313,16 +313,16 @@ void PreferencesEditorTab::renderMinimapSection(
   }
 
   ImGui::Spacing();
-  int delay = std::clamp(ctx.view_settings->minimap_update_delay_ms, 50, 5000);
+  int delay = std::clamp(ctx.view_settings->minimap_update_delay_ms, 0, 5000);
   ImGui::SetNextItemWidth(220.0f);
-  if (ImGui::SliderInt("Minimap Update Delay", &delay, 50, 5000, "%d ms")) {
+  if (ImGui::SliderInt("Minimap Update Delay", &delay, 0, 5000, "%d ms")) {
     ctx.view_settings->minimap_update_delay_ms = delay;
   }
   if (ImGui::IsItemDeactivatedAfterEdit()) {
     ctx.notifySettingsChanged();
   }
   Utils::SetTooltipOnHover(
-      "Debounce interval for refreshing dirty minimap chunks while editing.");
+      "Minimum interval for refreshing dirty minimap tiles while editing (0 = every frame).");
   ImGui::Spacing();
 }
 

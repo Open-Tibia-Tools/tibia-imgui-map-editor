@@ -1,18 +1,18 @@
 #include "Rendering/Minimap/MinimapRenderer.h"
 
-#include "Core/Config.h"
+#include "Core/FloorIterator.h"
+#include "Domain/ChunkedMap.h"
 #include "Rendering/Core/GpuDevice.h"
 #include "Rendering/Core/GpuFrameContext.h"
 #include "Rendering/Core/GpuPipelineCache.h"
 #include "Rendering/Core/GpuReadback.h"
 #include "Rendering/Core/GpuStagingRing.h"
-#include "Core/FloorIterator.h"
+#include "Services/ClientDataService.h"
 #include <SDL3/SDL_error.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <format>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Rendering {
@@ -31,6 +31,19 @@ static_assert(sizeof(MinimapFragUniforms) == 32);
 } // namespace
 
 MinimapRenderer::~MinimapRenderer() { shutdown(); }
+
+uint64_t MinimapRenderer::makeClientKey(
+    const Services::ClientDataService *client_data) noexcept {
+  if (!client_data) {
+    return 0u;
+  }
+  const uint64_t ptr =
+      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(client_data));
+  const uint64_t epoch = client_data->getCatalogEpoch();
+  const uint64_t h = ptr ^ (epoch * 0x9e3779b97f4a7c15ULL + 0x9e3779b9ULL +
+                            (ptr << 6) + (ptr >> 2));
+  return (h == 0u) ? 1u : h;
+}
 
 bool MinimapRenderer::initialize(GpuDevice &device,
                                  GpuPipelineCache &pipelines,
@@ -79,9 +92,28 @@ void MinimapRenderer::shutdown() noexcept {
 
 void MinimapRenderer::setMap(const Domain::ChunkedMap *map,
                              const Services::ClientDataService *client_data) {
-  if (map_ != map || client_data_ != client_data) {
+  const uint64_t next_map_id = map ? map->getInstanceId() : 0u;
+  const uint64_t next_client_key = makeClientKey(client_data);
+  if (map_ != map || client_data_ != client_data ||
+      last_rendered_map_id_ != next_map_id ||
+      last_rendered_client_key_ != next_client_key) {
+    if (next_map_id != 0u && last_rendered_map_id_ == next_map_id &&
+        last_rendered_client_key_ != next_client_key) {
+      page_cache_.evictMap(next_map_id);
+      overview_cache_.evictMap(next_map_id);
+    }
     map_ = map;
     client_data_ = client_data;
+    last_rendered_map_id_ = 0u;
+    last_rendered_client_key_ = 0u;
+    last_rendered_floor_versions_.fill(0u);
+    view_dirty_ = true;
+  }
+}
+
+void MinimapRenderer::setViewportSize(int view_width,
+                                      int view_height) noexcept {
+  if (viewport_.setViewportSize(view_width, view_height)) {
     view_dirty_ = true;
   }
 }
@@ -98,22 +130,19 @@ void MinimapRenderer::setFramebufferScale(float sx, float sy) noexcept {
 }
 
 void MinimapRenderer::setViewCenter(double x, double y) {
-  if (std::abs(center_x_ - x) > 1e-6 || std::abs(center_y_ - y) > 1e-6) {
-    center_x_ = x;
-    center_y_ = y;
+  if (viewport_.setViewCenter(x, y)) {
     view_dirty_ = true;
   }
 }
 
 void MinimapRenderer::panByPixels(double dx, double dy) {
-  const double tpp = getTilesPerPixel();
-  setViewCenter(center_x_ - dx * tpp, center_y_ - dy * tpp);
+  if (viewport_.panByPixels(dx, dy)) {
+    view_dirty_ = true;
+  }
 }
 
 void MinimapRenderer::setFloor(int16_t floor) {
-  floor = std::clamp<int16_t>(floor, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR);
-  if (floor_ != floor) {
-    floor_ = floor;
+  if (viewport_.setFloor(floor)) {
     view_dirty_ = true;
   }
 }
@@ -132,113 +161,38 @@ void MinimapRenderer::setFloorVisibilityMode(Core::FloorVisibilityMode mode) {
   }
 }
 
-void MinimapRenderer::setUpdateDelayMs(int delay_ms) { update_delay_ms_ = std::clamp(delay_ms, 50, 5000); }
-void MinimapRenderer::zoomIn() { setZoomStep(zoom_step_ + 1); }
-void MinimapRenderer::zoomOut() { setZoomStep(zoom_step_ - 1); }
+void MinimapRenderer::setUpdateDelayMs(int delay_ms) {
+  update_delay_ms_ = std::clamp(delay_ms, 0, 5000);
+}
+void MinimapRenderer::zoomIn() {
+  setZoomStep(viewport_.zoom_step + 1);
+}
+void MinimapRenderer::zoomOut() {
+  setZoomStep(viewport_.zoom_step - 1);
+}
 
 void MinimapRenderer::setZoomStep(int step) {
-  step = std::clamp(step, 0, NUM_ZOOM_STEPS - 1);
-  if (zoom_step_ != step) {
-    zoom_step_ = step;
+  if (viewport_.setZoomStep(step)) {
     view_dirty_ = true;
   }
 }
 
-void MinimapRenderer::zoomAtScreenPoint(int delta_steps, double local_x,
+bool MinimapRenderer::zoomAtScreenPoint(int delta_steps, double local_x,
                                         double local_y) {
-  const int new_step =
-      std::clamp(zoom_step_ + delta_steps, 0, NUM_ZOOM_STEPS - 1);
-  if (new_step == zoom_step_) {
-    return;
+  if (!viewport_.zoomAtScreenPoint(delta_steps, local_x, local_y)) {
+    return false;
   }
-  const double old_tpp = kZoomFactors[zoom_step_];
-  const double new_tpp = kZoomFactors[new_step];
-  const double off_x = local_x - static_cast<double>(view_width_) * 0.5;
-  const double off_y = local_y - static_cast<double>(view_height_) * 0.5;
-  const double world_x = center_x_ + off_x * old_tpp;
-  const double world_y = center_y_ + off_y * old_tpp;
-
-  zoom_step_ = new_step;
-  center_x_ = world_x - off_x * new_tpp;
-  center_y_ = world_y - off_y * new_tpp;
   view_dirty_ = true;
+  return true;
 }
 
 void MinimapRenderer::syncZoomToViewport(double vis_tiles_w,
                                          double vis_tiles_h, int view_width,
                                          int view_height) {
-  if (vis_tiles_w <= 0.0 || vis_tiles_h <= 0.0 || view_width <= 0 ||
-      view_height <= 0) {
-    return;
+  if (viewport_.syncZoomToViewport(vis_tiles_w, vis_tiles_h, view_width,
+                                   view_height)) {
+    view_dirty_ = true;
   }
-  const double base_tpp = std::max(vis_tiles_w / static_cast<double>(view_width),
-                                   vis_tiles_h / static_cast<double>(view_height));
-  const double target_tpp = base_tpp * 1.15;
-  int best_step = 0;
-  for (int i = NUM_ZOOM_STEPS - 1; i >= 0; --i) {
-    if (kZoomFactors[i] >= target_tpp) {
-      best_step = i;
-      break;
-    }
-  }
-  setZoomStep(best_step);
-}
-
-std::string MinimapRenderer::getZoomLabel() const { return std::to_string(zoom_step_ + 1); }
-
-std::string MinimapRenderer::getZoomRatioString() const {
-  const double tpp = getTilesPerPixel();
-  if (tpp >= 1.0) {
-    const int ratio = static_cast<int>(std::lround(tpp));
-    return (std::abs(tpp - ratio) < 0.01) ? std::format("1:{}", ratio)
-                                          : std::format("1:{:.1f}", tpp);
-  }
-  const double ppt = 1.0 / tpp;
-  const int mag = static_cast<int>(std::lround(ppt));
-  return (std::abs(ppt - mag) < 0.01) ? std::format("x{}", mag)
-                                      : std::format("x{:.1f}", ppt);
-}
-
-MinimapRenderer::VisibleWorldRect
-MinimapRenderer::computeVisibleWorldRect(double center_x, double center_y,
-                                         int view_width, int view_height,
-                                         double tpp) noexcept {
-  const double half_w = static_cast<double>(view_width) * 0.5 * tpp;
-  const double half_h = static_cast<double>(view_height) * 0.5 * tpp;
-  return {center_x - half_w, center_y - half_h, center_x + half_w,
-          center_y + half_h};
-}
-
-MinimapRenderer::VisibleWorldRect
-MinimapRenderer::getVisibleWorldRect() const noexcept {
-  return computeVisibleWorldRect(center_x_, center_y_, view_width_,
-                                 view_height_, getTilesPerPixel());
-}
-
-void MinimapRenderer::screenToWorld(double sx, double sy, int32_t &world_x,
-                                    int32_t &world_y) const {
-  const VisibleWorldRect vis = getVisibleWorldRect();
-  const double tpp = getTilesPerPixel();
-  world_x = static_cast<int32_t>(std::floor(vis.min_x + sx * tpp));
-  world_y = static_cast<int32_t>(std::floor(vis.min_y + sy * tpp));
-}
-
-void MinimapRenderer::worldToScreen(double world_x, double world_y, float &sx,
-                                    float &sy) const {
-  const VisibleWorldRect vis = getVisibleWorldRect();
-  const double tpp = getTilesPerPixel();
-  sx = static_cast<float>((world_x - vis.min_x) / tpp);
-  sy = static_cast<float>((world_y - vis.min_y) / tpp);
-}
-
-void MinimapRenderer::worldToScreen(int32_t world_x, int32_t world_y, int &sx,
-                                    int &sy) const {
-  float fx = 0.0f;
-  float fy = 0.0f;
-  worldToScreen(static_cast<double>(world_x), static_cast<double>(world_y), fx,
-                fy);
-  sx = static_cast<int>(std::lround(fx));
-  sy = static_cast<int>(std::lround(fy));
 }
 
 Core::TextureHandle MinimapRenderer::getTextureHandle() const noexcept {
@@ -247,12 +201,11 @@ Core::TextureHandle MinimapRenderer::getTextureHandle() const noexcept {
              : Core::TextureHandle{};
 }
 
-bool MinimapRenderer::ensurePaletteTexture(SDL_GPUCopyPass *copy_pass,
-                                           GpuStagingRing &staging) {
+bool MinimapRenderer::ensurePaletteTexture(GpuStagingRing &staging) {
   if (palette_tex_.isValid()) {
     return true;
   }
-  if (device_ == nullptr || !device_->isValid() || copy_pass == nullptr) {
+  if (device_ == nullptr || !device_->isValid()) {
     return false;
   }
   if (!palette_tex_.create2D(device_->handle(), 256u, 1u,
@@ -270,12 +223,18 @@ bool MinimapRenderer::ensurePaletteTexture(SDL_GPUCopyPass *copy_pass,
   }
   std::memcpy(alloc.cpu_ptr, Domain::MinimapColorTable::getPalette().data(),
               kPaletteBytes);
-  staging.unmapAll();
-
-  SDL_GPUTextureTransferInfo src{alloc.transfer_buffer, alloc.offset, 256u, 1u};
-  SDL_GPUTextureRegion dst{palette_tex_.handle(), 0u, 0u, 0u, 0u, 0u, 256u, 1u,
-                           1u};
-  SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
+  staged_new_palette_ = true;
+  pending_tex_uploads_.push_back(PendingMinimapTextureUpload{
+      .transfer_buffer = alloc.transfer_buffer,
+      .transfer_offset = alloc.offset,
+      .pixels_per_row = 256u,
+      .rows_per_layer = 1u,
+      .texture = palette_tex_.handle(),
+      .dst_x = 0u,
+      .dst_y = 0u,
+      .dst_w = 256u,
+      .dst_h = 1u,
+  });
   return true;
 }
 
@@ -322,78 +281,87 @@ void MinimapRenderer::appendQuad(float x0, float y0, float x1, float y1,
 }
 
 void MinimapRenderer::prepareFloorChunked(
-    SDL_GPUCopyPass *copy_pass, GpuStagingRing &staging,
-    const Domain::ChunkedMap &map,
+    GpuStagingRing &staging, const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data, uint64_t map_key,
-    int16_t floor, const VisibleWorldRect &vis, double tpp, bool use_overview,
-    bool allow_dirty_refresh) {
+    uint64_t client_key, int16_t floor, const VisibleWorldRect &vis, double tpp,
+    bool use_overview, bool allow_dirty_refresh, bool &inout_all_staged) {
   const int32_t page_span = use_overview
                                 ? MinimapOverviewCache::WORLD_PAGE_SIZE
                                 : MinimapPageCache::PAGE_SIZE;
-  const int32_t px_min = MinimapPageCache::floorDiv(
-      static_cast<int32_t>(std::floor(vis.min_x)), page_span);
-  const int32_t py_min = MinimapPageCache::floorDiv(
-      static_cast<int32_t>(std::floor(vis.min_y)), page_span);
-  const int32_t px_max = MinimapPageCache::floorDiv(
-      static_cast<int32_t>(std::ceil(vis.max_x)), page_span);
-  const int32_t py_max = MinimapPageCache::floorDiv(
-      static_cast<int32_t>(std::ceil(vis.max_y)), page_span);
+  const int32_t px_min =
+      minimapFloorDiv(static_cast<int32_t>(std::floor(vis.min_x)), page_span);
+  const int32_t py_min =
+      minimapFloorDiv(static_cast<int32_t>(std::floor(vis.min_y)), page_span);
+  const int32_t px_max =
+      minimapFloorDiv(static_cast<int32_t>(std::ceil(vis.max_x)), page_span);
+  const int32_t py_max =
+      minimapFloorDiv(static_cast<int32_t>(std::ceil(vis.max_y)), page_span);
 
   for (int32_t py = py_min; py <= py_max; ++py) {
     for (int32_t px = px_min; px <= px_max; ++px) {
       SDL_GPUTexture *tex =
           use_overview
               ? overview_cache_.syncAndGetPage(
-                    device_, copy_pass, staging, map, client_data, map_key,
-                    floor, px, py, allow_dirty_refresh)
-              : page_cache_.syncAndGetPage(device_, copy_pass, staging, map,
-                                           client_data, map_key, floor, px, py,
-                                           allow_dirty_refresh);
+                    device_, staging, pending_tex_uploads_, map, client_data,
+                    map_key, client_key, floor, px, py, allow_dirty_refresh,
+                    inout_all_staged)
+              : page_cache_.syncAndGetPage(
+                    device_, staging, pending_tex_uploads_, map, client_data,
+                    map_key, client_key, floor, px, py, allow_dirty_refresh,
+                    inout_all_staged);
       if (tex == nullptr) {
         continue;
       }
       const double wx0 = static_cast<double>(px) * page_span;
       const double wy0 = static_cast<double>(py) * page_span;
-      const float sx0 = static_cast<float>((wx0 - vis.min_x) / tpp);
-      const float sy0 = static_cast<float>((wy0 - vis.min_y) / tpp);
-      const float sx1 = static_cast<float>((wx0 + page_span - vis.min_x) / tpp);
-      const float sy1 = static_cast<float>((wy0 + page_span - vis.min_y) / tpp);
-      appendQuad(sx0, sy0, sx1, sy1, 0.0f, 0.0f, 1.0f, 1.0f, tex, 0,
-                 glm::vec4{0.0f});
+      appendQuad(static_cast<float>((wx0 - vis.min_x) / tpp),
+                 static_cast<float>((wy0 - vis.min_y) / tpp),
+                 static_cast<float>((wx0 + page_span - vis.min_x) / tpp),
+                 static_cast<float>((wy0 + page_span - vis.min_y) / tpp), 0.0f,
+                 0.0f, 1.0f, 1.0f, tex, 0, glm::vec4{0.0f});
     }
   }
 }
 
-void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
-                              GpuStagingRing &staging, int view_width,
-                              int view_height, const RenderViewParams &params) {
+MinimapRenderer::StageResult MinimapRenderer::stageSceneAndUploads(
+    GpuStagingRing &staging, int view_width, int view_height,
+    const RenderViewParams &params) {
   vertices_scratch_.clear();
   draws_scratch_.clear();
+  pending_tex_uploads_.clear();
+  staged_new_palette_ = false;
+  staged_vb_transfer_ = nullptr;
+  staged_vb_offset_ = 0u;
+  staged_vb_bytes_ = 0u;
+  page_cache_.beginUploadBatch();
+  overview_cache_.beginUploadBatch();
 
-  if (copy_pass == nullptr || !isInitialized() || view_width <= 0 ||
-      view_height <= 0 || !ensurePaletteTexture(copy_pass, staging)) {
-    return;
+  if (!isInitialized() || view_width <= 0 || view_height <= 0 ||
+      !ensurePaletteTexture(staging)) {
+    return {false, false};
   }
 
   const Domain::ChunkedMap *chunked_map = params.map ? params.map : map_;
   if (!chunked_map) {
-    return;
+    return {true, true};
   }
   const Services::ClientDataService *client_data =
       params.map ? params.client_data : client_data_;
-  const uint64_t map_key =
-      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(chunked_map));
+  const uint64_t map_key = chunked_map->getInstanceId();
+  const uint64_t client_key = makeClientKey(client_data);
 
   const int clamped_zoom = std::clamp(params.zoom_step, 0, NUM_ZOOM_STEPS - 1);
   const int16_t clamped_floor = std::clamp<int16_t>(
       params.floor, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR);
   const double tpp = kZoomFactors[static_cast<size_t>(clamped_zoom)];
-  const VisibleWorldRect vis = computeVisibleWorldRect(
+  const VisibleWorldRect vis = MinimapViewport::computeVisibleWorldRect(
       params.center_x, params.center_y, view_width, view_height, tpp);
-  const Core::FloorVisibilityRange range = Core::FloorIterator::calculateRangeWithToggle(
-      clamped_floor, params.show_all_floors, params.floor_visibility_mode);
+  const Core::FloorVisibilityRange range =
+      Core::FloorIterator::calculateRangeWithToggle(
+          clamped_floor, params.show_all_floors, params.floor_visibility_mode);
   const bool use_overview = tpp >= OVERVIEW_THRESHOLD_TPP;
 
+  bool all_uploads_staged = true;
   for (int z = range.start_z; z >= clamped_floor; --z) {
     if (z == clamped_floor && params.show_all_floors &&
         clamped_floor < range.start_z) {
@@ -401,36 +369,52 @@ void MinimapRenderer::prepare(SDL_GPUCopyPass *copy_pass,
                  static_cast<float>(view_height), 0.0f, 0.0f, 1.0f, 1.0f,
                  nullptr, 1, glm::vec4(0.0f, 0.0f, 0.0f, kMinimapShadeAlpha));
     }
-    prepareFloorChunked(copy_pass, staging, *chunked_map, client_data, map_key,
+    prepareFloorChunked(staging, *chunked_map, client_data, map_key, client_key,
                         static_cast<int16_t>(z), vis, tpp, use_overview,
-                        params.allow_dirty_refresh);
+                        params.allow_dirty_refresh, all_uploads_staged);
   }
 
   if (vertices_scratch_.empty()) {
-    return;
+    return {true, all_uploads_staged};
   }
   const uint32_t vb_bytes =
       static_cast<uint32_t>(vertices_scratch_.size() * sizeof(MinimapVertex));
   if (!ensureVertexBuffer(vb_bytes)) {
-    draws_scratch_.clear();
-    return;
+    return {false, false};
   }
   const GpuStagingRing::Allocation alloc = staging.allocate(vb_bytes, 16u);
   if (!alloc.isValid()) {
-    draws_scratch_.clear();
-    return;
+    return {false, false};
   }
   std::memcpy(alloc.cpu_ptr, vertices_scratch_.data(), vb_bytes);
-  staging.unmapAll();
-
-  SDL_GPUTransferBufferLocation src{alloc.transfer_buffer, alloc.offset};
-  SDL_GPUBufferRegion dst{vertex_buffer_.get(), 0u, vb_bytes};
-  SDL_UploadToGPUBuffer(copy_pass, &src, &dst, true);
+  staged_vb_transfer_ = alloc.transfer_buffer;
+  staged_vb_offset_ = alloc.offset;
+  staged_vb_bytes_ = vb_bytes;
+  return {true, all_uploads_staged};
 }
 
-void MinimapRenderer::record(SDL_GPUCommandBuffer *cmd,
-                             SDL_GPURenderPass *render_pass,
-                             const GpuRenderTarget &target) const {
+void MinimapRenderer::commitPendingUploads() {
+  staged_new_palette_ = false;
+  page_cache_.commitUploadBatch();
+  overview_cache_.commitUploadBatch();
+}
+
+void MinimapRenderer::abortPendingUploads() {
+  if (staged_new_palette_) {
+    if (device_ != nullptr && device_->isValid()) {
+      device_->deferReleaseTexture(palette_tex_.releaseHandle());
+    } else {
+      palette_tex_.reset();
+    }
+    staged_new_palette_ = false;
+  }
+  page_cache_.abortUploadBatch();
+  overview_cache_.abortUploadBatch();
+}
+
+void MinimapRenderer::recordDraws(SDL_GPUCommandBuffer *cmd,
+                                  SDL_GPURenderPass *render_pass,
+                                  const GpuRenderTarget &target) const {
   if (draws_scratch_.empty() || cmd == nullptr || render_pass == nullptr ||
       !isInitialized() || !vertex_buffer_.isValid() ||
       !palette_tex_.isValid()) {
@@ -451,10 +435,17 @@ void MinimapRenderer::record(SDL_GPUCommandBuffer *cmd,
   const SDL_GPUBufferBinding vb_binding{vertex_buffer_.get(), 0u};
   SDL_BindGPUVertexBuffers(render_pass, 0u, &vb_binding, 1u);
 
+  int32_t last_mode = -1;
+  glm::vec4 last_solid_color{0.0f};
   for (const DrawCommand &dc : draws_scratch_) {
-    const MinimapFragUniforms frag{.solid_color = dc.solid_color,
-                                   .mode = dc.mode};
-    SDL_PushGPUFragmentUniformData(cmd, 0u, &frag, sizeof(frag));
+    if (dc.mode != last_mode ||
+        (dc.mode != 0 && dc.solid_color != last_solid_color)) {
+      const MinimapFragUniforms frag{.solid_color = dc.solid_color,
+                                     .mode = dc.mode};
+      SDL_PushGPUFragmentUniformData(cmd, 0u, &frag, sizeof(frag));
+      last_mode = dc.mode;
+      last_solid_color = dc.solid_color;
+    }
 
     SDL_GPUTexture *idx_tex = (dc.mode == 0 && dc.index_texture != nullptr)
                                   ? dc.index_texture
@@ -469,50 +460,110 @@ void MinimapRenderer::record(SDL_GPUCommandBuffer *cmd,
   }
 }
 
+void MinimapRenderer::recordRenderedVersions() noexcept {
+  if (!map_) {
+    return;
+  }
+  last_rendered_map_id_ = map_->getInstanceId();
+  last_rendered_client_key_ = makeClientKey(client_data_);
+  const int16_t clamped_floor = std::clamp<int16_t>(
+      viewport_.floor, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR);
+  const Core::FloorVisibilityRange range =
+      Core::FloorIterator::calculateRangeWithToggle(
+          clamped_floor, show_all_floors_, floor_visibility_mode_);
+  for (int z = range.start_z; z >= clamped_floor; --z) {
+    last_rendered_floor_versions_[static_cast<size_t>(z)] =
+        map_->getFloorContentVersion(static_cast<int16_t>(z));
+  }
+}
+
 bool MinimapRenderer::renderIntoTarget(SDL_GPUCommandBuffer *cmd,
                                        GpuStagingRing &staging,
                                        GpuRenderTarget &target, int view_width,
                                        int view_height,
-                                       const RenderViewParams &params) {
+                                       const RenderViewParams &params,
+                                       bool commit_caches, bool &out_complete) {
+  out_complete = false;
   if (!isInitialized() || cmd == nullptr || view_width <= 0 ||
       view_height <= 0) {
     return false;
   }
 
-  const int phys_w = std::max(1, static_cast<int>(std::lround(static_cast<double>(view_width) * fb_scale_x_)));
-  const int phys_h = std::max(1, static_cast<int>(std::lround(static_cast<double>(view_height) * fb_scale_y_)));
+  const int phys_w = std::max(
+      1, static_cast<int>(std::lround(static_cast<double>(view_width) *
+                                      fb_scale_x_)));
+  const int phys_h = std::max(
+      1, static_cast<int>(std::lround(static_cast<double>(view_height) *
+                                      fb_scale_y_)));
 
   target.setDevice(device_->handle());
   target.setClearColorHint(0.0f, 0.0f, 0.0f, 1.0f);
-  if (!target.resize(phys_w, phys_h, static_cast<float>(view_width), static_cast<float>(view_height))) {
+  if (!target.resize(phys_w, phys_h, static_cast<float>(view_width),
+                     static_cast<float>(view_height))) {
     return false;
   }
 
+  const StageResult stage =
+      stageSceneAndUploads(staging, view_width, view_height, params);
+  const bool has_uploads =
+      !pending_tex_uploads_.empty() ||
+      (staged_vb_transfer_ != nullptr && staged_vb_bytes_ > 0u);
   staging.unmapAll();
-  SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(cmd);
-  if (copy_pass == nullptr) {
-    spdlog::error("MinimapRenderer: SDL_BeginGPUCopyPass failed: {}", SDL_GetError());
+  if (!stage.scene_ok) {
+    abortPendingUploads();
     return false;
   }
-  prepare(copy_pass, staging, view_width, view_height, params);
-  SDL_EndGPUCopyPass(copy_pass);
-  staging.unmapAll();
 
-  const SDL_GPUColorTargetInfo color_target = target.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
-  SDL_GPURenderPass *render_pass = SDL_BeginGPURenderPass(cmd, &color_target, 1u, nullptr);
+  if (has_uploads) {
+    SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(cmd);
+    if (copy_pass == nullptr) {
+      spdlog::error("MinimapRenderer: SDL_BeginGPUCopyPass failed: {}",
+                    SDL_GetError());
+      abortPendingUploads();
+      return false;
+    }
+    encodeMinimapTextureUploads(copy_pass, pending_tex_uploads_);
+    if (staged_vb_transfer_ != nullptr && staged_vb_bytes_ > 0u &&
+        vertex_buffer_.isValid()) {
+      const SDL_GPUTransferBufferLocation src{staged_vb_transfer_,
+                                              staged_vb_offset_};
+      const SDL_GPUBufferRegion dst{vertex_buffer_.get(), 0u, staged_vb_bytes_};
+      SDL_UploadToGPUBuffer(copy_pass, &src, &dst, true);
+    }
+    SDL_EndGPUCopyPass(copy_pass);
+  }
+
+  const SDL_GPUColorTargetInfo color_target =
+      target.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+  SDL_GPURenderPass *render_pass =
+      SDL_BeginGPURenderPass(cmd, &color_target, 1u, nullptr);
   if (render_pass == nullptr) {
-    spdlog::error("MinimapRenderer: SDL_BeginGPURenderPass failed: {}", SDL_GetError());
+    spdlog::error("MinimapRenderer: SDL_BeginGPURenderPass failed: {}",
+                  SDL_GetError());
+    abortPendingUploads();
     return false;
   }
-  record(cmd, render_pass, target);
+  recordDraws(cmd, render_pass, target);
   SDL_EndGPURenderPass(render_pass);
-  return target.isValid();
+  ++render_pass_count_;
+
+  if (!target.isValid()) {
+    abortPendingUploads();
+    return false;
+  }
+  if (commit_caches) {
+    commitPendingUploads();
+  }
+  out_complete = stage.all_uploads_staged;
+  return true;
 }
 
 bool MinimapRenderer::renderIntoTargetStandalone(GpuRenderTarget &target,
                                                  int view_width,
                                                  int view_height,
-                                                 const RenderViewParams &params) {
+                                                 const RenderViewParams &params,
+                                                 bool &out_complete) {
+  out_complete = false;
   if (!isInitialized() || view_width <= 0 || view_height <= 0) {
     return false;
   }
@@ -522,49 +573,83 @@ bool MinimapRenderer::renderIntoTargetStandalone(GpuRenderTarget &target,
                   SDL_GetError());
     return false;
   }
-  if (!renderIntoTarget(cmd, *staging_, target, view_width, view_height,
-                        params)) {
+  bool complete = false;
+  if (!renderIntoTarget(cmd, *staging_, target, view_width, view_height, params,
+                        false, complete)) {
     SDL_CancelGPUCommandBuffer(cmd);
     return false;
   }
   if (!SDL_SubmitGPUCommandBuffer(cmd)) {
     spdlog::error("MinimapRenderer: SDL_SubmitGPUCommandBuffer failed: {}",
                   SDL_GetError());
+    abortPendingUploads();
     return false;
   }
+  commitPendingUploads();
+  out_complete = complete;
   return target.isValid();
 }
 
 MinimapRenderer::RenderViewParams
 MinimapRenderer::makeDefaultParams(bool allow_dirty_refresh) const noexcept {
-  return {map_, client_data_, center_x_, center_y_, floor_, zoom_step_,
+  return {map_, client_data_, viewport_.center_x,
+          viewport_.center_y, viewport_.floor, viewport_.zoom_step,
           show_all_floors_, floor_visibility_mode_, allow_dirty_refresh};
 }
 
 bool MinimapRenderer::evaluateUpdateSchedule(int view_width, int view_height,
-                                             bool &out_dirty_tick) {
+                                             bool &out_allow_dirty_refresh) {
+  out_allow_dirty_refresh = false;
   if (view_width <= 0 || view_height <= 0 || !isInitialized()) {
     return false;
   }
-  if (view_width != view_width_ || view_height != view_height_) {
-    view_width_ = view_width;
-    view_height_ = view_height;
+  if (viewport_.setViewportSize(view_width, view_height)) {
     view_dirty_ = true;
   }
 
-  const auto now = std::chrono::steady_clock::now();
-  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                              now - last_dirty_sync_)
-                              .count();
-  out_dirty_tick = (last_dirty_sync_.time_since_epoch().count() == 0) ||
-                   (elapsed_ms >= update_delay_ms_);
+  bool content_dirty = false;
+  if (map_ != nullptr) {
+    const uint64_t map_id = map_->getInstanceId();
+    const uint64_t client_key = makeClientKey(client_data_);
+    if (map_id != last_rendered_map_id_) {
+      content_dirty = true;
+    } else if (client_key != last_rendered_client_key_) {
+      content_dirty = true;
+      view_dirty_ = true;
+    } else {
+      const int16_t clamped_floor = std::clamp<int16_t>(
+          viewport_.floor, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR);
+      const Core::FloorVisibilityRange range =
+          Core::FloorIterator::calculateRangeWithToggle(
+              clamped_floor, show_all_floors_, floor_visibility_mode_);
+      for (int z = range.start_z; z >= clamped_floor; --z) {
+        if (map_->getFloorContentVersion(static_cast<int16_t>(z)) !=
+            last_rendered_floor_versions_[static_cast<size_t>(z)]) {
+          content_dirty = true;
+          break;
+        }
+      }
+    }
+  }
 
-  if (!view_dirty_ && !out_dirty_tick) {
+  if (!view_dirty_ && !content_dirty) {
     return false;
   }
-  if (out_dirty_tick) {
-    last_dirty_sync_ = now;
+  if (view_dirty_) {
+    out_allow_dirty_refresh = true;
+    return true;
   }
+
+  const auto now = std::chrono::steady_clock::now();
+  const bool delay_elapsed =
+      (update_delay_ms_ <= 0) || !last_dirty_sync_.has_value() ||
+      (std::chrono::duration_cast<std::chrono::milliseconds>(
+           now - *last_dirty_sync_)
+           .count() >= update_delay_ms_);
+  if (!delay_elapsed) {
+    return false;
+  }
+  out_allow_dirty_refresh = true;
   return true;
 }
 
@@ -579,15 +664,33 @@ bool MinimapRenderer::renderViewTo(GpuFrameContext &frame_ctx,
   }
   GpuStagingRing *ring =
       frame_ctx.stagingRing() ? frame_ctx.stagingRing() : staging_;
+  bool complete = false;
   return ring != nullptr &&
          renderIntoTarget(frame_ctx.commandBuffer(), *ring, target, view_width,
-                          view_height, params);
+                          view_height, params, true, complete) &&
+         complete;
+}
+
+void MinimapRenderer::evictStaleClientCaches() {
+  if (map_ == nullptr) {
+    return;
+  }
+  const uint64_t map_id = map_->getInstanceId();
+  const uint64_t client_key = makeClientKey(client_data_);
+  if (last_rendered_map_id_ == map_id &&
+      client_key != last_rendered_client_key_) {
+    page_cache_.evictMap(map_id);
+    overview_cache_.evictMap(map_id);
+    last_rendered_client_key_ = client_key;
+    last_rendered_floor_versions_.fill(0u);
+    view_dirty_ = true;
+  }
 }
 
 void MinimapRenderer::update(GpuFrameContext &frame_ctx, int view_width,
                              int view_height) {
-  bool dirty_tick = false;
-  if (!evaluateUpdateSchedule(view_width, view_height, dirty_tick)) {
+  bool allow_dirty_refresh = false;
+  if (!evaluateUpdateSchedule(view_width, view_height, allow_dirty_refresh)) {
     return;
   }
   if (frame_ctx.activeSwapchainRenderPass() != nullptr) {
@@ -597,26 +700,43 @@ void MinimapRenderer::update(GpuFrameContext &frame_ctx, int view_width,
   }
   GpuStagingRing *ring =
       frame_ctx.stagingRing() ? frame_ctx.stagingRing() : staging_;
-  if (ring != nullptr &&
-      renderIntoTarget(frame_ctx.commandBuffer(), *ring, render_target_,
-                       view_width_, view_height_,
-                       makeDefaultParams(dirty_tick))) {
+  if (ring == nullptr) {
+    return;
+  }
+  evictStaleClientCaches();
+  bool complete = false;
+  if (renderIntoTarget(frame_ctx.commandBuffer(), *ring, render_target_,
+                       viewport_.view_width, viewport_.view_height,
+                       makeDefaultParams(allow_dirty_refresh), true,
+                       complete) &&
+      complete) {
     view_dirty_ = false;
+    last_dirty_sync_ = std::chrono::steady_clock::now();
+    if (allow_dirty_refresh) {
+      recordRenderedVersions();
+    }
   }
 }
 
 bool MinimapRenderer::captureCleanRgba(std::vector<uint8_t> &out_rgba,
                                        int &out_w, int &out_h) {
-  if (view_width_ <= 0 || view_height_ <= 0 || !isInitialized()) {
+  if (viewport_.view_width <= 0 || viewport_.view_height <= 0 ||
+      !isInitialized()) {
     return false;
   }
-  last_dirty_sync_ = std::chrono::steady_clock::now();
-  if (!renderIntoTargetStandalone(render_target_, view_width_, view_height_,
-                                  makeDefaultParams(true)) ||
+  evictStaleClientCaches();
+  bool complete = false;
+  if (!renderIntoTargetStandalone(render_target_, viewport_.view_width,
+                                  viewport_.view_height,
+                                  makeDefaultParams(true), complete) ||
       !render_target_.isValid()) {
     return false;
   }
-  view_dirty_ = false;
+  if (complete) {
+    view_dirty_ = false;
+    last_dirty_sync_ = std::chrono::steady_clock::now();
+    recordRenderedVersions();
+  }
 
   out_w = render_target_.getWidth();
   out_h = render_target_.getHeight();
@@ -625,22 +745,42 @@ bool MinimapRenderer::captureCleanRgba(std::vector<uint8_t> &out_rgba,
       static_cast<uint32_t>(out_h), out_rgba);
 }
 
+void MinimapRenderer::forgetMap(const Domain::ChunkedMap *map) {
+  if (map) {
+    forgetMap(map->getInstanceId());
+  }
+}
+
 void MinimapRenderer::forgetMap(uint64_t map_key) {
   page_cache_.evictMap(map_key);
   overview_cache_.evictMap(map_key);
+  if (last_rendered_map_id_ == map_key) {
+    last_rendered_map_id_ = 0u;
+    last_rendered_client_key_ = 0u;
+    last_rendered_floor_versions_.fill(0u);
+    view_dirty_ = true;
+  }
 }
 
 void MinimapRenderer::releaseGpuResources() {
   page_cache_.clear();
   overview_cache_.clear();
   palette_tex_.reset();
+  staged_new_palette_ = false;
   vertex_buffer_.reset();
   vertex_buffer_capacity_ = 0u;
   render_target_.reset();
   vertices_scratch_.clear();
   draws_scratch_.clear();
-  view_width_ = 0;
-  view_height_ = 0;
+  pending_tex_uploads_.clear();
+  staged_vb_transfer_ = nullptr;
+  staged_vb_offset_ = 0u;
+  staged_vb_bytes_ = 0u;
+  // Preserve logical viewport dimensions across shutdown()/initialize().
+  last_dirty_sync_.reset();
+  last_rendered_map_id_ = 0u;
+  last_rendered_client_key_ = 0u;
+  last_rendered_floor_versions_.fill(0u);
   view_dirty_ = true;
 }
 
