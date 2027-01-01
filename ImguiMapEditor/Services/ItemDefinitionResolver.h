@@ -81,6 +81,7 @@ public:
       Domain::ItemDefPrecedence precedence = Domain::ItemDefPrecedence::DatOnly);
 
   static void normalizeResolvedItemTypes(std::vector<Domain::ItemType> &items);
+  static void normalizeResolvedItemType(Domain::ItemType &item);
 
   static void mergeXmlOverride(Domain::ItemType &item,
                                const IO::XmlItemFragment &xml,
@@ -92,7 +93,6 @@ private:
   static Domain::ItemType
   createDatOwnedItem(const IO::DatItemFragment &dat,
                      Domain::ItemDefPrecedence precedence);
-  static void normalizeResolvedItemType(Domain::ItemType &item);
 };
 
 } // namespace MapEditor::Services

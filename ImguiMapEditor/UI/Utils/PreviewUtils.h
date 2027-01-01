@@ -67,14 +67,14 @@ struct CreaturePreviewOptions {
 // Retrieves a preview texture and size for a creature by name.
 // Kind lookup is strict for Monster/Npc and kind-agnostic only for Any.
 [[nodiscard]] CreaturePreviewResult
-GetCreaturePreview(Services::ClientDataService &clientData,
+GetCreaturePreview(const Services::ClientDataService &clientData,
                    Services::SpriteManager &spriteManager,
                    std::string_view name,
                    CreaturePreviewOptions options = {});
 
 // Retrieves a preview texture and size for a creature by outfit.
 [[nodiscard]] CreaturePreviewResult
-GetCreaturePreview(Services::ClientDataService &clientData,
+GetCreaturePreview(const Services::ClientDataService &clientData,
                    Services::SpriteManager &spriteManager,
                    const Domain::Outfit &outfit,
                    CreaturePreviewOptions options = {});

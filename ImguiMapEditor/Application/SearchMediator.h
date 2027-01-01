@@ -32,7 +32,7 @@ public:
   void onTabChanged(const AppLogic::EditorSession *session);
 
   void onSessionBound(const Core::IEditorSessionView *session,
-                      Services::ClientDataService *client_data);
+                      const Services::ClientDataService *client_data);
 
   void onClientUnloaded();
 

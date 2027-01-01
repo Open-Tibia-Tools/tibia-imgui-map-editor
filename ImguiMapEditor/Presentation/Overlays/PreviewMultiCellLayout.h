@@ -56,7 +56,7 @@ struct PreviewItemPatternOptions {
 [[nodiscard]] inline PreviewItemPatternLayout resolvePreviewItemPatternLayout(
     const Services::Preview::PreviewItemData &item,
     const Domain::ItemType &itemType, const Domain::Position &worldPos,
-    const Domain::ChunkedMap *map, Services::ClientDataService *clientData,
+    const Domain::ChunkedMap *map, const Services::ClientDataService *clientData,
     const Rendering::AnimationTicks *animTicks,
     const PreviewItemPatternOptions &options = {}) {
   PreviewItemPatternLayout layout;

@@ -76,17 +76,18 @@ Clock::time_point msPoint(int64_t ms) {
 
 void initCatalog(ClientDataService &cd) {
   cd.setDataSource(ItemDataSource::OTB);
+  std::vector<ItemType> items;
   auto add = [&](uint32_t sid, ItemGroup grp, ItemFlag flags = ItemFlag::None) {
     ItemType t;
     t.server_id = sid; t.client_id = sid; t.group = grp; t.flags = flags;
-    cd.getItemTypes().push_back(std::move(t));
+    items.push_back(std::move(t));
   };
   for (uint32_t id : {100u, 101u, 102u, 103u, 104u}) add(id, ItemGroup::Ground);
   add(200, ItemGroup::None, ItemFlag::Moveable);
   add(201, ItemGroup::None, ItemFlag::Unpassable);
   add(204, ItemGroup::Deprecated);
   for (uint32_t bid = 500; bid <= 513; ++bid) add(bid, ItemGroup::None, ItemFlag::AlwaysOnBottom);
-  cd.rebuildItemIndexes();
+  cd.setItems(std::move(items));
 }
 
 Tile *putGround(ChunkedMap &map, const ClientDataService &cd, Position pos, uint16_t id = 100u) {

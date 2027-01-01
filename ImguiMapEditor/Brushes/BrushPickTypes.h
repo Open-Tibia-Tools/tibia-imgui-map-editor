@@ -34,7 +34,7 @@ enum class BrushPickMode : uint8_t {
 };
 
 struct ResolvedBrushSelection {
-  IBrush *brush = nullptr;
+  const IBrush *brush = nullptr;
   BrushPickMode mode = BrushPickMode::Smart;
   std::string displayName;
   int variation = 0;

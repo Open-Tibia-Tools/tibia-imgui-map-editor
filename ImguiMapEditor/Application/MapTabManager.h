@@ -29,7 +29,7 @@ public:
   ~MapTabManager() override;
 
   // Set client data service for session creation
-  void setClientData(Services::ClientDataService *client_data) {
+  void setClientData(const Services::ClientDataService *client_data) {
     client_data_ = client_data;
   }
 
@@ -161,7 +161,7 @@ private:
   SessionTilesMutatedCallback on_session_tiles_mutated_;
   SessionFormatProfileChangedCallback on_session_format_profile_changed_;
   SessionMapBoundsChangedCallback on_session_map_bounds_changed_;
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   Rendering::RenderingManager *rendering_manager_ = nullptr;
   EditorSession::SessionID next_session_id_ = 1;
   uint32_t next_unnamed_number_ = 1;

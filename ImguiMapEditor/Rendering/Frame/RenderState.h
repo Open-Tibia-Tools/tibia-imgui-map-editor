@@ -37,7 +37,7 @@ class GpuPipelineCache;
  */
 class RenderState {
 public:
-  explicit RenderState(Services::ClientDataService *client_data = nullptr);
+  explicit RenderState(const Services::ClientDataService *client_data = nullptr);
   ~RenderState();
 
   // Non-copyable, movable

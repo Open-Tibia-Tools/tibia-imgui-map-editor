@@ -9,7 +9,7 @@ namespace MapEditor {
 namespace Rendering {
 
 GroundRenderer::GroundRenderer(ItemRenderer &item_renderer,
-                               Services::ClientDataService *client_data)
+                               const Services::ClientDataService *client_data)
     : item_renderer_(item_renderer), client_data_(client_data) {}
 
 bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,

@@ -102,7 +102,6 @@ void addWidgetCatalogItems(PropertiesTestFixture &fx) {
   });
   add(35973, "podium of renown",
       [](ItemType &t) { t.item_type = ItemTypeEnum::Podium; });
-  fx.cd.rebuildItemIndexes();
 }
 
 void testItemCreatureSpawnWidgetsAndSectionLayout() {

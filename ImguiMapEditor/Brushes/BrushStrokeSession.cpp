@@ -36,7 +36,7 @@ BrushStrokeSession::BrushStrokeSession(
 
 void BrushStrokeSession::bindContext(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *historyManager,
-    Domain::IClientDataProvider *clientData, uint64_t sessionId) noexcept {
+    const Domain::IClientDataProvider *clientData, uint64_t sessionId) noexcept {
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;

@@ -7,6 +7,7 @@
 #include "IO/Loader/SourceFragments.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Tile/TileIndicatorEmitter.h"
+#include "Services/ClientCreatureRegistry.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/ConfigTomlAccess.h"
@@ -16,6 +17,7 @@
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "Tests/TestEntry.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <iostream>
@@ -483,15 +485,50 @@ void testClientCreatureRegistryDelegation() {
   cd.registerOutfitData(citizen);
   cd.registerOutfitData(ratOutfit);
   require(cd.getOutfitCount() == 2u && cd.getOutfitData(21u) != nullptr &&
-              cd.getOutfits().contains(uint16_t{21u}),
-          "registerOutfitData must index outfits in flat and map views");
+              cd.getOutfits().size() == 2u &&
+              std::ranges::any_of(cd.getOutfits(),
+                                  [](const IO::ClientItem &o) {
+                                    return o.id == 21u;
+                                  }),
+          "registerOutfitData must index outfits in flat and vector views");
 
   citizen.name = "CitizenUpdated";
   cd.registerOutfitData(citizen);
   require(cd.getOutfitCount() == 2u &&
               cd.getOutfitData(citizen.id)->name == "CitizenUpdated" &&
-              cd.getOutfits().at(static_cast<uint16_t>(citizen.id)).name == "CitizenUpdated",
+              cd.getOutfits().size() == 2u &&
+              std::ranges::any_of(cd.getOutfits(),
+                                  [&](const IO::ClientItem &o) {
+                                    return o.id == citizen.id &&
+                                           o.name == "CitizenUpdated";
+                                  }),
           "Re-registering an existing outfit ID must update in place without duplicates");
+
+  Services::ClientCreatureRegistry directRegistry;
+  IO::ClientItem oldOutfit{};
+  oldOutfit.id = 21u;
+  oldOutfit.name = "Old";
+  IO::ClientItem newOutfit{};
+  newOutfit.id = 21u;
+  newOutfit.name = "New";
+  IO::ClientItem highOutfit{};
+  highOutfit.id = 70000u;
+  highOutfit.name = "High";
+  directRegistry.setOutfits({oldOutfit, newOutfit, highOutfit});
+  require(directRegistry.getOutfits().size() == 2u &&
+              directRegistry.getOutfitData(21u) != nullptr &&
+              directRegistry.getOutfitData(21u)->name == "New" &&
+              directRegistry.getOutfitData(70000u) != nullptr &&
+              directRegistry.getOutfitData(70000u)->name == "High" &&
+              std::ranges::any_of(directRegistry.getOutfits(),
+                                  [](const IO::ClientItem &o) {
+                                    return o.id == 21u && o.name == "New";
+                                  }) &&
+              std::ranges::any_of(directRegistry.getOutfits(),
+                                  [](const IO::ClientItem &o) {
+                                    return o.id == 70000u && o.name == "High";
+                                  }),
+          "ClientCreatureRegistry::setOutfits must deduplicate last-wins and preserve overflow IDs");
 
   Domain::CreatureType ratDef;
   ratDef.name = "Rat";

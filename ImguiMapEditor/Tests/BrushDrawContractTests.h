@@ -21,6 +21,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace BrushDrawContractTests {
 
@@ -35,6 +36,7 @@ inline void testRemainingEightBrushBoolDrawUndraw() {
   using namespace MapEditor::Domain;
 
   MapEditor::Services::ClientDataService cd;
+  std::vector<ItemType> items;
   auto addType = [&](uint16_t sid, ItemGroup grp,
                      ItemFlag flags = ItemFlag::None) {
     ItemType t{};
@@ -42,7 +44,7 @@ inline void testRemainingEightBrushBoolDrawUndraw() {
     t.client_id = sid;
     t.group = grp;
     t.flags = flags;
-    cd.getItemTypes().push_back(std::move(t));
+    items.push_back(std::move(t));
   };
   addType(100, ItemGroup::Ground);
   addType(105, ItemGroup::Ground);
@@ -55,7 +57,7 @@ inline void testRemainingEightBrushBoolDrawUndraw() {
   addType(1551, ItemGroup::None, ItemFlag::AlwaysOnBottom);
   addType(1552, ItemGroup::None, ItemFlag::AlwaysOnBottom);
   addType(1553, ItemGroup::None, ItemFlag::AlwaysOnBottom);
-  cd.rebuildItemIndexes();
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);

@@ -57,7 +57,7 @@ class IMapBrushFeedbackCoordinator {
 public:
   struct Context {
     const Domain::SelectionSettings *selection_settings = nullptr;
-    Services::ClientDataService *client_data = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     Services::ViewSettings *view_settings = nullptr;
     Brushes::BrushSystem *brush_system = nullptr;

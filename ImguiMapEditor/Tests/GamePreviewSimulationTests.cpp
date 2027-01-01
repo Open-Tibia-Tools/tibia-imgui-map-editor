@@ -287,8 +287,7 @@ void testTraversalAndRmbAndSimulator() {
   shovel_hole_open.decayTo = 468; shovel_hole_open.decay_target_known = true;
 
   Services::ClientDataService nav_cd;
-  nav_cd.getItemTypes() = {ground, shovel_hole, shovel_hole_open, ladder, grate, rope_id};
-  nav_cd.rebuildItemIndexes();
+  nav_cd.setItems({ground, shovel_hole, shovel_hole_open, ladder, grate, rope_id});
   Domain::PreviewInteractionConfig nav_cfg;
   nav_cfg.server_ids.up_ladders = {1386};
   nav_cfg.server_ids.down_uses = {430};
@@ -478,8 +477,7 @@ void testTraversalAndRmbAndSimulator() {
   d_open.server_id = 1220; d_open.group = Domain::ItemGroup::Door; d_open.item_type = Domain::ItemTypeEnum::Door;
   d_fb_closed.server_id = 1300; d_fb_closed.group = Domain::ItemGroup::Door; d_fb_closed.item_type = Domain::ItemTypeEnum::Door; d_fb_closed.flags = Domain::ItemFlag::Unpassable;
   d_fb_open.server_id = 1302; d_fb_open.group = Domain::ItemGroup::Door; d_fb_open.item_type = Domain::ItemTypeEnum::Door;
-  cd.getItemTypes() = {d_closed, d_open, d_fb_closed, d_fb_open};
-  cd.rebuildItemIndexes();
+  cd.setItems({d_closed, d_open, d_fb_closed, d_fb_open});
   cd.registerDoorTogglePair(1209, 1220);
   require(cd.resolveToggledDoorId(1209) == 1220 && cd.resolveToggledDoorId(1220) == 1209, "Door map lookup");
   require(cd.resolveToggledDoorId(1300) == 1302 && cd.resolveToggledDoorId(1302) == 1300, "Door +-1/+-2 fallback");
@@ -505,12 +503,9 @@ void testTraversalAndRmbAndSimulator() {
   hole_s_open.server_id = 294; hole_s_open.name = "pitfall"; hole_s_open.floor_change_down = true; hole_s_open.decayTo = 293; hole_s_open.decay_target_known = true;
   unpaired_door.server_id = 9100; unpaired_door.group = Domain::ItemGroup::Door; unpaired_door.item_type = Domain::ItemTypeEnum::Door;
   unpaired_door.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
-  cd.getItemTypes().push_back(hole_g_closed);
-  cd.getItemTypes().push_back(hole_g_open);
-  cd.getItemTypes().push_back(hole_s_closed);
-  cd.getItemTypes().push_back(hole_s_open);
-  cd.getItemTypes().push_back(unpaired_door);
-  cd.rebuildItemIndexes();
+  cd.setItems({d_closed, d_open, d_fb_closed, d_fb_open,
+               hole_g_closed, hole_g_open, hole_s_closed, hole_s_open,
+               unpaired_door});
   require(cd.getPreviewInteractions().resolveOpenedHole(468) == 469 &&
               cd.getPreviewInteractions().resolveOpenedHole(293) == 294 &&
               cd.getPreviewInteractions().resolveOpenedHole(9999) == 0,

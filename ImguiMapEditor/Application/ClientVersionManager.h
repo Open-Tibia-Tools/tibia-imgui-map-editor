@@ -53,7 +53,11 @@ public:
   }
 
   // Accessors (non-owning pointers for external use)
-  Services::ClientDataService *getClientData() const {
+  [[nodiscard]] const Services::ClientDataService *
+  getClientData() const noexcept {
+    return client_data_.get();
+  }
+  [[nodiscard]] Services::ClientDataService *getMutableClientData() noexcept {
     return client_data_.get();
   }
   Services::SpriteManager *getSpriteManager() const {

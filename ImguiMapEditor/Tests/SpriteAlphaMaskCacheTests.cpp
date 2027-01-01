@@ -405,7 +405,9 @@ void testHoverContourOcclusion() {
   addDef(1000, 300);
   addDef(1001, 301);
   addDef(1002, 302);
-  client_data.getMutableItemDefinitionStore().setItems(std::move(defs));
+  defs[2].draw_offset_x = 24;
+  defs[2].draw_offset_y = 12;
+  client_data.setItems(std::move(defs));
 
   ChunkedMap map;
   map.createNew(32, 32, 1098);
@@ -417,8 +419,6 @@ void testHoverContourOcclusion() {
   // Front neighbor SE tile (11,11,7): draw_offset (24,12) places sprite at (8,20)..(23,35)
   // covering only the bottom strip (y>=20) of hit [8..23]x[8..23].
   auto *se = map.getOrCreateTile(Position(11, 11, 7));
-  client_data.getItemTypes()[2].draw_offset_x = 24;
-  client_data.getItemTypes()[2].draw_offset_y = 12;
   se->addItem(std::make_unique<Item>(1002));
 
   HoverTargetInfo hit{SelectionEntry::forItem(p, 0, 1000), {0, 0}, {32, 32}};

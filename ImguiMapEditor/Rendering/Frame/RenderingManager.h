@@ -88,7 +88,7 @@ public:
    * Ensures rendering components are created in the rendering layer.
    */
   std::unique_ptr<MapRenderer>
-  createRenderer(Services::ClientDataService *client_data,
+  createRenderer(const Services::ClientDataService *client_data,
                  Services::SpriteManager *sprite_manager);
 
   void setRenderer(std::unique_ptr<MapRenderer> renderer,
@@ -114,7 +114,7 @@ public:
   using SessionID = Core::SessionID;
 
   RenderState *createRenderState(SessionID session_id,
-                                 Services::ClientDataService *client_data);
+                                 const Services::ClientDataService *client_data);
   void destroyRenderState(SessionID session_id);
   RenderState *getRenderState(SessionID session_id) const;
   void invalidateTiles(SessionID session_id,

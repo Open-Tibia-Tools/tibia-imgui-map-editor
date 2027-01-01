@@ -348,8 +348,7 @@ void testMinimapRendererAndParity() {
     item_red.server_id = 500;
     item_red.group = Domain::ItemGroup::Ground;
     item_red.minimap_color = 180;
-    client_data.getMutableItemDefinitionStore().setItems({item_red});
-    client_data.rebuildItemIndexes();
+    client_data.setItems({item_red});
 
     Domain::ChunkedMap catalog_map;
     catalog_map.getOrCreateTile(16, 16, 7)->setGround(
@@ -368,8 +367,7 @@ void testMinimapRendererAndParity() {
 
     Domain::ItemType item_green = item_red;
     item_green.minimap_color = 30;
-    client_data.getMutableItemDefinitionStore().setItems({item_green});
-    client_data.rebuildItemIndexes();
+    client_data.setItems({item_green});
     runUpdate();
     require(Rendering::GpuReadback::downloadTextureRgba(
                 ctx.device(), renderer.getTexture(), 64u, 64u, stroke_rgba),
@@ -380,8 +378,7 @@ void testMinimapRendererAndParity() {
     const size_t pages_before_capture = renderer.getCachedPageCount();
     Domain::ItemType item_blue = item_red;
     item_blue.minimap_color = 5;
-    client_data.getMutableItemDefinitionStore().setItems({item_blue});
-    client_data.rebuildItemIndexes();
+    client_data.setItems({item_blue});
     require(renderer.captureCleanRgba(rgba, w, h),
             "captureCleanRgba after catalog reload failed");
     checkPixelRgb(rgba, w, 32, 32, br, bg, bb, 1,

@@ -72,13 +72,14 @@ void writeTextFile(const fs::path &path, std::string_view content) {
 void initCatalog(ClientDataService &cd,
                  ItemDataSource source = ItemDataSource::OTB) {
   cd.setDataSource(source);
+  std::vector<ItemType> items;
   auto add = [&](uint16_t id, ItemGroup group, ItemTypeEnum itype = ItemTypeEnum::None) {
     ItemType t;
     t.server_id = id;
     t.client_id = id;
     t.group = group;
     t.item_type = itype;
-    cd.getItemTypes().push_back(std::move(t));
+    items.push_back(std::move(t));
   };
   add(100, ItemGroup::Ground);
   add(101, ItemGroup::Ground);
@@ -86,7 +87,7 @@ void initCatalog(ClientDataService &cd,
   add(300, ItemGroup::Teleport, ItemTypeEnum::Teleport);
   add(400, ItemGroup::Fluid);
   add(500, ItemGroup::Ground); // Legacy stacked ground border item
-  cd.rebuildItemIndexes();
+  cd.setItems(std::move(items));
 }
 
 Tile *putGround(ChunkedMap &map, const ClientDataService &cd,

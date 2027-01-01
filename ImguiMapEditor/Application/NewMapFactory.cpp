@@ -133,7 +133,7 @@ MapLoadingResult NewMapFactory::createForClientIndex(
 
 MapLoadingResult NewMapFactory::createWithExistingClientData(
     const Domain::NewMapConfig &config,
-    Services::ClientDataService *existing_client_data,
+    const Services::ClientDataService *existing_client_data,
     Services::SpriteManager *existing_sprite_manager) const {
   MapLoadingResult result;
 

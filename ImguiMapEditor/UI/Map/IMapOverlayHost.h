@@ -101,7 +101,7 @@ struct WorldOverlayRequest {
   ImDrawList *drawList = nullptr;
   const Domain::ICoordinateTransformer *camera = nullptr;
   Domain::ChunkedMap *map = nullptr;
-  Services::ClientDataService *clientData = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   Rendering::OverlaySpriteCache *overlaySpriteCache = nullptr;
   const Services::ViewSettings *viewSettings = nullptr;
@@ -119,7 +119,7 @@ struct WorldOverlayRequest {
 
 struct PreviewOverlayRequest {
   ImDrawList *drawList = nullptr;
-  Services::ClientDataService *clientData = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   Rendering::OverlaySpriteCache *spriteCache = nullptr;
   const std::vector<Services::Preview::PreviewTileData> *tiles = nullptr;

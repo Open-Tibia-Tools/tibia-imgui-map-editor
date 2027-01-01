@@ -64,7 +64,7 @@ ResolvedBrushPreview resolveItemTypePreview(
 
 ResolvedBrushPreview resolveServerItemPreview(
     const Brushes::IBrush &brush, uint32_t itemId,
-    Services::ClientDataService *clientData,
+    const Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager, bool animate, int64_t elapsed_ms) {
   if (!clientData || !spriteManager || itemId == 0) {
     return {.fallbackLabel = fallbackLabelForBrush(brush)};
@@ -147,7 +147,7 @@ ResolveBrushDisplayServerId(const Brushes::IBrush *brush,
 }
 
 ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
-                                         Services::ClientDataService *clientData,
+                                         const Services::ClientDataService *clientData,
                                          Services::SpriteManager *spriteManager,
                                          bool animate, int64_t elapsed_ms) {
   if (!brush) {

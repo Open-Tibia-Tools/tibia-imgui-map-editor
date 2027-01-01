@@ -48,6 +48,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1009,6 +1010,7 @@ void testReplaceRuleSetPersistenceFailureSurfacesFeedback() {
 }
 
 void testItemDefinitionStoreEnsureMetaItemPointerStability() {
+  static_assert(std::is_nothrow_destructible_v<Domain::ItemDefinitionStore>);
   Domain::ItemDefinitionStore store;
   std::vector<Domain::ItemType> items;
   items.reserve(2u);
@@ -1031,7 +1033,7 @@ void testItemDefinitionStoreEnsureMetaItemPointerStability() {
   for (uint16_t meta_id = 80u; meta_id <= 89u; ++meta_id) {
     store.ensureMetaItem(meta_id);
   }
-  require(store.getItemTypes().size() == 12u,
+  require(store.getItemCount() == 12u && store.getItemTypes().size() == 12u,
           "Unsealed ensureMetaItem must append directly into items_");
   for (uint16_t meta_id = 80u; meta_id <= 89u; ++meta_id) {
     const Domain::ItemType *m = store.getItemTypeByServerId(meta_id);
@@ -1047,31 +1049,60 @@ void testItemDefinitionStoreEnsureMetaItemPointerStability() {
     require(in_vec, "getItemTypes() must include every <metaitem>");
   }
 
-  store.getItemTypes().shrink_to_fit();
-  store.rebuildIndexes();
   store.sealCatalog();
   require(store.isCatalogSealed(), "isCatalogSealed() must be true after sealCatalog()");
 
   const Domain::ItemType *ptr_before = store.getItemTypeByServerId(100u);
-  const size_t size_before = std::as_const(store).getItemTypes().size();
+  const size_t size_before = store.getItemTypes().size();
+  require(store.getItemCount() == size_before,
+          "getItemCount() must match const getItemTypes().size()");
   require(ptr_before != nullptr, "Item 100 must exist after sealCatalog()");
 
-  // Sealed: mutable getItemTypes() must throw, and ensureMetaItem must refuse reallocation.
-  bool mutable_threw = false;
-  try {
-    (void)store.getItemTypes();
-  } catch (const std::logic_error &) {
-    mutable_threw = true;
-  }
-  require(mutable_threw,
-          "Sealed catalog must refuse mutable getItemTypes() access");
+  // Sealed: EVERY mutator must uniformly throw std::logic_error without altering state.
+  auto expectSealedThrow = [](auto &&fn, const char *op) {
+    bool threw = false;
+    try {
+      fn();
+    } catch (const std::logic_error &) {
+      threw = true;
+    }
+    require(threw, std::string("Sealed catalog must throw std::logic_error on ") + op);
+  };
+
+  Domain::ItemType extra;
+  extra.server_id = 95u;
+  extra.client_id = 95u;
+  expectSealedThrow([&] { store.upsertItem(extra); }, "upsertItem");
   for (uint16_t meta_id = 90u; meta_id <= 99u; ++meta_id) {
-    store.ensureMetaItem(meta_id);
+    expectSealedThrow([&] { store.ensureMetaItem(meta_id); }, "ensureMetaItem");
   }
-  require(std::as_const(store).getItemTypes().size() == size_before,
-          "Sealed catalog must refuse adding new meta items");
-  require(store.getItemTypeByServerId(90u) == nullptr,
-          "Refused meta item must not be indexed");
+  expectSealedThrow(
+      [&] {
+        (void)store.updateItemByServerId(
+            100u, [](Domain::ItemType &it) { it.name = "mutated"; });
+      },
+      "updateItemByServerId");
+  expectSealedThrow(
+      [&] { store.forEachItemMutable([](Domain::ItemType &) {}); },
+      "forEachItemMutable");
+  expectSealedThrow(
+      [&] { store.mutateBatch([](auto &) {}); }, "mutateBatch");
+  expectSealedThrow([&] { store.clearBorderBindings(); }, "clearBorderBindings");
+  expectSealedThrow(
+      [&] { store.setRegisteredBorder(100u, true); }, "setRegisteredBorder");
+  expectSealedThrow(
+      [&] { store.setOptionalBorder(100u, true); }, "setOptionalBorder");
+  expectSealedThrow(
+      [&] { store.setBorderBaseGroundId(100u, 100u); }, "setBorderBaseGroundId");
+  expectSealedThrow(
+      [&] { store.markBorderBindingsApplied(); }, "markBorderBindingsApplied");
+
+  require(store.getItemCount() == size_before &&
+              store.getItemTypes().size() == size_before,
+          "Sealed catalog must refuse adding new items");
+  require(store.getItemTypeByServerId(90u) == nullptr &&
+              store.getItemTypeByServerId(95u) == nullptr,
+          "Refused items must not be indexed");
   const Domain::ItemType *ptr_after = store.getItemTypeByServerId(100u);
   require(ptr_after == ptr_before && ptr_before->server_id == 100u &&
               !ptr_before->sprite_ids.empty() && ptr_before->sprite_ids[0] == 42u,
@@ -1079,7 +1110,130 @@ void testItemDefinitionStoreEnsureMetaItemPointerStability() {
 
   store.clear();
   require(!store.isCatalogSealed(), "clear() must reset catalog_sealed_");
-  std::cout << "[PASS] ItemDefinitionStore sealCatalog & ensureMetaItem parity\n";
+
+  // Verify mutateBatch restores server_id on violation and rebuilds client_id index.
+  {
+    Domain::ItemType a;
+    a.server_id = 100u;
+    a.client_id = 500u;
+    Domain::ItemType b;
+    b.server_id = 200u;
+    b.client_id = 600u;
+    store.setItems({a, b});
+
+    bool bad_sid_threw = false;
+    try {
+      store.mutateBatch([](auto &editor) {
+        (void)editor.updateByServerId(
+            100u, [](Domain::ItemType &it) { it.server_id = 999u; });
+      });
+    } catch (const std::logic_error &) {
+      bad_sid_threw = true;
+    }
+    require(bad_sid_threw,
+            "mutateBatch must throw std::logic_error if server_id is modified");
+    const Domain::ItemType *restored = store.getItemTypeByServerId(100u);
+    require(restored != nullptr && restored->server_id == 100u &&
+                store.getItemTypeByServerId(999u) == nullptr,
+            "mutateBatch must restore original server_id on violation");
+
+    bool found_in_batch = false;
+    store.mutateBatch([&](auto &editor) {
+      require(editor.updateByServerId(
+                  100u, [](Domain::ItemType &it) { it.client_id = 777u; }),
+              "Expected item 100 in mutateBatch");
+      const auto matches = editor.findAllByClientId(777u);
+      found_in_batch = (matches.size() == 1u && matches[0] == 100u);
+    });
+    require(found_in_batch,
+            "BatchEditor::findAllByClientId must observe updated client_id inside batch");
+    const Domain::ItemType *remapped = store.getItemTypeByClientId(777u);
+    require(remapped != nullptr && remapped->server_id == 100u &&
+                store.getItemTypeByClientId(500u) == nullptr &&
+                store.getMaxClientId() == 777u,
+            "mutateBatch must rebuild client_id index and max_client_id on exit");
+
+    // Verify exception-unwind rebuild across all three mutators when a
+    // callback mutates both client_id and server_id (triggering
+    // std::logic_error while client_id_dirty == true).
+    auto checkUnwindRebuild = [&](const char *op_name, auto &&mutator,
+                                  uint32_t prev_cid, uint32_t new_cid,
+                                  uint32_t bad_sid) {
+      bool threw = false;
+      try {
+        mutator();
+      } catch (const std::logic_error &) {
+        threw = true;
+      }
+      require(threw,
+              std::string(op_name) +
+                  " must throw std::logic_error when server_id is mutated");
+      const Domain::ItemType *by_sid = store.getItemTypeByServerId(100u);
+      require(by_sid != nullptr && by_sid->server_id == 100u &&
+                  store.getItemTypeByServerId(bad_sid) == nullptr,
+              std::string(op_name) +
+                  " must restore original server_id on unwind");
+      const Domain::ItemType *by_cid = store.getItemTypeByClientId(new_cid);
+      require(by_cid != nullptr && by_cid->server_id == 100u &&
+                  store.getItemTypeByClientId(prev_cid) == nullptr &&
+                  store.getMaxClientId() == new_cid,
+              std::string(op_name) +
+                  " must rebuild client_id index and max_client_id on unwind");
+    };
+
+    checkUnwindRebuild(
+        "updateItemByServerId",
+        [&] {
+          (void)store.updateItemByServerId(100u, [](Domain::ItemType &it) {
+            it.client_id = 811u;
+            it.server_id = 991u;
+          });
+        },
+        777u, 811u, 991u);
+
+    checkUnwindRebuild(
+        "forEachItemMutable",
+        [&] {
+          store.forEachItemMutable([](Domain::ItemType &it) {
+            if (it.server_id == 100u) {
+              it.client_id = 822u;
+              it.server_id = 992u;
+            }
+          });
+        },
+        811u, 822u, 992u);
+
+    checkUnwindRebuild(
+        "mutateBatch",
+        [&] {
+          store.mutateBatch([](auto &editor) {
+            (void)editor.updateByServerId(100u, [](Domain::ItemType &it) {
+              it.client_id = 833u;
+              it.server_id = 993u;
+            });
+          });
+        },
+        822u, 833u, 993u);
+  }
+
+  // Verify ClientDataService::setItems updates delegated max_server_id/hasServerIdSupport/epoch.
+  {
+    Services::ClientDataService cd;
+    require(!cd.hasServerIdSupport() && cd.getMaxServerId() == 0u &&
+                cd.getItemCount() == 0u,
+            "Fresh ClientDataService must report empty delegated metadata");
+    const uint64_t epoch0 = cd.getCatalogEpoch();
+    cd.setItems({t100, t101});
+    require(cd.getItemCount() == 2u && cd.getMaxServerId() == 101u &&
+                cd.getMaxClientId() == 101u && cd.hasServerIdSupport() &&
+                cd.getCatalogEpoch() > epoch0,
+            "ClientDataService::setItems must update delegated IDs, count, and catalogEpoch");
+    cd.sealCatalog();
+    require(cd.getItemDefinitionStore().isCatalogSealed(),
+            "ClientDataService::sealCatalog must seal underlying ItemDefinitionStore");
+  }
+
+  std::cout << "[PASS] ItemDefinitionStore sealCatalog, mutateBatch & ClientDataService parity\n";
 }
 
 void testOperationCoordinatorChainedStartPreservesModalDelay() {

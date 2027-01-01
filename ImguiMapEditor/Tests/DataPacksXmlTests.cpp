@@ -243,7 +243,7 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
       bool mossy2Adjacent = false;
       const auto mossy1Id = brushes.getBrushId(mossy1);
       const auto mossy2Id = brushes.getBrushId(mossy2);
-      for (const auto &ts : tilesets.getAllTilesets()) {
+      for (const auto *ts : tilesets.getAllTilesets()) {
         if (!ts) continue;
         const auto tsBrushIds = ts->getBrushIds();
         for (size_t bi = 0; bi + 1 < tsBrushIds.size(); ++bi) {

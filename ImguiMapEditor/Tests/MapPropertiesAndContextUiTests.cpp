@@ -238,7 +238,6 @@ void testMapContextActionDispatcher() {
   border.flags = ItemFlag::AlwaysOnBottom;
   border.always_on_top_order = 1;
   fx.addItemTypeIfMissing(std::move(border));
-  fx.cd.rebuildItemIndexes();
 
   ChunkedMap map;
   map.createNew(32, 32, 1098);
@@ -475,7 +474,6 @@ void testMapPropertiesFormatWorkflowAndO1Checks() {
   ItemType podium_type{}; podium_type.server_id = podium_type.client_id = 35100;
   podium_type.name = "podium of renown"; podium_type.item_type = ItemTypeEnum::Podium;
   fx.addItemTypeIfMissing(std::move(podium_type));
-  fx.cd.rebuildItemIndexes();
 
   // 1. Sidecar dimming: TFS Unified/TFS Zones vs Canary Split + Canary Zones
   MapPropertyEdit tfs_edit{.server_family = ServerFamily::Tfs,

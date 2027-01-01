@@ -115,7 +115,7 @@ void TilesetService::clear() {
 }
 
 bool TilesetService::loadTilesets(const std::filesystem::path &dataPath,
-                                  ClientDataService *targetClientData) {
+                                  const ClientDataService *targetClientData) {
   // Look for tileset XML files in the data directory
   std::filesystem::path tilesetsPath = dataPath / "tilesets";
 
@@ -126,7 +126,7 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath,
     return false;
   }
 
-  ClientDataService *effectiveClientData =
+  const ClientDataService *effectiveClientData =
       targetClientData ? targetClientData : clientData_;
   // Pass owned tilesetRegistry_ to reader
   ::MapEditor::Brushes::Xml::TilesetXmlReader reader(
@@ -151,7 +151,7 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath,
 
   spdlog::info("[TilesetService] Loaded {} tileset files", loadedCount);
   spdlog::info("[TilesetService] Total tilesets in registry: {}",
-               tilesetRegistry_.getAllTilesets().size());
+               tilesetRegistry_.size());
 
   loaded_ = loadedCount > 0;
   if (loaded_) {

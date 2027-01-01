@@ -590,8 +590,7 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     renamedItems.push_back(makeNamed(450u, "sand"));
     renamedItems.push_back(makeNamed(300u, ""));
     renamedItems.push_back(makeNamed(150u, ""));
-    sortClient.getMutableItemDefinitionStore().setItems(std::move(renamedItems));
-    sortClient.rebuildItemIndexes();
+    sortClient.setItems(std::move(renamedItems));
     requireCheck(sortCache.syncSourceIfNeeded({.clientData = &sortClient,
                                                .populateDisplayMetadata = true}),
                  "sortCache must rebuild when catalogEpoch changes with same item count");
@@ -616,6 +615,9 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
     bc.setBrushRegistry(&brushReg);
     AppLogic::CanvasModeCoordinator mode(bc);
 
+    clientData.sealCatalog();
+    requireCheck(clientData.getItemDefinitionStore().isCatalogSealed(),
+                 "clientData must be sealed before AllItemsPaletteView::renderBody() hover test");
     UI::HardcodedPaletteContext hoverCtx;
     hoverCtx.clientData = &clientData;
     hoverCtx.technicalItems = &techReg;

@@ -25,6 +25,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace TestHarness {
 
@@ -132,6 +133,7 @@ struct CanvasTestHarness {
     using namespace MapEditor::Brushes;
     using namespace MapEditor::Domain;
 
+    std::vector<ItemType> items;
     auto addType = [&](uint16_t sid, ItemGroup grp,
                        ItemFlag flags = ItemFlag::None, uint16_t rotTo = 0) {
       ItemType t;
@@ -140,13 +142,13 @@ struct CanvasTestHarness {
       t.group = grp;
       t.flags = flags;
       t.rotateTo = rotTo;
-      cd.getItemTypes().push_back(std::move(t));
+      items.push_back(std::move(t));
     };
     addType(100, ItemGroup::Ground);
     addType(101, ItemGroup::Ground);
     addType(1650, ItemGroup::None, ItemFlag::Rotatable, 1651);
     addType(1651, ItemGroup::None, ItemFlag::Rotatable, 1650);
-    cd.rebuildItemIndexes();
+    cd.setItems(std::move(items));
 
     reg.setClientDataService(&cd);
     auto g1 = std::make_unique<GroundBrush>("cm_grass", 100, reg);

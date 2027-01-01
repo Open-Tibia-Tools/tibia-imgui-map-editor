@@ -587,7 +587,7 @@ void testIntraContainerUidSwapAndExternalSyncGuard() {
           "clean container must auto-reload external changes without prompt");
 
   ctrl.getItemEditMutable().action_id = 777;
-  t_a->getItem(0)->mutableContainerItems()[0]->setActionId(333);
+  t_a->getItem(0)->getMutableContainerItem(0)->setActionId(333);
   doc.bumpEpoch();
   step();
   require(isModalOpenWithTitle("External Container Changes") &&

@@ -49,7 +49,7 @@ namespace MapEditor::Presentation {
 
 struct PreviewRenderRequest {
   ImDrawList *drawList = nullptr;
-  Services::ClientDataService *clientData = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   Rendering::OverlaySpriteCache *spriteCache = nullptr;
   const std::vector<Services::Preview::PreviewTileData> *tiles = nullptr;

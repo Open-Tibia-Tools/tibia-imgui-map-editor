@@ -111,10 +111,9 @@ void runParityPreviewGlTests(
   wall_dat_south.flags =
       Domain::ItemFlag::AlwaysOnBottom | Domain::ItemFlag::HookSouth;
 
-  cd.getItemTypes() = {ground_t, dep_t, splash_t, wall_no_hook, hang_t,
-                       common_elev, common_top, wall_red, wall_blue,
-                       wall_dat_south};
-  cd.rebuildItemIndexes();
+  cd.setItems({ground_t, dep_t, splash_t, wall_no_hook, hang_t,
+               common_elev, common_top, wall_red, wall_blue,
+               wall_dat_south});
 
   Rendering::SpriteBatch batch;
   require(batch.initialize(ctx.device(), pipelines, staging),

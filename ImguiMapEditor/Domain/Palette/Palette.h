@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -89,8 +90,13 @@ public:
     }
   }
 
-  const std::vector<Tileset::Tileset *> &getTilesets() const {
-    return tilesets_;
+  [[nodiscard]] std::span<Tileset::Tileset *const> getTilesets() noexcept {
+    return {tilesets_.data(), tilesets_.size()};
+  }
+
+  [[nodiscard]] std::span<const Tileset::Tileset *const>
+  getTilesets() const noexcept {
+    return {tilesets_.data(), tilesets_.size()};
   }
 
   /**
@@ -108,7 +114,14 @@ public:
   /**
    * Get tileset by index (for dropdown selection).
    */
-  Tileset::Tileset *getTilesetAt(size_t index) const {
+  [[nodiscard]] Tileset::Tileset *getTilesetAt(size_t index) {
+    if (index < tilesets_.size()) {
+      return tilesets_[index];
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] const Tileset::Tileset *getTilesetAt(size_t index) const {
     if (index < tilesets_.size()) {
       return tilesets_[index];
     }
@@ -118,8 +131,18 @@ public:
   /**
    * Get tileset by name.
    */
-  Tileset::Tileset *getTileset(std::string_view name) const {
+  [[nodiscard]] Tileset::Tileset *getTileset(std::string_view name) {
     for (auto *tileset : tilesets_) {
+      if (Utils::equalsIgnoreCaseAscii(tileset->getName(), name)) {
+        return tileset;
+      }
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] const Tileset::Tileset *
+  getTileset(std::string_view name) const {
+    for (const auto *tileset : tilesets_) {
       if (Utils::equalsIgnoreCaseAscii(tileset->getName(), name)) {
         return tileset;
       }
@@ -152,8 +175,7 @@ private:
     if (!binding.target) {
       return;
     }
-    auto &entries = binding.target->getEntriesMutable();
-    entries.clear();
+    std::vector<Tileset::TilesetEntry> entries;
     std::unordered_set<Core::BrushId> seen_brushes;
     for (const Tileset::Tileset *src : binding.sources) {
       if (!src) {
@@ -170,6 +192,7 @@ private:
         }
       }
     }
+    binding.target->replaceEntries(std::move(entries), /*markDirty=*/false);
   }
 
   std::string name_;
@@ -233,8 +256,20 @@ public:
   /**
    * Get all palettes.
    */
-  std::vector<Palette *> getAllPalettes() const {
+  [[nodiscard]] std::vector<Palette *> getAllPalettes() {
     std::vector<Palette *> result;
+    result.reserve(paletteOrder_.size());
+    for (const auto &name : paletteOrder_) {
+      auto it = palettes_.find(Utils::toLowerAscii(name));
+      if (it != palettes_.end()) {
+        result.push_back(it->second.get());
+      }
+    }
+    return result;
+  }
+
+  [[nodiscard]] std::vector<const Palette *> getAllPalettes() const {
+    std::vector<const Palette *> result;
     result.reserve(paletteOrder_.size());
     for (const auto &name : paletteOrder_) {
       auto it = palettes_.find(Utils::toLowerAscii(name));

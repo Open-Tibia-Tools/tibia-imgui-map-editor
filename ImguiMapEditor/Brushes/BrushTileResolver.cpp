@@ -299,7 +299,7 @@ resolvePreferredItemSmart(const BrushTileResolver::Context &ctx,
       return sel;
     }
   } else if (ctx.registry) {
-    IBrush *owner = resolveNonRawOwnerMut(preferredItem, *ctx.registry);
+    const IBrush *owner = Helpers::resolveNonRawOwner(preferredItem, *ctx.registry);
     if (owner && owner->getType() == BrushType::Ground) {
       return makeSelection(owner, BrushPickMode::Smart);
     }
@@ -338,14 +338,14 @@ BrushCandidateList BrushTileResolver::resolveBrushesFromTile(
   return collectBrushCandidatesFromTile(ctx, tile, mode, preferredItem);
 }
 
-std::vector<IBrush *> BrushTileResolver::resolveGroundBrushesFromTile(
+std::vector<const IBrush *> BrushTileResolver::resolveGroundBrushesFromTile(
     const BrushRegistry *registry, const Domain::Tile &tile,
     const Domain::Item *preferredItem) {
   return TileBrushMatchers::resolveGroundBrushesFromTile(registry, tile,
                                                          preferredItem);
 }
 
-IBrush *BrushTileResolver::resolveRegistryBrushForTile(
+const IBrush *BrushTileResolver::resolveRegistryBrushForTile(
     const BrushRegistry &registry, const Domain::Tile &tile,
     bool includeHouse) {
   return TileBrushMatchers::resolveRegistryBrushForTile(registry, tile,
@@ -408,10 +408,12 @@ BrushTileResolver::resolveBrushFromTile(const Context &ctx,
   for (const auto candidate : {BrushType::Wall, BrushType::WallDecoration,
                                BrushType::Doodad, BrushType::Table,
                                BrushType::Carpet}) {
-    if (auto *brush = findOwnedItemBrushByType(tile, ctx.registry, candidate)) {
+    if (const auto *brush =
+            findOwnedItemBrushByType(tile, ctx.registry, candidate)) {
       return makeSelection(brush, BrushPickMode::Smart);
     }
-    if (auto *brush = findItemBrushByType(tile, ctx.registry, candidate)) {
+    if (const auto *brush =
+            findItemBrushByType(tile, ctx.registry, candidate)) {
       return makeSelection(brush, BrushPickMode::Smart);
     }
   }
@@ -419,7 +421,8 @@ BrushTileResolver::resolveBrushFromTile(const Context &ctx,
     return sel;
   }
   if (ctx.registry) {
-    if (auto *brush = resolveRegistryBrushForTile(*ctx.registry, tile, false)) {
+    if (const auto *brush =
+            resolveRegistryBrushForTile(*ctx.registry, tile, false)) {
       if (brush->getType() == BrushType::Raw) {
         const auto *rawBrush = static_cast<const RawBrush *>(brush);
         return ResolvedBrushSelection{.mode = BrushPickMode::Raw,

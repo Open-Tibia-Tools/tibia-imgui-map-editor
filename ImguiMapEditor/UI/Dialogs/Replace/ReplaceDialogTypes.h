@@ -335,7 +335,7 @@ using ReplaceActionList = std::vector<ReplaceDialogAction>;
 struct ReplaceDialogRenderContext {
   const Services::Replace::RuleModel *rule_model = nullptr;
   const Domain::ItemDefinitionStore *item_store = nullptr;
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Brushes::BrushRegistry *brush_registry = nullptr;

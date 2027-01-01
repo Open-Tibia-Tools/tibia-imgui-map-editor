@@ -28,14 +28,14 @@ class TechnicalItemRegistry;
 namespace UI::Properties {
 
 struct PropertyHeaderContext {
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   const Services::AppSettings *app_settings = nullptr;
 };
 
 struct ItemSlotIconContext {
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
 };

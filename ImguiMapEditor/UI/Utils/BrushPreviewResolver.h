@@ -32,7 +32,7 @@ ResolveBrushDisplayServerId(const Brushes::IBrush *brush,
 
 ResolvedBrushPreview
 ResolveBrushPreview(const Brushes::IBrush *brush,
-                    Services::ClientDataService *clientData,
+                    const Services::ClientDataService *clientData,
                     Services::SpriteManager *spriteManager,
                     bool animate = false, int64_t elapsed_ms = 0);
 

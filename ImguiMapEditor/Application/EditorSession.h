@@ -47,7 +47,7 @@ public:
 
   explicit EditorSession(std::unique_ptr<Domain::MapInstance> document,
                          SessionID session_id,
-                         Services::ClientDataService *client_data = nullptr);
+                         const Services::ClientDataService *client_data = nullptr);
   ~EditorSession() override;
 
   // Non-copyable, movable
@@ -70,7 +70,7 @@ public:
   }
 
   // Non-owning service / settings accessors
-  Services::ClientDataService *getClientData() const override {
+  const Services::ClientDataService *getClientData() const override {
     return client_data_;
   }
   void setSelectionSettings(const Domain::SelectionSettings *settings) noexcept {
@@ -281,7 +281,7 @@ public:
 private:
   std::unique_ptr<Domain::MapInstance> document_;
   std::unique_ptr<Services::Selection::SelectionService> selection_service_;
-  Services::ClientDataService *client_data_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
   const Domain::SelectionSettings *selection_settings_ = nullptr;
   const Services::ViewSettings *view_settings_ = nullptr;
   Brushes::BrushSystem *brush_system_ = nullptr;

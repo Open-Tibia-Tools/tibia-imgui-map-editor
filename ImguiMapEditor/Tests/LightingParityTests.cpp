@@ -401,8 +401,7 @@ void testFloorVisibilityCalculator() {
   open_door.item_type = Domain::ItemTypeEnum::Door;
   open_door.flags = Domain::ItemFlag::AlwaysOnBottom;
   open_door.always_on_top_order = 2;
-  door_cd.getItemTypes() = {ground, closed_door, open_door};
-  door_cd.rebuildItemIndexes();
+  door_cd.setItems({ground, closed_door, open_door});
   door_cd.registerDoorTogglePair(1223, 1224);
 
   Domain::ChunkedMap door_map;
@@ -446,8 +445,7 @@ void testFloorVisibilityCalculator() {
   win_open.group = Domain::ItemGroup::Door; win_open.item_type = Domain::ItemTypeEnum::Door;
   win_open.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::AlwaysOnBottom;
   win_open.always_on_top_order = 2;
-  win_cd.getItemTypes() = {ground, win_closed, win_open};
-  win_cd.rebuildItemIndexes();
+  win_cd.setItems({ground, win_closed, win_open});
   Domain::PreviewInteractionConfig win_cfg;
   win_cfg.server_ids.window_pairs = {{6436, 6438}};
   win_cd.setPreviewInteractionConfig(std::move(win_cfg));

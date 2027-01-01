@@ -69,7 +69,7 @@ public:
 
   ChunkedMap *getMap() override { return &map_; }
   const ChunkedMap *getMap() const override { return &map_; }
-  Services::ClientDataService *getClientData() const override { return nullptr; }
+  const Services::ClientDataService *getClientData() const override { return nullptr; }
   const Services::ViewSettings *getViewSettings() const noexcept override {
     return nullptr;
   }

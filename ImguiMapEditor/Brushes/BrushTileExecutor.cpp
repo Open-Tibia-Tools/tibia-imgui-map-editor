@@ -79,7 +79,7 @@ BrushTileExecutor::BrushTileExecutor(
 
 void BrushTileExecutor::bindContext(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
-    Domain::IClientDataProvider *clientData) noexcept {
+    const Domain::IClientDataProvider *clientData) noexcept {
   if (map_ != map) {
     autoborderScratch_.clearScratchMap();
   }

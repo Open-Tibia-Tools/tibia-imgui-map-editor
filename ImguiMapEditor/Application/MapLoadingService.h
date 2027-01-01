@@ -131,7 +131,7 @@ public:
    */
   [[nodiscard]] MapLoadingResult createNewMapWithExistingClientData(
       const Domain::NewMapConfig &config,
-      Services::ClientDataService *existing_client_data,
+      const Services::ClientDataService *existing_client_data,
       Services::SpriteManager *existing_sprite_manager) const;
 
   // Stage 1 shared client asset loader + main-thread commit
@@ -186,13 +186,13 @@ public:
   [[nodiscard]] MapLoadingResult commitSecMapOutput(
       const SecLoadPlan &plan, SecMapOutput map_output,
       ClientDataLoadOutput committed_client,
-      Services::ClientDataService *existing_client_data) const;
+      const Services::ClientDataService *existing_client_data) const;
 
   [[nodiscard]] bool startSecLoad(
       Core::UserFeedback::IOperationRunner &runner,
       Core::ScopedOwnerToken owner_token,
       Core::UserFeedback::IFeedbackSink *feedback_sink, SecLoadPlan plan,
-      Services::ClientDataService *existing_client_data,
+      const Services::ClientDataService *existing_client_data,
       std::function<void(MapLoadingResult)> on_finished) const;
 
   // Unified New Map load pipeline (when client is not yet loaded, e.g. Startup)

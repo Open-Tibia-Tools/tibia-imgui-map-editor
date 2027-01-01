@@ -83,8 +83,10 @@ public:
   void setOutfits(std::vector<IO::ClientItem> outfits);
   void registerOutfitData(IO::ClientItem outfit);
   [[nodiscard]] const IO::ClientItem *getOutfitData(uint32_t look_type) const;
-  [[nodiscard]] const std::unordered_map<uint16_t, IO::ClientItem> &
-  getOutfits() const;
+  [[nodiscard]] const std::vector<IO::ClientItem> &
+  getOutfits() const noexcept {
+    return outfits_;
+  }
   [[nodiscard]] size_t getOutfitCount() const noexcept {
     return outfits_.size();
   }
@@ -113,8 +115,6 @@ private:
   std::vector<IO::ClientItem> outfits_;
   std::vector<uint32_t> outfit_flat_index_;
   std::unordered_map<uint32_t, size_t> outfit_index_;
-  mutable std::unordered_map<uint16_t, IO::ClientItem> outfits_by_id_cache_;
-  mutable bool outfits_cache_dirty_ = true;
 };
 
 } // namespace MapEditor::Services

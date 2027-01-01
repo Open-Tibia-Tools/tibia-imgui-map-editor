@@ -303,7 +303,7 @@ void TilesetXmlReader::parseItemEntry(const pugi::xml_node &child,
   }
 
   const bool validateItems =
-      item_definitions_ && !item_definitions_->getItemTypes().empty();
+      item_definitions_ && item_definitions_->getItemCount() > 0;
 
   if (fromAttr) {
     const auto parsedFrom =

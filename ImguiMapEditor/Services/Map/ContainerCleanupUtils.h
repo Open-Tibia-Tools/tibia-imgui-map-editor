@@ -2,7 +2,7 @@
 
 #include "Domain/Item.h"
 #include <cstddef>
-#include <utility>
+#include <memory>
 
 namespace MapEditor::Services {
 
@@ -21,30 +21,19 @@ template <typename Predicate>
     return 0u;
   }
 
-  auto &children = container.mutableContainerItems();
-  size_t write_idx = 0u;
-  size_t removed = 0u;
-
-  for (size_t read_idx = 0u; read_idx < children.size(); ++read_idx) {
-    auto &slot = children[read_idx];
-    if (!slot || should_remove(*slot)) {
-      ++removed;
-      continue;
-    }
-    if (slot->isContainer()) {
-      removed += pruneContainerChildren(*slot, should_remove, depth + 1u);
-    }
-    if (write_idx != read_idx) {
-      children[write_idx] = std::move(slot);
-    }
-    ++write_idx;
-  }
-
-  if (write_idx < children.size()) {
-    children.erase(children.begin() + static_cast<ptrdiff_t>(write_idx),
-                   children.end());
-  }
-  return removed;
+  size_t nested_removed = 0u;
+  const size_t direct_removed = container.eraseContainerItemsIf(
+      [&](const std::unique_ptr<Domain::Item> &slot) {
+        if (!slot || should_remove(*slot)) {
+          return true;
+        }
+        if (slot->isContainer()) {
+          nested_removed +=
+              pruneContainerChildren(*slot, should_remove, depth + 1u);
+        }
+        return false;
+      });
+  return direct_removed + nested_removed;
 }
 
 } // namespace MapEditor::Services

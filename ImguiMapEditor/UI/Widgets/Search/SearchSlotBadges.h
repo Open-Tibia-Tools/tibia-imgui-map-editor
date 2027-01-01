@@ -78,7 +78,7 @@ computeContainerStripLayout(float available_width, size_t item_count,
  * Resolve slot_colors once per frame via resolvePaletteSlotColors().
  */
 struct SearchVisualContext {
-  Services::ClientDataService *client_data = nullptr;
+  const Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   UiAnimationMode animation_mode = UiAnimationMode::OnHover;

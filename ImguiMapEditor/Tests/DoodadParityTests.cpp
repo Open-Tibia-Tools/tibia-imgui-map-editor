@@ -31,6 +31,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <vector>
 #include <pugixml.hpp>
 #include <stdexcept>
 #include <string>
@@ -44,7 +45,7 @@ void require(bool condition, const std::string &msg) {
   if (!condition) throw std::runtime_error(msg);
 }
 
-void addType(Services::ClientDataService &cd, uint16_t id,
+void addType(std::vector<Domain::ItemType> &items, uint16_t id,
              Domain::ItemGroup group,
              Domain::ItemFlag flags = Domain::ItemFlag::None,
              uint8_t topOrder = 0) {
@@ -53,7 +54,7 @@ void addType(Services::ClientDataService &cd, uint16_t id,
   t.group = group;
   t.flags = flags;
   t.always_on_top_order = topOrder;
-  cd.getItemTypes().push_back(std::move(t));
+  items.push_back(std::move(t));
 }
 
 std::unique_ptr<Domain::Item> makeItem(uint16_t id,
@@ -92,13 +93,14 @@ bool tileHasItem(const Domain::Tile *tile, uint16_t id) {
 
 void testRebuildUafRegressionAndGroundPrune() {
   Services::ClientDataService cd;
-  addType(cd, 100, Domain::ItemGroup::Ground);
-  addType(cd, 101, Domain::ItemGroup::Ground);
-  addType(cd, 150, Domain::ItemGroup::None);
+  std::vector<Domain::ItemType> items;
+  addType(items, 100, Domain::ItemGroup::Ground);
+  addType(items, 101, Domain::ItemGroup::Ground);
+  addType(items, 150, Domain::ItemGroup::None);
   const auto kWallFlags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
-  addType(cd, 200, Domain::ItemGroup::None, kWallFlags, 2);
-  addType(cd, 250, Domain::ItemGroup::None, kWallFlags, 2);
-  cd.rebuildItemIndexes();
+  addType(items, 200, Domain::ItemGroup::None, kWallFlags, 2);
+  addType(items, 250, Domain::ItemGroup::None, kWallFlags, 2);
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);
@@ -156,11 +158,12 @@ void testRebuildUafRegressionAndGroundPrune() {
 
 void testWallArchwayAndNonWallForcePlace() {
   Services::ClientDataService cd;
-  addType(cd, 1205, Domain::ItemGroup::None, Domain::ItemFlag::None, 3);
-  addType(cd, 1206, Domain::ItemGroup::None, Domain::ItemFlag::None, 3);
-  addType(cd, 7605, Domain::ItemGroup::None,
+  std::vector<Domain::ItemType> items;
+  addType(items, 1205, Domain::ItemGroup::None, Domain::ItemFlag::None, 3);
+  addType(items, 1206, Domain::ItemGroup::None, Domain::ItemFlag::None, 3);
+  addType(items, 7605, Domain::ItemGroup::None,
           Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles, 2);
-  cd.rebuildItemIndexes();
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);
@@ -199,10 +202,11 @@ void testWallArchwayAndNonWallForcePlace() {
 
 void testFullFootprintEraseVoidCenterUniqueAndOwnerProtection() {
   Services::ClientDataService cd;
-  addType(cd, 100, Domain::ItemGroup::Ground);
-  addType(cd, 150, Domain::ItemGroup::None);
-  addType(cd, 300, Domain::ItemGroup::None);
-  cd.rebuildItemIndexes();
+  std::vector<Domain::ItemType> items;
+  addType(items, 100, Domain::ItemGroup::Ground);
+  addType(items, 150, Domain::ItemGroup::None);
+  addType(items, 300, Domain::ItemGroup::None);
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);
@@ -277,10 +281,11 @@ void testFullFootprintEraseVoidCenterUniqueAndOwnerProtection() {
 
 void testPreviewDuplicateRevisionCtrlEraseAndBounds() {
   Services::ClientDataService cd;
-  addType(cd, 100, Domain::ItemGroup::Ground);
-  addType(cd, 300, Domain::ItemGroup::None);
-  addType(cd, 301, Domain::ItemGroup::None);
-  cd.rebuildItemIndexes();
+  std::vector<Domain::ItemType> items;
+  addType(items, 100, Domain::ItemGroup::Ground);
+  addType(items, 300, Domain::ItemGroup::None);
+  addType(items, 301, Domain::ItemGroup::None);
+  cd.setItems(std::move(items));
 
   BrushRegistry reg;
   reg.setClientDataService(&cd);
@@ -418,9 +423,10 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
           "parseThicknessRatio edge cases failed");
 
   Services::ClientDataService cd;
-  addType(cd, 2005, Domain::ItemGroup::Fluid);
-  addType(cd, 2016, Domain::ItemGroup::Splash);
-  cd.rebuildItemIndexes();
+  std::vector<Domain::ItemType> item_defs;
+  addType(item_defs, 2005, Domain::ItemGroup::Fluid);
+  addType(item_defs, 2016, Domain::ItemGroup::Splash);
+  cd.setItems(std::move(item_defs));
 
   pugi::xml_document doc;
   require(doc.load_string(

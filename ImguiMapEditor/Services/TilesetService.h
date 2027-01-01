@@ -59,7 +59,7 @@ public:
    * @return true if at least one tileset was loaded
    */
   bool loadTilesets(const std::filesystem::path &dataPath,
-                    ClientDataService *targetClientData = nullptr);
+                    const ClientDataService *targetClientData = nullptr);
 
   /**
    * Load palettes from palettes.xml.

@@ -49,7 +49,7 @@ void PaletteWindowManager::pushContextToWindows() {
 }
 
 void PaletteWindowManager::initialize(
-    Services::ClientDataService *clientData,
+    const Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager,
     Brushes::BrushController *brushController,
     Domain::Tileset::TilesetRegistry &tilesetRegistry,
@@ -257,7 +257,7 @@ void PaletteWindowManager::rebuildCrossPaletteIndex() {
   }
 
   if (tilesetRegistry_ && brushRegistry_) {
-    for (const auto &tileset : tilesetRegistry_->getAllTilesets()) {
+    for (const auto *tileset : tilesetRegistry_->getAllTilesets()) {
       if (!tileset) continue;
       for (const auto &entry : tileset->getEntries()) {
         if (!Domain::Tileset::isBrush(entry)) continue;

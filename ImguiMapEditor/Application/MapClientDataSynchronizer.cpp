@@ -166,7 +166,7 @@ void MapClientDataSynchronizer::populateMaterialsOnWorker(
     worker_output.error = "Client loading cancelled";
     return;
   }
-  worker_output.client_data->getMutableItemDefinitionStore().sealCatalog();
+  worker_output.client_data->sealCatalog();
   worker_output.materials_populated = true;
   if (progress) {
     progress(100, "Materials ready");
@@ -323,7 +323,7 @@ ClientDataLoadOutput MapClientDataSynchronizer::commitWorkerOutput(
     (void)loadMaterialsAndOverrides(*client_data, version_info, worker_output,
                                     /*precleared=*/false, {}, {});
     syncBrushAndCreatureBindings(*client_data);
-    client_data->getMutableItemDefinitionStore().sealCatalog();
+    client_data->sealCatalog();
   }
 
   // Sprite streaming initializes cleanly here; GPU atlas & LUT attach on
