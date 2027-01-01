@@ -11,36 +11,40 @@ description: >-
 Follow these steps strictly to avoid architectural drift when porting RME code.
 
 ## 1. Locate & Read the RME Reference
-- Find the read-only RME Redux tree at `$RME_REF_DIR` (fallback: `../remeres-map-editor-redux`).
+- Resolve the read-only RME Redux tree dynamically (works across main checkouts and Antigravity worktrees):
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/rme-migrate/scripts/find_rme_ref.ps1
+  ```
+  It checks `$env:RME_REF_DIR`, then `../remeres-map-editor-redux`, then the `git-common-dir` parent sibling.
 - Read the exact reference implementation and edge cases. **Never guess** RME behavior or copy `wxWidgets` patterns.
 - Translate away RME idioms:
-  - No global singletons (`g_gui`, `g_brushes`, `g_items`, `g_settings`) → inject explicit non-owning refs/pointers or `Context` structs.
-  - No direct map mutation inside UI or preview → use `Services/` + `HistoryManager` + `AutoborderEngine::plan()`.
-  - No `wx` dialogs/events → `UI/Dialogs/` (ImGui) + optional `Presentation/Dialogs/*Controller` + value member in `DialogContainer`.
+  - No global singletons (`g_gui`, `g_brushes`, `g_items`, `g_settings`) -> inject explicit non-owning refs/pointers or `Context` structs.
+  - No direct map mutation inside UI or preview -> use `Services/` + `HistoryManager` + `AutoborderEngine::planInto(...)`.
+  - No `wx` dialogs/events -> `UI/Dialogs/` (ImGui) + optional `Presentation/Dialogs/*Controller` + value member in `DialogContainer`.
 
-## 2. Check Existing Modules & Reuse
+## 2. Check Existing Modules & Active Docs
 - Search `ImguiMapEditor/` before adding files (`Utils/`, `UI/Utils/`, `Rendering/Utils/`, `Services/`, `Brushes/`).
-- Check `docs/*-parity-report.md` for existing specs or conventions.
-- For item metadata, consume final `Domain::ItemType` rows from `Domain::ItemDefinitionStore` — never branch on OTB/SRV/DAT/XML origin outside `Services::ItemDefinitionResolver`.
+- Check `docs/INDEX.md` and `docs/parity/` for active specs. **Ignore `docs/archive/**`** as active requirements.
+- For item metadata, consume final `Domain::ItemType` rows from `Domain::ItemDefinitionStore` - never branch on OTB/SRV/DAT/XML origin outside `Services::ItemDefinitionResolver`.
 
 ## 3. Write or Update a Short Parity Contract
-- For any non-trivial feature, add/update `docs/<feature>-parity-report.md` using [resources/parity-template.md](./resources/parity-template.md) and track progress in `docs/rme-migration-tracker.md`.
+- For any non-trivial feature, add/update `docs/parity/<feature>.md` using [resources/parity-template.md](./resources/parity-template.md) and link it from `docs/INDEX.md`.
 
 ## 4. Design & Implement Cleanly
-- Respect strict layer boundaries (zero exceptions — no allowlist file, including no `UI -> Application` and no business logic in `UI/` or `Application.cpp`).
-- Keep files `<= 750` lines and functions `<= ~150` lines by **extracting dedicated collaborator classes/services** with their own state and small interfaces — **never** evade the line cap by slicing one god-class into multiple `.cpp` files (`FooOps2.cpp`).
-- **Modern C++20–C++26**: translate away legacy C-style RME idioms (raw owning pointers, C arrays/casts, `sprintf`/`atoi`, `std::tolower(char)` UB, adjacent-`bool` flags, string-prefix mangling, narrow Windows `path.string()`) into clean modern C++ (`std::span`, `std::array`, `std::optional`, `std::variant`, `enum class`, designated-initializer structs, `std::from_chars`, `std::format`, UTF-8 `u8string()` + `std::error_code`).
-- **No hacks, dead code, or AI slop**: avoid half-migrated dual fallback paths (`if (newSvc) ... else legacy`), shadow booleans, unused `#include`s, and changelog comments — write code ready to pass `arch-code-reviewer`.
-- **Undo/redo**: wrap every map mutation in `HistoryManager` (`beginOperation` → `recordTileBefore` for every potentially mutated tile → mutate → `endOperation`), or prefer `applyPlannedIntentWithHistory()`.
-- **Preview/commit parity**: share `AutoborderEngine::plan()` between preview and commit; expose deterministic seeds via `PreviewService::getCurrentSeed()`.
-- **Lookup tables**: never edit `Services/Brushes/*LookupTable.inc` by hand; update `tools/generate_lookup_tables.py` and re-run it.
+- Respect strict layer boundaries (zero new exceptions; only the frozen 13-entry `PRE_EXISTING_CORE_FWD_ALLOWLIST` in `tools/check_arch.py` exists for legacy `Core/` forward declarations).
+- Treat `~750` lines/file and `~150` lines/function as **soft guidelines**: extract dedicated collaborator classes/services when responsibilities mix - never slice one god-class across `FooOps2.cpp`.
+- **Modern C++20 (active `CMAKE_CXX_STANDARD 20`)**: translate legacy C-style RME idioms (raw owning pointers, C arrays/casts, `sprintf`/`atoi`, `std::tolower(char)` UB, adjacent-`bool` flags, string-prefix mangling, narrow Windows `path.string()`) into clean C++20 (`std::span`, `std::array`, `std::optional`, `std::variant`, `enum class`, designated-initializer structs, `std::from_chars`, `std::format`, UTF-8 `u8string()` + `Utils::formatErrorCode(ec)`).
+- **No hacks, dead code, or AI slop**: avoid dual fallback paths (`if (newSvc) ... else legacy`), shadow booleans, unused `#include`s, and changelog comments.
+- **Undo/redo**: wrap every map mutation in `HistoryManager` (`beginOperation` -> `recordTileBefore` for every potentially mutated tile -> mutate -> `endOperation`), or prefer `applyPlannedIntentWithHistory()`.
+- **Preview/commit parity**: share `AutoborderEngine::planInto(...)` between preview and commit; expose deterministic seeds via `PreviewService::getCurrentSeed()`.
+- **Lookup tables**: never edit `ImguiMapEditor/Services/Brushes/*LookupTable.inc` by hand; update `tools/generate_lookup_tables.py` and re-run it.
 - **CMake**: register every new `.cpp` in the matching `*_SOURCES` list in `ImguiMapEditor/CMakeLists.txt`.
 
 ## 5. Add Tests & Verify
-- Add or extend a headless test in `ImguiMapEditor/Tests/` (registered with `add_tme_test(...)`) covering RME edge cases and both `undo()` and `redo()`. Exercise real production paths — never write tautological assertions or re-implement production logic inside the test.
+- Add or extend a headless test in `ImguiMapEditor/Tests/` (registered with `add_tme_test(...)`) covering RME edge cases and both `undo()` and `redo()`. Exercise real production paths.
 - Run:
   ```powershell
   python -B tools/check_arch.py
   .\tools\build.ps1 <TestTarget> -Test
   ```
-- If rendering changed, verify both `ChunkRenderingStrategy::renderCached()` and `renderDynamic()` stay pixel-identical.
+- If rendering changed, verify `ChunkRenderingStrategy::renderCached()` and `renderDynamic()` remain pixel-identical.

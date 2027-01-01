@@ -1,3 +1,18 @@
 # Normalize text files to LF (keeps diffs clean across Windows/Linux CI)
 * text=auto eol=lf
 *.bat text eol=crlf
+*.ps1 text eol=crlf
+*.sh text eol=lf
+
+# Compiled shaders and binary assets (never normalize line endings)
+*.spv binary
+*.dxil binary
+*.png binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.bin binary
+*.otbm binary
+*.otb binary
+*.dat binary
+*.spr binary

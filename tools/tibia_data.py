@@ -999,18 +999,30 @@ class SprFile:
     def __init__(self, path):
         self.path = Path(path)
         self._fh = open(self.path, "rb")
-        self._mm = mmap.mmap(self._fh.fileno(), 0, access=mmap.ACCESS_READ)
-        self.size = len(self._mm)
-        if self.size < SPR_HEADER_U16:
-            raise ParseError("%s is too small to be a SPR file" % self.path)
-        self.spr_signature = struct.unpack_from("<I", self._mm, SPR_SIGNATURE_OFFSET)[0]
-        self.sprite_count = 0
-        self.header_size = SPR_HEADER_U16
-        self.extended = False
-        self._addresses = ()
+        self._mm = None
+        try:
+            self._mm = mmap.mmap(self._fh.fileno(), 0, access=mmap.ACCESS_READ)
+            self.size = len(self._mm)
+            if self.size < SPR_HEADER_U16:
+                raise ParseError("%s is too small to be a SPR file" % self.path)
+            self.spr_signature = struct.unpack_from("<I", self._mm, SPR_SIGNATURE_OFFSET)[0]
+            self.sprite_count = 0
+            self.header_size = SPR_HEADER_U16
+            self.extended = False
+            self._addresses = ()
+        except Exception:
+            self.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
 
     def close(self):
-        if not self._mm.closed:
+        if self._mm is not None and not self._mm.closed:
             self._mm.close()
         if not self._fh.closed:
             self._fh.close()

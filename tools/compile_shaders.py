@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SHADER_SRC_DIR = ROOT / "ImguiMapEditor" / "shaders" / "src"
 SHADER_OUT_DIR = ROOT / "ImguiMapEditor" / "shaders" / "compiled"
+MANIFEST_PATH = SHADER_OUT_DIR / "manifest.json"
 METADATA_PATH = ROOT / "ImguiMapEditor" / "Rendering" / "Resources" / "ShaderMetadata.h"
 
 # Ordered list matching MapEditor::Rendering::ShaderId
@@ -182,6 +183,39 @@ def compute_source_hashes() -> dict[str, str]:
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             hashes[path.name] = digest
     return hashes
+
+
+def iter_expected_artifact_rels() -> list[Path]:
+    rels: list[Path] = []
+    for shader_name, _ in SHADER_PROGRAMS:
+        for ext_stage in ("vert", "frag"):
+            for _fmt, subdir, out_ext in TARGETS:
+                rels.append(Path(subdir) / f"{shader_name}.{ext_stage}.{out_ext}")
+    for shader_name, _ in COMPUTE_SHADERS:
+        for _fmt, subdir, out_ext in TARGETS:
+            rels.append(Path(subdir) / f"{shader_name}.comp.{out_ext}")
+    return sorted(rels, key=lambda p: p.as_posix())
+
+
+def compute_artifact_hashes(out_root: Path) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for rel in iter_expected_artifact_rels():
+        artifact = out_root / rel
+        hashes[rel.as_posix()] = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    return hashes
+
+
+def build_manifest(out_root: Path, metadata_bytes: bytes) -> dict[str, object]:
+    return {
+        "version": 1,
+        "sourceHashes": compute_source_hashes(),
+        "metadataSha256": hashlib.sha256(metadata_bytes).hexdigest(),
+        "artifacts": compute_artifact_hashes(out_root),
+    }
+
+
+def render_manifest_json(out_root: Path, metadata_bytes: bytes) -> str:
+    return json.dumps(build_manifest(out_root, metadata_bytes), indent=2, sort_keys=True) + "\n"
 
 
 def run_shadercross(
@@ -569,6 +603,14 @@ def check_only(shadercross: Path | None) -> int:
                     expected_bytes = (tmp_out / rel).read_bytes()
                     if actual_bytes != expected_bytes:
                         errors.append(f"Out-of-date compiled compute shader: {SHADER_OUT_DIR / rel}")
+
+            if not MANIFEST_PATH.is_file():
+                errors.append(f"Missing shader artifact manifest: {MANIFEST_PATH}")
+            else:
+                expected_manifest = render_manifest_json(SHADER_OUT_DIR, METADATA_PATH.read_bytes())
+                actual_manifest = MANIFEST_PATH.read_text(encoding="utf-8")
+                if actual_manifest != expected_manifest:
+                    errors.append(f"Out-of-date shader artifact manifest: {MANIFEST_PATH}")
     else:
         header_text = METADATA_PATH.read_text(encoding="utf-8")
         recorded_hashes: dict[str, str] = {}
@@ -579,6 +621,22 @@ def check_only(shadercross: Path | None) -> int:
             errors.append(
                 "Shader source hashes do not match ShaderMetadata.h (run tools/compile_shaders.py)"
             )
+        if not MANIFEST_PATH.is_file():
+            errors.append(f"Missing shader artifact manifest: {MANIFEST_PATH}")
+        else:
+            try:
+                manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append(f"Invalid shader artifact manifest {MANIFEST_PATH}: {exc}")
+            else:
+                if manifest.get("sourceHashes") != current_hashes:
+                    errors.append("Manifest sourceHashes do not match current HLSL sources.")
+                actual_meta_sha = hashlib.sha256(METADATA_PATH.read_bytes()).hexdigest()
+                if manifest.get("metadataSha256") != actual_meta_sha:
+                    errors.append("ShaderMetadata.h SHA-256 does not match manifest.json.")
+                expected_artifacts = compute_artifact_hashes(SHADER_OUT_DIR)
+                if manifest.get("artifacts") != expected_artifacts:
+                    errors.append("Compiled shader artifact SHA-256 values do not match manifest.json.")
 
     if errors:
         for e in errors:
@@ -586,8 +644,8 @@ def check_only(shadercross: Path | None) -> int:
         return 1
 
     total_stages = len(SHADER_PROGRAMS) * 2 + len(COMPUTE_SHADERS)
-    mode_note = "full recompile comparison" if shadercross is not None else "hash & artifact check (shadercross not found)"
-    print(f"OK: All {total_stages} shaders and ShaderMetadata.h are up to date ({mode_note}).")
+    mode_note = "full recompile comparison" if shadercross is not None else "source + manifest SHA-256 check (shadercross not found)"
+    print(f"OK: All {total_stages} shaders, ShaderMetadata.h, and manifest.json are up to date ({mode_note}).")
     return 0
 
 
@@ -595,6 +653,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Compile SDL_GPU HLSL shaders via shadercross.")
     parser.add_argument("--shadercross", help="Explicit path to shadercross executable.")
     parser.add_argument("--check", action="store_true", help="Verify compiled shaders and metadata are up to date.")
+    parser.add_argument(
+        "--write-manifest",
+        action="store_true",
+        help="Verify existing shaders/metadata and write compiled/manifest.json without recompiling in place.",
+    )
     args = parser.parse_args()
 
     try:
@@ -602,6 +665,36 @@ def main() -> int:
     except FileNotFoundError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+
+    if args.write_manifest:
+        try:
+            if not METADATA_PATH.is_file():
+                raise FileNotFoundError(f"Missing generated metadata header: {METADATA_PATH}")
+            if shadercross is not None:
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    tmp_out = Path(tmp_dir) / "compiled"
+                    _programs, _computes, expected_header = compile_all(shadercross, tmp_out)
+                    if METADATA_PATH.read_text(encoding="utf-8") != expected_header:
+                        raise RuntimeError(f"Out-of-date metadata header: {METADATA_PATH}")
+                    for rel in iter_expected_artifact_rels():
+                        if (SHADER_OUT_DIR / rel).read_bytes() != (tmp_out / rel).read_bytes():
+                            raise RuntimeError(f"Out-of-date compiled shader: {SHADER_OUT_DIR / rel}")
+            else:
+                header_text = METADATA_PATH.read_text(encoding="utf-8")
+                recorded = {
+                    m.group(1): m.group(2)
+                    for m in re.finditer(r"^//\s+sha256:([^=]+)=([0-9a-f]{64})$", header_text, re.MULTILINE)
+                }
+                if recorded != compute_source_hashes():
+                    raise RuntimeError("Shader source hashes do not match ShaderMetadata.h")
+            manifest_text = render_manifest_json(SHADER_OUT_DIR, METADATA_PATH.read_bytes())
+            MANIFEST_PATH.write_text(manifest_text, encoding="utf-8", newline="\n")
+            mode = "after full shadercross verification" if shadercross is not None else "from source-hash check"
+            print(f"Wrote {MANIFEST_PATH} ({mode}).")
+            return 0
+        except Exception as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
 
     if args.check:
         try:
@@ -621,12 +714,18 @@ def main() -> int:
         programs, computes, header_text = compile_all(shadercross, SHADER_OUT_DIR)
         METADATA_PATH.parent.mkdir(parents=True, exist_ok=True)
         METADATA_PATH.write_text(header_text, encoding="utf-8", newline="\n")
+        MANIFEST_PATH.write_text(
+            render_manifest_json(SHADER_OUT_DIR, METADATA_PATH.read_bytes()),
+            encoding="utf-8",
+            newline="\n",
+        )
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
     print(f"Compiled {len(programs) * 2 + len(computes)} HLSL stages to SPV, DXIL, and MSL using {shadercross}")
     print(f"Generated {METADATA_PATH}")
+    print(f"Generated {MANIFEST_PATH}")
     print("Reflection summary:")
     for _name, _enum_name, vs, fs in programs:
         for s in (vs, fs):

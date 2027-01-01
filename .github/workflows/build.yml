@@ -17,6 +17,10 @@ on:
         default: ''
         type: string
 
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -28,21 +32,39 @@ jobs:
     name: Architecture & Shader Check
     if: github.event_name != 'workflow_dispatch' || inputs.run_id == ''
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check architecture & repo invariants
+        run: python3 -B tools/check_arch.py
+
+  python-tests:
+    name: Python Unit Tests
+    if: github.event_name != 'workflow_dispatch' || inputs.run_id == ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run Python unit tests and validators
         run: |
-          python3 tools/check_arch.py
-          python3 tools/compile_shaders.py --check
+          set -euo pipefail
+          python3 -B tools/test_agy_hook.py
+          python3 -B .github/scripts/test_triage.py --unit
+          python3 -B tools/fix_data_xml.py --check
+          python3 -B tools/check_docs.py
 
   build-linux:
     name: Build Linux
-    needs: arch-check
+    needs: [arch-check, python-tests]
     if: github.event_name != 'workflow_dispatch' || inputs.run_id == ''
     runs-on: ubuntu-26.04
+    timeout-minutes: 35
 
     env:
       VCPKG_DEFAULT_TRIPLET: x64-linux
@@ -65,6 +87,9 @@ jobs:
             libxkbcommon-dev \
             libdecor-0-dev \
             libvulkan-dev \
+            mesa-vulkan-drivers \
+            vulkan-validationlayers \
+            xvfb \
             libdbus-1-dev \
             libx11-dev \
             libxext-dev \
@@ -73,6 +98,7 @@ jobs:
             libxcursor-dev \
             libxi-dev \
             libxmu-dev \
+            libxtst-dev \
             libsecret-1-dev \
             libgcrypt20-dev \
             libsystemd-dev \
@@ -103,19 +129,11 @@ jobs:
             vcpkg-installed-v2-${{ runner.os }}-ubuntu26.04-
 
       - name: Setup ccache
-        run: |
-          echo "/usr/lib/ccache" >> $GITHUB_PATH
-          mkdir -p ~/.ccache
-          ccache --max-size=2G
-          ccache --set-config=compression=true
-
-      - name: Cache ccache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
         with:
-          path: ~/.ccache
-          key: ccache-time-${{ runner.os }}-ubuntu26.04-${{ github.sha }}
-          restore-keys: |
-            ccache-time-${{ runner.os }}-ubuntu26.04-
+          key: ccache-time-${{ runner.os }}-ubuntu26.04
+          max-size: 2G
+          save: ${{ github.ref == 'refs/heads/Development' || github.ref == 'refs/heads/main' }}
 
       - name: Configure CMake
         env:
@@ -127,20 +145,29 @@ jobs:
             if [ "${attempt}" -gt 1 ]; then
               rm -rf build/CMakeCache.txt build/CMakeFiles
             fi
+            log_file="$(mktemp)"
             if cmake -S ImguiMapEditor -B build -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCMAKE_BUILD_TYPE=Release \
               -DTME_BUILD_BENCHMARKS=OFF \
               -DCMAKE_INSTALL_RPATH="\$ORIGIN:\$ORIGIN/lib" \
-              -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON; then
+              -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON 2>&1 | tee "${log_file}"; then
+              rm -f "${log_file}"
               exit 0
             fi
             if [ "${attempt}" -eq 3 ]; then
+              rm -f "${log_file}"
               echo "::error::CMake configure failed after 3 attempts."
               exit 1
             fi
-            echo "CMake configure failed (attempt ${attempt}/3); retrying..."
+            if ! grep -Eiq '618|timed out|connection reset|Temporary failure|502|503|504' "${log_file}"; then
+              rm -f "${log_file}"
+              echo "::error::CMake configure failed with a non-transient error; not retrying."
+              exit 1
+            fi
+            rm -f "${log_file}"
+            echo "Transient network error during CMake configure (attempt ${attempt}/3); retrying..."
             sleep $((attempt * 10))
           done
 
@@ -151,6 +178,21 @@ jobs:
         run: |
           LD_LIBRARY_PATH="$PWD/build/vcpkg_installed/x64-linux/lib:${LD_LIBRARY_PATH:-}" \
             ctest --test-dir build -LE gpu --output-on-failure --no-tests=error
+
+      - name: Run software-GPU smoke tests (Lavapipe pilot)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n 1 || true)"
+          if [ -z "${icd}" ]; then
+            echo "::warning::Lavapipe Vulkan ICD not found under /usr/share/vulkan/icd.d/lvp_icd*.json."
+            exit 1
+          fi
+          echo "Using Vulkan ICD: ${icd}"
+          VK_ICD_FILENAMES="${icd}" \
+            SDL_VIDEODRIVER=x11 \
+            LD_LIBRARY_PATH="$PWD/build/vcpkg_installed/x64-linux/lib:${LD_LIBRARY_PATH:-}" \
+            xvfb-run -a ctest --test-dir build -L gpu -LE local_assets -j 1 --output-on-failure --no-tests=error
 
       - name: Verify Linux binary dependencies
         run: |
@@ -213,9 +255,10 @@ jobs:
 
   build-windows:
     name: Build Windows
-    needs: arch-check
+    needs: [arch-check, python-tests]
     if: github.event_name != 'workflow_dispatch' || inputs.run_id == ''
     runs-on: windows-2025
+    timeout-minutes: 40
 
     env:
       VCPKG_DEFAULT_TRIPLET: x64-windows
@@ -280,7 +323,8 @@ jobs:
         uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
         with:
           key: ccache-time-${{ runner.os }}-windows2025
-          max-size: 1G
+          max-size: 4G
+          save: ${{ github.ref == 'refs/heads/Development' || github.ref == 'refs/heads/main' }}
 
       - name: Configure CMake
         shell: pwsh
@@ -292,6 +336,7 @@ jobs:
             if ($attempt -gt 1) {
               Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build/CMakeCache.txt, build/CMakeFiles
             }
+            $cfgOut = @()
             cmake -S ImguiMapEditor -B build -G Ninja `
               -DCMAKE_BUILD_TYPE=Release `
               -DTME_BUILD_BENCHMARKS=OFF `
@@ -299,14 +344,18 @@ jobs:
               -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
               -DVCPKG_TARGET_TRIPLET=x64-windows `
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache `
-              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded 2>&1 | Tee-Object -Variable cfgOut
             if ($LASTEXITCODE -eq 0) {
               exit 0
             }
             if ($attempt -eq 3) {
               throw "CMake configure failed after 3 attempts."
             }
-            Write-Warning "CMake configure failed (attempt $attempt/3); retrying..."
+            $combined = ($cfgOut | Out-String)
+            if ($combined -notmatch '618|timed out|connection reset|Temporary failure|502|503|504') {
+              throw "CMake configure failed with a non-transient error; not retrying."
+            }
+            Write-Warning "Transient network error during CMake configure (attempt $attempt/3); retrying..."
             Start-Sleep -Seconds ($attempt * 10)
           }
 
@@ -317,6 +366,13 @@ jobs:
       - name: Run headless tests
         shell: pwsh
         run: ctest --test-dir build -LE gpu --output-on-failure --no-tests=error
+
+      - name: Run software-GPU smoke tests (D3D12 WARP pilot)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $env:SDL_HINT_GPU_DRIVER = 'direct3d12'
+          ctest --test-dir build -L gpu -LE local_assets -j 1 --output-on-failure --no-tests=error
 
       - name: Package Windows distribution
         shell: pwsh
@@ -354,7 +410,44 @@ jobs:
           if (Test-Path LICENSE) {
             Copy-Item LICENSE dist/tibia-imgui-map-editor-windows/
           }
-          Compress-Archive -Path dist/tibia-imgui-map-editor-windows/* -DestinationPath tibia-imgui-map-editor-windows-x64-alpha.zip -Force
+
+      - name: Verify Windows binary dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $distDir = 'dist/tibia-imgui-map-editor-windows'
+          $exePath = Join-Path $distDir 'TibiaMapEditor.exe'
+          $dumpOut = & dumpbin /dependents $exePath
+          if ($LASTEXITCODE -ne 0) {
+            throw "dumpbin /dependents failed on $exePath"
+          }
+          $dumpOut | Write-Host
+          $packaged = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          Get-ChildItem -Path $distDir -Filter '*.dll' | ForEach-Object { [void]$packaged.Add($_.Name) }
+          $vcpkgBin = 'build/vcpkg_installed/x64-windows/bin'
+          $vcpkgDlls = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          if (Test-Path $vcpkgBin) {
+            Get-ChildItem -Path $vcpkgBin -Filter '*.dll' | ForEach-Object { [void]$vcpkgDlls.Add($_.Name) }
+          }
+          $inDeps = $false
+          $missing = @()
+          foreach ($line in $dumpOut) {
+            if ($line -match 'Image has the following dependencies:') { $inDeps = $true; continue }
+            if ($inDeps -and $line -match '^\s*Summary\s*$') { break }
+            if ($inDeps -and $line -match '^\s*(\S+\.dll)\s*$') {
+              $dll = $matches[1]
+              if ($packaged.Contains($dll)) { continue }
+              if ($dll -imatch '^(api-ms-win-|ext-ms-)') { continue }
+              $inSystem32 = Test-Path (Join-Path "$env:SystemRoot\System32" $dll)
+              if ($vcpkgDlls.Contains($dll) -or -not $inSystem32) {
+                $missing += $dll
+              }
+            }
+          }
+          if ($missing.Count -gt 0) {
+            throw "Missing non-system DLL dependencies in ${distDir}: $($missing -join ', ')"
+          }
+          Compress-Archive -Path "$distDir/*" -DestinationPath tibia-imgui-map-editor-windows-x64-alpha.zip -Force
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -375,6 +468,7 @@ jobs:
          needs.build-windows.result == 'success')
       )
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     concurrency:
       group: release-${{ inputs.run_id || github.ref }}
       cancel-in-progress: false

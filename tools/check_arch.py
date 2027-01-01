@@ -22,6 +22,7 @@ SOFT_FILE_LINES = 750
 MAX_RULE_BYTES = 22_000  # Antigravity hard cap is 24,000 bytes
 CPP_EXTS = {".h", ".hpp", ".cpp"}
 IGNORED_RULE_DIRS = {".git", "ext", "build", "build-ninja", "build-release", "build-windows", "out", "vcproj"}
+IGNORED_SRC_DIRS = {"ext", "imgui", "out", "vcpkg_installed", "build", "build-ninja", "build-release", "build-windows"}
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
 LAYER_NS_GROUP = r'(Domain|IO|Services|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)'
@@ -178,12 +179,7 @@ def iter_source_files() -> list[Path]:
         if not path.is_file() or path.suffix not in CPP_EXTS:
             continue
         rel_parts = path.relative_to(SRC).parts
-        if (
-            "ext" in rel_parts
-            or "imgui" in rel_parts
-            or "out" in rel_parts
-            or "vcpkg_installed" in rel_parts
-        ):
+        if any(part in IGNORED_SRC_DIRS for part in rel_parts):
             continue
         files.append(path)
     return files
@@ -421,7 +417,11 @@ def _check_layer_references(
                 forbidden_includes.append(f"{rel} -> Controllers::{member_name}")
 
 
-def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, object]:
+def scan_repo(
+    check_codegen: bool,
+    check_shaders: bool = True,
+    check_docs: bool = True,
+) -> dict[str, object]:
     forbidden_includes: list[str] = []
     sdl_gpu_violations: list[str] = []
     rendering_imgui: list[str] = []
@@ -434,6 +434,7 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
     utf8_path_violations: list[str] = []
     rule_size_errors: list[str] = []
     codegen_errors: list[str] = []
+    docs_errors: list[str] = []
 
     cmake_raw = CMAKE.read_text(encoding="utf-8", errors="replace").replace("\\", "/")
     cmake_no_comments = "\n".join(
@@ -614,6 +615,13 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
                 msg = (res.stderr or res.stdout).strip()
                 codegen_errors.append(msg or "compile_shaders.py --check failed")
 
+        docs_script = ROOT / "tools" / "check_docs.py"
+        if check_docs and docs_script.is_file():
+            res = subprocess.run([sys.executable, "-B", str(docs_script)], cwd=ROOT, capture_output=True, text=True)
+            if res.returncode != 0:
+                msg = (res.stderr or res.stdout).strip()
+                docs_errors.append(msg or "check_docs.py failed")
+
     return {
         "forbidden_includes": sorted(set(forbidden_includes)),
         "sdl_gpu_violations": sorted(set(sdl_gpu_violations)),
@@ -627,21 +635,28 @@ def scan_repo(check_codegen: bool, check_shaders: bool = True) -> dict[str, obje
         "utf8_path_violations": sorted(set(utf8_path_violations)),
         "rule_size_errors": rule_size_errors,
         "codegen_errors": codegen_errors,
+        "docs_errors": docs_errors,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check architecture & repository invariants.")
-    parser.add_argument("--no-codegen", action="store_true", help="Skip lookup table and shader regeneration checks.")
+    parser.add_argument("--no-codegen", action="store_true", help="Skip lookup table, shader, and docs checks.")
     parser.add_argument("--skip-shaders", action="store_true", help="Skip compile_shaders.py --check.")
+    parser.add_argument("--skip-docs", action="store_true", help="Skip tools/check_docs.py.")
     args = parser.parse_args()
 
-    found = scan_repo(check_codegen=not args.no_codegen, check_shaders=not args.skip_shaders)
+    found = scan_repo(
+        check_codegen=not args.no_codegen,
+        check_shaders=not args.skip_shaders,
+        check_docs=not args.skip_docs,
+    )
     errors: list[str] = []
 
     for key in (
         "rule_size_errors",
         "codegen_errors",
+        "docs_errors",
         "forbidden_includes",
         "sdl_gpu_violations",
         "rendering_imgui",

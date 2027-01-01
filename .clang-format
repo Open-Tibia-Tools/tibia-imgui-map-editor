@@ -13,13 +13,13 @@ ContinuationIndentWidth: 4
 NamespaceIndentation: None
 
 # Non-aggressive: preserve intentional line breaks, comments, and include order
-# (SortIncludes: Never keeps <glad/glad.h> before <GLFW/glfw3.h> and test order)
+# (SortIncludes: Never preserves intentional header include order)
 ColumnLimit: 0
 ReflowComments: false
 SortIncludes: Never
 SortUsingDeclarations: Never
 
-# Braces & alignment (compact to respect the 500-line file limit)
+# Braces & alignment (compact to respect the ~750-line soft guideline)
 BreakBeforeBraces: Attach
 PointerAlignment: Right
 AlignConsecutiveAssignments: None

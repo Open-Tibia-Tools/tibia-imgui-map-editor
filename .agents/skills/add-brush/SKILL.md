@@ -2,29 +2,35 @@
 name: add-brush
 description: >-
   Use when creating a new brush type, extending an existing brush, adding brush
-  XML parsing, lookup tables, or brush preview providers in ImguiMapEditor.
+  XML parsing, lookup tables, BrushTraits, or brush preview providers in
+  ImguiMapEditor.
 ---
 
 # Adding or Extending a Brush
 
-1. **Brush implementation**: add or update under `ImguiMapEditor/Brushes/Types/` implementing `IBrush` (`draw`, `undraw`, `ownsItem`, `canDraw`, `getPreviewDescriptor`).
-   - Keep files `<= 750` lines and functions `<= ~150` lines by **extracting dedicated collaborator classes/services** with their own state and small interfaces — **never** split one growing god-class across multiple `.cpp` files (`FooOps2.cpp`) to evade the line cap.
-   - Prefer brush traits/polymorphism over adding new `BrushType` `switch`/`dynamic_cast` cascades, and use modern C++20–C++26 idioms (no C-style casts/arrays, raw owning pointers, `mutable` hacks, or per-frame render-loop allocations).
-   - If introducing a new `BrushType`, add it to `Brushes/Core/IBrush.h` and `Brushes/Enums/BrushEnums.cpp`.
+1. **Brush implementation**: add or update under `ImguiMapEditor/Brushes/Types/` implementing `IBrush` (`ImguiMapEditor/Brushes/Core/IBrush.h`: `draw`, `undraw`, `ownsItem`, `canDraw`, `getTraits`, `getPreviewDescriptor`) or inheriting `BrushBase` (`ImguiMapEditor/Brushes/Core/BrushBase.h`). Reuse `ImguiMapEditor/Brushes/Types/BrushUtils.h`.
+   - Treat `~750` lines/file and `~150` lines/function as **soft guidelines**: extract cohesive collaborator classes when responsibilities mix - never split one growing class across `FooOps2.cpp`.
+   - Prefer `BrushTraits` / polymorphism over adding new `BrushType` `switch` / `dynamic_cast` cascades, and stick to active **C++20** idioms (no C-style casts/arrays, owning raw pointers, `mutable` hacks, or per-frame render-loop allocations).
+   - If introducing a new `BrushType`, update `ImguiMapEditor/Brushes/Core/IBrush.h` (currently 20 values) and `ImguiMapEditor/Brushes/Enums/BrushEnums.cpp`.
 2. **Lookup tables (if needed)**: update `tools/generate_lookup_tables.py` and run:
    ```powershell
-   python tools/generate_lookup_tables.py
+   python -B tools/generate_lookup_tables.py
    ```
-   Never edit `Services/Brushes/*LookupTable.inc` directly.
+   Never edit `ImguiMapEditor/Services/Brushes/*LookupTable.inc` directly.
 3. **Registration & XML**:
-   - Register in `Brushes/BrushRegistry.cpp`.
-   - Parse XML definitions in `IO/BrushXmlReader.cpp` (keep `IO/` decoupled from `Services/`).
+   - Register in `ImguiMapEditor/Brushes/BrushRegistry.cpp`.
+   - Parse XML definitions in `ImguiMapEditor/Brushes/Xml/BrushXmlReader.cpp` (keep `IO/` decoupled from `Services/`).
 4. **Autoborder & preview parity**:
-   - If the brush needs auto-bordering/alignment, implement/wire an `AutoborderResolver` in `Services/Autoborder/AutoborderEngine.cpp` returning a pure `TileDiffList`.
-   - Wire preview in `Services/Preview/BrushPreviewFactory.cpp` (reuse `AutoborderBrushPreviewProvider` where applicable, or expose deterministic seeds via `PreviewService::getCurrentSeed()`).
+   - Implement/wire an `AutoborderResolver` in `ImguiMapEditor/Services/Autoborder/AutoborderResolvers.cpp` (or `AlignedAutoborderResolvers.cpp`) and register it in `ImguiMapEditor/Services/Autoborder/AutoborderEngine.cpp`. Return pure diffs via `AutoborderEngine::planInto(map, intent, scratch, outDiffs, includeUnchangedFootprint)`.
+   - Wire `CanvasPreviewKind` (`IBrush.h`) in `ImguiMapEditor/Services/Preview/BrushPreviewFactory.cpp`, reusing `AutoborderBrushPreviewProvider` or `PreviewTileOverrideProvider` and exposing deterministic seeds via `PreviewService::getCurrentSeed()`.
 5. **Tool options & UI**:
-   - Add settings to `Services/BrushSettingsService` and expose in `UI/Helpers/BrushToolOptionsModel.cpp` / `UI/Panels/BrushSettingsPanel.cpp`.
+   - Add settings to `ImguiMapEditor/Services/BrushSettingsService.h` and expose in `ImguiMapEditor/UI/Helpers/BrushToolOptionsModel.cpp` / `ImguiMapEditor/UI/Panels/BrushSettingsPanel.cpp`.
 6. **CMake & tests**:
-   - Add all new `.cpp` files to `BRUSHES_SOURCES` / `SERVICES_SOURCES` in `ImguiMapEditor/CMakeLists.txt`.
-   - Add test cases in `ImguiMapEditor/Tests/` (or a new `add_tme_test(...)` target).
-   - Run `python tools/check_arch.py`, build affected targets, and run `ctest --test-dir build-ninja -L brush --output-on-failure`.
+   - Register all new `.cpp` files in `BRUSHES_SOURCES` / `SERVICES_SOURCES` in `ImguiMapEditor/CMakeLists.txt`.
+   - Add headless tests in `ImguiMapEditor/Tests/` (including `undo()` and `redo()` checks) registered with `add_tme_test(...)`.
+   - Verify:
+     ```powershell
+     python -B tools/check_arch.py
+     .\tools\build.ps1 BrushSmoke -Test
+     ctest --test-dir build-ninja -L brush -LE gpu --output-on-failure
+     ```

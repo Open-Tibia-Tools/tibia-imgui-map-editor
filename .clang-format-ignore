@@ -2,6 +2,7 @@ build*/**
 ImguiMapEditor/build*/**
 ImguiMapEditor/out/**
 ImguiMapEditor/ext/**
+ImguiMapEditor/Rendering/Resources/ShaderMetadata.h
 vcpkg/**
 **/vcpkg_installed/**
 vcproj/**
