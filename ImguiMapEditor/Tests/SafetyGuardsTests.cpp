@@ -747,17 +747,18 @@ void testCleanupBorderizeCancelLeavesCleanMapClean() {
   auto &reg = brush_system.getRegistry();
   Services::ClientDataService cd;
   {
+    std::vector<Domain::ItemType> items;
     Domain::ItemType grass;
     grass.server_id = 100u;
     grass.client_id = 100u;
     grass.group = Domain::ItemGroup::Ground;
-    cd.getItemTypes().push_back(grass);
+    items.push_back(grass);
 
     Domain::ItemType dirt;
     dirt.server_id = 101u;
     dirt.client_id = 101u;
     dirt.group = Domain::ItemGroup::Ground;
-    cd.getItemTypes().push_back(dirt);
+    items.push_back(dirt);
 
     for (uint16_t bid = 500u; bid <= 513u; ++bid) {
       Domain::ItemType b;
@@ -765,9 +766,9 @@ void testCleanupBorderizeCancelLeavesCleanMapClean() {
       b.client_id = bid;
       b.flags = Domain::ItemFlag::AlwaysOnBottom;
       b.always_on_top_order = 1;
-      cd.getItemTypes().push_back(b);
+      items.push_back(b);
     }
-    cd.rebuildItemIndexes();
+    cd.setItems(std::move(items));
   }
   reg.setClientDataService(&cd);
 

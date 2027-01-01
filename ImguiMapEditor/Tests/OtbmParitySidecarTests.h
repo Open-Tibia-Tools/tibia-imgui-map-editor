@@ -196,8 +196,7 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   TilesetService ts(brushReg);
   MapEditor::AppLogic::MapLoadingService loader(cvReg, brushReg, ts);
   ClientDataService cd;
-  cd.getItemTypes() = store.getItemTypes();
-  cd.rebuildItemIndexes();
+  cd.setItems(store.getItemTypes());
   const auto lr = loadOtbmUnified(loader, fbOtbm, &cd);
   require(lr.success && lr.map && lr.map->getWaypointByName("Legacy") != nullptr,
           "Plural -waypoints.xml fallback failed in MapLoadingService");
@@ -257,8 +256,7 @@ inline void testUtf8SubdirMixedSpawnAndRollback(const fs::path &dir,
   TilesetService ts(brushReg);
   MapEditor::AppLogic::MapLoadingService loader(cvReg, brushReg, ts);
   ClientDataService cd;
-  cd.getItemTypes() = store.getItemTypes();
-  cd.rebuildItemIndexes();
+  cd.setItems(store.getItemTypes());
   const auto mixRes = loadOtbmUnified(loader, mixOtbm, &cd);
   require(mixRes.success && mixRes.map &&
               mixRes.map->getTile(Position{20, 20, 7}) &&

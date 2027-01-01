@@ -269,8 +269,7 @@ struct SpawnTestRig {
     blue_t.flags = Domain::ItemFlag::FullTile;
     blue_t.sprite_ids = {12};
 
-    client_data.getItemTypes() = {gray_t, green_t, blue_t};
-    client_data.rebuildItemIndexes();
+    client_data.setItems({gray_t, green_t, blue_t});
     gray_ground = client_data.getItemTypeByServerId(100);
     green_ground = client_data.getItemTypeByServerId(101);
     blue_ground = client_data.getItemTypeByServerId(102);

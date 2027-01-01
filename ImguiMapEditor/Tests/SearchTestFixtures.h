@@ -147,8 +147,7 @@ struct ItemSpec {
 
 inline void populateMapTestClientData(ClientDataService &data,
                                       BrushRegistry *brushes = nullptr) {
-  auto &items = data.getItemTypes();
-  items.clear();
+  std::vector<ItemType> items;
   const auto add = [&](const ItemSpec &s) { items.push_back(makeItemType(s)); };
   const ItemFlag kPickMove = ItemFlag::Pickupable | ItemFlag::Moveable;
 
@@ -194,7 +193,7 @@ inline void populateMapTestClientData(ClientDataService &data,
   add({.server_id = kBorderItemId, .name = "grass border",
        .flags = ItemFlag::AlwaysOnBottom, .top_order = 1});
 
-  data.rebuildItemIndexes();
+  data.setItems(std::move(items));
   data.addMissingCreatureType("Demon", false)->outfit.lookType = 35;
   data.addMissingCreatureType("The Oracle", true)->outfit.lookType = 1448;
 
@@ -454,8 +453,7 @@ buildMissingGroundFixture(const ClientDataService &data) {
 }
 
 inline void populateCatalogFixture(ClientDataService &data) {
-  auto &items = data.getItemTypes();
-  items.clear();
+  std::vector<ItemType> items;
   const auto add = [&](const ItemSpec &s) { items.push_back(makeItemType(s)); };
   const ItemFlag kPickMove = ItemFlag::Pickupable | ItemFlag::Moveable;
 
@@ -520,7 +518,7 @@ inline void populateCatalogFixture(ClientDataService &data) {
   add({.server_id = 2203, .name = "greatswordblade", .flags = kPickMove});
   add({.server_id = 2204, .name = "iron sword", .flags = kPickMove});
 
-  data.rebuildItemIndexes();
+  data.setItems(std::move(items));
   data.addMissingCreatureType("Dragon", false)->outfit.lookType = 34;
   data.addMissingCreatureType("Sam", true)->outfit.lookType = 131;
 }
