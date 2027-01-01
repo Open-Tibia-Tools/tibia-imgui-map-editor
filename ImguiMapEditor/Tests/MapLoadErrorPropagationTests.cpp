@@ -47,6 +47,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1008,6 +1009,7 @@ void testReplaceRuleSetPersistenceFailureSurfacesFeedback() {
 }
 
 void testItemDefinitionStoreEnsureMetaItemPointerStability() {
+  static_assert(std::is_nothrow_destructible_v<Domain::ItemDefinitionStore>);
   Domain::ItemDefinitionStore store;
   std::vector<Domain::ItemType> items;
   items.reserve(2u);
@@ -1149,6 +1151,68 @@ void testItemDefinitionStoreEnsureMetaItemPointerStability() {
                 store.getItemTypeByClientId(500u) == nullptr &&
                 store.getMaxClientId() == 777u,
             "mutateBatch must rebuild client_id index and max_client_id on exit");
+
+    // Verify exception-unwind rebuild across all three mutators when a
+    // callback mutates both client_id and server_id (triggering
+    // std::logic_error while client_id_dirty == true).
+    auto checkUnwindRebuild = [&](const char *op_name, auto &&mutator,
+                                  uint32_t prev_cid, uint32_t new_cid,
+                                  uint32_t bad_sid) {
+      bool threw = false;
+      try {
+        mutator();
+      } catch (const std::logic_error &) {
+        threw = true;
+      }
+      require(threw,
+              std::string(op_name) +
+                  " must throw std::logic_error when server_id is mutated");
+      const Domain::ItemType *by_sid = store.getItemTypeByServerId(100u);
+      require(by_sid != nullptr && by_sid->server_id == 100u &&
+                  store.getItemTypeByServerId(bad_sid) == nullptr,
+              std::string(op_name) +
+                  " must restore original server_id on unwind");
+      const Domain::ItemType *by_cid = store.getItemTypeByClientId(new_cid);
+      require(by_cid != nullptr && by_cid->server_id == 100u &&
+                  store.getItemTypeByClientId(prev_cid) == nullptr &&
+                  store.getMaxClientId() == new_cid,
+              std::string(op_name) +
+                  " must rebuild client_id index and max_client_id on unwind");
+    };
+
+    checkUnwindRebuild(
+        "updateItemByServerId",
+        [&] {
+          (void)store.updateItemByServerId(100u, [](Domain::ItemType &it) {
+            it.client_id = 811u;
+            it.server_id = 991u;
+          });
+        },
+        777u, 811u, 991u);
+
+    checkUnwindRebuild(
+        "forEachItemMutable",
+        [&] {
+          store.forEachItemMutable([](Domain::ItemType &it) {
+            if (it.server_id == 100u) {
+              it.client_id = 822u;
+              it.server_id = 992u;
+            }
+          });
+        },
+        811u, 822u, 992u);
+
+    checkUnwindRebuild(
+        "mutateBatch",
+        [&] {
+          store.mutateBatch([](auto &editor) {
+            (void)editor.updateByServerId(100u, [](Domain::ItemType &it) {
+              it.client_id = 833u;
+              it.server_id = 993u;
+            });
+          });
+        },
+        822u, 833u, 993u);
   }
 
   // Verify ClientDataService::setItems updates delegated max_server_id/hasServerIdSupport/epoch.

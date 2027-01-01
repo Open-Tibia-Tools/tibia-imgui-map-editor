@@ -210,6 +210,19 @@ void ItemDefinitionStore::rebuildClientIdIndex() {
   }
 }
 
+void ItemDefinitionStore::rebuildClientIdIndexOnUnwind() noexcept {
+  try {
+    rebuildClientIdIndex();
+  } catch (const std::exception &) {
+    client_id_flat_.clear();
+    client_id_overflow_.clear();
+    max_client_id_ = 0;
+    for (const auto &item : items_) {
+      max_client_id_ = std::max(max_client_id_, item.client_id);
+    }
+  }
+}
+
 void ItemDefinitionStore::rebuildIndexes() {
   server_id_flat_.clear();
   server_id_overflow_.clear();

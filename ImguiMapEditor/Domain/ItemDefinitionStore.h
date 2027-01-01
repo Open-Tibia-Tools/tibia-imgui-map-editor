@@ -63,11 +63,14 @@ public:
     const uint32_t old_cid = item.client_id;
     bool client_id_dirty = false;
     ClientIdRebuildGuard batch_guard{*this, client_id_dirty};
-    EntryEditGuard entry_guard{item, old_sid, old_cid, client_id_dirty};
-    fn(item);
-    if (item.server_id != old_sid) {
-      rejectServerIdMutation(old_sid, item.server_id);
+    {
+      EntryEditGuard entry_guard{item, old_sid, old_cid, client_id_dirty};
+      fn(item);
+      if (item.server_id != old_sid) {
+        rejectServerIdMutation(old_sid, item.server_id);
+      }
     }
+    batch_guard.commit();
     return true;
   }
 
@@ -85,6 +88,7 @@ public:
         rejectServerIdMutation(old_sid, item.server_id);
       }
     }
+    batch_guard.commit();
   }
 
   class BatchEditor {
@@ -141,6 +145,7 @@ public:
     ClientIdRebuildGuard batch_guard{*this, client_id_dirty};
     BatchEditor editor{*this, client_id_dirty};
     fn(editor);
+    batch_guard.commit();
   }
 
   void clearBorderBindings();
@@ -190,9 +195,16 @@ private:
   struct ClientIdRebuildGuard {
     ItemDefinitionStore &store;
     bool &dirty;
-    ~ClientIdRebuildGuard() {
+    void commit() {
       if (dirty) {
+        dirty = false;
         store.rebuildClientIdIndex();
+      }
+    }
+    ~ClientIdRebuildGuard() noexcept {
+      if (dirty) {
+        dirty = false;
+        store.rebuildClientIdIndexOnUnwind();
       }
     }
   };
@@ -202,6 +214,7 @@ private:
                                            uint32_t new_sid) const;
   void rebuildIndexes();
   void rebuildClientIdIndex();
+  void rebuildClientIdIndexOnUnwind() noexcept;
 
   [[nodiscard]] static uint32_t
   findIndex(const std::vector<uint32_t> &flat,
