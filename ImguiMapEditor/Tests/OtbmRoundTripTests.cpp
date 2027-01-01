@@ -1,5 +1,6 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
+#include "Domain/FormatRules.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
@@ -699,6 +700,158 @@ void testSaveConvertedCopyRoundTrip() {
   fs::remove_all(tempDir, ec);
 }
 
+void testClientAlignedHeaderAndRequiredSidecars() {
+  using MapEditor::Domain::ClientVersion;
+  using MapEditor::Domain::FormatDetectionSource;
+  using MapEditor::Domain::ItemDataSource;
+  using MapEditor::Domain::MapFormatProfile;
+  using MapEditor::Domain::OtbmVersion;
+  using MapEditor::Domain::ServerFamily;
+  using MapEditor::Domain::SpawnStorageMode;
+  using MapEditor::Services::MapSaveOptions;
+  using MapEditor::Services::MapSavingService;
+
+  const fs::path tempDir =
+      fs::temp_directory_path() / "tme-client-aligned-header-sidecars-test";
+  std::error_code ec;
+  fs::remove_all(tempDir, ec);
+  fs::create_directories(tempDir, ec);
+
+  ClientVersion cv1098(1u, 1098u, "10.98", 57u);
+  cv1098.setOtbMajor(3u);
+  cv1098.setDataSource(ItemDataSource::OTB);
+  cv1098.setMapVersionsSupported(
+      {MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3)});
+
+  // 1a) syncMapHeaderToLoadedClient upgrades Force-Loaded 8.00 (V2 / 2.7) to
+  //     10.98 (V3 / 3.57) while preserving per-map flags & sidecar names.
+  ChunkedMap synced;
+  synced.createNew(64, 64, 800u,
+                   MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V2), 2u, 7u,
+                   "Old800");
+  MapFormatProfile old_prof = synced.getFormatProfile();
+  old_prof.source = FormatDetectionSource::DetectedFromFile;
+  old_prof.otbm_version = OtbmVersion::V2;
+  old_prof.zone_system_id = std::string(MapEditor::Domain::ZoneSystems::kTfs);
+  old_prof.fluid_mapping = MapEditor::Domain::FluidMapping::Srv;
+  synced.setFormatProfile(old_prof);
+  synced.setHouseFile("keep-house.xml");
+  synced.setSpawnFile("keep-spawn.xml");
+
+  const auto sync_res =
+      MapSavingService::syncMapHeaderToLoadedClient(synced, cv1098);
+  require(sync_res.changed && sync_res.otbm_version == OtbmVersion::V3 &&
+              sync_res.items_major == 3u && sync_res.items_minor == 57u &&
+              sync_res.client_version == 1098u,
+          "syncMapHeaderToLoadedClient must upgrade 8.00 V2/2.7 to 10.98 V3/3.57");
+  require(synced.getVersion().otbm_version ==
+              MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3) &&
+              synced.getVersion().items_major_version == 3u &&
+              synced.getVersion().items_minor_version == 57u &&
+              synced.getVersion().client_version == 1098u &&
+              synced.getFormatProfile().otbm_version == OtbmVersion::V3 &&
+              synced.getFormatProfile().zone_system_id ==
+                  MapEditor::Domain::ZoneSystems::kTfs &&
+              synced.getFormatProfile().fluid_mapping ==
+                  MapEditor::Domain::FluidMapping::Srv &&
+              synced.getHouseFile() == "keep-house.xml" &&
+              synced.getSpawnFile() == "keep-spawn.xml",
+          "syncMapHeaderToLoadedClient must preserve per-map profile axes and sidecars");
+
+  // 1b) Direct save() also upgrades disk OTBM header & in-memory ChunkedMap.
+  ChunkedMap unsynced;
+  unsynced.createNew(64, 64, 800u,
+                     MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V2), 2u,
+                     7u, "DirectSave800");
+  MapFormatProfile uprof = unsynced.getFormatProfile();
+  uprof.source = FormatDetectionSource::DetectedFromFile;
+  uprof.otbm_version = OtbmVersion::V2;
+  unsynced.setFormatProfile(uprof);
+  unsynced.getOrCreateTile(Position{10, 10, 7})
+      ->setGround(std::make_unique<Item>(100));
+
+  MapSavingService saver;
+  const fs::path upgraded_path = tempDir / "upgraded_800.otbm";
+  const auto save_res =
+      saver.save(upgraded_path, unsynced,
+                 MapSaveOptions{.client_version = &cv1098});
+  require(save_res.success && save_res.applied_header_version.changed,
+          "save() on 8.00 under 10.98 must succeed and flag header changed");
+  const auto upgraded_hdr = OtbmReader::readHeader(upgraded_path);
+  require(upgraded_hdr.success &&
+              upgraded_hdr.version.otbm_version ==
+                  MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3) &&
+              upgraded_hdr.version.client_version_major == 3u &&
+              upgraded_hdr.version.client_version_minor == 57u,
+          "Saved 8.00 map under 10.98 must write OTBM v3 / 3.57 on disk");
+  require(unsynced.getVersion().otbm_version ==
+              MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3) &&
+              unsynced.getVersion().items_major_version == 3u &&
+              unsynced.getVersion().items_minor_version == 57u &&
+              unsynced.getVersion().client_version == 1098u,
+          "save() must update in-memory ChunkedMap header to V3 / 3.57 / 1098");
+
+  // 2) Native 10.98 OTBM v2 / 3.57 preserves V2 when client supports V2.
+  ClientVersion cv1098_multi = cv1098;
+  cv1098_multi.setMapVersionsSupported(
+      {MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V2),
+       MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3)});
+  ChunkedMap native_v2;
+  native_v2.createNew(64, 64, 1098u,
+                      MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V2), 3u,
+                      57u, "Native1098V2");
+  MapFormatProfile v2prof = native_v2.getFormatProfile();
+  v2prof.source = FormatDetectionSource::DetectedFromFile;
+  v2prof.otbm_version = OtbmVersion::V2;
+  native_v2.setFormatProfile(v2prof);
+  const fs::path native_v2_path = tempDir / "native_1098_v2.otbm";
+  const auto v2_res = saver.save(
+      native_v2_path, native_v2, MapSaveOptions{.client_version = &cv1098_multi});
+  require(v2_res.success && !v2_res.applied_header_version.changed,
+          "Native 10.98 OTBM v2 / 3.57 must stay unchanged under V2-capable 10.98 client");
+  const auto v2_hdr = OtbmReader::readHeader(native_v2_path);
+  require(v2_hdr.success &&
+              v2_hdr.version.otbm_version ==
+                  MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V2),
+          "Native 10.98 OTBM v2 / 3.57 must preserve V2 on disk");
+
+  // 3) Regular Save on empty TFS map writes -house.xml + -spawn.xml, NO -zones.xml.
+  ChunkedMap empty_tfs;
+  empty_tfs.createNew(32, 32, 1098u,
+                      MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V3), 3u,
+                      57u, "EmptyTfs");
+  const fs::path tfs_path = tempDir / "empty_tfs.otbm";
+  const auto tfs_res = saver.save(tfs_path, empty_tfs, MapSaveOptions{});
+  require(tfs_res.success && fs::exists(tempDir / "empty_tfs-house.xml") &&
+              fs::exists(tempDir / "empty_tfs-spawn.xml") &&
+              !fs::exists(tempDir / "empty_tfs-zones.xml"),
+          "Regular Save on empty TFS must emit -house.xml and -spawn.xml without -zones.xml");
+
+  // 4) Regular Save on empty Canary map writes -house.xml + -monster.xml + -npc.xml.
+  ChunkedMap empty_canary;
+  empty_canary.createNew(32, 32, 1525u,
+                         MapEditor::Domain::toRawOtbmVersion(OtbmVersion::V5),
+                         4u, 4u, "EmptyCanary");
+  MapFormatProfile cprof;
+  cprof.server_family = ServerFamily::Canary;
+  cprof.otbm_version = OtbmVersion::V5;
+  cprof.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+  cprof.spawn_codec_id =
+      std::string(MapEditor::Domain::SpawnCodecs::kCanarySplit);
+  empty_canary.setFormatProfile(cprof);
+  const fs::path canary_path = tempDir / "empty_canary.otbm";
+  const auto canary_res =
+      saver.save(canary_path, empty_canary, MapSaveOptions{});
+  require(canary_res.success &&
+              fs::exists(tempDir / "empty_canary-house.xml") &&
+              fs::exists(tempDir / "empty_canary-monster.xml") &&
+              fs::exists(tempDir / "empty_canary-npc.xml") &&
+              !fs::exists(tempDir / "empty_canary-zones.xml"),
+          "Regular Save on empty Canary must emit -house.xml, -monster.xml, -npc.xml and no -zones.xml when zones disabled");
+
+  fs::remove_all(tempDir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -706,6 +859,7 @@ int main() {
     testOtbmRoundTrip();
     testParallelOverlappingTileAreaDeterminism();
     testSaveConvertedCopyRoundTrip();
+    testClientAlignedHeaderAndRequiredSidecars();
     std::cout << "OtbmRoundTripTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

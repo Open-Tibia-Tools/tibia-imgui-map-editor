@@ -463,6 +463,8 @@ void MapSaveCoordinator::performSaveAsync(
 
                 auto *live = findSessionById(session_id);
                 if (shared_result->success && live && live->getMap()) {
+                  Services::MapSavingService::applyResolvedHeaderVersion(
+                      *live->getMap(), shared_result->applied_header_version);
                   Services::MapSavingService::applyPlannedSidecarsToMap(
                       *live->getMap(), shared_result->planned_sidecars,
                       stem_changed);

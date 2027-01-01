@@ -47,25 +47,12 @@ std::string resolveSafeSidecarFilename(const std::string &configured,
   return fallback_filename;
 }
 
-bool mapHasSpawns(const Domain::ChunkedMap &map) {
-  if (!map.getOpaqueSpawnXml().empty()) {
-    return true;
-  }
-  bool found = false;
-  map.forEachTile([&found](const Domain::Tile *tile) {
-    if (!found && tile && (tile->hasSpawn() || tile->hasCreature())) {
-      found = true;
-    }
-  });
-  return found;
-}
-
 [[nodiscard]] Domain::EffectiveFormatRules
 resolveSaveRules(const Domain::ChunkedMap &map,
-                 const Domain::ClientVersion *client_version) noexcept {
+                 const Domain::ClientVersion *client_version,
+                 const ResolvedMapHeaderVersion &aligned) noexcept {
   return Domain::resolveFormatRules(map.getFormatProfile(), client_version,
-                                    map.getVersion().items_major_version,
-                                    map.getVersion().items_minor_version);
+                                    aligned.items_major, aligned.items_minor);
 }
 
 void planZoneSidecar(const std::filesystem::path &dir, const std::string &stem,
@@ -256,6 +243,104 @@ MapSavingService::MapSavingService(const ClientDataService *client_data,
                                    const IO::ZoneCodecRegistry *zone_codecs)
     : client_data_(client_data), zone_codecs_(zone_codecs) {}
 
+ResolvedMapHeaderVersion MapSavingService::resolveClientAlignedVersion(
+    const Domain::ChunkedMap &map,
+    const Domain::ClientVersion *client_version) {
+  const auto &cur_ver = map.getVersion();
+  const auto &profile = map.getFormatProfile();
+  const Domain::OtbmVersion cur_otbm =
+      Domain::otbmVersionFromRaw(cur_ver.otbm_version);
+  ResolvedMapHeaderVersion resolved{
+      .otbm_version = cur_otbm,
+      .items_major = cur_ver.items_major_version,
+      .items_minor = cur_ver.items_minor_version,
+      .client_version = cur_ver.client_version,
+      .changed = false,
+  };
+
+  if (!client_version ||
+      profile.container_format != Domain::MapContainerFormat::Otbm ||
+      Domain::inferServerFamily(client_version->getDataSource()) !=
+          profile.server_family) {
+    return resolved;
+  }
+
+  const Domain::EffectiveFormatRules rules = Domain::resolveFormatRules(
+      profile, client_version, cur_ver.items_major_version,
+      cur_ver.items_minor_version);
+
+  if (Domain::isProtobufServerFamily(profile.server_family)) {
+    if ((cur_ver.items_major_version == 0u &&
+         cur_ver.items_minor_version == 0u) ||
+        !rules.validateHeaderItems(cur_ver.items_major_version,
+                                   cur_ver.items_minor_version, cur_otbm)) {
+      resolved.items_major = rules.default_items_major;
+      resolved.items_minor = rules.default_items_minor;
+    }
+  } else if (client_version->getOtbMajor() > 0u ||
+             client_version->getOtbVersion() > 0u) {
+    const bool preserve_explicit =
+        profile.source == Domain::FormatDetectionSource::ExplicitUser &&
+        rules.validateHeaderItems(cur_ver.items_major_version,
+                                  cur_ver.items_minor_version, cur_otbm);
+    if (!preserve_explicit) {
+      resolved.items_major = client_version->getOtbMajor();
+      resolved.items_minor = client_version->getOtbVersion();
+    }
+  }
+
+  const bool items_mismatched =
+      (resolved.items_major != cur_ver.items_major_version) ||
+      (resolved.items_minor != cur_ver.items_minor_version);
+  const auto &supported = client_version->getMapVersionsSupported();
+  const bool client_supports_cur_otbm =
+      supported.empty() ||
+      std::find(supported.begin(), supported.end(),
+                Domain::toRawOtbmVersion(cur_otbm)) != supported.end();
+  const bool raw_otbm_known = cur_ver.otbm_version <= Domain::kOtbmVersionMax;
+  const bool cur_otbm_supported =
+      raw_otbm_known && rules.supportsOtbmVersion(cur_otbm) &&
+      client_supports_cur_otbm;
+
+  if (items_mismatched || !cur_otbm_supported) {
+    resolved.otbm_version =
+        Domain::resolveDefaultMapFormatProfile(*client_version).otbm_version;
+  }
+
+  if (client_version->getVersion() > 0u) {
+    resolved.client_version = client_version->getVersion();
+  }
+
+  resolved.changed =
+      (Domain::toRawOtbmVersion(resolved.otbm_version) !=
+       cur_ver.otbm_version) ||
+      (resolved.items_major != cur_ver.items_major_version) ||
+      (resolved.items_minor != cur_ver.items_minor_version) ||
+      (resolved.client_version != cur_ver.client_version);
+  return resolved;
+}
+
+void MapSavingService::applyResolvedHeaderVersion(
+    Domain::ChunkedMap &map, const ResolvedMapHeaderVersion &resolved) {
+  if (!resolved.changed) {
+    return;
+  }
+  Domain::ChunkedMap::MapVersion next = map.getVersion();
+  next.otbm_version = Domain::toRawOtbmVersion(resolved.otbm_version);
+  next.items_major_version = resolved.items_major;
+  next.items_minor_version = resolved.items_minor;
+  next.client_version = resolved.client_version;
+  map.setVersion(next);
+}
+
+ResolvedMapHeaderVersion MapSavingService::syncMapHeaderToLoadedClient(
+    Domain::ChunkedMap &map, const Domain::ClientVersion &client_version) {
+  const ResolvedMapHeaderVersion resolved =
+      resolveClientAlignedVersion(map, &client_version);
+  applyResolvedHeaderVersion(map, resolved);
+  return resolved;
+}
+
 void MapSavingService::applyPlannedSidecarsToMap(Domain::ChunkedMap &map,
                                                  const PlannedSidecars &planned,
                                                  bool overwrite_existing) {
@@ -318,9 +403,7 @@ PlannedSidecars MapSavingService::planSidecars(
   }
 
   const std::string configured_house = fresh ? std::string() : map.getHouseFile();
-  if (options.save_houses &&
-      (options.emit_empty_sidecars || !configured_house.empty() ||
-       !map.getHouses().empty())) {
+  if (options.save_houses) {
     plan.house_file = resolveSafeSidecarFilename(
         configured_house, stem + "-house.xml", plan.warnings, "house");
     plan.house_path = dir / Utils::toUtf8Path(plan.house_file);
@@ -328,34 +411,30 @@ PlannedSidecars MapSavingService::planSidecars(
   }
 
   if (options.save_spawns) {
-    const bool has_spawns = mapHasSpawns(map);
     const std::string cfg_monster = fresh ? std::string() : map.getMonsterFile();
     const std::string cfg_npc = fresh ? std::string() : map.getNpcFile();
     const std::string cfg_spawn = fresh ? std::string() : map.getSpawnFile();
     if (plan.split_spawns) {
-      if (options.emit_empty_sidecars || !cfg_monster.empty() ||
-          !cfg_npc.empty() || !cfg_spawn.empty() || has_spawns) {
-        const bool cfg_spawn_is_monster_scoped =
-            !cfg_spawn.empty() &&
-            (Utils::endsWithInsensitive(cfg_spawn, "-monster.xml") ||
-             Utils::endsWithInsensitive(cfg_spawn, "-monsters.xml") ||
-             (!dir.empty() && IO::isSafeSidecarPath(cfg_spawn) &&
-              IO::XmlUtils::peekRootElement(dir / Utils::toUtf8Path(cfg_spawn))
-                      .root_name_lower == "monsters"));
-        const std::string effective_cfg_monster =
-            !cfg_monster.empty()
-                ? cfg_monster
-                : (cfg_spawn_is_monster_scoped ? cfg_spawn : std::string{});
-        plan.monster_file = resolveSafeSidecarFilename(
-            effective_cfg_monster, stem + "-monster.xml", plan.warnings,
-            "monster");
-        plan.npc_file = resolveSafeSidecarFilename(
-            cfg_npc, stem + "-npc.xml", plan.warnings, "NPC");
-        plan.monster_path = dir / Utils::toUtf8Path(plan.monster_file);
-        plan.npc_path = dir / Utils::toUtf8Path(plan.npc_file);
-        plan.write_split_spawns = true;
-      }
-    } else if (options.emit_empty_sidecars || !cfg_spawn.empty() || has_spawns) {
+      const bool cfg_spawn_is_monster_scoped =
+          !cfg_spawn.empty() &&
+          (Utils::endsWithInsensitive(cfg_spawn, "-monster.xml") ||
+           Utils::endsWithInsensitive(cfg_spawn, "-monsters.xml") ||
+           (!dir.empty() && IO::isSafeSidecarPath(cfg_spawn) &&
+            IO::XmlUtils::peekRootElement(dir / Utils::toUtf8Path(cfg_spawn))
+                    .root_name_lower == "monsters"));
+      const std::string effective_cfg_monster =
+          !cfg_monster.empty()
+              ? cfg_monster
+              : (cfg_spawn_is_monster_scoped ? cfg_spawn : std::string{});
+      plan.monster_file = resolveSafeSidecarFilename(
+          effective_cfg_monster, stem + "-monster.xml", plan.warnings,
+          "monster");
+      plan.npc_file = resolveSafeSidecarFilename(
+          cfg_npc, stem + "-npc.xml", plan.warnings, "NPC");
+      plan.monster_path = dir / Utils::toUtf8Path(plan.monster_file);
+      plan.npc_path = dir / Utils::toUtf8Path(plan.npc_file);
+      plan.write_split_spawns = true;
+    } else {
       plan.spawn_file = resolveSafeSidecarFilename(
           cfg_spawn, stem + "-spawn.xml", plan.warnings, "spawn");
       plan.spawn_path = dir / Utils::toUtf8Path(plan.spawn_file);
@@ -391,6 +470,7 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const Domain::ChunkedMap &const_map = map;
   MapSaveResult result = save(path, const_map, options);
   if (result.success) {
+    applyResolvedHeaderVersion(map, result.applied_header_version);
     applyPlannedSidecarsToMap(map, result.planned_sidecars,
                               options.derive_fresh_sidecar_names);
   }
@@ -436,13 +516,14 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
   const IO::ZoneCodecRegistry &effective_codecs =
       IO::resolveZoneCodecRegistry(zone_codecs_, default_codecs);
 
+  const ResolvedMapHeaderVersion aligned =
+      resolveClientAlignedVersion(map, options.client_version);
   const Domain::EffectiveFormatRules rules =
-      resolveSaveRules(map, options.client_version);
+      resolveSaveRules(map, options.client_version, aligned);
   const Domain::OtbmWriteTarget effective_waypoint_target =
-      resolveEffectiveWaypointTarget(
-          options.waypoint_target,
-          static_cast<Domain::OtbmVersion>(map.getVersion().otbm_version), path,
-          map, options.derive_fresh_sidecar_names);
+      resolveEffectiveWaypointTarget(options.waypoint_target,
+                                     aligned.otbm_version, path, map,
+                                     options.derive_fresh_sidecar_names);
   const SidecarPlanOptions plan_opts{
       .save_houses = save_houses_,
       .save_spawns = save_spawns_,
@@ -454,13 +535,25 @@ MapSaveResult MapSavingService::save(const std::filesystem::path &path,
       planSidecars(path, map, rules, plan_opts, &effective_codecs);
 
   const SaveImplOverrides overrides{
+      .otbm_version_override =
+          aligned.changed
+              ? std::optional<Domain::OtbmVersion>(aligned.otbm_version)
+              : std::nullopt,
+      .items_major = aligned.changed
+                         ? std::optional<uint32_t>(aligned.items_major)
+                         : std::nullopt,
+      .items_minor = aligned.changed
+                         ? std::optional<uint32_t>(aligned.items_minor)
+                         : std::nullopt,
       .always_make_backup = options.always_make_backup,
       .is_save_as = options.is_save_as,
       .waypoint_target = effective_waypoint_target,
       .is_cancelled = options.is_cancelled,
   };
-  return saveImpl(path, map, rules, planned, &effective_codecs,
-                  options.progress, overrides);
+  MapSaveResult result = saveImpl(path, map, rules, planned, &effective_codecs,
+                                  options.progress, overrides);
+  result.applied_header_version = aligned;
+  return result;
 }
 
 IO::OtbmConversionMode
@@ -593,7 +686,9 @@ MapSaveResult MapSavingService::saveImpl(
   const uint32_t raw_version =
       overrides.target_profile
           ? Domain::toRawOtbmVersion(overrides.target_profile->otbm_version)
-          : map.getVersion().otbm_version;
+          : (overrides.otbm_version_override.has_value()
+                 ? Domain::toRawOtbmVersion(*overrides.otbm_version_override)
+                 : map.getVersion().otbm_version);
   const auto version = static_cast<IO::OtbmVersion>(raw_version);
   if (raw_version > Domain::kOtbmVersionMax) {
     const std::string msg =

@@ -4,6 +4,7 @@
 #include "Domain/OtbmDataTypes.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -60,12 +61,25 @@ struct PlannedSidecars {
 };
 
 /**
+ * Client-aligned OTBM header version resolved for saving or post-load sync.
+ */
+struct ResolvedMapHeaderVersion {
+  Domain::OtbmVersion otbm_version = Domain::OtbmVersion::V3;
+  uint32_t items_major = 0;
+  uint32_t items_minor = 0;
+  uint32_t client_version = 0;
+  bool changed = false;
+};
+
+/**
  * Designated-initializer options controlling map saving, timestamped backups,
  * progress reporting, and cancellation.
  */
 struct MapSaveOptions {
   const Domain::ClientVersion *client_version = nullptr;
   bool derive_fresh_sidecar_names = false;
+  // Controls optional empty zone sidecars only; house and spawn sidecars are
+  // always emitted when enabled.
   bool emit_empty_sidecars = false;
   bool always_make_backup = false;
   bool is_save_as = false;
@@ -90,6 +104,7 @@ struct MapSaveResult {
   size_t omitted_zero_tile_houses = 0;
   IO::OtbmWriteDiagnostics diagnostics;
   PlannedSidecars planned_sidecars;
+  ResolvedMapHeaderVersion applied_header_version{};
   std::vector<std::filesystem::path> failed_restores;
   std::vector<std::filesystem::path> archived_backups;
 };
@@ -99,6 +114,8 @@ struct SidecarPlanOptions {
   bool save_spawns = true;
   Domain::OtbmWriteTarget waypoint_target = Domain::OtbmWriteTarget::Otbm;
   bool derive_fresh_sidecar_names = false;
+  // Controls optional empty zone sidecars only; house and spawn sidecars are
+  // always emitted when save_houses / save_spawns are true.
   bool emit_empty_sidecars = false;
   const Domain::MapFormatProfile *profile_override = nullptr;
 };
@@ -133,6 +150,32 @@ public:
                const Domain::EffectiveFormatRules &rules,
                const SidecarPlanOptions &options = {},
                const IO::ZoneCodecRegistry *zone_codecs = nullptr);
+
+  /**
+   * Resolve the target OTBM header version aligned with the loaded client
+   * profile without mutating @p map. Applies only to OTBM maps whose server
+   * family matches @p client_version.
+   */
+  [[nodiscard]] static ResolvedMapHeaderVersion
+  resolveClientAlignedVersion(const Domain::ChunkedMap &map,
+                              const Domain::ClientVersion *client_version);
+
+  /**
+   * Commit a previously resolved OTBM header version onto @p map on the main
+   * thread. No-op when @p resolved.changed is false.
+   */
+  static void
+  applyResolvedHeaderVersion(Domain::ChunkedMap &map,
+                             const ResolvedMapHeaderVersion &resolved);
+
+  /**
+   * Synchronize @p map's OTBM header version to the loaded client profile while
+   * preserving per-map compression, spawn/zone axes, fluid dialect, and sidecar
+   * names.
+   */
+  static ResolvedMapHeaderVersion
+  syncMapHeaderToLoadedClient(Domain::ChunkedMap &map,
+                              const Domain::ClientVersion &client_version);
 
   /**
    * Commit planned sidecar filenames onto @p map on the main thread after a
@@ -178,6 +221,7 @@ public:
 private:
   struct SaveImplOverrides {
     const Domain::MapFormatProfile *target_profile = nullptr;
+    std::optional<Domain::OtbmVersion> otbm_version_override;
     std::optional<uint32_t> items_major;
     std::optional<uint32_t> items_minor;
     IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
