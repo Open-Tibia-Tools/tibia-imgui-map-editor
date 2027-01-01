@@ -491,7 +491,6 @@ public:
   uint32_t getRevision() const { return revision_; }
 
   const std::vector<Town> &getTowns() const { return entities_.getTowns(); }
-  std::vector<Town> &getTowns() { return entities_.getTowns(); }
   const std::vector<Waypoint> &getWaypoints() const {
     return entities_.getWaypoints();
   }

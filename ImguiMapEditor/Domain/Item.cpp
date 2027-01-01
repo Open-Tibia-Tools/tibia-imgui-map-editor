@@ -1,6 +1,7 @@
 #include "Item.h"
 #include "ItemType.h"
 #include "Position.h"
+#include <algorithm>
 #include <utility>
 namespace MapEditor {
 namespace Domain {
@@ -247,6 +248,39 @@ void Item::addContainerItem(std::unique_ptr<Item> item) {
     }
 }
 
+void Item::insertContainerItem(size_t index, std::unique_ptr<Item> item) {
+    if (!item) {
+        return;
+    }
+    ensureExtended();
+    auto& items = extended_->container_items;
+    const size_t clamped = std::min(index, items.size());
+    items.insert(items.begin() + static_cast<std::ptrdiff_t>(clamped),
+                 std::move(item));
+}
+
+std::unique_ptr<Item> Item::removeContainerItem(size_t index) noexcept {
+    if (!extended_ || index >= extended_->container_items.size()) {
+        return nullptr;
+    }
+    auto& items = extended_->container_items;
+    auto removed = std::move(items[index]);
+    items.erase(items.begin() + static_cast<std::ptrdiff_t>(index));
+    releaseExtendedIfEmpty();
+    return removed;
+}
+
+std::vector<std::unique_ptr<Item>> Item::takeContainerItems() noexcept {
+    if (!extended_) {
+        return {};
+    }
+    std::vector<std::unique_ptr<Item>> taken =
+        std::move(extended_->container_items);
+    extended_->container_items.clear();
+    releaseExtendedIfEmpty();
+    return taken;
+}
+
 void Item::clearContainerItems() noexcept {
     if (!extended_) {
         return;
@@ -262,9 +296,11 @@ const std::vector<std::unique_ptr<Item>>& Item::getContainerItems() const {
     return extended_ ? extended_->container_items : empty;
 }
 
-std::vector<std::unique_ptr<Item>>& Item::mutableContainerItems() {
-    ensureExtended();
-    return extended_->container_items;
+Item* Item::getMutableContainerItem(size_t index) noexcept {
+    if (!extended_ || index >= extended_->container_items.size()) {
+        return nullptr;
+    }
+    return extended_->container_items[index].get();
 }
 
 // ========== Utility ==========

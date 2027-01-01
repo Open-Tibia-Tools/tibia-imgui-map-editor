@@ -334,10 +334,10 @@ bool ContainerEditSession::addItem(const ContainerPath &container_path,
   if (!child) return false;
   child->setInstanceId(0u);
 
-  auto &children = container->mutableContainerItems();
+  const size_t count = container->getContainerItems().size();
   const size_t actual_idx =
-      insert_index.has_value() ? std::min(*insert_index, children.size()) : children.size();
-  children.insert(children.begin() + static_cast<std::ptrdiff_t>(actual_idx), std::move(child));
+      insert_index.has_value() ? std::min(*insert_index, count) : count;
+  container->insertContainerItem(actual_idx, std::move(child));
   for (ContainerPath &open_path : open_containers_) {
     adjustPathForInsert(open_path, container_path, actual_idx);
   }
@@ -353,8 +353,7 @@ bool ContainerEditSession::removeItem(const ContainerPath &container_path,
   }
 
   const ContainerPath removed_path = makeChildPath(container_path, child_index);
-  auto &children = container->mutableContainerItems();
-  children.erase(children.begin() + static_cast<std::ptrdiff_t>(child_index));
+  (void)container->removeContainerItem(child_index);
 
   std::erase_if(open_containers_, [&removed_path](const ContainerPath &p) noexcept {
     return isAncestorOrEqual(removed_path, p);
@@ -421,11 +420,8 @@ bool ContainerEditSession::moveItem(const ContainerPath &src_container,
   if (src_container == dst_container) {
     const size_t final_dst = std::min(dst_idx, src_count - 1u);
     if (final_dst == src_idx) return false;
-    auto &children = src->mutableContainerItems();
-    auto moved = std::move(children[src_idx]);
-    children.erase(children.begin() + static_cast<std::ptrdiff_t>(src_idx));
-    children.insert(children.begin() + static_cast<std::ptrdiff_t>(final_dst),
-                    std::move(moved));
+    auto moved = src->removeContainerItem(src_idx);
+    src->insertContainerItem(final_dst, std::move(moved));
 
     for (ContainerPath &open_path : open_containers_) {
       adjustPathForIntraMove(open_path, src_container, src_idx, final_dst);
@@ -447,13 +443,10 @@ bool ContainerEditSession::moveItem(const ContainerPath &src_container,
   }
   const ContainerPath new_moved_path = makeChildPath(adjusted_dst, final_dst_idx);
 
-  auto &src_children = src->mutableContainerItems();
-  auto moved = std::move(src_children[src_idx]);
-  src_children.erase(src_children.begin() + static_cast<std::ptrdiff_t>(src_idx));
-
-  auto &dst_children = getMutableItemAt(adjusted_dst)->mutableContainerItems();
-  dst_children.insert(dst_children.begin() + static_cast<std::ptrdiff_t>(final_dst_idx),
-                      std::move(moved));
+  auto moved = src->removeContainerItem(src_idx);
+  if (Domain::Item *adjusted_dst_item = getMutableItemAt(adjusted_dst)) {
+    adjusted_dst_item->insertContainerItem(final_dst_idx, std::move(moved));
+  }
 
   for (ContainerPath &open_path : open_containers_) {
     adjustPathForCrossMove(open_path, src_container, src_idx, old_moved_path, adjusted_dst,

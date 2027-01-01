@@ -57,7 +57,6 @@ public:
   [[nodiscard]] const std::vector<Town> &getTowns() const noexcept {
     return towns_;
   }
-  [[nodiscard]] std::vector<Town> &getTowns() noexcept { return towns_; }
 
   // ========== Waypoints ==========
 

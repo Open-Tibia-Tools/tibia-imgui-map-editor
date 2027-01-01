@@ -153,10 +153,10 @@ std::optional<ResolvedBrushSelection> resolveCreatureBrushSelection(
     }
   }
   if (reg && !creature.name.empty()) {
-    if (IBrush *b = reg->getBrushForCreature(creature.name, creature.is_npc)) {
+    if (const IBrush *b = reg->getBrushForCreature(creature.name, creature.is_npc)) {
       return makeSelection(b, BrushPickMode::Creature);
     }
-    if (IBrush *b = reg->getBrushForCreatureAny(creature.name)) {
+    if (const IBrush *b = reg->getBrushForCreatureAny(creature.name)) {
       return makeSelection(b, BrushPickMode::Creature);
     }
   }
@@ -189,7 +189,7 @@ resolveSpawnBrushSelection(const Domain::Tile &tile,
     }
   }
   if (reg) {
-    for (IBrush *b : reg->getAllBrushes()) {
+    for (const IBrush *b : reg->getAllBrushes()) {
       if (b && b->getType() == BrushType::Spawn) {
         return makeSelection(b, BrushPickMode::Spawn);
       }

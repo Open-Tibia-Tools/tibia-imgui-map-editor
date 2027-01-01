@@ -281,27 +281,50 @@ ClientCreatureRegistry::getMountByClientId(uint16_t client_id) const {
 }
 
 void ClientCreatureRegistry::setOutfits(std::vector<IO::ClientItem> outfits) {
-  outfits_ = std::move(outfits);
-  outfits_by_id_cache_.clear();
-  outfits_cache_dirty_ = true;
+  outfits_.clear();
   outfit_index_.clear();
   outfit_flat_index_.clear();
+  if (outfits.empty()) {
+    return;
+  }
 
-  uint32_t max_outfit_id = 0;
-  for (const auto &o : outfits_) {
+  bool has_flat_id = false;
+  uint32_t max_flat_id = 0;
+  size_t high_id_count = 0;
+  for (const auto &o : outfits) {
     if (o.id <= kMaxFlatOutfitId) {
-      max_outfit_id = std::max(max_outfit_id, o.id);
+      has_flat_id = true;
+      max_flat_id = std::max(max_flat_id, o.id);
+    } else {
+      ++high_id_count;
     }
   }
-  outfit_flat_index_.assign(static_cast<size_t>(max_outfit_id) + 1u,
-                            kInvalidOutfitIndex);
-  outfit_index_.reserve(outfits_.size());
-  for (size_t i = 0; i < outfits_.size(); ++i) {
-    const uint32_t id = outfits_[i].id;
-    if (id < outfit_flat_index_.size()) {
-      outfit_flat_index_[id] = static_cast<uint32_t>(i);
+  if (has_flat_id) {
+    outfit_flat_index_.assign(static_cast<size_t>(max_flat_id) + 1u,
+                              kInvalidOutfitIndex);
+  }
+  if (high_id_count > 0u) {
+    outfit_index_.reserve(high_id_count);
+  }
+
+  outfits_.reserve(outfits.size());
+  for (auto &o : outfits) {
+    const uint32_t id = o.id;
+    if (id <= kMaxFlatOutfitId) {
+      const uint32_t existing = outfit_flat_index_[id];
+      if (existing != kInvalidOutfitIndex) {
+        outfits_[existing] = std::move(o);
+      } else {
+        outfit_flat_index_[id] = static_cast<uint32_t>(outfits_.size());
+        outfits_.push_back(std::move(o));
+      }
     } else {
-      outfit_index_[id] = i;
+      if (const auto it = outfit_index_.find(id); it != outfit_index_.end()) {
+        outfits_[it->second] = std::move(o);
+      } else {
+        outfit_index_.emplace(id, outfits_.size());
+        outfits_.push_back(std::move(o));
+      }
     }
   }
 }
@@ -326,7 +349,6 @@ void ClientCreatureRegistry::registerOutfitData(IO::ClientItem outfit) {
       outfit_index_[id] = idx;
     }
   }
-  outfits_cache_dirty_ = true;
 }
 
 const IO::ClientItem *
@@ -339,21 +361,6 @@ ClientCreatureRegistry::getOutfitData(uint32_t look_type) const {
   return (it != outfit_index_.end()) ? &outfits_[it->second] : nullptr;
 }
 
-const std::unordered_map<uint16_t, IO::ClientItem> &
-ClientCreatureRegistry::getOutfits() const {
-  if (outfits_cache_dirty_) {
-    outfits_by_id_cache_.clear();
-    outfits_by_id_cache_.reserve(outfits_.size());
-    for (const auto &outfit : outfits_) {
-      if (outfit.id <= std::numeric_limits<uint16_t>::max()) {
-        outfits_by_id_cache_[static_cast<uint16_t>(outfit.id)] = outfit;
-      }
-    }
-    outfits_cache_dirty_ = false;
-  }
-  return outfits_by_id_cache_;
-}
-
 void ClientCreatureRegistry::clear() {
   creatures_.clear();
   creature_map_.clear();
@@ -362,8 +369,6 @@ void ClientCreatureRegistry::clear() {
   mounts_.clear();
   mount_by_client_id_.clear();
   outfits_.clear();
-  outfits_by_id_cache_.clear();
-  outfits_cache_dirty_ = true;
   outfit_flat_index_.clear();
   outfit_index_.clear();
 }
