@@ -55,7 +55,7 @@ public:
 
   void bindContext(Domain::ChunkedMap *map,
                    Domain::History::HistoryManager *historyManager,
-                   Domain::IClientDataProvider *clientData,
+                   const Domain::IClientDataProvider *clientData,
                    uint64_t sessionId = 0) noexcept;
   [[nodiscard]] uint64_t boundSessionId() const noexcept { return sessionId_; }
   void setTilesMutatedCallback(NotifyCallback callback) {
@@ -154,7 +154,7 @@ private:
 
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *historyManager_ = nullptr;
-  Domain::IClientDataProvider *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   uint64_t sessionId_ = 0;
   NotifyCallback onTilesMutated_;
   NotifyCallback onTilesVisualRollback_;

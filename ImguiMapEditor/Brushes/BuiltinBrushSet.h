@@ -57,8 +57,12 @@ public:
 
   [[nodiscard]] bool owns(const IBrush *brush) const noexcept;
   [[nodiscard]] IBrush *findMutable(const IBrush *brush) noexcept;
-  [[nodiscard]] DoorBrush *getDoorBrushForType(DoorType type) const noexcept;
+  [[nodiscard]] DoorBrush *getDoorBrushForType(DoorType type) noexcept;
+  [[nodiscard]] const DoorBrush *
+  getDoorBrushForType(DoorType type) const noexcept;
   [[nodiscard]] FlagBrush *getFlagBrush(Domain::TileFlag flag) noexcept;
+  [[nodiscard]] const FlagBrush *
+  getFlagBrush(Domain::TileFlag flag) const noexcept;
 
   void resetMapScopedValues();
   void saveMapScopedState(const IBrush *activeBrush,
@@ -81,10 +85,21 @@ public:
     return &npcSpawnBrush_;
   }
   [[nodiscard]] FlagBrush *pz() noexcept { return &pzBrush_; }
+  [[nodiscard]] const FlagBrush *pz() const noexcept { return &pzBrush_; }
   [[nodiscard]] FlagBrush *noPvp() noexcept { return &noPvpBrush_; }
+  [[nodiscard]] const FlagBrush *noPvp() const noexcept { return &noPvpBrush_; }
   [[nodiscard]] FlagBrush *noLogout() noexcept { return &noLogoutBrush_; }
+  [[nodiscard]] const FlagBrush *noLogout() const noexcept {
+    return &noLogoutBrush_;
+  }
   [[nodiscard]] FlagBrush *pvpZone() noexcept { return &pvpZoneBrush_; }
+  [[nodiscard]] const FlagBrush *pvpZone() const noexcept {
+    return &pvpZoneBrush_;
+  }
   [[nodiscard]] EraserBrush *eraser() noexcept { return &eraserBrush_; }
+  [[nodiscard]] const EraserBrush *eraser() const noexcept {
+    return &eraserBrush_;
+  }
   [[nodiscard]] HouseBrush *house() noexcept { return &houseBrush_; }
   [[nodiscard]] const HouseBrush *house() const noexcept { return &houseBrush_; }
   [[nodiscard]] HouseExitBrush *houseExit() noexcept { return &houseExitBrush_; }
@@ -106,31 +121,107 @@ public:
   [[nodiscard]] OptionalBorderBrush *optionalBorder() noexcept {
     return &optionalBorderBrush_;
   }
+  [[nodiscard]] const OptionalBorderBrush *optionalBorder() const noexcept {
+    return &optionalBorderBrush_;
+  }
 
-  [[nodiscard]] DoorBrush *normalDoor() const noexcept {
+  [[nodiscard]] DoorBrush *normalDoor() noexcept {
     return normalDoorBrush_.get();
   }
-  [[nodiscard]] DoorBrush *normalAltDoor() const noexcept {
+  [[nodiscard]] const DoorBrush *normalDoor() const noexcept {
+    return normalDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *normalAltDoor() noexcept {
     return normalAltDoorBrush_.get();
   }
-  [[nodiscard]] DoorBrush *lockedDoor() const noexcept {
+  [[nodiscard]] const DoorBrush *normalAltDoor() const noexcept {
+    return normalAltDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *lockedDoor() noexcept {
     return lockedDoorBrush_.get();
   }
-  [[nodiscard]] DoorBrush *questDoor() const noexcept {
+  [[nodiscard]] const DoorBrush *lockedDoor() const noexcept {
+    return lockedDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *questDoor() noexcept {
     return questDoorBrush_.get();
   }
-  [[nodiscard]] DoorBrush *magicDoor() const noexcept {
+  [[nodiscard]] const DoorBrush *questDoor() const noexcept {
+    return questDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *magicDoor() noexcept {
     return magicDoorBrush_.get();
   }
-  [[nodiscard]] DoorBrush *archway() const noexcept {
+  [[nodiscard]] const DoorBrush *magicDoor() const noexcept {
+    return magicDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *archway() noexcept { return archwayBrush_.get(); }
+  [[nodiscard]] const DoorBrush *archway() const noexcept {
     return archwayBrush_.get();
   }
-  [[nodiscard]] DoorBrush *window() const noexcept { return windowBrush_.get(); }
-  [[nodiscard]] DoorBrush *hatchWindow() const noexcept {
+  [[nodiscard]] DoorBrush *window() noexcept { return windowBrush_.get(); }
+  [[nodiscard]] const DoorBrush *window() const noexcept {
+    return windowBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *hatchWindow() noexcept {
+    return hatchWindowBrush_.get();
+  }
+  [[nodiscard]] const DoorBrush *hatchWindow() const noexcept {
     return hatchWindowBrush_.get();
   }
 
 private:
+  template <typename Self>
+  [[nodiscard]] static auto getDoorBrushForTypeImpl(Self &self,
+                                                    DoorType type) noexcept
+      -> std::conditional_t<std::is_const_v<Self>, const DoorBrush *,
+                            DoorBrush *> {
+    switch (type) {
+    case DoorType::Normal:
+      return self.normalDoorBrush_.get();
+    case DoorType::NormalAlt:
+      return self.normalAltDoorBrush_ ? self.normalAltDoorBrush_.get()
+                                      : self.normalDoorBrush_.get();
+    case DoorType::Locked:
+      return self.lockedDoorBrush_.get();
+    case DoorType::Quest:
+      return self.questDoorBrush_.get();
+    case DoorType::Magic:
+      return self.magicDoorBrush_.get();
+    case DoorType::Archway:
+      return self.archwayBrush_.get();
+    case DoorType::Window:
+      return self.windowBrush_.get();
+    case DoorType::HatchWindow:
+      return self.hatchWindowBrush_ ? self.hatchWindowBrush_.get()
+                                    : self.windowBrush_.get();
+    case DoorType::Undefined:
+      return nullptr;
+    }
+    return nullptr;
+  }
+
+  template <typename Self>
+  [[nodiscard]] static auto getFlagBrushImpl(Self &self,
+                                             Domain::TileFlag flag) noexcept
+      -> std::conditional_t<std::is_const_v<Self>, const FlagBrush *,
+                            FlagBrush *> {
+    switch (flag) {
+    case Domain::TileFlag::ProtectionZone:
+      return &self.pzBrush_;
+    case Domain::TileFlag::NoPvp:
+      return &self.noPvpBrush_;
+    case Domain::TileFlag::NoLogout:
+      return &self.noLogoutBrush_;
+    case Domain::TileFlag::PvpZone:
+      return &self.pvpZoneBrush_;
+    case Domain::TileFlag::Deprecated:
+    case Domain::TileFlag::Refresh:
+    case Domain::TileFlag::None:
+      return nullptr;
+    }
+    return nullptr;
+  }
   template <typename Self, typename Fn>
   static void forEachBuiltinImpl(Self &self, Fn &&fn) {
     using Ptr =

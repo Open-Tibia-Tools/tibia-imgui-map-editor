@@ -27,7 +27,8 @@ WorkspaceController::WorkspaceController(
       hooks_(std::move(hooks)) {}
 
 void WorkspaceController::bindSession(
-    Core::IEditorSessionView *session, Services::ClientDataService *client_data,
+    Core::IEditorSessionView *session,
+    const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
     Domain::Tileset::TilesetRegistry *tileset_registry,
     Domain::Palette::PaletteRegistry *palette_registry,

@@ -55,7 +55,7 @@ public:
 
   void bindContext(Domain::ChunkedMap *map,
                    Domain::History::HistoryManager *history,
-                   Domain::IClientDataProvider *clientData) noexcept;
+                   const Domain::IClientDataProvider *clientData) noexcept;
 
   [[nodiscard]] Services::Autoborder::AutoborderEngine &
   getAutoborderEngine() noexcept {
@@ -123,7 +123,7 @@ private:
 
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *history_ = nullptr;
-  Domain::IClientDataProvider *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
 
   Services::Autoborder::AutoborderEngine autoborderEngine_;
   Services::Autoborder::AutoborderScratch autoborderScratch_;
