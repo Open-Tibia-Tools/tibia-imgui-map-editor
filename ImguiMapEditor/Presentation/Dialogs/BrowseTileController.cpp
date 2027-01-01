@@ -113,44 +113,61 @@ BrowseTileController::buildInspectorContextFromBound(
 }
 
 void BrowseTileController::processFrame(const ProcessContext &ctx) {
-  last_active_session_id_ = ctx.active_session_id;
-  if (pending_item_commit_.has_value()) {
-    if (!ctx.document || !ctx.document->getMap() ||
-        ctx.active_session_id != pending_item_commit_->session_id) {
-      cancel();
+  const bool block_actions = ctx.read_only || ctx.registries_busy;
+  if (!block_actions) {
+    last_active_session_id_ = ctx.active_session_id;
+    if (pending_item_commit_.has_value()) {
+      if (!ctx.document || !ctx.document->getMap() ||
+          ctx.active_session_id != pending_item_commit_->session_id) {
+        cancel();
+      }
     }
   }
 
   if (ctx.window) {
     const Domain::ChunkedMap *map =
-        ctx.document ? ctx.document->getMap() : nullptr;
+        (!ctx.registries_busy && ctx.document) ? ctx.document->getMap()
+                                               : nullptr;
     const Services::Selection::SelectionService *selection =
-        ctx.history ? &ctx.history->getSelectionService() : nullptr;
+        (!ctx.registries_busy && ctx.history)
+            ? &ctx.history->getSelectionService()
+            : nullptr;
 
     const UI::BrowseTileWindow::RenderContext render_ctx{
         .session_id = ctx.active_session_id,
         .map = map,
         .selection = selection,
-        .client_data = ctx.client_data,
-        .sprite_manager = ctx.sprite_manager,
-        .technical_items = ctx.technical_items,
-        .brushes = ctx.brushes,
-        .brush_controller = ctx.brush_controller,
+        .client_data = ctx.registries_busy ? nullptr : ctx.client_data,
+        .sprite_manager = ctx.registries_busy ? nullptr : ctx.sprite_manager,
+        .technical_items = ctx.registries_busy ? nullptr : ctx.technical_items,
+        .brushes = ctx.registries_busy ? nullptr : ctx.brushes,
+        .brush_controller =
+            ctx.registries_busy ? nullptr : ctx.brush_controller,
         .app_settings = ctx.app_settings,
         .view_settings = ctx.view_settings,
         .selection_settings = ctx.selection_settings,
         .map_mutation_epoch =
-            ctx.document ? ctx.document->getMapMutationEpoch() : 0u,
+            (!ctx.registries_busy && ctx.document)
+                ? ctx.document->getMapMutationEpoch()
+                : 0u,
         .max_spawn_radius = ctx.max_spawn_radius,
-        .has_session =
-            (map != nullptr && ctx.document != nullptr && ctx.history != nullptr),
-        .can_open_properties = static_cast<bool>(ctx.on_open_properties),
-        .can_pick_teleport = static_cast<bool>(ctx.on_pick_teleport_on_map),
-        .can_add_container_item = static_cast<bool>(ctx.on_open_container_add),
+        .has_session = (!ctx.registries_busy && map != nullptr &&
+                        ctx.document != nullptr && ctx.history != nullptr),
+        .can_open_properties =
+            !block_actions && static_cast<bool>(ctx.on_open_properties),
+        .can_pick_teleport =
+            !block_actions && static_cast<bool>(ctx.on_pick_teleport_on_map),
+        .can_add_container_item =
+            !block_actions && static_cast<bool>(ctx.on_open_container_add),
+        .read_only = block_actions,
+        .registries_busy = ctx.registries_busy,
         .on_action =
-            [this, &ctx](const UI::BrowseTileWindow::FrameAction &act) {
-              handleFrameAction(act, ctx);
-            },
+            block_actions
+                ? std::function<void(const UI::BrowseTileWindow::FrameAction &)>{}
+                : std::function<void(const UI::BrowseTileWindow::FrameAction &)>(
+                      [this, &ctx](const UI::BrowseTileWindow::FrameAction &act) {
+                        handleFrameAction(act, ctx);
+                      }),
     };
     (void)ctx.window->render(render_ctx, ctx.p_visible);
   }

@@ -102,10 +102,12 @@ public:
                           Services::ClientDataService *client_data);
   void renderEditorWindow(AppLogic::EditorSession *session,
                           Services::ClientDataService *client_data,
-                          Services::SpriteManager *sprite_manager);
+                          Services::SpriteManager *sprite_manager,
+                          bool read_only = false);
   void renderModals(AppLogic::EditorSession *session,
                     Services::ClientDataService *client_data,
-                    Services::SpriteManager *sprite_manager);
+                    Services::SpriteManager *sprite_manager,
+                    bool read_only = false);
 
   // Lifecycle hooks
   void onTabChanged(AppLogic::EditorSession *session);

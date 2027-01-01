@@ -106,7 +106,7 @@ public:
                    const std::string &tilesetName,
                    const Brushes::IBrush *brush);
 
-  void renderAllWindows();
+  void renderAllWindows(bool registries_busy = false);
 
   void saveState();
   void restoreState();

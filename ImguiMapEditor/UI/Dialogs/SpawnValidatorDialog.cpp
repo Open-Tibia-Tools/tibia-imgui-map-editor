@@ -678,19 +678,21 @@ void SpawnValidatorDialog::render(const Context &ctx) {
     stepped_this_frame_ = false;
     return;
   }
-  if (ctx.map != last_map_ || ctx.session_id != session_id_ ||
-      ctx.client_data != last_client_data_) {
-    detachMap();
-    if (ctx.map) {
-      pending_auto_scan_ = true;
+  if (!ctx.read_only) {
+    if (ctx.map != last_map_ || ctx.session_id != session_id_ ||
+        ctx.client_data != last_client_data_) {
+      detachMap();
+      if (ctx.map) {
+        pending_auto_scan_ = true;
+      }
     }
-  }
-  if (pending_auto_scan_) {
-    pending_auto_scan_ = false;
-    runScan(ctx);
-  } else if (auto_step_in_render_ && !stepped_this_frame_ &&
-             scan_task_.isRunning()) {
-    processFrame(Services::SpawnValidatorTask::kDefaultStepBudget);
+    if (pending_auto_scan_) {
+      pending_auto_scan_ = false;
+      runScan(ctx);
+    } else if (auto_step_in_render_ && !stepped_this_frame_ &&
+               scan_task_.isRunning()) {
+      processFrame(Services::SpawnValidatorTask::kDefaultStepBudget);
+    }
   }
   stepped_this_frame_ = false;
 
@@ -703,7 +705,7 @@ void SpawnValidatorDialog::render(const Context &ctx) {
                    ImGuiWindowFlags_NoCollapse)) {
     const auto filtered = collectFilteredIssues();
 
-    if (!ImGui::IsWindowAppearing() &&
+    if (!ctx.read_only && !ImGui::IsWindowAppearing() &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
         !ImGui::GetIO().WantTextInput && !remove_all_confirm_pending_) {
@@ -734,13 +736,14 @@ void SpawnValidatorDialog::render(const Context &ctx) {
     ImGui::Separator();
     ImGui::Spacing();
     renderFooter(ctx, filtered);
-    if (escape_guard_.consumeEscapeIfSafe(remove_all_confirm_pending_)) {
+    if (!ctx.read_only &&
+        escape_guard_.consumeEscapeIfSafe(remove_all_confirm_pending_)) {
       open_flag = false;
     }
   }
   ImGui::End();
 
-  if (!open_flag) {
+  if (!ctx.read_only && !open_flag) {
     close();
   }
 }

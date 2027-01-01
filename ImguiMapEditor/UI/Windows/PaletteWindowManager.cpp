@@ -470,17 +470,17 @@ void PaletteWindowManager::executeJumpToBrush(const std::string &paletteName,
   }
 }
 
-void PaletteWindowManager::renderAllWindows() {
+void PaletteWindowManager::renderAllWindows(bool registries_busy) {
   renderingWindows_ = true;
   for (auto &window : windows_) {
-    window->render();
-    if (window->consumeWasFocused()) {
+    window->render(registries_busy);
+    if (!registries_busy && window->consumeWasFocused()) {
       activeWindowId_ = window->getInstanceId();
     }
   }
   renderingWindows_ = false;
 
-  if (pendingJump_.has_value()) {
+  if (!registries_busy && pendingJump_.has_value()) {
     const PendingJump jump = std::move(*pendingJump_);
     pendingJump_.reset();
     executeJumpToBrush(jump.paletteName, jump.tilesetName, jump.brush);

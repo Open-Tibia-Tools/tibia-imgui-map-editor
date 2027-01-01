@@ -93,6 +93,7 @@ bool OperationCoordinator::startAsync(
   chained_open_delay_.reset();
   started_at_ = chained_started_at_.value_or(now());
   chained_started_at_.reset();
+  active_resource_locks_ = spec.resource_locks;
   state_ = JobState::Running;
   worker_finished_.store(false, std::memory_order_release);
   worker_final_state_.store(JobState::Running, std::memory_order_release);
@@ -233,8 +234,15 @@ bool OperationCoordinator::startTimeSlicedTask(
   chained_open_delay_.reset();
   started_at_ = chained_started_at_.value_or(now());
   chained_started_at_.reset();
+  active_resource_locks_ = Core::UserFeedback::OperationResourceLock::None;
   state_ = JobState::Running;
   return true;
+}
+
+Core::UserFeedback::OperationResourceLock
+OperationCoordinator::activeResourceLocks() const noexcept {
+  return isRunning() ? active_resource_locks_
+                     : Core::UserFeedback::OperationResourceLock::None;
 }
 
 void OperationCoordinator::requestCancel() noexcept {
@@ -432,6 +440,7 @@ void OperationCoordinator::shutdown() noexcept {
 
 void OperationCoordinator::clearActiveJobState() noexcept {
   state_ = JobState::Idle;
+  active_resource_locks_ = Core::UserFeedback::OperationResourceLock::None;
   current_job_id_ = 0u;
   active_open_delay_ = deferred_open_delay_;
   async_cancel_overrides_completion_ = false;

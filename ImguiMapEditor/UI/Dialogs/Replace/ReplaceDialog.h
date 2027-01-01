@@ -51,7 +51,8 @@ public:
   /**
    * Renders the dialog and returns all user actions emitted during this frame.
    */
-  [[nodiscard]] ReplaceActionList render(const ReplaceDialogRenderContext &ctx);
+  [[nodiscard]] ReplaceActionList render(const ReplaceDialogRenderContext &ctx,
+                                         bool read_only = false);
 
 private:
   struct FooterLayout {
