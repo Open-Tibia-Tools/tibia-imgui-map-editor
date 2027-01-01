@@ -14,6 +14,7 @@
 #include "Services/TilesetService.h"
 #include "Utils/PathUtf8.h"
 
+#include <algorithm>
 #include <format>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -42,10 +43,19 @@ void MapClientDataSynchronizer::unbindClientData() const {
   tileset_service_.setClientDataService(nullptr);
 }
 
-void MapClientDataSynchronizer::loadMaterialsAndOverrides(
+void MapClientDataSynchronizer::prepareForAsyncClientLoad() const {
+  tileset_service_.clear();
+  brush_registry_.clearMaterials();
+  unbindClientData();
+}
+
+bool MapClientDataSynchronizer::loadMaterialsAndOverrides(
     Services::ClientDataService &client_data,
     const Domain::ClientVersion &version_info,
-    const ClientDataWorkerOutput &worker_output) const {
+    const ClientDataWorkerOutput &worker_output,
+    bool precleared,
+    const Services::LoadProgressCallback &progress,
+    const std::function<bool()> &is_cancelled) const {
   Brushes::Xml::MaterialsLoadReport materials_report;
   const auto &version_data_path = worker_output.version_data_path;
 
@@ -62,25 +72,45 @@ void MapClientDataSynchronizer::loadMaterialsAndOverrides(
   } else {
     spdlog::info("Loading materials from: {}",
                  Utils::fromUtf8Path(version_data_path));
-    const Services::MaterialsLoadOptions materials_options{
+    Services::MaterialsLoadOptions materials_options{
         .skip_bundled_items = skip_bundled_items,
         .skip_bundled_creatures = skip_bundled_creatures,
+        .precleared = precleared,
+        .target_client_data = &client_data,
+        .progress = progress,
+        .is_cancelled = is_cancelled,
     };
     materials_report = tileset_service_.loadMaterials(
-        version_data_path, {}, materials_options);
+        version_data_path, {}, std::move(materials_options));
+    if (materials_report.cancelled || (is_cancelled && is_cancelled())) {
+      return false;
+    }
     if (!materials_report.ok) {
       spdlog::warn(
           "materials.xml not found in '{}'. Falling back to direct loading.",
           Utils::fromUtf8Path(version_data_path));
-      if (!tileset_service_.loadTilesets(version_data_path)) {
+      if (progress) {
+        progress(35, "Loading tilesets...");
+      }
+      if (!tileset_service_.loadTilesets(version_data_path, &client_data)) {
         spdlog::warn("No tilesets found in '{}'.",
                      Utils::fromUtf8Path(version_data_path));
+      }
+      if (is_cancelled && is_cancelled()) {
+        return false;
+      }
+      if (progress) {
+        progress(75, "Loading palettes...");
       }
       if (!tileset_service_.loadPalettes(version_data_path)) {
         spdlog::warn("No palettes found in '{}'.",
                      Utils::fromUtf8Path(version_data_path));
       }
     }
+  }
+
+  if (is_cancelled && is_cancelled()) {
+    return false;
   }
 
   if (!worker_output.loaded_items_xml && !materials_report.loaded_items) {
@@ -90,6 +120,56 @@ void MapClientDataSynchronizer::loadMaterialsAndOverrides(
   if (!worker_output.loaded_creatures_xml &&
       !materials_report.loaded_creatures && client_data.getCreatures().empty()) {
     spdlog::warn("No creature data loaded. Spawns may look incorrect.");
+  }
+  return true;
+}
+
+void MapClientDataSynchronizer::populateMaterialsOnWorker(
+    ClientDataWorkerOutput &worker_output,
+    const Domain::ClientVersion &version_info,
+    const Services::LoadProgressCallback &progress,
+    const std::function<bool()> &is_cancelled) const {
+  if (!worker_output.success || !worker_output.client_data) {
+    return;
+  }
+  if (is_cancelled && is_cancelled()) {
+    worker_output.cancelled = true;
+    worker_output.success = false;
+    worker_output.error = "Client loading cancelled";
+    return;
+  }
+
+  Brushes::BrushRegistry::ScopedListenerSuppression suppress(brush_registry_);
+  auto scaled_materials_progress =
+      progress ? Services::LoadProgressCallback(
+                     [&progress](int pct, const std::string &stage) {
+                       progress((std::clamp(pct, 0, 100) * 85) / 100, stage);
+                     })
+               : Services::LoadProgressCallback{};
+
+  if (!loadMaterialsAndOverrides(*worker_output.client_data, version_info,
+                                 worker_output, /*precleared=*/true,
+                                 scaled_materials_progress, is_cancelled)) {
+    worker_output.cancelled = true;
+    worker_output.success = false;
+    worker_output.error = "Client loading cancelled";
+    return;
+  }
+
+  if (progress) {
+    progress(90, "Binding brushes and preview rules...");
+  }
+  syncBrushAndCreatureBindings(*worker_output.client_data);
+  if (is_cancelled && is_cancelled()) {
+    worker_output.cancelled = true;
+    worker_output.success = false;
+    worker_output.error = "Client loading cancelled";
+    return;
+  }
+  worker_output.client_data->getMutableItemDefinitionStore().sealCatalog();
+  worker_output.materials_populated = true;
+  if (progress) {
+    progress(100, "Materials ready");
   }
 }
 
@@ -239,9 +319,12 @@ ClientDataLoadOutput MapClientDataSynchronizer::commitWorkerOutput(
   brush_registry_.setClientDataService(client_data.get());
   tileset_service_.setClientDataService(client_data.get());
 
-  loadMaterialsAndOverrides(*client_data, version_info, worker_output);
-  syncBrushAndCreatureBindings(*client_data);
-  client_data->getMutableItemDefinitionStore().sealCatalog();
+  if (!worker_output.materials_populated) {
+    (void)loadMaterialsAndOverrides(*client_data, version_info, worker_output,
+                                    /*precleared=*/false, {}, {});
+    syncBrushAndCreatureBindings(*client_data);
+    client_data->getMutableItemDefinitionStore().sealCatalog();
+  }
 
   // Sprite streaming initializes cleanly here; GPU atlas & LUT attach on
   // SessionWiringService::wireResources() -> setGpuDevice() (no wasted pre-GPU

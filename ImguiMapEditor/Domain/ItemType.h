@@ -299,6 +299,7 @@ public:
   // borders with client isBorder(), while hundreds of non-ground borders
   // intentionally carry topOrder 0 or 2 that rendering/floor-visibility rely on.
   bool is_registered_border = false;
+  bool is_optional_border = false;
 
   bool locked_door = false;
 
@@ -448,6 +449,9 @@ public:
   }
   [[nodiscard]] bool isRegisteredBorder() const noexcept {
     return is_registered_border;
+  }
+  [[nodiscard]] bool isOptionalBorder() const noexcept {
+    return is_optional_border;
   }
   bool isBlockingGround() const {
     return hasFlag(ItemFlag::Unpassable) &&

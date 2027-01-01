@@ -103,6 +103,9 @@ void BorderMetadataStore::registerItemMetadata(uint16_t itemId,
     return;
   }
   markMetadataBit(itemId);
+  if (metadata.isOptional) {
+    markOptionalBit(itemId);
+  }
 
   auto [it, inserted] = item_metadata_.try_emplace(itemId, metadata);
   if (inserted) {
@@ -171,6 +174,9 @@ bool BorderMetadataStore::isOptionalBorderItem(
     uint16_t itemId, std::span<IBrush *const> itemBrushes) const {
   if (itemId == 0) {
     return false;
+  }
+  if (hasOptionalItemBit(itemId)) {
+    return true;
   }
   if (const auto *meta = getItemMetadata(itemId); meta && meta->isOptional) {
     return true;
@@ -283,6 +289,9 @@ void BorderMetadataStore::bindBorderMetadataToStore(
     }
 
     store.setRegisteredBorder(itemId, true);
+    if (metadata.isOptional) {
+      store.setOptionalBorder(itemId, true);
+    }
 
     if (metadata.groundEquivalent == 0 || !itemType->isGround()) {
       continue;
@@ -305,6 +314,7 @@ void BorderMetadataStore::bindBorderMetadataToStore(
       store.setBorderBaseGroundId(itemId, metadata.groundEquivalent);
     }
   }
+  store.markBorderBindingsApplied();
 }
 
 void BorderMetadataStore::clear() noexcept {
@@ -312,6 +322,7 @@ void BorderMetadataStore::clear() noexcept {
   brushes_by_id_.clear();
   item_metadata_.clear();
   metadata_item_bits_.fill(0u);
+  optional_item_bits_.fill(0u);
   wall_hate_me_items_.clear();
 }
 

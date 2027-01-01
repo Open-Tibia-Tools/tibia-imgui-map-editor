@@ -80,6 +80,7 @@ struct WarningsReportRequest {
   std::string summary;
   std::vector<std::string> warnings;
   std::string source;
+  bool allow_suppress = false;
   std::optional<uint64_t> scope_session_id;
 };
 

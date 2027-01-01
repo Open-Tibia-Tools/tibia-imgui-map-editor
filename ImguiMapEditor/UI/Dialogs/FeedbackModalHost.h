@@ -38,6 +38,7 @@ private:
   struct ResolutionAction {
     PendingResolution kind = PendingResolution::None;
     size_t option_index = 0;
+    bool suppress_warnings = false;
   };
 
   ResolutionAction
@@ -53,6 +54,7 @@ private:
   std::string active_popup_id_;
   std::string pending_close_popup_id_;
   bool alert_copied_ = false;
+  bool suppress_warnings_checked_ = false;
 };
 
 } // namespace MapEditor::UI

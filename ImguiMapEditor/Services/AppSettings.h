@@ -317,6 +317,7 @@ struct AppSettings {
   // Map safety & diagnostics ([window], [editor])
   EditorCloseAction editorCloseAction = EditorCloseAction::ReturnToStartupMenu;
   bool alwaysMakeBackup = false;
+  bool showLoadWarningsDialog = true;
 
   // Persisted Advanced Replace Tool UI preferences ([replace_tool])
   ReplaceToolSettings replaceTool;

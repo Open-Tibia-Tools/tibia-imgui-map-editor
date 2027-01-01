@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -40,6 +41,7 @@ struct ModalSnapshot {
   std::vector<std::string> details;
   std::string ok_label = "OK";
   bool allow_copy = true;
+  bool allow_suppress = false;
   std::vector<ChoiceOptionSnapshot> options;
 };
 
@@ -87,7 +89,18 @@ public:
   bool resolveFrontAlert(uint64_t expected_modal_id = 0);
   bool resolveFrontChoice(size_t option_idx, uint64_t expected_modal_id = 0);
   bool escapeFrontModal(uint64_t expected_modal_id = 0);
-  bool resolveFrontWarnings(uint64_t expected_modal_id = 0);
+  bool resolveFrontWarnings(uint64_t expected_modal_id = 0,
+                            bool suppress_future = false);
+
+  // Load warnings suppression & log-file fallback (RME Redux parity)
+  void setShowLoadWarningsDialog(bool show) noexcept {
+    show_load_warnings_dialog_.store(show, std::memory_order_release);
+  }
+  [[nodiscard]] bool showLoadWarningsDialog() const noexcept {
+    return show_load_warnings_dialog_.load(std::memory_order_acquire);
+  }
+  void setLoadWarningsLogPaths(std::vector<std::filesystem::path> paths);
+  void setOnLoadWarningsSuppressed(std::function<void()> callback);
 
   // Transient status banner lifecycle & zero-alloc polling
   void tick(std::chrono::steady_clock::time_point now);
@@ -124,6 +137,8 @@ private:
   void pruneExpiredFrontLocked();
 
   mutable std::mutex mutex_;
+  // Serializes load-warnings.log rotation/appends without blocking mutex_.
+  std::mutex load_warnings_log_mutex_;
 
   std::deque<QueuedModal> modals_;
   uint64_t next_modal_id_ = 1u;
@@ -132,6 +147,10 @@ private:
   std::optional<StatusState> status_state_;
   std::optional<std::chrono::steady_clock::time_point> last_tick_time_;
   std::atomic<uint64_t> status_version_{1u};
+
+  std::atomic<bool> show_load_warnings_dialog_{true};
+  std::vector<std::filesystem::path> load_warnings_log_paths_;
+  std::function<void()> on_load_warnings_suppressed_;
 };
 
 } // namespace MapEditor::Services::UserFeedback

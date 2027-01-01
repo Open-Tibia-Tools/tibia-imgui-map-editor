@@ -45,6 +45,7 @@ struct ClientDataWorkerOutput {
   bool loaded_creatures_xml = false;
   bool has_override_items_xml = false;
   bool has_override_creatures_xml = false;
+  bool materials_populated = false;
   std::filesystem::path map_dir;
   std::filesystem::path client_path;
   std::filesystem::path version_data_path;

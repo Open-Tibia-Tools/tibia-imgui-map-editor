@@ -223,8 +223,8 @@ PaletteXmlReader::processTilesetIncludes(const pugi::xml_node &tilesetNode,
           folderPath = alt;
         }
       }
-      if (Utils::pathComparisonKey(folderPath) ==
-          Utils::pathComparisonKey(chosenBase)) {
+      if (Utils::lexicalPathKey(folderPath) ==
+          Utils::lexicalPathKey(chosenBase)) {
         spdlog::warn(
             "[PaletteXmlReader] Ignored include folder collapsing to base dir: {}",
             folder);

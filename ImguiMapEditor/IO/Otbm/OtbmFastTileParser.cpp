@@ -22,6 +22,27 @@ constexpr uint8_t kNodeStart = 0xFE;
 constexpr uint8_t kNodeEnd = 0xFF;
 constexpr int32_t kMaxWorldCoord = 65535;
 
+void syncOptionalBorderAfterGroundReplace(
+    Domain::Tile &tile, const Domain::ItemType *new_ground_type,
+    bool had_opt) noexcept {
+  if (new_ground_type && new_ground_type->isOptionalBorder()) {
+    tile.setOptionalBorder(true);
+    return;
+  }
+  if (!had_opt) {
+    return;
+  }
+  bool still_opt = false;
+  for (const auto &stacked : tile.getItems()) {
+    if (stacked && stacked->getType() &&
+        stacked->getType()->isOptionalBorder()) {
+      still_opt = true;
+      break;
+    }
+  }
+  tile.setOptionalBorder(still_opt);
+}
+
 void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
                                 std::unique_ptr<Domain::Item> item,
                                 bool last_ground_wins_always,
@@ -66,25 +87,36 @@ void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
   });
 
   switch (action) {
-  case OtbmTileItemAction::PlaceAsGround:
+  case OtbmTileItemAction::PlaceAsGround: {
+    const bool had_opt = tile.hasOptionalBorder();
     tile.setGround(std::move(item));
+    syncOptionalBorderAfterGroundReplace(tile, item_type, had_opt);
     break;
-  case OtbmTileItemAction::ReplaceGround:
+  }
+  case OtbmTileItemAction::ReplaceGround: {
     appendOtbmWarning(
         warnings, "Replaced duplicate ground item " +
                       std::to_string(ground ? ground->getServerId() : 0u) +
                       " with " + std::to_string(item->getServerId()) + " at " +
                       formatTilePos(tile.getPosition()));
+    const bool had_opt = tile.hasOptionalBorder();
     tile.setGround(std::move(item));
+    syncOptionalBorderAfterGroundReplace(tile, item_type, had_opt);
     break;
+  }
   case OtbmTileItemAction::DropDuplicateGround:
     appendOtbmWarning(warnings, "Dropped duplicate ground item " +
                                     std::to_string(item->getServerId()) +
                                     " at " + formatTilePos(tile.getPosition()));
     break;
-  case OtbmTileItemAction::InsertIntoTileItems:
+  case OtbmTileItemAction::InsertIntoTileItems: {
+    const bool is_opt = item_type && item_type->isOptionalBorder();
     tile.addStackedItem(std::move(item));
+    if (is_opt) {
+      tile.setOptionalBorder(true);
+    }
     break;
+  }
   }
 }
 
@@ -141,6 +173,14 @@ bool parseInlineItemAttr(FastPayload &tp, size_t attr_start_pos, uint8_t attr,
       return false;
     }
     subtype = c;
+  }
+
+  if (type && type->isGround() && !tile.hasGround()) {
+    tile.emplaceGround(server_id, type, subtype, /*mark_dirty=*/false);
+    if (type->isOptionalBorder()) {
+      tile.setOptionalBorder(true);
+    }
+    return true;
   }
 
   auto item = std::make_unique<Domain::Item>(server_id, subtype);
@@ -280,6 +320,9 @@ void clearPriorTileBatchData(OtbmWorkerBatch &batch, const Domain::Tile &prev,
   const size_t prev_items = countItemsOnTile(prev);
   batch.item_count =
       (batch.item_count >= prev_items) ? (batch.item_count - prev_items) : 0u;
+  if (prev.hasOptionalBorder() && batch.optional_border_tiles > 0u) {
+    --batch.optional_border_tiles;
+  }
   if (const auto it = batch.house_tile_index.find(pos);
       it != batch.house_tile_index.end()) {
     batch.house_tiles[it->second].first = 0u;
@@ -564,12 +607,14 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
       clearPriorTileBatchData(batch, *tile, pos);
       *tile = Domain::Tile(pos);
       tile->setParentChunk(chunk);
+      tile->assignEntityEpoch(batch.allocateTileEpoch());
     } else {
       tile = chunk->emplaceTile(lx, ly, pos, false);
       if (!tile) {
         batch.error = "Failed to allocate tile at " + formatTilePos(pos);
         return false;
       }
+      tile->assignEntityEpoch(batch.allocateTileEpoch());
       slot_was_created = true;
     }
 
@@ -596,6 +641,9 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
 
     if (slot_was_created) {
       batch.tile_count++;
+    }
+    if (tile->hasOptionalBorder()) {
+      batch.optional_border_tiles++;
     }
     batch.item_count += countItemsOnTile(*tile);
   }

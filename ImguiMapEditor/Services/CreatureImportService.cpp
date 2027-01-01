@@ -16,26 +16,31 @@ namespace MapEditor::Services {
 size_t CreatureImportService::restampMapCreatures(
     Domain::ChunkedMap &map, const ClientDataService &client_data) {
   size_t updated = 0;
-  map.forEachTileMutable([&](Domain::Tile *tile) {
-    if (!tile || !tile->hasCreature()) {
+  map.forEachChunkMutable([&](Domain::Chunk *chunk, int16_t) {
+    if (!chunk || !chunk->hasCreatures()) {
       return;
     }
-    bool tile_updated = false;
-    tile->forEachCreatureMutable([&](Domain::Creature &creature) {
-      const Domain::CreatureType *ct =
-          client_data.getCreatureType(creature.name, creature.is_npc);
-      if (!ct || ct->missing || !Domain::hasAppearance(ct->outfit)) {
+    chunk->forEachTileMutable([&](Domain::Tile *tile) {
+      if (!tile || !tile->hasCreature()) {
         return;
       }
-      if (creature.outfit != ct->outfit) {
-        creature.setOutfit(ct->outfit);
-        tile_updated = true;
-        ++updated;
+      bool tile_updated = false;
+      tile->forEachCreatureMutable([&](Domain::Creature &creature) {
+        const Domain::CreatureType *ct =
+            client_data.getCreatureType(creature.name, creature.is_npc);
+        if (!ct || ct->missing || !Domain::hasAppearance(ct->outfit)) {
+          return;
+        }
+        if (creature.outfit != ct->outfit) {
+          creature.setOutfit(ct->outfit);
+          tile_updated = true;
+          ++updated;
+        }
+      });
+      if (tile_updated) {
+        tile->markDirty();
       }
     });
-    if (tile_updated) {
-      tile->markDirty();
-    }
   });
   return updated;
 }

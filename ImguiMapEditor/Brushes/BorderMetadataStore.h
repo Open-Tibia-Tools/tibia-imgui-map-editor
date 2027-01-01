@@ -58,6 +58,13 @@ public:
   [[nodiscard]] bool
   isOptionalBorderItem(uint16_t itemId,
                        std::span<IBrush *const> itemBrushes) const;
+  [[nodiscard]] bool hasAnyItemMetadataBit(uint16_t itemId) const noexcept {
+    return hasMetadataBit(itemId);
+  }
+  [[nodiscard]] bool hasOptionalItemBit(uint16_t itemId) const noexcept {
+    return (optional_item_bits_[itemId >> 6] &
+            (uint64_t{1} << (itemId & 63u))) != 0u;
+  }
 
   [[nodiscard]] const BorderBlock *getTemplate(uint32_t id) const;
   [[nodiscard]] BorderBrush *getBorderBrush(uint32_t borderId) const noexcept;
@@ -74,6 +81,9 @@ private:
   void markMetadataBit(uint16_t itemId) noexcept {
     metadata_item_bits_[itemId >> 6] |= (uint64_t{1} << (itemId & 63u));
   }
+  void markOptionalBit(uint16_t itemId) noexcept {
+    optional_item_bits_[itemId >> 6] |= (uint64_t{1} << (itemId & 63u));
+  }
   [[nodiscard]] bool hasMetadataBit(uint16_t itemId) const noexcept {
     return (metadata_item_bits_[itemId >> 6] &
             (uint64_t{1} << (itemId & 63u))) != 0u;
@@ -83,6 +93,7 @@ private:
   std::unordered_map<uint32_t, BorderBrush *> brushes_by_id_;
   std::unordered_map<uint16_t, BorderItemMetadata> item_metadata_;
   std::array<uint64_t, 1024> metadata_item_bits_{};
+  std::array<uint64_t, 1024> optional_item_bits_{};
   std::unordered_set<uint16_t> wall_hate_me_items_;
 };
 

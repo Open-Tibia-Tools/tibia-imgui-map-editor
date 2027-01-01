@@ -151,6 +151,7 @@ struct TilesetXmlReader::EntryContext {
     }
     tileset.addBrushId(placeholderId);
     pendingPlaceholders.push_back(PendingPlaceholder{
+        .tileset = &tileset,
         .tilesetName = tileset.getName(),
         .tilesetSourceFile = tileset.getSourceFile(),
         .placeholderBrushId = placeholderId,
@@ -180,7 +181,7 @@ bool TilesetXmlReader::loadTilesetFile(const fs::path &path) {
     return false;
   }
 
-  const std::string key = Utils::pathComparisonKey(path);
+  const std::string key = Utils::lexicalPathKey(path);
   if (loaded_files_.contains(key)) {
     spdlog::debug("[TilesetXmlReader] Already loaded: {}",
                   Utils::toGenericUtf8Path(path));
@@ -230,7 +231,7 @@ void TilesetXmlReader::parseTilesetNode(const pugi::xml_node &node,
 
   if (tileset) {
     if (tileset->getSourceFile().empty()) {
-      tileset->setSourceFile(absoluteSourceFile);
+      tileset_registry_.updateTilesetSourceFile(*tileset, absoluteSourceFile);
     }
     spdlog::debug("[TilesetXmlReader] Tileset '{}' already loaded, skipping", name);
     return;
@@ -245,7 +246,9 @@ void TilesetXmlReader::parseTilesetNode(const pugi::xml_node &node,
   const bool collectionTileset = isCollectionSourceFile(sourceFile);
   const auto defaultCreatureIsNpc = inferDefaultCreatureIsNpc(name, sourceFile);
   parseEntries(node, *tileset, collectionTileset, defaultCreatureIsNpc);
-  resolvePlaceholders();
+  if (!defer_placeholder_resolution_) {
+    resolvePlaceholders();
+  }
 
   spdlog::info("[TilesetXmlReader] Loaded tileset '{}' with {} entries from {}",
                name, tileset->size(),
@@ -474,10 +477,10 @@ size_t TilesetXmlReader::resolvePendingPlaceholders(
   size_t index = 0;
   while (index < pending.size()) {
     const auto item = pending[index];
-    Tileset *tileset =
-        !item.tilesetSourceFile.empty()
-            ? tilesetRegistry.getTilesetBySourceFile(item.tilesetSourceFile)
-            : nullptr;
+    Tileset *tileset = item.tileset;
+    if (!tileset && !item.tilesetSourceFile.empty()) {
+      tileset = tilesetRegistry.getTilesetBySourceFile(item.tilesetSourceFile);
+    }
     if (!tileset && !item.tilesetName.empty()) {
       tileset = tilesetRegistry.getTileset(item.tilesetName);
     }

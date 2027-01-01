@@ -6,6 +6,7 @@
 #include "Services/ClientDataService.h"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -66,6 +67,20 @@ public:
       std::optional<Domain::ItemDataSource> source_override,
       bool ignore_signatures, std::string &error_out) const;
 
+  // Main-thread-only: clears TilesetService and BrushRegistry materials and
+  // unbinds ClientDataService BEFORE spawning Stage 1 worker population.
+  void prepareForAsyncClientLoad() const;
+
+  // Worker-thread population of materials.xml, brushes, tilesets, palettes,
+  // preview interactions, creature brushes, and ItemDefinitionStore sealing.
+  // Leaves BrushRegistry::clientData_ and TilesetService::clientData_ unbound
+  // until commitWorkerOutput() runs on the main thread.
+  void populateMaterialsOnWorker(
+      ClientDataWorkerOutput &worker_output,
+      const Domain::ClientVersion &version_info,
+      const Services::LoadProgressCallback &progress = {},
+      const std::function<bool()> &is_cancelled = {}) const;
+
   [[nodiscard]] ClientDataLoadOutput commitWorkerOutput(
       ClientDataWorkerOutput worker_output,
       const Domain::ClientVersion &version_info) const;
@@ -76,10 +91,13 @@ public:
       const Services::ClientDataService &client_data) const;
 
 private:
-  void loadMaterialsAndOverrides(
+  bool loadMaterialsAndOverrides(
       Services::ClientDataService &client_data,
       const Domain::ClientVersion &version_info,
-      const ClientDataWorkerOutput &worker_output) const;
+      const ClientDataWorkerOutput &worker_output,
+      bool precleared,
+      const Services::LoadProgressCallback &progress,
+      const std::function<bool()> &is_cancelled) const;
 
   void syncBrushAndCreatureBindings(
       Services::ClientDataService &client_data) const;

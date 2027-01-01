@@ -117,7 +117,7 @@ bool BrushXmlReader::loadFile(const fs::path &path) {
     return false;
   }
 
-  const std::string key = Utils::pathComparisonKey(path);
+  const std::string key = Utils::lexicalPathKey(path);
   if (loadedFiles_.contains(key)) {
     return true;
   }

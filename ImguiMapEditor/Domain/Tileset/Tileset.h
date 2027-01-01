@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TilesetEntry.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <filesystem>
 #include <string>
@@ -25,8 +26,14 @@ public:
 
   const std::string &getName() const { return name_; }
 
-  void setSourceFile(const std::filesystem::path &path) { sourceFile_ = path; }
+  void setSourceFile(const std::filesystem::path &path) {
+    sourceFile_ = path;
+    sourceKey_ = Utils::lexicalPathKey(path);
+  }
   const std::filesystem::path &getSourceFile() const { return sourceFile_; }
+  [[nodiscard]] const std::string &getSourceKey() const noexcept {
+    return sourceKey_;
+  }
 
   // ===== Entry Access =====
 
@@ -138,6 +145,7 @@ public:
 private:
   std::string name_;
   std::filesystem::path sourceFile_;
+  std::string sourceKey_;
   std::vector<TilesetEntry> entries_;
   bool dirty_ = false;
 };

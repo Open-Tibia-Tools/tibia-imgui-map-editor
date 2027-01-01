@@ -45,6 +45,23 @@ public:
     std::function<void()> onBeforeRegistryDestroyed;
   };
 
+  class ScopedListenerSuppression {
+  public:
+    explicit ScopedListenerSuppression(BrushRegistry &registry) noexcept
+        : registry_(registry) {
+      ++registry_.listener_suppression_depth_;
+    }
+    ~ScopedListenerSuppression() noexcept {
+      --registry_.listener_suppression_depth_;
+    }
+    ScopedListenerSuppression(const ScopedListenerSuppression &) = delete;
+    ScopedListenerSuppression &
+    operator=(const ScopedListenerSuppression &) = delete;
+
+  private:
+    BrushRegistry &registry_;
+  };
+
   BrushRegistry() noexcept;
   ~BrushRegistry() noexcept;
 
@@ -117,6 +134,12 @@ public:
         itemId, getRegisteredBrushesForItem(itemId));
   }
   [[nodiscard]] bool isOptionalBorderItem(uint16_t itemId) const {
+    if (border_metadata_.hasOptionalItemBit(itemId)) {
+      return true;
+    }
+    if (!border_metadata_.hasAnyItemMetadataBit(itemId)) {
+      return false;
+    }
     return border_metadata_.isOptionalBorderItem(
         itemId, getRegisteredBrushesForItem(itemId));
   }
@@ -189,6 +212,7 @@ private:
       duplicate_brush_aliases_;
   std::vector<ListenerEntry> lifecycle_listeners_;
   size_t listener_dispatch_depth_ = 0;
+  size_t listener_suppression_depth_ = 0;
   bool needs_listener_compact_ = false;
   ListenerId next_listener_id_ = 1;
   BrushId nextBrushId_ = 1;

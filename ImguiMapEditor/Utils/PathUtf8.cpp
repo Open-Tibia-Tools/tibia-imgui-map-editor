@@ -25,6 +25,16 @@ namespace MapEditor::Utils {
 
 namespace {
 
+void stripTrailingEmptySegments(std::filesystem::path &norm) {
+  while (!norm.empty() && norm.filename().empty() && norm != norm.root_path()) {
+    const auto parent = norm.parent_path();
+    if (parent == norm) {
+      break;
+    }
+    norm = parent;
+  }
+}
+
 [[nodiscard]] std::filesystem::path
 normalizeCanonicalPath(const std::filesystem::path &path) {
   if (path.empty()) {
@@ -35,16 +45,33 @@ normalizeCanonicalPath(const std::filesystem::path &path) {
   if (ec || norm.empty()) {
     norm = safeAbsolutePath(path).lexically_normal();
   }
-  while (!norm.empty() && norm.filename().empty() && norm != norm.root_path()) {
-    const auto parent = norm.parent_path();
-    if (parent == norm) {
-      break;
-    }
-    norm = parent;
-  }
+  stripTrailingEmptySegments(norm);
   norm.make_preferred();
   return norm;
 }
+
+#ifdef _WIN32
+[[nodiscard]] std::string
+uppercaseWindowsPathKey(const std::filesystem::path &norm) {
+  const std::wstring &native = norm.native();
+  constexpr auto kMaxInt = static_cast<size_t>(std::numeric_limits<int>::max());
+  if (!native.empty() && native.size() <= kMaxInt) {
+    const int src_len = static_cast<int>(native.size());
+    const int dst_len = LCMapStringEx(
+        LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, native.c_str(), src_len,
+        nullptr, 0, nullptr, nullptr, 0);
+    if (dst_len > 0) {
+      std::wstring upper(static_cast<size_t>(dst_len), L'\0');
+      if (LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, native.c_str(),
+                        src_len, upper.data(), dst_len, nullptr, nullptr,
+                        0) > 0) {
+        return toGenericUtf8Path(std::filesystem::path(std::move(upper)));
+      }
+    }
+  }
+  return toGenericUtf8Path(norm);
+}
+#endif
 
 } // namespace
 
@@ -154,23 +181,43 @@ std::string pathComparisonKey(const std::filesystem::path &path) {
   }
   const std::filesystem::path norm = normalizeCanonicalPath(path);
 #ifdef _WIN32
+  return uppercaseWindowsPathKey(norm);
+#else
+  return toGenericUtf8Path(norm);
+#endif
+}
+
+std::string lexicalPathKey(const std::filesystem::path &path) {
+  if (path.empty()) {
+    return {};
+  }
+  std::filesystem::path norm =
+      (path.is_absolute() ? path : safeAbsolutePath(path)).lexically_normal();
+  stripTrailingEmptySegments(norm);
+#ifdef _WIN32
   const std::wstring &native = norm.native();
-  constexpr auto kMaxInt = static_cast<size_t>(std::numeric_limits<int>::max());
-  if (!native.empty() && native.size() <= kMaxInt) {
-    const int src_len = static_cast<int>(native.size());
-    const int dst_len = LCMapStringEx(
-        LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, native.c_str(), src_len,
-        nullptr, 0, nullptr, nullptr, 0);
-    if (dst_len > 0) {
-      std::wstring upper(static_cast<size_t>(dst_len), L'\0');
-      if (LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, native.c_str(),
-                        src_len, upper.data(), dst_len, nullptr, nullptr,
-                        0) > 0) {
-        return toGenericUtf8Path(std::filesystem::path(std::move(upper)));
-      }
+  bool is_ascii = true;
+  for (const wchar_t ch : native) {
+    if (ch >= 0x80) {
+      is_ascii = false;
+      break;
     }
   }
-  return toGenericUtf8Path(norm);
+  if (is_ascii) {
+    std::string out;
+    out.resize(native.size());
+    for (size_t i = 0; i < native.size(); ++i) {
+      char c = static_cast<char>(native[i]);
+      if (c == '\\') {
+        c = '/';
+      } else if (c >= 'a' && c <= 'z') {
+        c = static_cast<char>(c - ('a' - 'A'));
+      }
+      out[i] = c;
+    }
+    return out;
+  }
+  return uppercaseWindowsPathKey(norm);
 #else
   return toGenericUtf8Path(norm);
 #endif

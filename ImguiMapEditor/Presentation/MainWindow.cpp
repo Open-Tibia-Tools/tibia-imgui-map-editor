@@ -295,7 +295,7 @@ MainWindow::renderEditor(Domain::ChunkedMap *current_map,
     if (input_blocked_) {
       ImGui::BeginDisabled();
     }
-    menu_bar_.render();
+    menu_bar_.render(input_blocked_);
     if (input_blocked_) {
       ImGui::EndDisabled();
     }

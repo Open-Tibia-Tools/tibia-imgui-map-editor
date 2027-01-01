@@ -122,12 +122,17 @@ void wireCoreDialogsAndServices(const AppWiringContext &ctx) {
       });
   dialogs.preferences.setApplySettingsCallback(
       [sr = ctx.settings_registry, pm = ctx.platform_manager,
-       bs = ctx.brush_system, vm = ctx.version_manager]() {
+       bs = ctx.brush_system, vm = ctx.version_manager,
+       fb = ctx.feedback_service]() {
         if (!sr) {
           return;
         }
         if (pm) {
           pm->applyVisualSettings(sr->getAppSettings());
+        }
+        if (fb) {
+          fb->setShowLoadWarningsDialog(
+              sr->getAppSettings().showLoadWarningsDialog);
         }
         PersistenceManager::savePreferences(*sr, bs, vm);
       });

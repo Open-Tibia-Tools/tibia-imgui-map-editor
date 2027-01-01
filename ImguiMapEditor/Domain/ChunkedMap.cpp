@@ -54,6 +54,13 @@ void ChunkedMap::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
   floors_[z].insertOrMergeChunk(chunk_x, chunk_y, std::move(chunk));
 }
 
+void ChunkedMap::insertPreStampedChunk(int32_t chunk_x, int32_t chunk_y,
+                                       int16_t z,
+                                       std::unique_ptr<Chunk> chunk) {
+  if (z < FLOOR_MIN || z > FLOOR_MAX) return;
+  floors_[z].insertOrMergeChunk(chunk_x, chunk_y, std::move(chunk));
+}
+
 void ChunkedMap::setTile(int32_t x, int32_t y, int16_t z,
                          std::unique_ptr<Tile> tile) {
   if (z < FLOOR_MIN || z > FLOOR_MAX) return;
