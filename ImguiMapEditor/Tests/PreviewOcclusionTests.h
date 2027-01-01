@@ -10,6 +10,7 @@
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
 #include <cstdint>
+#include <toml++/toml.hpp>
 #include <vector>
 
 namespace {

@@ -14,6 +14,7 @@
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
+#include "Rendering/Frame/RenderingManager.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/Feedback/FeedbackService.h"

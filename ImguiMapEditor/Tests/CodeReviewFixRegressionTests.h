@@ -8,6 +8,7 @@
 #include <fstream>
 #include <memory>
 #include <set>
+#include <toml++/toml.hpp>
 #include <vector>
 
 namespace {

@@ -166,7 +166,9 @@ if not exist "%SHARED_IMGUI%\imgui.h" (
 echo OK - Shared ImGui: %SHARED_IMGUI%
 
 set "CCACHE_FLAG="
-if "!FULL_BUILD!"=="0" if not "%TME_NO_CCACHE%"=="1" (
+if "!FULL_BUILD!"=="1" (
+    set "CCACHE_FLAG=-DCMAKE_CXX_COMPILER_LAUNCHER="
+) else if not "%TME_NO_CCACHE%"=="1" (
     set "CCACHE_EXE="
     for /f "usebackq tokens=*" %%c in (`where ccache.exe 2^>nul`) do (
         if not defined CCACHE_EXE set "CCACHE_EXE=%%c"

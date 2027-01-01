@@ -21,6 +21,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <toml++/toml.hpp>
 #include <vector>
 
 namespace {

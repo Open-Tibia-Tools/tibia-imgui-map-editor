@@ -9,6 +9,7 @@
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
 #include <cmath>
+#include <toml++/toml.hpp>
 #include <utility>
 
 namespace CreatureSpawnFlagTestParts {

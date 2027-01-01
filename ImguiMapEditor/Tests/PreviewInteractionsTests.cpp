@@ -6,6 +6,7 @@
 #include "IO/Loader/SourceFragments.h"
 #include "IO/OtbReader.h"
 #include "IO/PreviewInteractionsTomlReader.h"
+#include "IO/Readers/DatReaderBase.h"
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/PreviewItemResolver.h"
 #include "Services/GamePreview/PreviewPathfinder.h"

@@ -13,6 +13,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
+#include "IO/SprReader.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"

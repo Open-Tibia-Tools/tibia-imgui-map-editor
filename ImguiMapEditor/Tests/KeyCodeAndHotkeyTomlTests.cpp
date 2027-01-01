@@ -1,5 +1,6 @@
 #include "Application/MapTabManager.h"
 #include "Controllers/HotkeyController.h"
+#include "Core/KeyCodeMagicEnum.h"
 #include "Core/KeyCodes.h"
 #include "Domain/HotkeyActionIds.h"
 #include "IO/HotkeyTomlReader.h"
