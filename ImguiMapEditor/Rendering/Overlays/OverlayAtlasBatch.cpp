@@ -236,7 +236,7 @@ void OverlayAtlasBatch::record(
 
   const SDL_GPUTextureSamplerBinding sampler_binding{
       .texture = atlas_tex,
-      .sampler = device_->nearestClamp(),
+      .sampler = device_->atlasMipClamp(),
   };
   SDL_BindGPUFragmentSamplers(render_pass, 0u, &sampler_binding, 1u);
 

@@ -12,9 +12,9 @@
 //   sha256:minimap.vert.hlsl=a4bbd3122fc29cbcf6f5c36207a7b0dba157e9e90ddd5c7f6697d33c212de51e
 //   sha256:silhouette_overlay.frag.hlsl=68f04d5f311990deec3cef3ede2562c3de0d88d75950f36fffccfda19c2a85bb
 //   sha256:silhouette_overlay.vert.hlsl=6acbd75dcf09f2fb47e2af96afb3b790c640dc7ba339c4ac29676f7fdf7dd50f
-//   sha256:sprite_batch.frag.hlsl=0b2d3c6674ee66f11faa2a54daeedc28c5bad39675ab85ee00576bdc77f49787
+//   sha256:sprite_batch.frag.hlsl=5330ca20826cbf51245944a61de65604d8743e8f7cce9e2a3d1205bf5f28e279
 //   sha256:sprite_batch.vert.hlsl=b6594502d9cc197a6e94492224dc4353bc1cbf52e5f91428304b93c463a8f7f4
-//   sha256:tile_batch.frag.hlsl=acb3d9464781431e5fc8606cee242062aa541e3331d559f16c7c9c06585e72da
+//   sha256:tile_batch.frag.hlsl=2435d2aa43aae5a8d5be0679b892068a2608afbff0ef1efa133078cd48645bf6
 //   sha256:tile_batch.vert.hlsl=01eb4eb93df2bf9e32c1cca1fd86792554ba7e23b1a1066265efa19439db3b9e
 //   sha256:tile_indicators.hlsli=79e4281c22aebc56f79950fd5f0b604f9d5ae3ec5321ad74e69bc593bc204a45
 //   sha256:tile_mask_overlay.frag.hlsl=6c58278ac79d2bfc166f055f28a80e5d01626118c381b1e768d55c4da2504639

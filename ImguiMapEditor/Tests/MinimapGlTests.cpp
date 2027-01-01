@@ -12,10 +12,12 @@
 #include "Rendering/Core/GpuReadback.h"
 #include "Rendering/Core/GpuRenderTarget.h"
 #include "Rendering/Core/GpuStagingRing.h"
+#include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
 #include "Services/ClientDataService.h"
 #include "Services/StoragePaths.h"
@@ -24,11 +26,13 @@
 #include "UI/Windows/MinimapWindow.h"
 
 #include <SDL3/SDL_gpu.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -663,11 +667,348 @@ void testMinimapRendererAndParity() {
   ctx.assertZeroValidationErrors();
 }
 
+struct ZoomLodSpriteSource final : IO::ISpriteSource {
+  static constexpr uint32_t kGroundId = 1u;
+  static constexpr uint32_t kMagentaId = 2u;
+  static constexpr uint32_t kCircleId = 3u;
+  static constexpr uint32_t kWhiteId = 4u;
+
+  uint32_t getSpriteCount() const override { return 4u; }
+  uint32_t getSignature() const override { return 0x520052u; }
+  bool isTransparent() const override { return true; }
+  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t) const override {
+    return {32, 32};
+  }
+
+  std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
+    IO::DecodedSprite out;
+    out.width = 32;
+    out.height = 32;
+    out.rgba_data.assign(32u * 32u * 4u, 0u);
+    for (int y = 0; y < 32; ++y) {
+      for (int x = 0; x < 32; ++x) {
+        const size_t idx = (static_cast<size_t>(y) * 32u + x) * 4u;
+        if (id == kGroundId) {
+          out.rgba_data[idx + 0] = 20u;
+          out.rgba_data[idx + 1] = 120u;
+          out.rgba_data[idx + 2] = 180u;
+          out.rgba_data[idx + 3] = 255u;
+        } else if (id == kMagentaId) {
+          out.rgba_data[idx + 0] = 255u;
+          out.rgba_data[idx + 1] = 0u;
+          out.rgba_data[idx + 2] = 255u;
+          out.rgba_data[idx + 3] = 255u;
+        } else if (id == kWhiteId) {
+          out.rgba_data[idx + 0] = 255u;
+          out.rgba_data[idx + 1] = 255u;
+          out.rgba_data[idx + 2] = 255u;
+          out.rgba_data[idx + 3] = 255u;
+        } else if (id == kCircleId) {
+          const float dx = static_cast<float>(x) - 15.5f;
+          const float dy = static_cast<float>(y) - 15.5f;
+          if (dx * dx + dy * dy <= 10.0f * 10.0f) {
+            out.rgba_data[idx + 0] = 235u;
+            out.rgba_data[idx + 1] = 95u;
+            out.rgba_data[idx + 2] = 25u;
+            out.rgba_data[idx + 3] = 255u;
+          }
+        }
+      }
+    }
+    return out;
+  }
+};
+
+void testZoomLodMipmappingAndEdgeIsolation() {
+  TestSupport::GpuTestContext ctx(true);
+  Rendering::GpuPipelineCache pipelines;
+  const auto shaders_dir = Services::StoragePaths{}.findBundledShadersDir();
+  require(pipelines.initialize(ctx.device().handle(), shaders_dir),
+          "ZoomLOD: GpuPipelineCache::initialize failed");
+  Rendering::GpuStagingRing staging;
+  require(staging.initialize(ctx.device().handle()),
+          "ZoomLOD: GpuStagingRing::initialize failed");
+
+  auto source = std::make_shared<ZoomLodSpriteSource>();
+  Services::SpriteManager sprite_mgr(source, true);
+  sprite_mgr.setGpuDevice(&ctx.device());
+  require(sprite_mgr.initializeAsync(1),
+          "ZoomLOD: SpriteManager::initializeAsync failed");
+
+  // Place circle sprite directly between solid magenta and white atlas slots
+  // so any mip bleed or out-of-slot filtering at 100% or 3% is caught.
+  for (uint32_t id : {ZoomLodSpriteSource::kMagentaId,
+                      ZoomLodSpriteSource::kCircleId,
+                      ZoomLodSpriteSource::kWhiteId,
+                      ZoomLodSpriteSource::kGroundId}) {
+    require(sprite_mgr.preloadSprite(id) != nullptr,
+            "ZoomLOD: failed to preload sprite " + std::to_string(id));
+  }
+  sprite_mgr.syncLUTWithAtlas();
+
+  const auto &atlas_mgr = sprite_mgr.getAtlasManager();
+  const auto *r_mag = atlas_mgr.getRegion(ZoomLodSpriteSource::kMagentaId);
+  const auto *r_cir = atlas_mgr.getRegion(ZoomLodSpriteSource::kCircleId);
+  const auto *r_wht = atlas_mgr.getRegion(ZoomLodSpriteSource::kWhiteId);
+  require(r_mag && r_cir && r_wht &&
+              r_mag->atlas_index == r_cir->atlas_index &&
+              r_cir->atlas_index == r_wht->atlas_index &&
+              r_cir->pixel_y == r_mag->pixel_y &&
+              r_cir->pixel_y == r_wht->pixel_y &&
+              r_cir->pixel_x == r_mag->pixel_x + 32 &&
+              r_wht->pixel_x == r_cir->pixel_x + 32,
+          "ZoomLOD: circle sprite must sit adjacent between magenta and white "
+          "atlas slots");
+
+  Domain::ItemType ground_type;
+  ground_type.server_id = 100;
+  ground_type.client_id = 100;
+  ground_type.group = Domain::ItemGroup::Ground;
+  ground_type.sprite_ids = {ZoomLodSpriteSource::kGroundId};
+
+  Domain::ItemType circle_type;
+  circle_type.server_id = 200;
+  circle_type.client_id = 200;
+  circle_type.sprite_ids = {ZoomLodSpriteSource::kCircleId};
+
+  Domain::ChunkedMap map;
+  std::vector<Domain::Chunk *> chunks;
+  constexpr int kGridTiles = 96; // 3x3 chunks
+  for (int y = 0; y < kGridTiles; ++y) {
+    for (int x = 0; x < kGridTiles; ++x) {
+      auto *tile = map.getOrCreateTile(x, y, 7);
+      tile->emplaceGround(100, &ground_type);
+      auto item = std::make_unique<Domain::Item>(200);
+      item->setType(&circle_type);
+      tile->addItem(std::move(item));
+    }
+  }
+  map.getVisibleChunks(0, 0, kGridTiles - 1, kGridTiles - 1, 7, chunks);
+  require(chunks.size() == 9u, "ZoomLOD: expected 9 chunks for 96x96 grid");
+
+  Rendering::SpriteBatch batch;
+  require(batch.initialize(ctx.device(), pipelines, staging),
+          "ZoomLOD: SpriteBatch::initialize failed");
+
+  Services::ViewSettings settings;
+  settings.show_all_floors = false;
+  Rendering::TileRenderer tile_renderer(batch, sprite_mgr, nullptr, &settings);
+  Rendering::ChunkRenderingStrategy strategy(tile_renderer, batch, sprite_mgr);
+  Rendering::RenderState state(nullptr);
+  require(state.ensureGpuInitialized(ctx.device(), pipelines),
+          "ZoomLOD: RenderState::ensureGpuInitialized failed");
+  Rendering::MultiDrawIndirectRenderer mdi;
+  require(mdi.initialize(ctx.device()),
+          "ZoomLOD: MultiDrawIndirectRenderer::initialize failed");
+  Rendering::AnimationTicks ticks{};
+
+  constexpr int kViewport = 128;
+  Rendering::GpuRenderTarget rt_cached(ctx.device().handle());
+  Rendering::GpuRenderTarget rt_dynamic(ctx.device().handle());
+  require(rt_cached.resize(kViewport, kViewport) &&
+              rt_dynamic.resize(kViewport, kViewport),
+          "ZoomLOD: GpuRenderTarget::resize failed");
+
+  // Compute expected alpha-weighted coverage of the circle sprite over ground.
+  int circle_opaque = 0;
+  for (int y = 0; y < 32; ++y) {
+    for (int x = 0; x < 32; ++x) {
+      const float dx = static_cast<float>(x) - 15.5f;
+      const float dy = static_cast<float>(y) - 15.5f;
+      if (dx * dx + dy * dy <= 10.0f * 10.0f) {
+        ++circle_opaque;
+      }
+    }
+  }
+  const float cov = static_cast<float>(circle_opaque) / 1024.0f;
+  const float exp_r = cov * 235.0f + (1.0f - cov) * 20.0f;
+  const float exp_g = cov * 95.0f + (1.0f - cov) * 120.0f;
+  const float exp_b = cov * 25.0f + (1.0f - cov) * 180.0f;
+
+  auto renderAndCheckZoom = [&](float zoom, const std::string &label,
+                                std::vector<uint8_t> &out_cached) {
+    const glm::mat4 mvp =
+        glm::ortho(0.0f, static_cast<float>(kViewport) / zoom,
+                   static_cast<float>(kViewport) / zoom, 0.0f, -1.0f, 1.0f);
+    std::vector<uint32_t> missing;
+    int rendered = 0;
+
+    // Cached path
+    {
+      staging.reset();
+      require(staging.mapBatch(true), label + ": cached mapBatch failed");
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+      require(cp != nullptr, label + ": cached copy pass failed");
+      mdi.clear();
+      uint32_t slab_index = Rendering::ChunkSpriteCache::INVALID_SLOT;
+      for (const Domain::Chunk *chunk : chunks) {
+        Rendering::ChunkRenderingStrategy::Context cctx(
+            state, ticks, missing, rendered, 7, 0.0f, *chunk, 1u, false, false);
+        auto *cached = strategy.renderCached(*chunk, cctx, cp, &staging);
+        require(cached && cached->instance_count > 0u,
+                label + ": renderCached returned empty chunk");
+        if (slab_index == Rendering::ChunkSpriteCache::INVALID_SLOT) {
+          slab_index = cached->slab_index;
+        } else {
+          require(slab_index == cached->slab_index,
+                  label + ": expected all 9 small chunks in same slab");
+        }
+        mdi.addDrawRange(cached->base_instance, cached->instance_count);
+      }
+      require(state.chunk_cache.prepareSpriteIdPatches(cp, staging),
+              label + ": prepareSpriteIdPatches failed");
+      require(mdi.prepareIndirectDraws(cp, &staging),
+              label + ": prepareIndirectDraws failed");
+      SDL_EndGPUCopyPass(cp);
+      staging.unmapAll();
+      state.chunk_cache.dispatchSpriteIdPatches(cmd, pipelines);
+
+      const SDL_GPUColorTargetInfo ct =
+          rt_cached.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+      SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+      require(rp != nullptr, label + ": cached render pass failed");
+      batch.beginTiles(mvp);
+      batch.recordTileSetup(cmd, rp, sprite_mgr.getAtlasManager(),
+                            sprite_mgr.getSpriteLUT(), rt_cached.format());
+      mdi.drawIndirect(rp, state.chunk_cache.getSlabBuffer(slab_index), 0u,
+                       static_cast<uint32_t>(mdi.getCommandCount()));
+      SDL_EndGPURenderPass(rp);
+      ctx.submitAndWait(cmd);
+    }
+
+    // Dynamic path
+    std::vector<uint8_t> out_dynamic;
+    {
+      staging.reset();
+      require(staging.mapBatch(true), label + ": dynamic mapBatch failed");
+      batch.begin(mvp);
+      for (const Domain::Chunk *chunk : chunks) {
+        Rendering::ChunkRenderingStrategy::Context dctx(
+            state, ticks, missing, rendered, 7, 0.0f, *chunk, 1u, false, false);
+        strategy.renderDynamic(*chunk, dctx);
+      }
+      staging.unmapAll();
+
+      SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+      SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+      require(cp != nullptr, label + ": dynamic copy pass failed");
+      batch.prepare(cp);
+      SDL_EndGPUCopyPass(cp);
+
+      const SDL_GPUColorTargetInfo ct =
+          rt_dynamic.makeClearColorTargetInfo(0.0f, 0.0f, 0.0f, 1.0f, true);
+      SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1u, nullptr);
+      require(rp != nullptr, label + ": dynamic render pass failed");
+      batch.record(cmd, rp, sprite_mgr.getAtlasManager(), rt_dynamic.format());
+      SDL_EndGPURenderPass(rp);
+      ctx.submitAndWait(cmd);
+    }
+
+    require(Rendering::GpuReadback::downloadTextureRgba(
+                ctx.device(), rt_cached.texture(), kViewport, kViewport,
+                out_cached) &&
+                Rendering::GpuReadback::downloadTextureRgba(
+                    ctx.device(), rt_dynamic.texture(), kViewport, kViewport,
+                    out_dynamic),
+            label + ": GpuReadback failed");
+
+    size_t diffs = 0;
+    for (size_t i = 0; i < out_cached.size(); i += 4u) {
+      if (out_cached[i + 0] != out_dynamic[i + 0] ||
+          out_cached[i + 1] != out_dynamic[i + 1] ||
+          out_cached[i + 2] != out_dynamic[i + 2] ||
+          out_cached[i + 3] != out_dynamic[i + 3]) {
+        ++diffs;
+      }
+    }
+    require(diffs == 0u, label + ": cached vs dynamic parity failed, diffs=" +
+                             std::to_string(diffs));
+  };
+
+  std::vector<uint8_t> px_3pct, px_25pct, px_100pct;
+  renderAndCheckZoom(0.03f, "ZoomLOD 3%", px_3pct);
+  renderAndCheckZoom(0.25f, "ZoomLOD 25%", px_25pct);
+  renderAndCheckZoom(1.0f, "ZoomLOD 100%", px_100pct);
+
+  // Verify 3% zoom interior ([16..76, 16..76]) is smooth averaged color with
+  // very low variance (no moire / giant distorted circle reconstruction).
+  double sum_r = 0.0, sum_g = 0.0, sum_b = 0.0;
+  double sum_r2 = 0.0;
+  int min_r = 255, max_r = 0, min_g = 255, max_g = 0, min_b = 255, max_b = 0;
+  int count = 0;
+  for (int y = 16; y <= 76; ++y) {
+    for (int x = 16; x <= 76; ++x) {
+      const size_t idx =
+          (static_cast<size_t>(y) * kViewport + static_cast<size_t>(x)) * 4u;
+      const int r = px_3pct[idx + 0];
+      const int g = px_3pct[idx + 1];
+      const int b = px_3pct[idx + 2];
+      sum_r += r;
+      sum_g += g;
+      sum_b += b;
+      sum_r2 += static_cast<double>(r) * r;
+      min_r = std::min(min_r, r);
+      max_r = std::max(max_r, r);
+      min_g = std::min(min_g, g);
+      max_g = std::max(max_g, g);
+      min_b = std::min(min_b, b);
+      max_b = std::max(max_b, b);
+      ++count;
+    }
+  }
+  const double mean_r = sum_r / count;
+  const double mean_g = sum_g / count;
+  const double mean_b = sum_b / count;
+  const double var_r = std::max(0.0, (sum_r2 / count) - mean_r * mean_r);
+  const double std_r = std::sqrt(var_r);
+  std::cout << "[INFO] ZoomLOD 3% interior rgb=(" << mean_r << "," << mean_g
+            << "," << mean_b << ") expected=(" << exp_r << "," << exp_g << ","
+            << exp_b << ") rangeR=[" << min_r << "," << max_r
+            << "] stdR=" << std_r << "\n";
+  require(std::abs(mean_r - exp_r) <= 10.0 &&
+              std::abs(mean_g - exp_g) <= 10.0 &&
+              std::abs(mean_b - exp_b) <= 10.0,
+          "ZoomLOD 3%: interior mean color drifted from expected mip average");
+  require((max_r - min_r) <= 16 && (max_g - min_g) <= 12 &&
+              (max_b - min_b) <= 16 && std_r <= 4.0,
+          "ZoomLOD 3%: interior variance too high (Nyquist moire detected)");
+
+  // Verify 100% zoom preserves crisp NEAREST sprite center, transparent border,
+  // and exact circle edge with zero mip blur or cross-slot bleed.
+  checkPixelRgb(px_100pct, kViewport, 48, 48, 235, 95, 25, 1,
+                "ZoomLOD 100% circle center");
+  checkPixelRgb(px_100pct, kViewport, 48, 38, 235, 95, 25, 1,
+                "ZoomLOD 100% circle inner top edge");
+  checkPixelRgb(px_100pct, kViewport, 48, 37, 20, 120, 180, 1,
+                "ZoomLOD 100% transparent outer top edge");
+  checkPixelRgb(px_100pct, kViewport, 32, 32, 20, 120, 180, 1,
+                "ZoomLOD 100% tile TL corner (no magenta/white bleed)");
+  checkPixelRgb(px_100pct, kViewport, 63, 32, 20, 120, 180, 1,
+                "ZoomLOD 100% tile TR corner (no white bleed)");
+  checkPixelRgb(px_100pct, kViewport, 32, 63, 20, 120, 180, 1,
+                "ZoomLOD 100% tile BL corner (no magenta bleed)");
+  checkPixelRgb(px_100pct, kViewport, 63, 63, 20, 120, 180, 1,
+                "ZoomLOD 100% tile BR corner (no bleed)");
+
+  std::cout << "[PASS] ZoomLOD 6-level alpha-weighted mipmaps (3%/25%/100%, "
+               "bit-exact cached==dynamic, zero bleed)\n";
+
+  mdi.shutdown();
+  state.chunk_cache.clear();
+  batch.shutdown();
+  sprite_mgr.shutdownGpu();
+  staging.shutdown();
+  pipelines.shutdown();
+  ctx.assertZeroValidationErrors();
+}
+
 } // namespace
 
 int main() {
   try {
     testMinimapRendererAndParity();
+    testZoomLodMipmappingAndEdgeIsolation();
     std::cout << "All MinimapGlTests passed.\n";
     return 0;
   } catch (const std::exception &e) {

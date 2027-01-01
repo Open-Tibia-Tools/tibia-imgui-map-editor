@@ -30,6 +30,9 @@ struct PSInput {
 };
 
 float4 main(PSInput input) : SV_Target0 {
+    float2 gradX = ddx(input.TexCoord);
+    float2 gradY = ddy(input.TexCoord);
+
     uint indType = input.vFlags & 0xFu;
     if (indType != 0u) {
         float4 indColor;
@@ -67,7 +70,7 @@ float4 main(PSInput input) : SV_Target0 {
     }
 
     float3 clampedUV = clampToSprite(uTextureArray, float3(input.TexCoord, input.Layer), input.vUVBounds);
-    float4 texColor = uTextureArray.Sample(uTextureSampler, clampedUV);
+    float4 texColor = uTextureArray.SampleGrad(uTextureSampler, clampedUV, gradX, gradY);
     float4 color = texColor * input.Tint * uGlobalTint;
     if (color.a < 0.01) {
         discard;

@@ -468,7 +468,7 @@ void SpriteBatch::recordSlice(
 
   const SDL_GPUTextureSamplerBinding tex_binding{
       .texture = atlas.getTexture(),
-      .sampler = device_->nearestClamp(),
+      .sampler = device_->atlasMipClamp(),
   };
   SDL_BindGPUFragmentSamplers(render_pass, 0u, &tex_binding, 1u);
 
@@ -570,7 +570,7 @@ void SpriteBatch::recordTileSetup(SDL_GPUCommandBuffer *cmd,
 
   const SDL_GPUTextureSamplerBinding tex_binding{
       .texture = atlas.getTexture(),
-      .sampler = device_->nearestClamp(),
+      .sampler = device_->atlasMipClamp(),
   };
   SDL_BindGPUFragmentSamplers(render_pass, 0u, &tex_binding, 1u);
 
