@@ -6,6 +6,7 @@
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
+#include "Domain/House.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionFilter.h"
@@ -511,6 +512,15 @@ public:
         if (const uint32_t house_id = tile->getHouseId(); house_id != 0u) {
           request_.map->removeHouseTile(house_id, pos);
         }
+        if (tile->isHouseExit()) {
+          for (uint32_t exit_id : tile->getHouseExitIds()) {
+            if (Domain::House *h = request_.map->getHouse(exit_id);
+                h && h->entry_position == pos) {
+              request_.history->recordHouseExitBefore(request_.map, exit_id);
+              h->entry_position = {};
+            }
+          }
+        }
         (void)request_.map->removeTile(pos);
         removed_positions_.push_back(pos);
       }
@@ -610,37 +620,27 @@ bool UnreachableTilesService::isWalkableViewpoint(
     return false;
   }
   const Domain::Item *ground = tile->getGround();
-  if (!ground || tile->isBlocking()) {
+  if (!ground) {
     return false;
   }
   const Domain::ItemType *ground_def =
       resolveItemDefinition(*ground, client_data);
-  if (!ground_def) {
-    return false;
-  }
-  if (!ground_def->isGround() ||
-      !ground_def->hasFlag(Domain::ItemFlag::FullTile)) {
-    return false;
-  }
-  if (ground_def->hasFlag(Domain::ItemFlag::Unpassable) ||
+  if (!ground_def || !ground_def->isGround() ||
+      !ground_def->hasFlag(Domain::ItemFlag::FullTile) ||
+      ground_def->isBlocking() ||
       ground_def->hasFlag(Domain::ItemFlag::BlockPathfinder) ||
       ground_def->isTrashHolder()) {
     return false;
   }
-
   for (const auto &item : tile->getItems()) {
     if (!item) {
       continue;
     }
     const Domain::ItemType *item_def =
         resolveItemDefinition(*item, client_data);
-    if (!item_def) {
-      continue;
-    }
-    if (item_def->isBlocking() ||
-        item_def->hasFlag(Domain::ItemFlag::Unpassable) ||
-        item_def->hasFlag(Domain::ItemFlag::BlockPathfinder) ||
-        item_def->isWall() || item_def->isTrashHolder()) {
+    if (item_def && (item_def->isBlocking() ||
+                     item_def->hasFlag(Domain::ItemFlag::BlockPathfinder) ||
+                     item_def->isWall() || item_def->isTrashHolder())) {
       return false;
     }
   }

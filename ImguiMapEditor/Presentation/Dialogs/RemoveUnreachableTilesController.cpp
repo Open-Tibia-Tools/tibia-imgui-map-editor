@@ -28,20 +28,30 @@ using Core::UserFeedback::ChoiceRequest;
 using Core::UserFeedback::JobState;
 using Core::UserFeedback::Severity;
 
-[[nodiscard]] std::string
-formatCompletionSummary(uint64_t tiles_removed, bool backup_skipped_unnamed,
-                        const std::filesystem::path &backup_path) {
+} // namespace
+
+std::string RemoveUnreachableTilesController::formatCompletionSummary(
+    uint64_t tiles_removed, BackupOutcome backup_outcome,
+    const std::filesystem::path &backup_path) {
   std::string msg =
       std::format("Removed {} unreachable tile(s).", tiles_removed);
-  if (!backup_path.empty()) {
-    msg += std::format(" Backup: {}", Utils::fromUtf8Path(backup_path));
-  } else if (backup_skipped_unnamed) {
+  switch (backup_outcome) {
+  case BackupOutcome::Created:
+    if (!backup_path.empty()) {
+      msg += std::format(" Backup: {}", Utils::fromUtf8Path(backup_path));
+    }
+    break;
+  case BackupOutcome::SkippedUnnamed:
     msg += " Backup skipped (map has not been saved to disk).";
+    break;
+  case BackupOutcome::FailedProceeded:
+    msg += " No backup was created (backup failed; proceeded anyway).";
+    break;
+  case BackupOutcome::NotRequested:
+    break;
   }
   return msg;
 }
-
-} // namespace
 
 void RemoveUnreachableTilesController::open(
     UI::RemoveUnreachableTilesDialog &dialog, uint64_t session_id) noexcept {
@@ -206,8 +216,9 @@ void RemoveUnreachableTilesController::startAnalysis(
                         std::move(analysis_res->positions_to_remove));
 
                 if (!exec_ctx.feedback) {
-                  startBackupOrRemoval(session_id, settings,
-                                       std::move(*positions), exec_ctx);
+                  spdlog::error(
+                      "Remove unreachable tiles aborted: feedback sink is "
+                      "unavailable for destructive confirmation.");
                   return;
                 }
 
@@ -364,7 +375,7 @@ void RemoveUnreachableTilesController::startBackup(
                     .on_selected =
                         [this, session_id, positions, exec_ctx]() {
                           startRemoval(session_id, std::move(*positions),
-                                       BackupOutcome::NotRequested, {},
+                                       BackupOutcome::FailedProceeded, {},
                                        exec_ctx);
                         },
                 });
@@ -475,12 +486,8 @@ void RemoveUnreachableTilesController::startRemoval(
                 Core::UserFeedback::postStatusOrLog(
                     feedback, changed ? Severity::Success : Severity::Info,
                     "UnreachableTiles",
-                    formatCompletionSummary(
-                        remove_res->tiles_removed,
-                        backup_outcome == BackupOutcome::SkippedUnnamed,
-                        backup_outcome == BackupOutcome::Created
-                            ? backup_path
-                            : std::filesystem::path{}));
+                    formatCompletionSummary(remove_res->tiles_removed,
+                                            backup_outcome, backup_path));
               },
       });
 

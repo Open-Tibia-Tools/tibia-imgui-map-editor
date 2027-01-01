@@ -77,7 +77,12 @@ private:
     NotRequested = 0,
     Created,
     SkippedUnnamed,
+    FailedProceeded,
   };
+
+  [[nodiscard]] static std::string
+  formatCompletionSummary(uint64_t tiles_removed, BackupOutcome backup_outcome,
+                          const std::filesystem::path &backup_path);
 
   void startAnalysis(uint64_t session_id,
                      const Services::UnreachableTilesSettings &settings,

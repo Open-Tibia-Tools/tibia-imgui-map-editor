@@ -450,6 +450,8 @@ void testCancellationRollbackAndUndoRedo(const ClientDataService &cd) {
     if (i == 0) {
       t->setHouseId(77u);
       map.addHouseTile(77u, p);
+      (void)t->addHouseExitId(77u);
+      map.getHouse(77u)->entry_position = p;
     }
     if (i == 1) {
       map.getCanaryZoneStore()->addZoneId(p, 3u);
@@ -506,6 +508,8 @@ void testCancellationRollbackAndUndoRedo(const ClientDataService &cd) {
             "Remove task with 0ns budget must yield mid-operation.");
     require(map.getTile(targets[0]) == nullptr,
             "First step must have actually removed tile 0 before cancel.");
+    require(map.getHouse(77u)->entry_position == Position{},
+            "First step must clear dangling house entry_position.");
 
     reporter.cancelled = true;
     const auto cancel_status =
@@ -527,13 +531,15 @@ void testCancellationRollbackAndUndoRedo(const ClientDataService &cd) {
     require(map.getHouse(77u) != nullptr &&
                 containsPos(map.getHouse(77u)->tiles, targets[0]),
             "Cancelled remove task must restore house tile membership.");
+    require(map.getHouse(77u)->entry_position == targets[0],
+            "Cancelled remove task must restore house entry_position.");
     require(map.getZoneStore()->hasDataAt(targets[1]),
             "Cancelled remove task must restore zone data.");
     require(!history.canUndo(),
             "Cancelled remove task must not push an undo entry.");
   }
 
-  // 3. Full commit + undo() + redo() round-trip parity (incl. selection, house, zone).
+  // 3. Full commit + undo() + redo() round-trip parity (incl. selection, house, exit, zone).
   {
     const auto analysis = UnreachableTilesService::findUnreachableTiles(
         map, UnreachableTilesSettings{}, &cd);
@@ -556,6 +562,8 @@ void testCancellationRollbackAndUndoRedo(const ClientDataService &cd) {
             "Removed tiles must be deselected so selection never dangles.");
     require(!containsPos(map.getHouse(77u)->tiles, targets[0]),
             "House tile list must drop removed tile.");
+    require(map.getHouse(77u)->entry_position == Position{},
+            "Committed removal must clear dangling house entry_position.");
     require(!map.getZoneStore()->hasDataAt(targets[1]),
             "Zone store must drop removed tile zone entry.");
     require(history.canUndo(), "Committed removal must be undoable.");
@@ -569,6 +577,8 @@ void testCancellationRollbackAndUndoRedo(const ClientDataService &cd) {
             "Undo must restore selection on restored tiles.");
     require(containsPos(map.getHouse(77u)->tiles, targets[0]),
             "Undo must restore house tile membership.");
+    require(map.getHouse(77u)->entry_position == targets[0],
+            "Undo must restore house entry_position.");
     require(map.getZoneStore()->hasDataAt(targets[1]),
             "Undo must restore zone entry.");
 
@@ -582,6 +592,8 @@ void testCancellationRollbackAndUndoRedo(const ClientDataService &cd) {
             "Redo must clean selection again while preserving reachable tile.");
     require(!containsPos(map.getHouse(77u)->tiles, targets[0]),
             "Redo must update house tile list again.");
+    require(map.getHouse(77u)->entry_position == Position{},
+            "Redo must clear house entry_position again.");
     require(!map.getZoneStore()->hasDataAt(targets[1]),
             "Redo must clear zone entry again.");
   }
