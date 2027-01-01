@@ -18,7 +18,7 @@ namespace {
 
 namespace SC = SemanticColors;
 
-constexpr std::array<Domain::ServerFamily, 3> kServerFamilies = {
+constexpr std::array<Domain::ServerFamily, 3> kMapPropertiesServerFamilies = {
     Domain::ServerFamily::Tfs,
     Domain::ServerFamily::Canary,
     Domain::ServerFamily::Srv,
@@ -99,8 +99,8 @@ bool renderPrimaryFormatControls(
   const std::string preview = familyLabel(edit.server_family);
   ImGui::SetNextItemWidth(-FLT_MIN);
   if (ImGui::BeginCombo("##ServerFamily", preview.c_str())) {
-    for (size_t i = 0; i < kServerFamilies.size(); ++i) {
-      const auto fam = kServerFamilies[i];
+    for (size_t i = 0; i < kMapPropertiesServerFamilies.size(); ++i) {
+      const auto fam = kMapPropertiesServerFamilies[i];
       const bool selected = (edit.server_family == fam);
       const std::string item_lbl = familyLabel(fam);
       ImGui::PushID(static_cast<int>(i));

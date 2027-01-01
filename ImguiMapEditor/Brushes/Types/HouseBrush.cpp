@@ -15,7 +15,7 @@ namespace MapEditor::Brushes {
 namespace {
 
 const Domain::ItemType *
-resolveItemType(const Domain::Item *item,
+resolveHouseItemType(const Domain::Item *item,
                 const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
@@ -81,7 +81,7 @@ bool HouseBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
 
   if (ctx.brushSettings && ctx.brushSettings->getHouseBrushRemoveItems()) {
     if (tile->removeItemsIf([&](const Domain::Item *item) {
-          const auto *type = resolveItemType(item, ctx.clientData);
+          const auto *type = resolveHouseItemType(item, ctx.clientData);
           return type && type->isMoveable();
         }) > 0) {
       mutated = true;
@@ -96,7 +96,7 @@ bool HouseBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
           if (!item) {
             continue;
           }
-          const auto *type = resolveItemType(item.get(), ctx.clientData);
+          const auto *type = resolveHouseItemType(item.get(), ctx.clientData);
           if (type && type->isDoor() && item->getDoorId() != 0) {
             item->setDoorId(0);
             mutated = true;
@@ -107,7 +107,7 @@ bool HouseBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
         if (!item) {
           continue;
         }
-        const auto *type = resolveItemType(item.get(), ctx.clientData);
+        const auto *type = resolveHouseItemType(item.get(), ctx.clientData);
         if (!type || !type->isDoor() || item->getDoorId() != 0) {
           continue;
         }
@@ -178,7 +178,7 @@ bool HouseBrush::eraseFromTile(Domain::ChunkedMap &map, Domain::Tile *tile,
       if (!item || item->getDoorId() == 0) {
         continue;
       }
-      const auto *type = resolveItemType(item.get(), ctx.clientData);
+      const auto *type = resolveHouseItemType(item.get(), ctx.clientData);
       if (type && type->isDoor()) {
         item->setDoorId(0);
         tile->markDirty();

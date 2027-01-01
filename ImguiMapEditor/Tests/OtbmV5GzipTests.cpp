@@ -22,6 +22,7 @@
 #include "IO/ZonesXmlWriter.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Services/Map/MapSavingService.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
@@ -386,7 +387,7 @@ void testItemDefinitionResolverProtobuf() {
 
 #include "OtbmV5SpawnSchemaTests.h"
 
-int main() {
+TME_TEST_MAIN(OtbmV5GzipTests) {
     try {
         TempDirGuard tmp("tme-otbm-v5-gzip-tests");
         const ItemDefinitionStore store = makeStore();

@@ -36,6 +36,7 @@
 #include "Services/ViewSettings.h"
 #include "Tests/SearchLiveTrackingTests.h"
 #include "Tests/SearchTestFixtures.h"
+#include "Tests/TestEntry.h"
 
 namespace {
 
@@ -716,7 +717,7 @@ void testSearchTargetSilhouetteBuilder() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SearchInteractionTests) {
   try {
     testSearchSelectionOps();
     testInspectClearableAndConfirmController();

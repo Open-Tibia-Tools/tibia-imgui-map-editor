@@ -20,6 +20,7 @@
 #include "Tests/MockFileDialogService.h"
 #include "Tests/TestTempDir.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -601,7 +602,7 @@ void testRelativeDirAbsoluteDotFilenameAndSystemLauncherFileGuard() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(FileDialogServiceTests) {
     testFilterNormalization();
     testDefaultLocationFormatting();
     testSdlCallbackParsing();

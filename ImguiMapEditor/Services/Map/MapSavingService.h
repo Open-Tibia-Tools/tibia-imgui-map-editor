@@ -114,6 +114,22 @@ struct ConvertedCopyOptions {
   std::function<bool()> is_cancelled;
 };
 
+namespace Detail {
+
+struct MapSaveImplOverrides {
+  const Domain::MapFormatProfile *target_profile = nullptr;
+  std::optional<uint32_t> items_major;
+  std::optional<uint32_t> items_minor;
+  IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
+  bool remap_fluid_subtypes = false;
+  bool always_make_backup = false;
+  bool is_save_as = false;
+  Domain::OtbmWriteTarget waypoint_target = Domain::OtbmWriteTarget::Otbm;
+  std::function<bool()> is_cancelled;
+};
+
+} // namespace Detail
+
 /**
  * Service for saving maps and associated files atomically.
  * Orchestrates OTBM, house, spawn/monster/NPC, zone, and waypoint writing.
@@ -176,17 +192,7 @@ public:
   void setSaveSpawns(bool save) { save_spawns_ = save; }
 
 private:
-  struct SaveImplOverrides {
-    const Domain::MapFormatProfile *target_profile = nullptr;
-    std::optional<uint32_t> items_major;
-    std::optional<uint32_t> items_minor;
-    IO::OtbmConversionMode conversion_mode = IO::OtbmConversionMode::None;
-    bool remap_fluid_subtypes = false;
-    bool always_make_backup = false;
-    bool is_save_as = false;
-    Domain::OtbmWriteTarget waypoint_target = Domain::OtbmWriteTarget::Otbm;
-    std::function<bool()> is_cancelled;
-  };
+  using SaveImplOverrides = Detail::MapSaveImplOverrides;
 
   [[nodiscard]] IO::OtbmWriteOptions buildOtbmWriteOptions(
       const std::filesystem::path &path, const Domain::ChunkedMap &map,

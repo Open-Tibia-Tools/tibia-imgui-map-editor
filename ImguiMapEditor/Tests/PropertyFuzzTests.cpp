@@ -21,6 +21,7 @@
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -631,7 +632,7 @@ void runSeededFuzzCorpus(const FuzzCatalog &cat, const std::filesystem::path &tm
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PropertyFuzzTests) {
   try {
     const auto t0 = std::chrono::steady_clock::now();
     TestHarness::ScopedTempDir tmp("tme-property-fuzz-tests");

@@ -25,6 +25,7 @@
 #include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
+#include "Tests/TestEntry.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -486,7 +487,7 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DoodadParityTests) {
   try {
     testRebuildUafRegressionAndGroundPrune();
     testWallArchwayAndNonWallForcePlace();

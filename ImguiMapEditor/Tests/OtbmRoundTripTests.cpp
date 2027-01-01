@@ -11,6 +11,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/Properties/MapPropertyService.h"
+#include "Tests/TestEntry.h"
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -701,7 +702,7 @@ void testSaveConvertedCopyRoundTrip() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(OtbmRoundTripTests) {
   try {
     testOtbmRoundTrip();
     testParallelOverlappingTileAreaDeterminism();

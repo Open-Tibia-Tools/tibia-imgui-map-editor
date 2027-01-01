@@ -3,6 +3,7 @@
 #include "Domain/Item.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -208,7 +209,7 @@ void testChunkPodiumCountAndContainerAccessor() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ChunkedMapTests) {
   try {
     testTileLifecycleAndChunkBoundaries();
     testTownsAndWaypoints();

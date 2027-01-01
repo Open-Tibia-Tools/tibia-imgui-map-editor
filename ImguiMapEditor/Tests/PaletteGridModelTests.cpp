@@ -19,6 +19,7 @@
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "UI/Helpers/PaletteGridModel.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <chrono>
@@ -486,7 +487,7 @@ void testAppSettingsDefaultsAndRoundTrip() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PaletteGridModelTests) {
   try {
     testJustifiedGridGeometry();
     testDogEarAndCategoryLabels();

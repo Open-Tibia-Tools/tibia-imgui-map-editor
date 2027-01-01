@@ -27,6 +27,7 @@
 #include "Tests/ReplaceTestFixtures.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -709,7 +710,7 @@ void testTimeSlicedCancelLeavesCleanMapCleanAndBusyRunnerWarning() {
   std::cout << "[PASS] Time-sliced Replace cancel keeps clean map clean & busy warning\n";
 }
 } // namespace
-int main() {
+TME_TEST_MAIN(ReplaceControllerTests) {
   try {
     testSessionIsolationAndRuleCrudAndEntryPoints(); testSessionDestroyedDuringMultiStepPlan();
     testStalePlanDetectionOnMapMutation(); testP04NonDestructiveLivePreviewAndBitExactCommit();

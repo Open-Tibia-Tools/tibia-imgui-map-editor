@@ -36,6 +36,7 @@
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -725,7 +726,7 @@ void testMapPropertiesFormatWorkflowAndO1Checks() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MapPropertiesAndContextUiTests) {
   try {
     testTeleportPreviewWidgetAndOverlay();
     testMapContextActionDispatcher();

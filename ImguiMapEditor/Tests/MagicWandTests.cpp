@@ -17,6 +17,7 @@
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -455,7 +456,7 @@ void testLassoConcaveAndModes() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MagicWandTests) {
   try {
     testSymmetricRawAndGroundBrush();
     testRoomConstraintTwoRoomHouse();

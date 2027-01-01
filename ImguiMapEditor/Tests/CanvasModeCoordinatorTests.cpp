@@ -20,6 +20,7 @@
 #include "Tests/CanvasModeCoordinatorEdgeCases.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Map/MapPanelInput.h"
+#include "Tests/TestEntry.h"
 #include <imgui.h>
 #include <iostream>
 #include <memory>
@@ -457,7 +458,7 @@ void testBucketHoldAndMagicWandParity() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CanvasModeCoordinatorTests) {
   try {
     testActivationAndOptionATransitionTable();
     testRmeReduxRightClickWorkflow();

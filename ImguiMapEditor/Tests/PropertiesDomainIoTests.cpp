@@ -21,6 +21,7 @@
 #include "Services/ConfigService.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -580,7 +581,7 @@ void testHistoryRevisionBumpAndMapPropertiesDelta() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(PropertiesDomainIoTests) {
   try {
     TestHarness::ScopedTempDir tmp("tme-properties-domain-io-tests");
     testItemDurationAndPodium();

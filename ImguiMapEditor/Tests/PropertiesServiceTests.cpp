@@ -25,6 +25,7 @@
 #include "Services/Properties/PropertyTypes.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/PropertiesServiceTestFixture.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -586,7 +587,7 @@ void testItemPlannerApplierAndEntityInvariants(
 
 } // namespace
 #include "Tests/PropertiesServiceExtraCases.h"
-int main() {
+TME_TEST_MAIN(PropertiesServiceTests) {
   try {
     PropertyServiceCatalog catalog;
     testPositionParser();

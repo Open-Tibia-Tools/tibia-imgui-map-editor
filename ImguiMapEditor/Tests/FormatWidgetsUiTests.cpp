@@ -28,6 +28,7 @@
 #include "UI/Widgets/MapFormatOptionsWidget.h"
 #include "UI/Widgets/Properties/ItemPropertySections.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -716,7 +717,7 @@ void testUiUtilsPatternAClusterHelpers() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(FormatWidgetsUiTests) {
   try {
     testMapFormatOptionsWidgetLogicAndRender();
     testNewMapPanelAndDialogFlow();

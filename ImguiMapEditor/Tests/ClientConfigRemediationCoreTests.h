@@ -8,6 +8,7 @@
 #include "Services/ClientVersionPersistence.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Replace/ReplaceRulesStore.h"
 #include "Services/SettingsRegistry.h"
@@ -217,7 +218,7 @@ inline void testConfigServiceTomlRoundTrip(const fs::path& tmp) {
         m1.insert("path", "C:/maps/world.otbm");
         m1.insert("client_version", int64_t{1525});
         recentArr.push_back(std::move(m1));
-        cfg.setArray("recent_maps", std::move(recentArr));
+        setConfigArray(cfg, "recent_maps", std::move(recentArr));
         require(cfg.save(), "ConfigService::save failed");
     }
 
@@ -242,7 +243,7 @@ inline void testConfigServiceTomlRoundTrip(const fs::path& tmp) {
             "[general] round-trip mismatch");
     const auto tags = loaded.get<std::vector<std::string>>("recent_tags");
     require(tags == std::vector<std::string>({"alpha", "beta", "gamma"}), "vector<string> round-trip mismatch");
-    const auto* recentMaps = loaded.getArray("recent_maps");
+    const auto* recentMaps = getConfigArray(loaded, "recent_maps");
     require(recentMaps && recentMaps->size() == 1u &&
                 (*recentMaps)[0].as_table()->at("path").value_or(std::string{}) == "C:/maps/world.otbm",
             "[[recent_maps]] round-trip mismatch");

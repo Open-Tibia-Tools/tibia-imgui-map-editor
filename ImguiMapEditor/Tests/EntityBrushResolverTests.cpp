@@ -21,6 +21,7 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/EntityBrushResolver.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -351,7 +352,7 @@ void testPerItemIsolationWithBrushController() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(EntityBrushResolverTests) {
   try {
     testRegistryOnlyBrushResolution();
     testPerItemIsolationWithBrushController();

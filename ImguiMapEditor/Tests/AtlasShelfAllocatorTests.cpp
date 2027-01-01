@@ -1,4 +1,5 @@
 #include "Rendering/Resources/AtlasShelfAllocator.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -253,7 +254,7 @@ void testLayerExpansionLimits() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(AtlasShelfAllocatorTests) {
   try {
     testValidateDimensions();
     testUniform1x1BumpAndLifoFreeList();

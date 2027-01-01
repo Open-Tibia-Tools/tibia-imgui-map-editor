@@ -17,6 +17,7 @@
 #include "UI/Dialogs/Startup/SelectedMapPanel.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Panels/NewMapPanel.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -554,7 +555,7 @@ void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(StartupClientConfigTests) {
     try {
         TempDirGuard tmp("tme-startup-client-config-tests");
         testClientConfigurationControllerAndSync(tmp.path);

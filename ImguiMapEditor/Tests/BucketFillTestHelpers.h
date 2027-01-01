@@ -10,7 +10,6 @@
 #include "IO/ISpriteSource.h"
 #include "Services/Map/Fill/BucketRegionCollector.h"
 #include "Tests/TestImGuiHarness.h"
-#include <imgui.h>
 #include <memory>
 #include <optional>
 #include <stdexcept>

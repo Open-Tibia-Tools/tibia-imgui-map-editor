@@ -17,7 +17,7 @@ namespace MapEditor::UI {
 
 namespace {
 
-constexpr const char *kPopupTitle = "Import Monsters/NPC###ImportMonstersDialog";
+constexpr const char *kImportMonstersPopupTitle = "Import Monsters/NPC###ImportMonstersDialog";
 
 } // namespace
 
@@ -332,7 +332,7 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
                                       ImGuiWindowFlags_AlwaysAutoResize |
                                       ImGuiWindowFlags_NoResize;
   bool keep_open = true;
-  if (ImGui::Begin(kPopupTitle, &keep_open, kFlags)) {
+  if (ImGui::Begin(kImportMonstersPopupTitle, &keep_open, kFlags)) {
     const float frame_h = ImGui::GetFrameHeight();
 
     renderFileSection(frame_h);

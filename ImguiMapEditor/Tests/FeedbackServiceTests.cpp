@@ -15,6 +15,7 @@
 #include "UI/Dialogs/ProgressModal.h"
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "Tests/TestEntry.h"
 
 #include <array>
 #include <chrono>
@@ -673,7 +674,7 @@ void testLoadWarningsLogAndAppSettingsRoundTrip() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(FeedbackServiceTests) {
   try {
     testScopedOwnerToken();
     testStatusLastWriteWinsAndTtl();

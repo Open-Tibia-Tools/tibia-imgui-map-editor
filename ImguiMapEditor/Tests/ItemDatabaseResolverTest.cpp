@@ -15,6 +15,7 @@
 #include "Tests/ItemResolverPrecedenceFixtures.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/XmlClientDataFixture.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -679,7 +680,7 @@ void testClientDataServiceCatalogEpoch() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ItemDatabaseResolverTest) {
   try {
     std::cout << "Running ItemDatabaseResolver tests...\n";
     ItemResolverPrecedenceTests::runAll();

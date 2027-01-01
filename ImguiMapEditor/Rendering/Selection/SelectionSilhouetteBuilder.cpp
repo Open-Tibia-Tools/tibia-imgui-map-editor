@@ -28,11 +28,11 @@ namespace MapEditor::Rendering {
 
 using Domain::Selection::EntityId;
 using Domain::Selection::EntityType;
-using Resolution = SelectionSilhouetteResult::Resolution;
+using SelectionResolution = SelectionSilhouetteResult::Resolution;
 
 namespace {
 
-constexpr float kTileSize = Config::Rendering::TILE_SIZE;
+constexpr float kSelectionTileSize = Config::Rendering::TILE_SIZE;
 
 struct SelectionClassifyData {
   const Rendering::ISelectionDataProvider *provider = nullptr;
@@ -97,7 +97,7 @@ classifyUnoccludedSelection(const EntityId &id, const Domain::ItemType *,
   return data->provider && data->provider->hasSelectionInChunk(cx, cy, z);
 }
 
-void countMaskCells(const UnifiedMaskData &mask, size_t &out_visible,
+void countSelectionMaskCells(const UnifiedMaskData &mask, size_t &out_visible,
                     size_t &out_occluded) noexcept {
   out_visible = 0;
   out_occluded = 0;
@@ -224,7 +224,7 @@ void collectViewportSelectedTiles(
   for (int16_t z = min_vis_z; z <= back_z; ++z) {
     const float delta_px =
         Core::FloorIterator::getFloorOffset(front_z, z) - active_off;
-    const int32_t shift = static_cast<int32_t>(std::lround(delta_px / kTileSize));
+    const int32_t shift = static_cast<int32_t>(std::lround(delta_px / kSelectionTileSize));
     const int32_t vp_fx0 = vp_tiles.min_x + shift;
     const int32_t vp_fx1 = vp_tiles.max_x + shift;
     const int32_t vp_fy0 = vp_tiles.min_y + shift;
@@ -345,7 +345,7 @@ makeEnvKey(const SelectionSilhouetteRequest &req, float safe_zoom) noexcept {
   if ((vs && vs->show_as_minimap) || !req.sprite_manager ||
       (unique_tiles >= SelectionSilhouetteBuilder::kFarZoomLodMinTiles &&
        safe_zoom <= SelectionSilhouetteBuilder::kFarZoomLodThreshold)) {
-    out.resolution = Resolution::PerimeterAndWashLod;
+    out.resolution = SelectionResolution::PerimeterAndWashLod;
     out.tier = SelectionSilhouetteTier::PerimeterAndWashLod;
     out.visible_selected_tiles = unique_tiles;
     return false;
@@ -388,7 +388,7 @@ makeEnvKey(const SelectionSilhouetteRequest &req, float safe_zoom) noexcept {
   if (!req.has_viewport_bounds ||
       req.viewport_tiles.min_x > req.viewport_tiles.max_x ||
       req.viewport_tiles.min_y > req.viewport_tiles.max_y) {
-    out.resolution = Resolution::PerimeterAndWashLod;
+    out.resolution = SelectionResolution::PerimeterAndWashLod;
     out.tier = SelectionSilhouetteTier::PerimeterAndWashLod;
     out.visible_selected_tiles = unique_tiles;
     return false;
@@ -404,7 +404,7 @@ makeEnvKey(const SelectionSilhouetteRequest &req, float safe_zoom) noexcept {
                                sc.scratch_seed_tiles, plan.visible_tiles,
                                exceeded_cap);
   if (exceeded_cap) {
-    out.resolution = Resolution::PerimeterAndWashLod;
+    out.resolution = SelectionResolution::PerimeterAndWashLod;
     out.tier = SelectionSilhouetteTier::PerimeterAndWashLod;
     out.visible_selected_tiles =
         SelectionSilhouetteBuilder::kViewportMaxVisibleTiles + 1u;
@@ -425,7 +425,7 @@ void runOccludedOrXrayPasses(const BuildPlan &plan, UnifiedSilhouetteInput &in,
   const bool pass1_ok =
       UnifiedSilhouetteMask::build(in, sc.scratch_pass1, &sc.silhouette_scratch);
   size_t p1_vis = 0, p1_occ = 0;
-  if (pass1_ok) countMaskCells(sc.scratch_pass1.mask, p1_vis, p1_occ);
+  if (pass1_ok) countSelectionMaskCells(sc.scratch_pass1.mask, p1_vis, p1_occ);
   const size_t p1_total = p1_vis + p1_occ;
   const bool needs_xray =
       (plan.sel_count <= SelectionSilhouetteBuilder::kMaxXrayEntities) &&
@@ -437,7 +437,7 @@ void runOccludedOrXrayPasses(const BuildPlan &plan, UnifiedSilhouetteInput &in,
   if (!needs_xray) {
     out.had_missing_masks = sc.scratch_pass1.had_missing_masks;
     if (!pass1_ok || p1_vis == 0u) return;
-    out.resolution = Resolution::SpriteSilhouette;
+    out.resolution = SelectionResolution::SpriteSilhouette;
     out.visible_pixel_count = p1_vis;
     out.unoccluded_pixel_count = p1_total;
     transferResult(sc.scratch_pass1, out);
@@ -452,12 +452,12 @@ void runOccludedOrXrayPasses(const BuildPlan &plan, UnifiedSilhouetteInput &in,
   const bool pass2_ok =
       UnifiedSilhouetteMask::build(in, sc.scratch_pass2, &sc.silhouette_scratch);
   size_t p2_vis = 0, p2_occ = 0;
-  if (pass2_ok) countMaskCells(sc.scratch_pass2.mask, p2_vis, p2_occ);
+  if (pass2_ok) countSelectionMaskCells(sc.scratch_pass2.mask, p2_vis, p2_occ);
   out.had_missing_masks =
       sc.scratch_pass1.had_missing_masks || sc.scratch_pass2.had_missing_masks;
   if (!pass2_ok || p2_vis == 0u) return;
 
-  out.resolution = Resolution::SpriteSilhouette;
+  out.resolution = SelectionResolution::SpriteSilhouette;
   out.is_xray_fallback = true;
   out.visible_pixel_count = pass1_ok ? p1_vis : 0u;
   out.unoccluded_pixel_count = p2_vis;

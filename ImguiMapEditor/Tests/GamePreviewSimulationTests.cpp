@@ -12,6 +12,7 @@
 #include "Services/GamePreview/PreviewItemResolver.h"
 #include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "Tests/TestEntry.h"
 
 #include <cmath>
 #include <cstdint>
@@ -554,7 +555,7 @@ void testTraversalAndRmbAndSimulator() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(GamePreviewSimulationTests) {
   try {
     testItemXmlAndResolver();
     testOutfitColorsAndSpeedLawAndAnimation();

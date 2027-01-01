@@ -21,6 +21,7 @@
 #include "Services/Brushes/TableLookupService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -490,7 +491,7 @@ void testDirtyMarkingNoPhantomDiffUnownedRawClaimAndNoOp() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TableParityAndAltReplaceTests) {
   try {
     testLookup256DiagonalInvariance();
     testAloneLessEmptyHorizontalLessAndStackedDuplicates();

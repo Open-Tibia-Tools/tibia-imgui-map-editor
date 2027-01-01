@@ -10,7 +10,7 @@ using Domain::ItemFlag;
 using Domain::ItemGroup;
 using Domain::ItemTypeEnum;
 
-void setFlag(Domain::ItemType &item, ItemFlag flag, bool enabled) noexcept {
+void setItemXmlFlag(Domain::ItemType &item, ItemFlag flag, bool enabled) noexcept {
   item.flags = enabled ? (item.flags | flag) : (item.flags & ~flag);
 }
 
@@ -24,19 +24,19 @@ void mergeXmlStackingOverride(Domain::ItemType &item,
   if (xml.is_alwaysontop.has_value()) {
     if (*xml.is_alwaysontop) {
       if (item.hasFlag(ItemFlag::OnTop) || item.always_on_top_order == 3) {
-        setFlag(item, ItemFlag::AlwaysOnBottom, false);
-        setFlag(item, ItemFlag::OnTop, true);
+        setItemXmlFlag(item, ItemFlag::AlwaysOnBottom, false);
+        setItemXmlFlag(item, ItemFlag::OnTop, true);
         item.always_on_top_order = 3;
       } else {
-        setFlag(item, ItemFlag::AlwaysOnBottom, true);
-        setFlag(item, ItemFlag::OnTop, false);
+        setItemXmlFlag(item, ItemFlag::AlwaysOnBottom, true);
+        setItemXmlFlag(item, ItemFlag::OnTop, false);
         if (item.always_on_top_order == 0) {
           item.always_on_top_order = 2;
         }
       }
     } else {
-      setFlag(item, ItemFlag::AlwaysOnBottom, false);
-      setFlag(item, ItemFlag::OnTop, false);
+      setItemXmlFlag(item, ItemFlag::AlwaysOnBottom, false);
+      setItemXmlFlag(item, ItemFlag::OnTop, false);
       item.always_on_top_order = 0;
     }
   }
@@ -44,14 +44,14 @@ void mergeXmlStackingOverride(Domain::ItemType &item,
     const int8_t clamped = std::clamp<int8_t>(*xml.top_order, 0, 3);
     item.always_on_top_order = clamped;
     if (clamped == 0) {
-      setFlag(item, ItemFlag::AlwaysOnBottom, false);
-      setFlag(item, ItemFlag::OnTop, false);
+      setItemXmlFlag(item, ItemFlag::AlwaysOnBottom, false);
+      setItemXmlFlag(item, ItemFlag::OnTop, false);
     } else if (clamped == 3) {
-      setFlag(item, ItemFlag::AlwaysOnBottom, false);
-      setFlag(item, ItemFlag::OnTop, true);
+      setItemXmlFlag(item, ItemFlag::AlwaysOnBottom, false);
+      setItemXmlFlag(item, ItemFlag::OnTop, true);
     } else {
-      setFlag(item, ItemFlag::AlwaysOnBottom, true);
-      setFlag(item, ItemFlag::OnTop, false);
+      setItemXmlFlag(item, ItemFlag::AlwaysOnBottom, true);
+      setItemXmlFlag(item, ItemFlag::OnTop, false);
     }
   }
 }
@@ -85,7 +85,7 @@ void mergeXmlFloorChangeOverride(Domain::ItemType &item,
   }
   if (xml.floor_change.has_value()) {
     item.floor_change = *xml.floor_change;
-    setFlag(item, ItemFlag::FloorChange, item.floor_change);
+    setItemXmlFlag(item, ItemFlag::FloorChange, item.floor_change);
   }
   if (xml.floor_change_down.has_value()) item.floor_change_down = *xml.floor_change_down;
   if (xml.floor_change_north.has_value()) item.floor_change_north = *xml.floor_change_north;
@@ -165,18 +165,18 @@ void applyStatsAndText(Domain::ItemType &item,
   }
   if (xml.can_write_text.has_value()) {
     const bool writable = *xml.can_write_text;
-    setFlag(item, ItemFlag::CanWriteText, writable);
-    setFlag(item, ItemFlag::CanReadText, writable);
+    setItemXmlFlag(item, ItemFlag::CanWriteText, writable);
+    setItemXmlFlag(item, ItemFlag::CanReadText, writable);
   }
   if (xml.can_read_text.has_value()) {
-    setFlag(item, ItemFlag::CanReadText, *xml.can_read_text);
+    setItemXmlFlag(item, ItemFlag::CanReadText, *xml.can_read_text);
   }
   if (xml.maxTextLen.has_value()) item.maxTextLen = *xml.maxTextLen;
   if (xml.write_once_item_id.has_value()) {
     item.write_once_item_id = *xml.write_once_item_id;
   }
   if (xml.allow_dist_read.has_value()) {
-    setFlag(item, ItemFlag::AllowDistRead, *xml.allow_dist_read);
+    setItemXmlFlag(item, ItemFlag::AllowDistRead, *xml.allow_dist_read);
   }
 }
 
@@ -194,12 +194,12 @@ void applyLightDecayAndEquipment(Domain::ItemType &item,
     if (*xml.decayTo < 0) {
       item.decayTo = 0;
       item.decay_target_known = false;
-      setFlag(item, ItemFlag::Decays, false);
+      setItemXmlFlag(item, ItemFlag::Decays, false);
     } else {
       item.decayTo = static_cast<uint16_t>(*xml.decayTo);
       item.decay_target_known = true;
       if (!item.hasFlag(ItemFlag::CanNotDecay)) {
-        setFlag(item, ItemFlag::Decays, true);
+        setItemXmlFlag(item, ItemFlag::Decays, true);
       }
     }
   }
@@ -217,52 +217,52 @@ void applyBehaviorFlags(Domain::ItemType &item,
                         const IO::XmlItemFragment &xml,
                         bool allow_pickupable_aliases_pickupable) {
   if (xml.is_moveable.has_value()) {
-    setFlag(item, ItemFlag::Moveable, *xml.is_moveable);
+    setItemXmlFlag(item, ItemFlag::Moveable, *xml.is_moveable);
   }
   if (xml.is_pickupable.has_value()) {
-    setFlag(item, ItemFlag::Pickupable, *xml.is_pickupable);
+    setItemXmlFlag(item, ItemFlag::Pickupable, *xml.is_pickupable);
   }
   if (xml.allow_pickupable.has_value()) {
-    setFlag(item, ItemFlag::AllowPickupable, *xml.allow_pickupable);
+    setItemXmlFlag(item, ItemFlag::AllowPickupable, *xml.allow_pickupable);
     if (allow_pickupable_aliases_pickupable) {
-      setFlag(item, ItemFlag::Pickupable, *xml.allow_pickupable);
+      setItemXmlFlag(item, ItemFlag::Pickupable, *xml.allow_pickupable);
     }
   }
   if (xml.is_unpassable.has_value()) {
-    setFlag(item, ItemFlag::Unpassable, *xml.is_unpassable);
+    setItemXmlFlag(item, ItemFlag::Unpassable, *xml.is_unpassable);
   }
   if (xml.blocks_projectile.has_value()) {
-    setFlag(item, ItemFlag::BlockMissiles, *xml.blocks_projectile);
+    setItemXmlFlag(item, ItemFlag::BlockMissiles, *xml.blocks_projectile);
   }
   if (xml.blocks_pathfinder.has_value()) {
-    setFlag(item, ItemFlag::BlockPathfinder, *xml.blocks_pathfinder);
+    setItemXmlFlag(item, ItemFlag::BlockPathfinder, *xml.blocks_pathfinder);
   }
   // Note: XML walkstack controls creature stacking, not DAT/OTB BlockPathfinder.
   mergeXmlStackingOverride(item, xml);
   if (xml.force_use.has_value()) {
-    setFlag(item, ItemFlag::ForceUse, *xml.force_use);
+    setItemXmlFlag(item, ItemFlag::ForceUse, *xml.force_use);
   }
   if (xml.useable.has_value()) {
-    setFlag(item, ItemFlag::Useable, *xml.useable);
+    setItemXmlFlag(item, ItemFlag::Useable, *xml.useable);
   }
   if (xml.full_tile.has_value()) {
-    setFlag(item, ItemFlag::FullTile, *xml.full_tile);
+    setItemXmlFlag(item, ItemFlag::FullTile, *xml.full_tile);
   }
   if (xml.is_wrappable.has_value()) {
-    setFlag(item, ItemFlag::Wrappable, *xml.is_wrappable);
+    setItemXmlFlag(item, ItemFlag::Wrappable, *xml.is_wrappable);
   }
   if (xml.wrapable_to.has_value() && *xml.wrapable_to > 0u) {
-    setFlag(item, ItemFlag::Wrappable, true);
+    setItemXmlFlag(item, ItemFlag::Wrappable, true);
   }
   if (xml.unwrapable_to.has_value() && *xml.unwrapable_to > 0u) {
-    setFlag(item, ItemFlag::Unwrappable, true);
+    setItemXmlFlag(item, ItemFlag::Unwrappable, true);
   }
   if (xml.is_dual_wielding.has_value()) {
-    setFlag(item, ItemFlag::DualWielding, *xml.is_dual_wielding);
+    setItemXmlFlag(item, ItemFlag::DualWielding, *xml.is_dual_wielding);
   }
   mergeXmlFloorChangeOverride(item, xml);
   if (xml.is_corpse.has_value()) {
-    setFlag(item, ItemFlag::Corpse, *xml.is_corpse);
+    setItemXmlFlag(item, ItemFlag::Corpse, *xml.is_corpse);
   }
 }
 

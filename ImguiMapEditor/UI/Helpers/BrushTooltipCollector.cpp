@@ -391,7 +391,7 @@ void collectDoorFacts(const Brushes::DoorBrush &db, const TooltipCollectContext 
 
   constexpr size_t kMaxShown = 4;
   constexpr size_t kMaxSummaryChars = 36;
-  constexpr std::string_view kEllipsis = "...";
+  static constexpr std::string_view kEllipsis = "...";
 
   auto truncateName = [](const std::string &name, size_t maxLen) {
     if (name.size() <= maxLen) {

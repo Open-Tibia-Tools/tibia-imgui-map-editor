@@ -32,7 +32,7 @@ constexpr std::array<const char *, 4> kDirectionArrows = {
     ICON_FA_ARROW_LEFT};
 
 template <std::invocable ControlFn>
-void renderLabeledRow(const char *label, float label_w, ControlFn &&draw_fn) {
+void renderCreatureLabeledRow(const char *label, float label_w, ControlFn &&draw_fn) {
   const float start_x = ImGui::GetCursorPosX();
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(label);
@@ -181,7 +181,7 @@ void renderLiveContainsRow(const Services::Properties::SpawnPropertyEdit &edit,
     }
   }
 
-  renderLabeledRow("Contains", label_w, [&]() {
+  renderCreatureLabeledRow("Contains", label_w, [&]() {
     ImGui::AlignTextToFramePadding();
     if (monster_count == 0u && npc_count == 0u) {
       ImGui::TextColored(SemanticColors::MutedText(), "Empty");
@@ -267,7 +267,7 @@ EntitySectionResult renderCreaturePropertySection(
   const std::string_view time_tip = MapEditor::Utils::formatToStack(
       time_tip_buf, "Respawn time in seconds ({}-{})", min_spawn_time,
       Config::Spawn::MAX_SPAWN_TIME);
-  renderLabeledRow(time_label, label_w, [&]() {
+  renderCreatureLabeledRow(time_label, label_w, [&]() {
     const auto field = inputIntRange(
         "##SpawnTime", edit.spawn_time, min_spawn_time,
         Config::Spawn::MAX_SPAWN_TIME, commit_mode,
@@ -283,7 +283,7 @@ EntitySectionResult renderCreaturePropertySection(
       ctx.map->getFormatProfile().usesSplitSpawns()) {
     ImGui::Spacing();
     bool has_custom_weight = edit.weight.has_value();
-    renderLabeledRow("Weight", label_w, [&]() {
+    renderCreatureLabeledRow("Weight", label_w, [&]() {
       if (ImGui::Checkbox("##CustomWeight", &has_custom_weight)) {
         if (has_custom_weight) {
           edit.weight = 1u;
@@ -328,7 +328,7 @@ EntitySectionResult renderCreaturePropertySection(
   }
 
   ImGui::Separator();
-  renderLabeledRow("Direction", label_w, [&]() {
+  renderCreatureLabeledRow("Direction", label_w, [&]() {
     if (renderCreatureDirectionTiles(creature, edit.direction, hdr_ctx,
                                      ctx.compact_layout)) {
       res.changed = true;
@@ -399,7 +399,7 @@ EntitySectionResult renderSpawnPropertySection(
   if (edit.radius < Config::Spawn::MIN_RADIUS) {
     edit.radius = Config::Spawn::MIN_RADIUS;
   }
-  renderLabeledRow(primary_label, label_w, [&]() {
+  renderCreatureLabeledRow(primary_label, label_w, [&]() {
     const auto field = inputIntRange(
         "##SpawnRadius", edit.radius, Config::Spawn::MIN_RADIUS,
         effective_max, commit_mode,
@@ -430,7 +430,7 @@ EntitySectionResult renderSpawnPropertySection(
         "Canary *-npc.xml spawn radius for this legacy shared center "
         "({}-{} tiles; use Parity Validator to split into a dedicated NPC spawn)",
         Config::Spawn::MIN_RADIUS, effective_max);
-    renderLabeledRow("NPC Radius", label_w, [&]() {
+    renderCreatureLabeledRow("NPC Radius", label_w, [&]() {
       const auto field = inputIntRange(
           "##NpcRadius", npc_rad, Config::Spawn::MIN_RADIUS, effective_max,
           commit_mode,

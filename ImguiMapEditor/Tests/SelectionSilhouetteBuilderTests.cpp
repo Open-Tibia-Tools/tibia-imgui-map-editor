@@ -23,6 +23,7 @@
 #include "Tests/MockSpriteSource.h"
 #include "Tests/SilhouetteTestHelpers.h"
 #include "Tests/TestImGuiHarness.h"
+#include "Tests/TestEntry.h"
 #include <cmath>
 #include <cstdint>
 #include <imgui.h>
@@ -632,7 +633,7 @@ void testUploadTrackerRigidTranslationAndQueueAndImGuiSmoke() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SelectionSilhouetteBuilderTests) {
   try {
     testWholeTileAndAreaPredicateUndoRedo();
     testThreeTierLodAndPanHysteresis();

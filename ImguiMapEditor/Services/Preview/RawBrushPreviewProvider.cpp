@@ -150,7 +150,8 @@ PreviewTileData buildSimulatedDrawTile(
       continue;
     }
     const Domain::ItemType *itType = resolveItemType(itemPtr.get(), clientData);
-    if (applyRawLikeSimone && Brushes::RawBrush::isSimoneReplaceable(itType)) {
+    if (applyRawLikeSimone &&
+        ::MapEditor::Brushes::RawBrush::isSimoneReplaceable(itType)) {
       simoneReplacedAny = true;
       continue;
     }
@@ -312,10 +313,11 @@ bool RawBrushPreviewProvider::isCursorDependent() const noexcept {
   if (cachedOffsetCount_ <= kMaxSimulatedTiles) {
     return true;
   }
-  if ((modifiers_ & Brushes::Modifiers::Ctrl) != 0u) {
+  if ((modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0u) {
     return false;
   }
-  const bool altActive = (modifiers_ & Brushes::Modifiers::Alt) != 0u;
+  const bool altActive =
+      (modifiers_ & ::MapEditor::Brushes::Modifiers::Alt) != 0u;
   const bool useLatchedAlt =
       latchedAltReplace_.has_value() && latchedAltReplace_->active;
   if (!altActive && !useLatchedAlt) {
@@ -431,7 +433,8 @@ RawBrushPreviewProvider::getFootprintMask() const {
   if (itemId_ == 0u || !footprintMaskValid_ || cachedFootprintMask_.empty()) {
     return std::nullopt;
   }
-  const bool isCtrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0u;
+  const bool isCtrlErase =
+      (modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0u;
   return PreviewFootprintMaskView{
       .mask = &cachedFootprintMask_,
       .origin = anchor_,
@@ -444,7 +447,8 @@ RawBrushPreviewProvider::getFootprintMask() const {
 }
 
 void RawBrushPreviewProvider::setLatchedAltReplace(
-    std::optional<Brushes::DrawContext::AltGroundReplaceState> state) {
+    std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
+        state) {
   if (!altReplaceEquals(latchedAltReplace_, state)) {
     latchedAltReplace_ = state;
     needsRegen_ = true;
@@ -499,8 +503,10 @@ void RawBrushPreviewProvider::buildPreview() {
   const int32_t clipMinY = frameCtx_.viewport_bounds.min_y - 1;
   const int32_t clipMaxY = frameCtx_.viewport_bounds.max_y + 1;
 
-  const bool isCtrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
-  const bool altActive = (modifiers_ & Brushes::Modifiers::Alt) != 0;
+  const bool isCtrlErase =
+      (modifiers_ & ::MapEditor::Brushes::Modifiers::Ctrl) != 0;
+  const bool altActive =
+      (modifiers_ & ::MapEditor::Brushes::Modifiers::Alt) != 0;
   const bool useLatchedAlt =
       latchedAltReplace_.has_value() && latchedAltReplace_->active;
   const auto traits = resolvePlacedItemTraits();
@@ -509,14 +515,14 @@ void RawBrushPreviewProvider::buildPreview() {
       !isCtrlErase && map_ != nullptr && isGroundItem &&
       (altActive || useLatchedAlt);
 
-  Brushes::DrawContext::AltGroundReplaceState altReplace;
-  Brushes::DrawContext filterCtx;
+  ::MapEditor::Brushes::DrawContext::AltGroundReplaceState altReplace;
+  ::MapEditor::Brushes::DrawContext filterCtx;
   if (filterAltGround) {
     altReplace = useLatchedAlt
                      ? *latchedAltReplace_
-                     : Brushes::Types::captureAltGroundReplaceState(
+                     : ::MapEditor::Brushes::Types::captureAltGroundReplaceState(
                            registry_, map_->getTile(anchor_));
-    filterCtx.modifiers = modifiers_ | Brushes::Modifiers::Alt;
+    filterCtx.modifiers = modifiers_ | ::MapEditor::Brushes::Modifiers::Alt;
     filterCtx.altReplace = &altReplace;
     filterCtx.brushRegistry = registry_;
   }
@@ -562,8 +568,8 @@ void RawBrushPreviewProvider::buildPreview() {
 
     if (filterAltGround) {
       if (existing) {
-        if (Brushes::Types::shouldSkipAltGroundPlacement(registry_, *existing,
-                                                         filterCtx)) {
+        if (::MapEditor::Brushes::Types::shouldSkipAltGroundPlacement(
+                registry_, *existing, filterCtx)) {
           continue;
         }
       } else if (!altReplace.emptyOnly) {

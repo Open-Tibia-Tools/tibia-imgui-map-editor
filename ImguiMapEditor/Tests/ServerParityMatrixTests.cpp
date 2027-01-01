@@ -22,6 +22,7 @@
 #include "Tests/RealServerSmokeCases.h"
 #include "Tests/ServerParityMatrixExtraCases.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -539,7 +540,7 @@ void testSrvV1EndToEnd(const fs::path &root, const ItemDefinitionStore &store) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ServerParityMatrixTests) {
   try {
     TestHarness::ScopedTempDir tmp("tme_server_parity_matrix");
     const ItemDefinitionStore tfs_store = makeMatrixStore();

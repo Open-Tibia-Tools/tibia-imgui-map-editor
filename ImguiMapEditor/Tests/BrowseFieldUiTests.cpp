@@ -29,6 +29,7 @@
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
 #include "UI/Widgets/Properties/TileStackTypes.h"
 #include "UI/Widgets/Properties/TileStackView.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -615,7 +616,7 @@ void testLiveContextMenusAndDispatcher() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrowseFieldUiTests) {
   try {
     testControllerVariantActionsAndToolbar();
     testBorderUnlockDragDropAndEntityMarkers();

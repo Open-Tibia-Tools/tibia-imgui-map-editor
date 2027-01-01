@@ -20,6 +20,7 @@
 #include "Rendering/Tile/ChunkSpriteCache.h"
 #include "Services/StoragePaths.h"
 #include "Tests/GpuTestContext.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -406,7 +407,7 @@ void testCompositorsAndOverlayCache(TestSupport::GpuTestContext &ctx) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(LargeSpriteGlTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     const fs::path shader_dir = Services::StoragePaths{}.findBundledShadersDir();

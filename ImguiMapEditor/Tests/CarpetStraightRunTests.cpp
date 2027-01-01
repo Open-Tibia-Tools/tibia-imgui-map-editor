@@ -17,6 +17,7 @@
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/TilesetService.h"
+#include "Tests/TestEntry.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -411,7 +412,7 @@ void testEraserBrushStraightRunOffVsStackedOn() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(CarpetStraightRunTests) {
   try {
     const std::filesystem::path sourceRoot = CARPET_STRAIGHT_RUN_SOURCE_DIR;
     const std::filesystem::path dataPath1098 =

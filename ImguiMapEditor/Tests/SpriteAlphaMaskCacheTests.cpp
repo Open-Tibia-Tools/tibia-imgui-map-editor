@@ -9,6 +9,7 @@
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteVisualSignatureCache.h"
 #include "Services/ClientDataService.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <iostream>
@@ -538,7 +539,7 @@ void testSpriteVisualSignatureEdgeCases() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(SpriteAlphaMaskCacheTests) {
   try {
     testDefaultAlphaThresholdAndFringeFiltering();
     testTranslucentFallbackThreshold();

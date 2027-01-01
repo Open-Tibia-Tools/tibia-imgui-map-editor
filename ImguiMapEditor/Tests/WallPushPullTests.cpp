@@ -14,6 +14,7 @@
 #include "Tests/TestBrushModeHelper.h"
 #include "Tests/WallPushPullCornerCases.h"
 #include "Tests/WallUxTestHelpers.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -318,7 +319,7 @@ void testStackOrderingAndParallelCollision() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(WallPushPullTests) {
   try {
     testAltClickDoorAndVariantCycle();
     testRubberBandBayAndInvertNotch();

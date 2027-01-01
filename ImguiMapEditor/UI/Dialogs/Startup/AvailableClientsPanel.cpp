@@ -31,9 +31,9 @@ std::string extractFolderLeaf(const std::filesystem::path &path) {
          (norm.filename().empty() || norm.filename() == ".")) {
     norm = norm.parent_path();
   }
-  std::string folder = Utils::fromUtf8Path(norm.filename());
+  std::string folder = ::MapEditor::Utils::fromUtf8Path(norm.filename());
   if (folder.empty()) {
-    folder = Utils::fromUtf8Path(norm);
+    folder = ::MapEditor::Utils::fromUtf8Path(norm);
   }
   return folder;
 }
@@ -64,14 +64,14 @@ std::string formatTooltipPath(const Domain::ClientVersion &client,
     return "Client path not configured";
   }
   if (!client.getClientPath().empty()) {
-    return Utils::fromUtf8Path(client.getClientPath());
+    return ::MapEditor::Utils::fromUtf8Path(client.getClientPath());
   }
   const auto explicit_ref =
       (client.getDataSource() == Domain::ItemDataSource::Protobuf)
           ? client.getCatalogPath()
           : client.getDatPath();
   return explicit_ref.empty() ? std::string("Explicit file paths")
-                              : Utils::fromUtf8Path(explicit_ref);
+                              : ::MapEditor::Utils::fromUtf8Path(explicit_ref);
 }
 
 } // namespace

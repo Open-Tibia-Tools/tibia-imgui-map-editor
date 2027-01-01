@@ -37,6 +37,7 @@
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
 #include "Domain/Zones/ZoneToolRegistry.h"
+#include "Tests/TestEntry.h"
 
 #include <chrono>
 #include <filesystem>
@@ -672,7 +673,7 @@ void testHotkeysViewSettingsAndMultiTabReset() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TechnicalZoneSpawnTests) {
   try {
     TempDirGuard tmp;
     const ItemType ground = makeGroundType();

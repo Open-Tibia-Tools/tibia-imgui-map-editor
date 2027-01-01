@@ -108,12 +108,13 @@ if ((Test-Path $localBin) -and (($env:PATH -split ';') -notcontains $localBin)) 
 $ccacheCmd = Get-Command ccache -ErrorAction SilentlyContinue
 $ccachePath = if ($ccacheCmd) { $ccacheCmd.Source } else { $null }
 if ($ccachePath) {
-    $worktreeBase = Split-Path $RepoRoot -Parent
-    $env:CCACHE_BASEDIR = $worktreeBase
+    $env:CCACHE_BASEDIR = $RepoRoot
     $env:CCACHE_NOHASHDIR = "1"
+    $env:CCACHE_COMPRESS = "1"
     $env:CCACHE_DEPEND = "1"
     $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
     $env:CCACHE_COMPILERCHECK = "content"
+    if (-not $env:CCACHE_MAXSIZE) { $env:CCACHE_MAXSIZE = "10G" }
     Write-Host "ccache: $ccachePath (CCACHE_DIR=$env:CCACHE_DIR, CCACHE_BASEDIR=$env:CCACHE_BASEDIR)"
 } else {
     Write-Warning "ccache not found on PATH; builds will run uncached."
@@ -167,6 +168,8 @@ $cmakeArgs = @(
     "-B", "`"$BuildPath`"",
     "-DCMAKE_BUILD_TYPE=$BuildType",
     "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+    "-DTME_EXCLUDE_TESTS_FROM_ALL=ON",
+    "-DTME_ENABLE_IPO=OFF",
     "-DTME_BUILD_BENCHMARKS=OFF",
     "-DCMAKE_TOOLCHAIN_FILE=`"$Toolchain`"",
     "-DVCPKG_TARGET_TRIPLET=x64-windows"

@@ -21,6 +21,7 @@
 #include "Services/StoragePaths.h"
 #include "Tests/GpuTestContext.h"
 #include "Tests/TestBrushModeHelper.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -384,7 +385,7 @@ void testBrushesPreciseBatchedStrokeAndUndoRedo() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(LargeViewportLightStrokeTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;

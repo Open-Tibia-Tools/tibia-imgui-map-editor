@@ -41,6 +41,7 @@
 #include "Application/Coordination/OperationCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Application/MapLoadingService.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -479,7 +480,7 @@ void testWorkflowAndServiceFixes() {
 
 #include "CodeReviewFixRegressionTests.h"
 
-int main() {
+TME_TEST_MAIN(GroundAutoborderFixesTests) {
   const fs::path tempDir = fs::temp_directory_path() / "tme_ground_fixes_tests";
   struct ScopedTempDir {
     const fs::path &dir;

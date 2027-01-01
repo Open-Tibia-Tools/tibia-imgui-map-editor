@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -45,6 +46,18 @@ struct MaterialsLoadReport {
   bool loaded_palettes = false;
 };
 
+struct MaterialsDataHooks {
+  using CreatureVisitor = std::function<void(const Domain::CreatureType &)>;
+  std::function<bool(const std::filesystem::path &, const CreatureVisitor &)>
+      load_creatures;
+  std::function<bool(const std::filesystem::path &)> load_items;
+  std::function<void(uint16_t)> on_metaitem;
+  std::function<void(const MaterialsLoadReport &)> before_tilesets;
+  const Domain::ItemDefinitionStore *item_definitions = nullptr;
+  std::function<void(int, const std::string &)> progress;
+  std::function<bool()> is_cancelled;
+};
+
 /**
  * Reads the materials.xml file and orchestrates loading of all material types.
  *
@@ -68,17 +81,7 @@ public:
   using BeforeTilesetsCallback =
       std::function<void(const MaterialsLoadReport &)>;
 
-  struct DataHooks {
-    using CreatureVisitor = std::function<void(const Domain::CreatureType &)>;
-    std::function<bool(const std::filesystem::path &, const CreatureVisitor &)>
-        load_creatures;
-    std::function<bool(const std::filesystem::path &)> load_items;
-    std::function<void(uint16_t)> on_metaitem;
-    BeforeTilesetsCallback before_tilesets;
-    const Domain::ItemDefinitionStore *item_definitions = nullptr;
-    std::function<void(int, const std::string &)> progress;
-    std::function<bool()> is_cancelled;
-  };
+  using DataHooks = MaterialsDataHooks;
 
   MaterialsXmlReader(Brushes::BrushRegistry &brushRegistry,
                      Domain::Tileset::TilesetRegistry &tilesetRegistry,

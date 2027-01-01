@@ -20,6 +20,7 @@
 #include "Services/Properties/PropertyValidator.h"
 #include "Services/Properties/TileActionService.h"
 #include "Tests/PropertiesServiceTestFixture.h"
+#include "Tests/TestEntry.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -659,7 +660,7 @@ void testRotateCrossTierRebucket() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(TileActionServiceTests) {
   try {
     PropertyServiceCatalog catalog;
     testBorderClassificationAndStackReorder(catalog);

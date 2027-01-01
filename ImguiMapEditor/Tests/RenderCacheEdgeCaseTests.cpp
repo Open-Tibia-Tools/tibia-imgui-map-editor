@@ -19,6 +19,7 @@
 #include "Tests/GpuTestContext.h"
 #include "Tests/RenderCacheTestHelpers.h"
 #include "Tests/VisualParityGlCases.h"
+#include "Tests/TestEntry.h"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -412,7 +413,7 @@ void testAnimatedItemsFlagsGhostClearAndTabs(
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(RenderCacheEdgeCaseTests) {
   try {
     TestSupport::GpuTestContext ctx(true);
     Rendering::GpuPipelineCache pipelines;

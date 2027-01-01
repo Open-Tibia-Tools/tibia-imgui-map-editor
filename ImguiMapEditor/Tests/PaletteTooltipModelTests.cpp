@@ -20,6 +20,7 @@
 #include "UI/Helpers/BrushTooltipModel.h"
 #include "UI/Widgets/PaletteTooltipCard.h"
 #include "UI/Widgets/PaletteTooltipPainter.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -481,7 +482,7 @@ void testSpriteGridSpan() {
 
 } // namespace
 
-int main() try {
+TME_TEST_MAIN(PaletteTooltipModelTests) try {
   testSubtitlesAndDurations();
   testFlagsTonesCapsAndProperties();
   testDecayGraphAndNegativeXmlOverride();

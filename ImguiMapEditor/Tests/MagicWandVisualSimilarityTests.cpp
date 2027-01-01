@@ -18,6 +18,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
+#include "Tests/TestEntry.h"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -478,7 +479,7 @@ void testDistinctGroundBrushesWithSameItemNameDoNotMerge() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(MagicWandVisualSimilarityTests) {
   try {
     testSignatureOrientationShapeAndMaterialSeparation();
     testVenoreHouseSymmetricMatchingAndCategoryGate();

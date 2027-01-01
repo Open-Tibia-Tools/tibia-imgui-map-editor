@@ -28,6 +28,7 @@
 #include "Services/ViewSettings.h"
 #include "UI/DTOs/RecentMapEntry.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
+#include "Tests/TestEntry.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -474,7 +475,7 @@ void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ClientIoAndStartupTests) {
     try {
         TempDirGuard tmp("tme-client-io-startup-tests");
         testDat855AndTemplates();

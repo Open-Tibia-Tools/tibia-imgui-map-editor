@@ -16,6 +16,7 @@
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
 #include "Services/Map/MapParityValidator.h"
+#include "Tests/TestEntry.h"
 
 #include <cstdint>
 #include <iostream>
@@ -595,7 +596,7 @@ void testTfs800HeaderWarningAndMixedNpcSpawnExtraction() {
 }
 } // namespace
 #include "Tests/MapParityValidatorExtraCases.h"
-int main() {
+TME_TEST_MAIN(MapParityValidatorTests) {
   try {
     testIncrementalChunkCacheAndPurge();
     testCanaryParityRules();

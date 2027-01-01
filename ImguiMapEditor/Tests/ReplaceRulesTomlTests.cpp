@@ -5,6 +5,7 @@
 #include "Services/Replace/ReplaceRuleIdResolver.h"
 #include "Services/Replace/ReplaceRulesStore.h"
 #include "Utils/PathUtf8.h"
+#include "Tests/TestEntry.h"
 
 #include <chrono>
 #include <filesystem>
@@ -438,7 +439,7 @@ void testStoreValidationCrudAndSiblingPreservation() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(ReplaceRulesTomlTests) {
   try {
     testV2RoundTripOmissionUnicodePathAndAtomicCleanliness();
     testLegacyV1BackwardCompatibilityAndMigrations();

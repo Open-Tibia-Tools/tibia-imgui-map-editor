@@ -24,6 +24,7 @@
 #include "Services/Replace/BrushAutoMatcher.h"
 #include "Services/Replace/RuleModel.h"
 #include "Tests/BrushAutoMatcherParityCases.h"
+#include "Tests/TestEntry.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -723,7 +724,7 @@ void testBatchAutoMatchAndExtractWeights() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(BrushAutoMatcherTests) {
   try {
     testNormalizeWeights();
     testWallAndDecorationBrushes();

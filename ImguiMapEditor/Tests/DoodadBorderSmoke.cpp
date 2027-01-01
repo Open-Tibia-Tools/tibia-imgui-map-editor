@@ -11,6 +11,7 @@
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include "Tests/TestEntry.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -290,7 +291,7 @@ void testDuplicateWallCleanupAndRemoveOptionalBorder() {
 
 } // namespace
 
-int main() {
+TME_TEST_MAIN(DoodadBorderSmoke) {
   try {
     testGroundAndWallRebuildSkipTableAndDeco();
     testDuplicateWallCleanupAndRemoveOptionalBorder();
