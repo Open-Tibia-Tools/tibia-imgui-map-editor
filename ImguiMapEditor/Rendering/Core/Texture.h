@@ -18,7 +18,7 @@ public:
   Texture() noexcept = default;
   Texture(GpuDevice &device, uint32_t width, uint32_t height,
           const uint8_t *rgba_data, SDL_GPUCopyPass *copy_pass = nullptr);
-  ~Texture() = default;
+  ~Texture();
 
   Texture(Texture &&other) noexcept;
   Texture &operator=(Texture &&other) noexcept;

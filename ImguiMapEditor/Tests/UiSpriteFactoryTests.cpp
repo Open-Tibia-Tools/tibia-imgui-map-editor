@@ -1,3 +1,5 @@
+#include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/RawBrush.h"
 #include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
@@ -8,6 +10,7 @@
 #include "IO/MountXmlReader.h"
 #include "IO/SprReader.h"
 #include "Rendering/Sprites/SpriteFrameCache.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Rendering/Tile/SpriteGeometry.h"
 #include "Services/AppSettings.h"
@@ -17,6 +20,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/Visual/ItemSpriteRasterizer.h"
 #include "Tests/TestTempDir.h"
+#include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "Utils/ImageBlending.h"
 #include "Tests/TestEntry.h"
@@ -615,6 +619,88 @@ void testRasterizerSprSeamsAndStoragePaths() {
   std::cout << "[PASS] ItemSpriteRasterizer, SprReader seams & StoragePaths\n";
 }
 
+void testBrushPreviewFallbackLabelsHeadless() {
+  struct ClientSpriteStubBrush final : public Brushes::IBrush {
+    std::string name = "StubSprite";
+    const std::string &getName() const override { return name; }
+    Brushes::BrushType getType() const override {
+      return Brushes::BrushType::Raw;
+    }
+    uint32_t getLookId() const override { return 0u; }
+    Brushes::BrushPreviewDescriptor getPreviewDescriptor() const override {
+      return {.kind = Brushes::BrushPreviewKind::ClientSprite, .numericId = 1u};
+    }
+    bool draw(Domain::ChunkedMap &, Domain::Tile *,
+              const Brushes::DrawContext &) override {
+      return false;
+    }
+    bool undraw(Domain::ChunkedMap &, Domain::Tile *) override { return false; }
+  };
+  struct SymbolicStubBrush final : public Brushes::IBrush {
+    std::string name = "SymbolicStub";
+    const std::string &getName() const override { return name; }
+    Brushes::BrushType getType() const override {
+      return Brushes::BrushType::Eraser;
+    }
+    uint32_t getLookId() const override { return 0u; }
+    Brushes::BrushPreviewDescriptor getPreviewDescriptor() const override {
+      return Brushes::BrushPreviewDescriptor::symbolic(
+          Brushes::BrushType::Eraser, "Erase");
+    }
+    bool draw(Domain::ChunkedMap &, Domain::Tile *,
+              const Brushes::DrawContext &) override {
+      return false;
+    }
+    bool undraw(Domain::ChunkedMap &, Domain::Tile *) override { return false; }
+  };
+
+  auto src = std::make_shared<MemorySpriteSource>();
+  src->addSolid(1u, 32u, 32u, 255u, 0u, 0u, 255u);
+  Services::SpriteManager headless_sm(src, false);
+
+  Domain::ItemType item;
+  item.server_id = 100u;
+  item.client_id = 100u;
+  item.sprite_ids = {1u};
+  Services::ClientDataService cd;
+  cd.getMutableItemDefinitionStore().setItems({item});
+
+  Brushes::RawBrush raw(100u, cd.getItemTypeByServerId(100u));
+  const auto raw_prev =
+      UI::Utils::ResolveBrushPreview(&raw, &cd, &headless_sm);
+  require(raw_prev.texture == nullptr && !raw_prev.fallbackLabel.empty(),
+          "Null item preview texture must populate fallbackLabel");
+
+  Brushes::CreatureBrush creature("Orc", Domain::Outfit{.lookType = 128u},
+                                  false);
+  const auto creature_prev =
+      UI::Utils::ResolveBrushPreview(&creature, &cd, &headless_sm);
+  require(creature_prev.texture == nullptr &&
+              creature_prev.fallbackLabel == "Orc",
+          "Null creature preview texture must populate fallbackLabel");
+
+  ClientSpriteStubBrush sprite_stub;
+  const auto sprite_prev_null =
+      UI::Utils::ResolveBrushPreview(&sprite_stub, &cd, nullptr);
+  require(sprite_prev_null.texture == nullptr &&
+              sprite_prev_null.fallbackLabel == "StubSprite",
+          "ClientSprite preview with null SpriteManager must populate fallbackLabel");
+  const auto sprite_prev_invalid =
+      UI::Utils::ResolveBrushPreview(&sprite_stub, &cd, &headless_sm);
+  require(sprite_prev_invalid.texture != nullptr &&
+              !sprite_prev_invalid.texture->isValid() &&
+              sprite_prev_invalid.fallbackLabel == "StubSprite",
+          "ClientSprite preview with invalid headless texture must populate fallbackLabel");
+
+  SymbolicStubBrush symbolic;
+  const auto sym_prev =
+      UI::Utils::ResolveBrushPreview(&symbolic, &cd, &headless_sm);
+  require(sym_prev.texture == nullptr && sym_prev.fallbackLabel == "Erase",
+          "Symbolic brush preview must populate fallbackLabel");
+
+  std::cout << "[PASS] BrushPreviewResolver fallbackLabel (headless null/invalid textures)\n";
+}
+
 } // namespace
 
 TME_TEST_MAIN(UiSpriteFactoryTests) {
@@ -625,6 +711,7 @@ TME_TEST_MAIN(UiSpriteFactoryTests) {
     testUiSpriteFactoryAndFit();
     testMountOffsetXmlAndAppSettingsPersistence();
     testRasterizerSprSeamsAndStoragePaths();
+    testBrushPreviewFallbackLabelsHeadless();
     std::cout << "ALL UiSpriteFactoryTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

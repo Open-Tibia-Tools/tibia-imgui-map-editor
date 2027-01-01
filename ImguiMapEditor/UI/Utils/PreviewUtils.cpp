@@ -61,6 +61,7 @@ GetCreaturePreview(const Services::ClientDataService &clientData,
   if (!Domain::hasAppearance(resolved)) {
     return {};
   }
+  options.outfit_already_resolved = true;
   return GetCreaturePreview(clientData, spriteManager, resolved, options);
 }
 
@@ -73,7 +74,9 @@ GetCreaturePreview(const Services::ClientDataService &clientData,
   auto &factory = spriteManager.getUiSpriteFactory();
 
   const Domain::Outfit effective =
-      clientData.resolveCreatureDisplayOutfit(outfit, {}, false);
+      options.outfit_already_resolved
+          ? outfit
+          : clientData.resolveCreatureDisplayOutfit(outfit, {}, false);
   if (!Domain::hasAppearance(effective)) {
     return result;
   }

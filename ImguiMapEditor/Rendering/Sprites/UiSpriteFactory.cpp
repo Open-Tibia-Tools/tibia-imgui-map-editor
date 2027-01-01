@@ -6,6 +6,7 @@
 #include "UiSpriteFactoryInternal.h"
 #include "Utils/ImageBlending.h"
 #include <algorithm>
+#include <array>
 #include <numeric>
 
 namespace MapEditor::Services {
@@ -26,17 +27,29 @@ SpriteFrame compositeGridParts(const std::vector<DecodedGridPart> &parts,
   const int full_w = std::accumulate(col_widths.begin(), col_widths.end(), 0);
   const int full_h = std::accumulate(row_heights.begin(), row_heights.end(), 0);
 
-  std::vector<int> col_offsets(static_cast<size_t>(w), 0);
+  std::array<int, 16> stack_col_offsets{};
+  std::vector<int> heap_col_offsets;
+  int *col_offsets = stack_col_offsets.data();
+  if (w > static_cast<int>(stack_col_offsets.size())) {
+    heap_col_offsets.assign(static_cast<size_t>(w), 0);
+    col_offsets = heap_col_offsets.data();
+  }
   int ax = full_w;
   for (int cx = 0; cx < w; ++cx) {
     ax -= col_widths[static_cast<size_t>(cx)];
-    col_offsets[static_cast<size_t>(cx)] = ax;
+    col_offsets[cx] = ax;
   }
-  std::vector<int> row_offsets(static_cast<size_t>(h), 0);
+  std::array<int, 16> stack_row_offsets{};
+  std::vector<int> heap_row_offsets;
+  int *row_offsets = stack_row_offsets.data();
+  if (h > static_cast<int>(stack_row_offsets.size())) {
+    heap_row_offsets.assign(static_cast<size_t>(h), 0);
+    row_offsets = heap_row_offsets.data();
+  }
   int ay = full_h;
   for (int cy = 0; cy < h; ++cy) {
     ay -= row_heights[static_cast<size_t>(cy)];
-    row_offsets[static_cast<size_t>(cy)] = ay;
+    row_offsets[cy] = ay;
   }
 
   out.width = bounds.width;
@@ -44,11 +57,11 @@ SpriteFrame compositeGridParts(const std::vector<DecodedGridPart> &parts,
   out.rgba.assign(static_cast<size_t>(out.width) * out.height * 4u, 0);
 
   for (const auto &part : parts) {
-    const int dst_x = col_offsets[static_cast<size_t>(part.cx)] +
+    const int dst_x = col_offsets[part.cx] +
                       (col_widths[static_cast<size_t>(part.cx)] -
                        static_cast<int>(part.spr.width)) -
                       bounds.origin_x;
-    const int dst_y = row_offsets[static_cast<size_t>(part.cy)] +
+    const int dst_y = row_offsets[part.cy] +
                       (row_heights[static_cast<size_t>(part.cy)] -
                        static_cast<int>(part.spr.height)) -
                       bounds.origin_y;
@@ -129,6 +142,30 @@ void UiSpriteFactory::retireCachedTextures() noexcept {
   texture_cache_.clear();
   tex_lru_order_.clear();
   active_tex_limit_ = kBaseTextureCacheLimit;
+  budget_frame_epoch_ = UINT64_MAX;
+  animated_uploads_in_frame_ = 0u;
+  total_uploads_in_frame_ = 0u;
+}
+
+void UiSpriteFactory::syncUploadBudget() noexcept {
+  if (device_ == nullptr || !device_->isValid()) {
+    return;
+  }
+  const uint64_t epoch = device_->frameEpoch();
+  if (epoch != budget_frame_epoch_) {
+    budget_frame_epoch_ = epoch;
+    animated_uploads_in_frame_ = 0u;
+    total_uploads_in_frame_ = 0u;
+  }
+}
+
+Rendering::Texture *UiSpriteFactory::findCachedTexture(uint64_t key) {
+  if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
+    tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
+                          it->second.lru_it);
+    return it->second.texture.get();
+  }
+  return nullptr;
 }
 
 void UiSpriteFactory::setGpuDevice(Rendering::GpuDevice *device) {
@@ -174,17 +211,29 @@ OccupiedGridBounds UiSpriteFactory::computeOccupiedGridBounds(
 
   int full_w = std::accumulate(col_widths.begin(), col_widths.end(), 0);
   int full_h = std::accumulate(row_heights.begin(), row_heights.end(), 0);
-  std::vector<int> col_left(static_cast<size_t>(w), 0);
+  std::array<int, 16> stack_col_left{};
+  std::vector<int> heap_col_left;
+  int *col_left = stack_col_left.data();
+  if (w > static_cast<int>(stack_col_left.size())) {
+    heap_col_left.assign(static_cast<size_t>(w), 0);
+    col_left = heap_col_left.data();
+  }
   int ax = full_w;
   for (int cx = 0; cx < w; ++cx) {
     ax -= col_widths[static_cast<size_t>(cx)];
-    col_left[static_cast<size_t>(cx)] = ax;
+    col_left[cx] = ax;
   }
-  std::vector<int> row_top(static_cast<size_t>(h), 0);
+  std::array<int, 16> stack_row_top{};
+  std::vector<int> heap_row_top;
+  int *row_top = stack_row_top.data();
+  if (h > static_cast<int>(stack_row_top.size())) {
+    heap_row_top.assign(static_cast<size_t>(h), 0);
+    row_top = heap_row_top.data();
+  }
   int ay = full_h;
   for (int cy = 0; cy < h; ++cy) {
     ay -= row_heights[static_cast<size_t>(cy)];
-    row_top[static_cast<size_t>(cy)] = ay;
+    row_top[cy] = ay;
   }
 
   int min_x = full_w, min_y = full_h, max_x = 0, max_y = 0;
@@ -195,8 +244,8 @@ OccupiedGridBounds UiSpriteFactory::computeOccupiedGridBounds(
                          static_cast<size_t>(cx)]) {
         continue;
       }
-      const int x0 = col_left[static_cast<size_t>(cx)];
-      const int y0 = row_top[static_cast<size_t>(cy)];
+      const int x0 = col_left[cx];
+      const int y0 = row_top[cy];
       const int x1 = x0 + col_widths[static_cast<size_t>(cx)];
       const int y1 = y0 + row_heights[static_cast<size_t>(cy)];
       if (!any) {
@@ -443,10 +492,8 @@ Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
   if (device_ == nullptr || !device_->isValid()) {
     return nullptr;
   }
-  if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
-    tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
-                          it->second.lru_it);
-    return it->second.texture.get();
+  if (auto *cached_tex = findCachedTexture(key)) {
+    return cached_tex;
   }
   if (frame.empty()) {
     return nullptr;
@@ -457,6 +504,13 @@ Rendering::Texture *UiSpriteFactory::getOrUploadTexture(
   auto tex = std::make_unique<Rendering::Texture>();
   if (!tex->create(*device_, frame.width, frame.height, frame.rgba.data())) {
     return nullptr;
+  }
+  if (device_->isFrameTextureUploadsOpen()) {
+    syncUploadBudget();
+    ++total_uploads_in_frame_;
+    if (is_animated_frame) {
+      ++animated_uploads_in_frame_;
+    }
   }
   Rendering::Texture *ptr = tex.get();
   tex_lru_order_.push_front(key);
@@ -490,14 +544,32 @@ Rendering::Texture *UiSpriteFactory::getItemTexture(
   const uint32_t key_id = (type->server_id != 0) ? type->server_id
                                                  : type->client_id;
   const uint64_t key = makeItemKey(key_id, pat.x, pat.y, pat.z, frame);
-  if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
-    tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
-                          it->second.lru_it);
-    return it->second.texture.get();
+  if (auto *cached_tex = findCachedTexture(key)) {
+    return cached_tex;
+  }
+  const bool is_anim = (frame > 0);
+  if (device_->isFrameTextureUploadsOpen()) {
+    syncUploadBudget();
+    if ((is_anim &&
+         animated_uploads_in_frame_ >= kMaxAnimatedUploadsPerFrame) ||
+        total_uploads_in_frame_ >= kMaxTotalUploadsPerFrame) {
+      if (is_anim) {
+        const uint64_t key0 = makeItemKey(key_id, pat.x, pat.y, pat.z, 0);
+        if (auto *tex0 = findCachedTexture(key0)) {
+          return tex0;
+        }
+        if (total_uploads_in_frame_ < kMaxTotalUploadsPerFrame) {
+          const SpriteFrame &frame0 =
+              getItemFrame(type, subtype, 0, eff_mapping);
+          return getOrUploadTexture(key0, frame0, false);
+        }
+      }
+      return nullptr;
+    }
   }
   const SpriteFrame &composed =
       getItemFrame(type, subtype, frame, eff_mapping);
-  return getOrUploadTexture(key, composed, frame > 0);
+  return getOrUploadTexture(key, composed, is_anim);
 }
 
 uint64_t UiSpriteFactory::makeOutfitKey(uint32_t outfit_id,
@@ -525,7 +597,7 @@ Rendering::Texture *UiSpriteFactory::getOutfitTexture(
     int dir, int body_frame, bool body_walking,
     const IO::DatItemFragment *mount_data, int mount_frame,
     bool mount_walking) {
-  if (!sprite_source_) {
+  if (device_ == nullptr || !device_->isValid() || !sprite_source_) {
     return nullptr;
   }
   const bool mount_only = UiOutfitSpriteCompositor::isMountOnlyRequest(
@@ -540,10 +612,37 @@ Rendering::Texture *UiSpriteFactory::getOutfitTexture(
   const uint64_t key =
       makeOutfitKey(outfit_id, outfit, dir, key_body_frame, mount_frame,
                     key_body_walk, mount_walking, mount_id);
-  if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
-    tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
-                          it->second.lru_it);
-    return it->second.texture.get();
+  if (auto *cached_tex = findCachedTexture(key)) {
+    return cached_tex;
+  }
+  const bool is_anim = (key_body_frame > 0 || mount_frame > 0);
+  if (device_->isFrameTextureUploadsOpen()) {
+    syncUploadBudget();
+    if ((is_anim &&
+         animated_uploads_in_frame_ >= kMaxAnimatedUploadsPerFrame) ||
+        total_uploads_in_frame_ >= kMaxTotalUploadsPerFrame) {
+      if (is_anim) {
+        const uint64_t key0 =
+            makeOutfitKey(outfit_id, outfit, dir, 0, 0, key_body_walk,
+                          mount_walking, mount_id);
+        if (auto *tex0 = findCachedTexture(key0)) {
+          return tex0;
+        }
+        if (total_uploads_in_frame_ < kMaxTotalUploadsPerFrame) {
+          const SpriteFrame *cached0 = frame_cache_.find(key0);
+          const SpriteFrame &composed0 =
+              cached0
+                  ? *cached0
+                  : frame_cache_.insert(
+                        key0, composeOutfitFrame(sprite_source_.get(),
+                                                 outfit_data, outfit, dir, 0,
+                                                 body_walking, mount_data, 0,
+                                                 mount_walking));
+          return getOrUploadTexture(key0, composed0, false);
+        }
+      }
+      return nullptr;
+    }
   }
   const SpriteFrame *cached = frame_cache_.find(key);
   const SpriteFrame &composed =
@@ -553,8 +652,7 @@ Rendering::Texture *UiSpriteFactory::getOutfitTexture(
                                            outfit, dir, body_frame,
                                            body_walking, mount_data,
                                            mount_frame, mount_walking));
-  return getOrUploadTexture(key, composed,
-                            key_body_frame > 0 || mount_frame > 0);
+  return getOrUploadTexture(key, composed, is_anim);
 }
 
 void UiSpriteFactory::ensureGeneration(uint64_t generation) {

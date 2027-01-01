@@ -44,7 +44,9 @@ struct SpriteGridSpan {
 class UiSpriteFactory {
 public:
   static constexpr size_t kBaseTextureCacheLimit = 2048u;
-  static constexpr size_t kMaxTextureCacheLimit = 4096u;
+  static constexpr size_t kMaxTextureCacheLimit = 8192u;
+  static constexpr size_t kMaxAnimatedUploadsPerFrame = 32u;
+  static constexpr size_t kMaxTotalUploadsPerFrame = 96u;
 
   explicit UiSpriteFactory(std::shared_ptr<IO::ISpriteSource> sprite_source);
 
@@ -129,6 +131,8 @@ public:
 
 private:
   void retireCachedTextures() noexcept;
+  void syncUploadBudget() noexcept;
+  [[nodiscard]] Rendering::Texture *findCachedTexture(uint64_t key);
   Rendering::Texture *getOrUploadTexture(uint64_t key,
                                          const SpriteFrame &frame,
                                          bool is_animated_frame);
@@ -145,6 +149,9 @@ private:
   std::list<uint64_t> tex_lru_order_;
   std::unordered_map<uint64_t, TexEntry> texture_cache_;
   size_t active_tex_limit_ = kBaseTextureCacheLimit;
+  uint64_t budget_frame_epoch_ = UINT64_MAX;
+  size_t animated_uploads_in_frame_ = 0u;
+  size_t total_uploads_in_frame_ = 0u;
 };
 
 } // namespace MapEditor::Services

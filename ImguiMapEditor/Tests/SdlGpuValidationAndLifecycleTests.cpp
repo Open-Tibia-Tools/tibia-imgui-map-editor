@@ -2,6 +2,8 @@
 
 #include "Application/MapTabManager.h"
 #include "Application/SessionLifecycleManager.h"
+#include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/RawBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -36,6 +38,8 @@
 #include "Core/HighlightSettings.h"
 #include "UI/Map/IMapOverlayHost.h"
 #include "UI/Map/MapViewCamera.h"
+#include "UI/Utils/BrushPreviewResolver.h"
+#include "UI/Utils/PreviewUtils.h"
 #include "Tests/TestEntry.h"
 
 #include <SDL3/SDL.h>
@@ -847,6 +851,257 @@ void testUiSpriteFactoryMidFrameLruEvictionKeepsTextureAliveForDraw(
                "texture release across 3 frames\n";
 }
 
+void testUiSpriteFactoryBatchedFrameUploadsAndBudget(
+    TestSupport::GpuTestContext &ctx) {
+  constexpr size_t kAnimItems = 60u;
+  constexpr size_t kAnimOutfits = 50u;
+  constexpr size_t kMaxAnim = Services::UiSpriteFactory::kMaxAnimatedUploadsPerFrame;
+  constexpr size_t kMaxTotal = Services::UiSpriteFactory::kMaxTotalUploadsPerFrame;
+  constexpr uint32_t kTotalSprites =
+      static_cast<uint32_t>((kAnimItems + kAnimOutfits) * 2u);
+
+  static_assert(Services::UiSpriteFactory::kMaxTextureCacheLimit == 8192u,
+                "Expected kMaxTextureCacheLimit == 8192u");
+  static_assert(kMaxAnim == 32u, "Expected kMaxAnimatedUploadsPerFrame == 32u");
+  static_assert(kMaxTotal == 96u, "Expected kMaxTotalUploadsPerFrame == 96u");
+
+  ctx.clearValidationMessages();
+  ctx.device().flushDeferredReleases();
+
+  auto src = std::make_shared<SyntheticSolidSpriteSource>(kTotalSprites);
+  Services::UiSpriteFactory factory(src);
+  factory.setGpuDevice(&ctx.device());
+
+  std::vector<Domain::ItemType> items(kAnimItems);
+  for (size_t i = 0; i < kAnimItems; ++i) {
+    auto &t = items[i];
+    t.server_id = static_cast<uint32_t>(100u + i);
+    t.client_id = static_cast<uint32_t>(100u + i);
+    t.width = 1;
+    t.height = 1;
+    t.layers = 1;
+    t.pattern_x = 1;
+    t.pattern_y = 1;
+    t.pattern_z = 1;
+    t.frames = 2;
+    const uint32_t s0 = static_cast<uint32_t>(1u + i * 2u);
+    t.sprite_ids = {s0, s0 + 1u};
+  }
+
+  std::vector<IO::DatItemFragment> outfits(kAnimOutfits);
+  std::vector<Domain::Outfit> look_outfits(kAnimOutfits);
+  for (size_t j = 0; j < kAnimOutfits; ++j) {
+    auto &o = outfits[j];
+    o.id = static_cast<uint32_t>(200u + j);
+    o.width = 1;
+    o.height = 1;
+    o.layers = 1;
+    o.pattern_x = 1;
+    o.pattern_y = 1;
+    o.pattern_z = 1;
+    o.frames = 2;
+    o.has_frame_groups = false;
+    const uint32_t s0 = static_cast<uint32_t>(1u + kAnimItems * 2u + j * 2u);
+    o.sprite_ids = {s0, s0 + 1u};
+    look_outfits[j].lookType = static_cast<uint16_t>(o.id);
+  }
+
+  auto flushFrame = [&]() {
+    SDL_GPUCommandBuffer *cmd = ctx.acquireCommandBuffer();
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    require(cp != nullptr, "SDL_BeginGPUCopyPass failed for batched UI uploads");
+    ctx.device().flushFrameTextureUploads(cp);
+    SDL_EndGPUCopyPass(cp);
+    require(!ctx.device().isFrameTextureUploadsOpen(),
+            "flushFrameTextureUploads must close frame upload batch");
+    require(!ctx.device().hasPendingFrameTextureUploads(),
+            "hasPendingFrameTextureUploads must be false after flush");
+    ctx.submitAndWait(cmd);
+    ctx.device().endFrameTextureUploads();
+  };
+
+  auto checkSpritePixel = [&](Rendering::Texture *tex, uint32_t sprite_id,
+                              const std::string &label) {
+    require(tex != nullptr && tex->isValid(), label + " texture must be valid");
+    auto *raw_tex = reinterpret_cast<SDL_GPUTexture *>(
+        static_cast<uintptr_t>(tex->textureHandle().raw));
+    std::vector<uint8_t> rgba;
+    require(GpuReadback::downloadTextureRgba(ctx.device(), raw_tex, 32u, 32u,
+                                             rgba),
+            label + " GpuReadback failed");
+    const uint8_t r = static_cast<uint8_t>(sprite_id & 0xFFu);
+    const uint8_t g = static_cast<uint8_t>((sprite_id >> 8u) & 0xFFu);
+    require(nearRgba(sampleRgba(rgba, 32u, 32u, 16u, 16u), r, g, 99u, 255u, 0),
+            label + " RGBA mismatch for sprite " + std::to_string(sprite_id));
+  };
+
+  // Frame 1: request all 110 animated items/outfits inside a batched upload frame.
+  require(ctx.device().beginFrameTextureUploads(),
+          "beginFrameTextureUploads failed for frame 1");
+  require(ctx.device().isFrameTextureUploadsOpen(),
+          "isFrameTextureUploadsOpen must be true after begin");
+
+  std::vector<Rendering::Texture *> item_tex(kAnimItems, nullptr);
+  std::vector<Rendering::Texture *> outfit_tex(kAnimOutfits, nullptr);
+  for (size_t i = 0; i < kAnimItems; ++i) {
+    item_tex[i] = factory.getItemTexture(&items[i], std::nullopt, 1);
+  }
+  for (size_t j = 0; j < kAnimOutfits; ++j) {
+    outfit_tex[j] =
+        factory.getOutfitTexture(&outfits[j], look_outfits[j], 0, 1, false);
+  }
+
+  require(ctx.device().hasPendingFrameTextureUploads(),
+          "Expected staged UI texture uploads after 110 animated requests");
+  require(factory.textureCacheSize() == kMaxTotal,
+          "Frame 1 must cap total new uploads at kMaxTotalUploadsPerFrame (96)");
+  for (size_t i = 0; i < kAnimItems; ++i) {
+    require(item_tex[i] != nullptr,
+            "Frame 1 item request must return animated or frame-0 fallback");
+  }
+  for (size_t j = 0; j < 36u; ++j) {
+    require(outfit_tex[j] != nullptr,
+            "Frame 1 outfits 0..35 must return frame-0 fallback");
+  }
+  for (size_t j = 36u; j < kAnimOutfits; ++j) {
+    require(outfit_tex[j] == nullptr,
+            "Frame 1 outfits 36..49 must defer once 96 total uploads are reached");
+  }
+
+  // Destroying a staged Texture mid-frame must defer release rather than UAF.
+  const size_t deferred_before = ctx.device().pendingDeferredTextureCount();
+  {
+    std::array<uint8_t, 4u * 4u * 4u> tmp_rgba{};
+    tmp_rgba.fill(255u);
+    Rendering::Texture temp_tex(ctx.device(), 4u, 4u, tmp_rgba.data());
+    require(temp_tex.isValid(), "Temporary mid-frame Texture creation failed");
+  }
+  require(ctx.device().pendingDeferredTextureCount() == deferred_before + 1u,
+          "Mid-frame Texture destruction must defer release while uploads are open");
+
+  flushFrame();
+  // First 32 items received frame 1; items 32..59 and outfits 0..35 fell back to frame 0.
+  checkSpritePixel(item_tex[0], items[0].sprite_ids[1], "item[0] f1");
+  checkSpritePixel(item_tex[31], items[31].sprite_ids[1], "item[31] f1");
+  checkSpritePixel(item_tex[32], items[32].sprite_ids[0], "item[32] f0 fallback");
+  checkSpritePixel(outfit_tex[0], outfits[0].sprite_ids[0],
+                   "outfit[0] f0 fallback");
+  require(ctx.validationErrorCount() == 0u,
+          "Frame 1 batched UI uploads generated SDL_GPU validation errors");
+
+  // Frames 2..4: progressively upload remaining animated frames until 100% cached.
+  // Frame 2: 28 items f1 + 4 outfits f1 + 14 outfits f0 => 96 + 46 = 142
+  // Frame 3: 32 outfits f1 => 174
+  // Frame 4: 14 outfits f1 => 188
+  constexpr std::array<size_t, 3> kExpectedCacheSizes = {142u, 174u, 188u};
+  for (size_t step = 0; step < kExpectedCacheSizes.size(); ++step) {
+    ctx.device().advanceFrameAndCollectDeferred();
+    require(ctx.device().beginFrameTextureUploads(),
+            "beginFrameTextureUploads failed on frame " +
+                std::to_string(step + 2u));
+    for (size_t i = 0; i < kAnimItems; ++i) {
+      item_tex[i] = factory.getItemTexture(&items[i], std::nullopt, 1);
+      require(item_tex[i] != nullptr, "Item texture missing on progressive frame");
+    }
+    for (size_t j = 0; j < kAnimOutfits; ++j) {
+      outfit_tex[j] =
+          factory.getOutfitTexture(&outfits[j], look_outfits[j], 0, 1, false);
+      require(outfit_tex[j] != nullptr,
+              "Outfit texture missing on progressive frame");
+    }
+    require(factory.textureCacheSize() == kExpectedCacheSizes[step],
+            "Unexpected cache size after progressive frame " +
+                std::to_string(step + 2u) + ": got " +
+                std::to_string(factory.textureCacheSize()));
+    flushFrame();
+  }
+
+  require(ctx.device().pendingDeferredTextureCount() == 0u,
+          "Mid-frame temporary Texture release must drain after 3 frame advances");
+  checkSpritePixel(item_tex[59], items[59].sprite_ids[1], "item[59] f1");
+  checkSpritePixel(outfit_tex[49], outfits[49].sprite_ids[1], "outfit[49] f1");
+
+  // Frame 5: all 110 animated entries must hit cache with zero pending uploads.
+  ctx.device().advanceFrameAndCollectDeferred();
+  require(ctx.device().beginFrameTextureUploads(),
+          "beginFrameTextureUploads failed for cache-hit frame 5");
+  for (size_t i = 0; i < kAnimItems; ++i) {
+    require(factory.getItemTexture(&items[i], std::nullopt, 1) == item_tex[i],
+            "Expected cached item frame-1 pointer");
+  }
+  for (size_t j = 0; j < kAnimOutfits; ++j) {
+    require(factory.getOutfitTexture(&outfits[j], look_outfits[j], 0, 1,
+                                     false) == outfit_tex[j],
+            "Expected cached outfit frame-1 pointer");
+  }
+  require(!ctx.device().hasPendingFrameTextureUploads(),
+          "100% cached animated requests must enqueue zero uploads");
+  ctx.device().endFrameTextureUploads();
+
+  // Verify BrushPreviewResolver omits fallbackLabel on valid non-null textures.
+  struct ClientSpriteStubBrush final : public Brushes::IBrush {
+    std::string name = "StubSprite";
+    const std::string &getName() const override { return name; }
+    Brushes::BrushType getType() const override {
+      return Brushes::BrushType::Raw;
+    }
+    uint32_t getLookId() const override { return 0u; }
+    Brushes::BrushPreviewDescriptor getPreviewDescriptor() const override {
+      return {.kind = Brushes::BrushPreviewKind::ClientSprite, .numericId = 1u};
+    }
+    bool draw(Domain::ChunkedMap &, Domain::Tile *,
+              const Brushes::DrawContext &) override {
+      return false;
+    }
+    bool undraw(Domain::ChunkedMap &, Domain::Tile *) override { return false; }
+  };
+  Services::SpriteManager sprite_mgr(src, false);
+  sprite_mgr.setGpuDevice(&ctx.device());
+  Services::ClientDataService client_data;
+  client_data.getMutableItemDefinitionStore().setItems({items[0]});
+  client_data.registerOutfitData(outfits[0]);
+  Brushes::RawBrush raw_brush(static_cast<uint16_t>(items[0].server_id),
+                              client_data.getItemTypeByServerId(items[0].server_id));
+  Brushes::CreatureBrush creature_brush("PreviewCreature", look_outfits[0], false);
+  ClientSpriteStubBrush client_sprite_brush;
+
+  require(ctx.device().beginFrameTextureUploads(),
+          "beginFrameTextureUploads failed for BrushPreviewResolver check");
+  const auto raw_prev =
+      UI::Utils::ResolveBrushPreview(&raw_brush, &client_data, &sprite_mgr);
+  const auto creature_prev = UI::Utils::ResolveBrushPreview(
+      &creature_brush, &client_data, &sprite_mgr);
+  const auto sprite_prev = UI::Utils::ResolveBrushPreview(
+      &client_sprite_brush, &client_data, &sprite_mgr);
+  const auto pre_resolved_creature = UI::Utils::GetCreaturePreview(
+      client_data, sprite_mgr, look_outfits[0],
+      {.outfit_already_resolved = true});
+  flushFrame();
+
+  require(raw_prev.texture != nullptr && raw_prev.texture->isValid() &&
+              raw_prev.fallbackLabel.empty(),
+          "Valid RawBrush preview must leave fallbackLabel empty");
+  require(creature_prev.texture != nullptr &&
+              creature_prev.texture->isValid() &&
+              creature_prev.fallbackLabel.empty(),
+          "Valid CreatureBrush preview must leave fallbackLabel empty");
+  require(sprite_prev.texture != nullptr && sprite_prev.texture->isValid() &&
+              sprite_prev.fallbackLabel.empty(),
+          "Valid ClientSprite preview must leave fallbackLabel empty");
+  require(pre_resolved_creature.texture != nullptr &&
+              pre_resolved_creature.texture->isValid(),
+          "GetCreaturePreview with outfit_already_resolved must succeed");
+
+  sprite_mgr.shutdownGpu();
+  factory.setGpuDevice(nullptr);
+  ctx.device().flushDeferredReleases();
+  require(ctx.validationErrorCount() == 0u,
+          "Batched UI upload & budget test generated SDL_GPU validation errors");
+
+  std::cout << "[PASS] UiSpriteFactory batched uploads, 32/96 frame budget, "
+               "safe mid-frame Texture reset, and valid fallbackLabel elision\n";
+}
+
 enum class OverlayTeardownMode {
   ReleaseGpuResources,
   SetNullContext,
@@ -1212,6 +1467,7 @@ TME_TEST_MAIN(SdlGpuValidationAndLifecycleTests) {
       testTextureAtlasLazyGrowthAndBlit(ctx, pipeline_cache);
       testMinimapRendererEmptyMapReadback(ctx, pipeline_cache);
       testUiSpriteFactoryMidFrameLruEvictionKeepsTextureAliveForDraw(ctx);
+      testUiSpriteFactoryBatchedFrameUploadsAndBudget(ctx);
 
       pipeline_cache.shutdown();
       ctx.device().shutdown();

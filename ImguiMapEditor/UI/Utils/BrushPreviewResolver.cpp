@@ -54,10 +54,7 @@ ResolvedBrushPreview resolveItemTypePreview(
           : 0;
   if (auto *texture =
           GetItemPreview(*spriteManager, itemType, std::nullopt, frame)) {
-    return {.texture = texture,
-            .isItem = true,
-            .previewId = previewId,
-            .fallbackLabel = fallbackLabelForBrush(brush)};
+    return {.texture = texture, .isItem = true, .previewId = previewId};
   }
   return {.fallbackLabel = fallbackLabelForBrush(brush)};
 }
@@ -190,6 +187,9 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
     auto &texture =
         spriteManager->getOverlaySpriteCache().getTextureOrPlaceholder(
             preview.numericId);
+    if (texture.isValid()) {
+      return {.texture = &texture, .previewId = preview.numericId};
+    }
     return {.texture = &texture,
             .previewId = preview.numericId,
             .fallbackLabel = fallbackLabelForBrush(*brush)};
@@ -203,12 +203,13 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
                                                    brush->getName(), isNpc);
       auto creaturePreview = GetCreaturePreview(
           *clientData, *spriteManager, resolvedOutfit,
-          {.animate = animate, .elapsed_ms = elapsed_ms});
+          {.animate = animate,
+           .elapsed_ms = elapsed_ms,
+           .outfit_already_resolved = true});
       if (creaturePreview.texture) {
         return {.texture = creaturePreview.texture,
                 .isCreature = true,
-                .previewId = static_cast<uint32_t>(resolvedOutfit.lookType),
-                .fallbackLabel = fallbackLabelForBrush(*brush)};
+                .previewId = static_cast<uint32_t>(resolvedOutfit.lookType)};
       }
     }
     return {.fallbackLabel = fallbackLabelForBrush(*brush)};

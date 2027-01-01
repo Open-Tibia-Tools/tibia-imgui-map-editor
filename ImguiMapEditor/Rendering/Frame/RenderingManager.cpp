@@ -69,6 +69,7 @@ void RenderingManager::shutdownGpu() noexcept {
     active_swapchain_pass_ = nullptr;
   }
   staging_ring_.unmapAll();
+  gpu_device_.endFrameTextureUploads();
   if (active_cmd_ != nullptr) {
     SDL_CancelGPUCommandBuffer(active_cmd_);
     active_cmd_ = nullptr;
@@ -158,6 +159,7 @@ bool RenderingManager::beginSwapchainFrame(void *native_window_handle) {
   active_cmd_ = cmd;
   active_swapchain_pass_ = nullptr;
   (void)staging_ring_.mapBatch(true);
+  (void)gpu_device_.beginFrameTextureUploads();
   frame_context_.beginFrame(gpu_device_.handle(), cmd, &staging_ring_, swap_tex,
                             sw, sh, swap_fmt);
   return true;
@@ -166,6 +168,14 @@ bool RenderingManager::beginSwapchainFrame(void *native_window_handle) {
 void RenderingManager::flushPendingOverlayUploads() {
   if (active_cmd_ == nullptr || active_swapchain_pass_ != nullptr) {
     return;
+  }
+  if (gpu_device_.hasPendingFrameTextureUploads()) {
+    frame_context_.enqueueOverlayUpload(
+        [this](SDL_GPUCopyPass *cp, GpuStagingRing &) {
+          gpu_device_.flushFrameTextureUploads(cp);
+        });
+  } else {
+    gpu_device_.endFrameTextureUploads();
   }
   (void)frame_context_.flushPendingOverlayUploads();
 }
@@ -194,6 +204,7 @@ void RenderingManager::endSwapchainRenderPassAndSubmit() {
     active_swapchain_pass_ = nullptr;
   }
   staging_ring_.unmapAll();
+  gpu_device_.endFrameTextureUploads();
   if (active_cmd_ != nullptr) {
     if (!SDL_SubmitGPUCommandBuffer(active_cmd_)) {
       spdlog::error("RenderingManager::endSwapchainRenderPassAndSubmit: "
@@ -204,6 +215,7 @@ void RenderingManager::endSwapchainRenderPassAndSubmit() {
   }
   frame_context_.endFrame();
   staging_ring_.reset();
+  gpu_device_.endFrameTextureUploads();
   gpu_device_.advanceFrameAndCollectDeferred();
 }
 

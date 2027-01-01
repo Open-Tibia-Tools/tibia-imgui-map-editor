@@ -62,6 +62,7 @@ struct CreaturePreviewOptions {
   CreaturePreviewKind kind = CreaturePreviewKind::Any;
   bool animate = false;
   int64_t elapsed_ms = 0;
+  bool outfit_already_resolved = false;
 };
 
 // Retrieves a preview texture and size for a creature by name.

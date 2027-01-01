@@ -5,6 +5,7 @@
 #include "UiSpriteFactoryInternal.h"
 #include "Utils/ImageBlending.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -85,19 +86,26 @@ void gatherOutfitDrawParts(IO::ISpriteSource *src,
   col_widths.assign(static_cast<size_t>(w), 32);
   row_heights.assign(static_cast<size_t>(h), 32);
 
-  std::vector<int> y_order;
-  y_order.reserve(static_cast<size_t>(pat_y));
-  y_order.push_back(0);
+  std::array<int, 32> stack_y_order{};
+  std::vector<int> heap_y_order;
+  int *y_order = stack_y_order.data();
+  if (pat_y > static_cast<int>(stack_y_order.size())) {
+    heap_y_order.assign(static_cast<size_t>(pat_y), 0);
+    y_order = heap_y_order.data();
+  }
+  size_t y_count = 0;
+  y_order[y_count++] = 0;
   for (int yp = 1; yp < pat_y; ++yp) {
     if (yp - 1 < 31 && (outfit.lookAddons & (1u << (yp - 1)))) {
-      y_order.push_back(yp);
+      y_order[y_count++] = yp;
     }
   }
-  if (y_order.size() > 2 && shouldReverseAddons(data, safe_dir)) {
-    std::reverse(y_order.begin() + 1, y_order.end());
+  if (y_count > 2 && shouldReverseAddons(data, safe_dir)) {
+    std::reverse(y_order + 1, y_order + y_count);
   }
 
-  for (int yp : y_order) {
+  for (size_t yi = 0; yi < y_count; ++yi) {
+    const int yp = y_order[yi];
     for (int cy = 0; cy < h; ++cy) {
       for (int cx = 0; cx < w; ++cx) {
         const uint32_t base_idx = Visual::SpriteUtils::getOutfitSpriteIndex(
