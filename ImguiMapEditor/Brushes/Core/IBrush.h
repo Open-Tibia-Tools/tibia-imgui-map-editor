@@ -106,7 +106,7 @@ struct BrushPreviewDescriptor {
   uint32_t numericId = 0;
   Domain::Outfit outfit {};
   BrushType symbolicType = BrushType::Placeholder;
-  std::string label;
+  std::string label{};
 
   [[nodiscard]] static BrushPreviewDescriptor serverItem(uint32_t itemId) {
     return {.kind = BrushPreviewKind::ServerItem, .numericId = itemId};

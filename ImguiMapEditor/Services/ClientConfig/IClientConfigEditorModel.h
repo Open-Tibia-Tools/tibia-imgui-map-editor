@@ -31,7 +31,7 @@ enum class ClientConfigErrorContext : uint8_t {
 
 /**
  * Narrow, cohesive UI-facing contract for the Client Configuration dialog views.
- * Lives in Services/ so UI/Dialogs/ClientConfiguration/* never depends on Presentation/.
+ * Lives in Services/ so UI/Dialogs/ClientConfiguration/ never depends on Presentation/.
  */
 class IClientConfigEditorModel {
 public:
