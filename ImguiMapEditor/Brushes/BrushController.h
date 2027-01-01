@@ -10,7 +10,6 @@
 #include "Brushes/TileActionOps.h"
 #include "Core/BrushModeKey.h"
 #include "Core/CanvasToolTypes.h"
-#include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include <cstdint>
 #include <functional>
@@ -23,6 +22,7 @@
 #include <vector>
 
 namespace MapEditor::Domain {
+class ChunkedMap;
 class IClientDataProvider;
 class Item;
 class ZoneToolRegistry;
@@ -310,9 +310,7 @@ public:
   [[nodiscard]] bool usesPreciseMutationNotifications() const noexcept {
     return hasBrush() && static_cast<bool>(stroke_.getTilesMutatedCallback());
   }
-  [[nodiscard]] bool mapUsesSplitSpawns() const noexcept {
-    return map_ && map_->getFormatProfile().usesSplitSpawns();
-  }
+  [[nodiscard]] bool mapUsesSplitSpawns() const noexcept;
 
   // === Cursor, Variations, Seed & Brush Settings ===
 

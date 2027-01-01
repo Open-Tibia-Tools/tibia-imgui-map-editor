@@ -7,7 +7,6 @@
 #include "UI/Preferences/PreferencesHotkeysTab.h"
 #include "UI/Preferences/PreferencesSecondaryClientTab.h"
 #include "UI/Utils/UIUtils.h"
-#include <filesystem>
 #include <functional>
 #include <string>
 #include <utility>

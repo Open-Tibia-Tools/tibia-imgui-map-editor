@@ -25,18 +25,19 @@ class SelectionService;
 
 namespace MapEditor::Services {
 
+struct ClipboardCutOptions {
+  bool borderize_cut = false;
+  const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
+  std::function<void(const std::vector<Domain::Position> &)> on_borderize_tiles;
+};
+
 /**
  * Handles pointer-free copy/cut/paste operations between editor sessions.
  * Operates on the shared CopyBuffer.
  */
 class ClipboardService {
 public:
-  struct CutOptions {
-    bool borderize_cut = false;
-    const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
-    std::function<void(const std::vector<Domain::Position> &)>
-        on_borderize_tiles;
-  };
+  using CutOptions = ClipboardCutOptions;
 
   using PasteOptions = ClipboardPasteOptions;
 

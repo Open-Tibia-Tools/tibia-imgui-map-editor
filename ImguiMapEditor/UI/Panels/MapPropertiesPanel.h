@@ -12,6 +12,15 @@
 namespace MapEditor {
 namespace UI {
 
+struct MapPropertiesRenderOptions {
+  const Domain::ClientVersion *client_version = nullptr;
+  std::optional<Domain::FluidMapping> detected_fluid_mapping = std::nullopt;
+  bool lock_workspace_intent = false;
+  bool id_space_changed = false;
+  bool fluid_mapping_changed = false;
+  bool *remap_fluid_subtypes = nullptr;
+};
+
 /**
  * Pure DTO view rendering Map metadata, Server Family, Zones, Compression,
  * collapsible Advanced Format Options (reusing MapFormatOptionsWidget),
@@ -35,14 +44,7 @@ public:
     operator==(const SidecarAvailability &) const noexcept = default;
   };
 
-  struct RenderOptions {
-    const Domain::ClientVersion *client_version = nullptr;
-    std::optional<Domain::FluidMapping> detected_fluid_mapping = std::nullopt;
-    bool lock_workspace_intent = false;
-    bool id_space_changed = false;
-    bool fluid_mapping_changed = false;
-    bool *remap_fluid_subtypes = nullptr;
-  };
+  using RenderOptions = MapPropertiesRenderOptions;
 
   struct RenderResult {
     bool changed = false;

@@ -1,7 +1,6 @@
 #pragma once
 #include "HistoryEntry.h"
 #include "HistoryConfig.h"
-#include <boost/circular_buffer.hpp>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -15,6 +14,12 @@ namespace MapEditor::Domain::History {
 class HistoryBuffer {
 public:
     explicit HistoryBuffer(const HistoryConfig& config = HistoryConfig{});
+    ~HistoryBuffer();
+
+    HistoryBuffer(const HistoryBuffer&) = delete;
+    HistoryBuffer& operator=(const HistoryBuffer&) = delete;
+    HistoryBuffer(HistoryBuffer&&) noexcept;
+    HistoryBuffer& operator=(HistoryBuffer&&) noexcept;
     
     /**
      * Push a new entry. Clears any redo entries ahead of current position.
@@ -41,7 +46,7 @@ public:
     /**
      * Check if can redo.
      */
-    bool canRedo() const { return current_index_ < entries_.size(); }
+    bool canRedo() const;
     
     /**
      * Get description of next undo action.
@@ -66,7 +71,7 @@ public:
     /**
      * Get number of entries.
      */
-    size_t size() const { return entries_.size(); }
+    size_t size() const;
     
     /**
      * Clear all history.
@@ -104,7 +109,8 @@ private:
     void evictOldestEntry();
     void trimToMemoryLimit();
     
-    boost::circular_buffer<std::unique_ptr<HistoryEntry>> entries_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
     size_t current_index_ = 0;  // Points to next redo position
     
     HistoryConfig config_;

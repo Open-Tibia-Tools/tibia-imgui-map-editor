@@ -1,11 +1,29 @@
 #include "HistoryBuffer.h"
+#include <boost/circular_buffer.hpp>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Domain::History {
 
+struct HistoryBuffer::Impl {
+    explicit Impl(size_t capacity) : entries(capacity) {}
+    boost::circular_buffer<std::unique_ptr<HistoryEntry>> entries;
+};
+
 HistoryBuffer::HistoryBuffer(const HistoryConfig& config)
-    : entries_(config.max_entries)
+    : impl_(std::make_unique<Impl>(config.max_entries))
     , config_(config) {
+}
+
+HistoryBuffer::~HistoryBuffer() = default;
+HistoryBuffer::HistoryBuffer(HistoryBuffer&&) noexcept = default;
+HistoryBuffer& HistoryBuffer::operator=(HistoryBuffer&&) noexcept = default;
+
+bool HistoryBuffer::canRedo() const {
+    return current_index_ < impl_->entries.size();
+}
+
+size_t HistoryBuffer::size() const {
+    return impl_->entries.size();
 }
 
 void HistoryBuffer::push(std::unique_ptr<HistoryEntry> entry) {
@@ -19,21 +37,21 @@ void HistoryBuffer::push(std::unique_ptr<HistoryEntry> entry) {
     // Truncate any redo entries ahead of current_index_. Revision IDs are
     // strictly monotonic, so any save-point in the discarded redo tail satisfies
     // *saved_revision_id_ > head_rev.
-    if (current_index_ < entries_.size()) {
+    if (current_index_ < impl_->entries.size()) {
         const uint64_t head_rev = currentRevisionId();
         if (saved_revision_id_.has_value() && *saved_revision_id_ > head_rev) {
             invalidateSavePoint();
         }
-        while (entries_.size() > current_index_) {
-            current_memory_ -= entries_.back()->memsize();
-            entries_.pop_back();
+        while (impl_->entries.size() > current_index_) {
+            current_memory_ -= impl_->entries.back()->memsize();
+            impl_->entries.pop_back();
         }
     }
 
     const uint64_t assigned_rev = next_revision_id_++;
     entry->setRevisionId(assigned_rev);
 
-    if (entries_.capacity() == 0u) {
+    if (impl_->entries.capacity() == 0u) {
         base_revision_id_ = assigned_rev;
         if (saved_revision_id_.has_value() &&
             *saved_revision_id_ < base_revision_id_) {
@@ -47,19 +65,19 @@ void HistoryBuffer::push(std::unique_ptr<HistoryEntry> entry) {
     current_memory_ += entry_size;
     
     // Handle capacity limit manually to prevent memory tracking leaks and index shifting mismatches
-    if (entries_.full()) {
+    if (impl_->entries.full()) {
         evictOldestEntry();
     }
     
     // Add new entry
-    entries_.push_back(std::move(entry));
-    current_index_ = entries_.size();
+    impl_->entries.push_back(std::move(entry));
+    current_index_ = impl_->entries.size();
     
     // Trim if over memory limit
     trimToMemoryLimit();
     
     spdlog::debug("[History] Pushed entry rev={}, {} entries, {} bytes",
-                  assigned_rev, entries_.size(), current_memory_);
+                  assigned_rev, impl_->entries.size(), current_memory_);
 }
 
 HistoryEntry* HistoryBuffer::moveBack() {
@@ -68,7 +86,7 @@ HistoryEntry* HistoryBuffer::moveBack() {
     }
     
     --current_index_;
-    return entries_[current_index_].get();
+    return impl_->entries[current_index_].get();
 }
 
 HistoryEntry* HistoryBuffer::moveForward() {
@@ -76,7 +94,7 @@ HistoryEntry* HistoryBuffer::moveForward() {
         return nullptr;
     }
     
-    HistoryEntry* entry = entries_[current_index_].get();
+    HistoryEntry* entry = impl_->entries[current_index_].get();
     ++current_index_;
     return entry;
 }
@@ -85,25 +103,25 @@ std::string HistoryBuffer::getUndoDescription() const {
     if (!canUndo()) {
         return "";
     }
-    return entries_[current_index_ - 1]->getDescription();
+    return impl_->entries[current_index_ - 1]->getDescription();
 }
 
 std::optional<ActionType> HistoryBuffer::getUndoActionType() const noexcept {
     if (!canUndo()) {
         return std::nullopt;
     }
-    return entries_[current_index_ - 1]->getType();
+    return impl_->entries[current_index_ - 1]->getType();
 }
 
 std::string HistoryBuffer::getRedoDescription() const {
     if (!canRedo()) {
         return "";
     }
-    return entries_[current_index_]->getDescription();
+    return impl_->entries[current_index_]->getDescription();
 }
 
 void HistoryBuffer::clear() {
-    entries_.clear();
+    impl_->entries.clear();
     current_index_ = 0u;
     current_memory_ = 0u;
     base_revision_id_ = next_revision_id_++;
@@ -114,7 +132,7 @@ uint64_t HistoryBuffer::currentRevisionId() const noexcept {
     if (current_index_ == 0u) {
         return base_revision_id_;
     }
-    return entries_[current_index_ - 1u]->getRevisionId();
+    return impl_->entries[current_index_ - 1u]->getRevisionId();
 }
 
 void HistoryBuffer::markSavePoint() noexcept {
@@ -131,12 +149,12 @@ void HistoryBuffer::invalidateSavePoint() noexcept {
 }
 
 void HistoryBuffer::evictOldestEntry() {
-    if (entries_.empty()) {
+    if (impl_->entries.empty()) {
         return;
     }
-    const uint64_t evicted_rev = entries_.front()->getRevisionId();
-    const size_t oldest_size = entries_.front()->memsize();
-    entries_.pop_front();
+    const uint64_t evicted_rev = impl_->entries.front()->getRevisionId();
+    const size_t oldest_size = impl_->entries.front()->memsize();
+    impl_->entries.pop_front();
     current_memory_ -= oldest_size;
     if (current_index_ > 0u) {
         --current_index_;
@@ -150,7 +168,7 @@ void HistoryBuffer::evictOldestEntry() {
 
 void HistoryBuffer::trimToMemoryLimit() {
     // Remove oldest entries if over memory limit
-    while (current_memory_ > config_.max_memory_bytes && !entries_.empty()) {
+    while (current_memory_ > config_.max_memory_bytes && !impl_->entries.empty()) {
         evictOldestEntry();
     }
 }

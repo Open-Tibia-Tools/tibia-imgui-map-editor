@@ -1,6 +1,7 @@
 #include "Services/RecentLocationsService.h"
 
 #include "Services/ConfigService.h"
+#include "Services/ConfigTomlAccess.h"
 #include "Utils/PathUtf8.h"
 
 #include <algorithm>
@@ -64,7 +65,7 @@ size_t RecentLocationsService::removeMissingRecentMaps() {
 void RecentLocationsService::loadFromConfig(const ConfigService& config) {
     recent_maps_.clear();
 
-    const auto* maps_array = config.getArray("recent_maps");
+    const auto* maps_array = getConfigArray(config, "recent_maps");
     if (!maps_array) {
         return;
     }

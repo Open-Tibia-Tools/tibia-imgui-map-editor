@@ -1,8 +1,12 @@
 #include "Services/ClientDataService.h"
 
+#include "Domain/FluidColorMap.h"
 #include "IO/ItemXmlReader.h"
 #include "IO/PreviewInteractionsTomlReader.h"
+#include "IO/Protobuf/ProtobufSpriteStore.h"
+#include "IO/Readers/DatReaderBase.h"
 #include "IO/Readers/DatReaderFactory.h"
+#include "IO/SprReader.h"
 #include "IO/SrvReader.h"
 #include "Services/ClientProtobufLoader.h"
 #include "Services/ItemDefinitionResolver.h"
@@ -23,7 +27,7 @@ namespace Services {
 
 namespace {
 
-[[nodiscard]] bool isRegularFile(const std::filesystem::path &p) {
+[[nodiscard]] bool isRegularClientAssetFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::is_regular_file(p, ec);
 }
@@ -36,7 +40,7 @@ namespace {
   // When an explicit filename is configured (e.g. "custom.dat"), match ONLY
   // that filename (case-insensitive) and fail closed if missing.
   if (!configured_name.empty()) {
-    if (isRegularFile(configured_path)) {
+    if (isRegularClientAssetFile(configured_path)) {
       return configured_path;
     }
     const auto base_dir = !configured_path.empty() ? configured_path.parent_path()
@@ -52,7 +56,7 @@ namespace {
     }
     if (!client_path.empty()) {
       const auto rel = client_path / configured_rel;
-      if (isRegularFile(rel)) {
+      if (isRegularClientAssetFile(rel)) {
         return rel;
       }
       if (auto ci = Utils::findFileInDirIgnoreCase(
@@ -65,7 +69,7 @@ namespace {
                                    : configured_path;
   }
 
-  if (isRegularFile(configured_path)) {
+  if (isRegularClientAssetFile(configured_path)) {
     return configured_path;
   }
   if (auto found = Utils::findFileInDirIgnoreCase(client_path, default_filename);
@@ -176,6 +180,9 @@ void updateFluidMappingFromXml(
 }
 
 } // namespace
+
+ClientDataService::ClientDataService() = default;
+ClientDataService::~ClientDataService() = default;
 
 bool ClientDataService::usesServerIdSpace() const noexcept {
   return ItemDefinitionResolver::idSpaceForSource(data_source_)

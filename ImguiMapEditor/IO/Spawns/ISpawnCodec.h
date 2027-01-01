@@ -12,10 +12,13 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
-#include <pugixml.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace pugi {
+class xml_node;
+}
 
 namespace MapEditor::IO {
 

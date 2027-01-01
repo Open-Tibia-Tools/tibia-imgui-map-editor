@@ -10,7 +10,6 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <imgui.h>
 #include <set>
 #include <span>
 #include <string>
