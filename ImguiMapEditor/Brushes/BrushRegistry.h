@@ -206,6 +206,7 @@ private:
   void clearMaterialContainers() noexcept;
   void unregisterAllBindingsForBrush(IBrush *brush) noexcept;
   void untrackAndEraseBrushId(IBrush *brush) noexcept;
+  [[nodiscard]] bool hasAnyUnownedBinding(const IBrush *brush) const noexcept;
   void compactListeners() noexcept;
   template <typename InvokeFn> void dispatchListeners(InvokeFn &&invoke);
   void notifyBeforeBrushDestroyed(const IBrush *brush);

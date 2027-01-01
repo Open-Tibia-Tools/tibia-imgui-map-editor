@@ -243,9 +243,12 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
                 src.getTile({-10, -10, 7}) == nullptr,
             "Moved-from ChunkedMap must report null for flat and overflow tiles");
     const uint64_t overflowVerCtor = movedCtor.getFloorOverflowContentVersion(7);
-    movedCtor.getTile({-10, -10, 7})
-        ->emplaceGround(BorderTestEnv::kDirt,
-                        env.cd.getItemTypeByServerId(BorderTestEnv::kDirt));
+    Tile *movedCtorTile = movedCtor.getTile({-10, -10, 7});
+    require(movedCtorTile != nullptr,
+            "Move-constructed ChunkedMap must preserve overflow tile");
+    movedCtorTile->emplaceGround(
+        BorderTestEnv::kDirt,
+        env.cd.getItemTypeByServerId(BorderTestEnv::kDirt));
     require(movedCtor.getFloorOverflowContentVersion(7) > overflowVerCtor,
             "Move-constructed ChunkedMap must rebind overflow Chunk::parent_floor_");
 
@@ -255,9 +258,12 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
             "Move-assigned source ChunkedMap must report null for overflow tiles");
     const uint64_t overflowVerAssign =
         movedAssign.getFloorOverflowContentVersion(7);
-    movedAssign.getTile({-10, -10, 7})
-        ->emplaceGround(BorderTestEnv::kGrass,
-                        env.cd.getItemTypeByServerId(BorderTestEnv::kGrass));
+    Tile *movedAssignTile = movedAssign.getTile({-10, -10, 7});
+    require(movedAssignTile != nullptr,
+            "Move-assigned ChunkedMap must preserve overflow tile");
+    movedAssignTile->emplaceGround(
+        BorderTestEnv::kGrass,
+        env.cd.getItemTypeByServerId(BorderTestEnv::kGrass));
     require(movedAssign.getFloorOverflowContentVersion(7) > overflowVerAssign,
             "Move-assigned ChunkedMap must rebind overflow Chunk::parent_floor_");
   }
