@@ -45,7 +45,9 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
   }
   if (!ctx.document || !ctx.document->getMap() ||
       ctx.active_session_id != session_id_) {
-    cancel(ctx.dialog);
+    if (!ctx.read_only) {
+      cancel(ctx.dialog);
+    }
     return;
   }
 
@@ -61,9 +63,13 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
       .brushes = ctx.brushes,
       .brush_controller = ctx.brush_controller,
       .technical_items = ctx.technical_items,
+      .read_only = ctx.read_only,
   };
 
   const auto action = ctx.dialog->render(render_ctx);
+  if (ctx.read_only) {
+    return;
+  }
   if (UI::hasBrowseFieldAction(action)) {
     (void)handleAction(action, ctx);
   }

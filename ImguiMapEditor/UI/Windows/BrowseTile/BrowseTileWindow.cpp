@@ -477,10 +477,19 @@ BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
 
   {
     Typography::ScopedFont body_f(Typography::Role::Body);
-    visible_ = *vis_ptr;
+    if (ctx.registries_busy) {
+      // Keep the dock node mounted without reading cleared registries or
+      // wiping inspector selection if Stage 1 is cancelled.
+      ImGui::End();
+      return returned_action;
+    }
+
+    if (!ctx.read_only) {
+      visible_ = *vis_ptr;
+    }
 
     auto emitAction = [&](FrameAction &&act) {
-      if (!act.hasAction()) return;
+      if (ctx.read_only || !act.hasAction()) return;
       if (ctx.on_action) {
         ctx.on_action(act);
       } else if (!returned_action.hasAction()) {
@@ -492,22 +501,24 @@ BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
     const bool same_map_session =
         ctx.map != nullptr && last_map_key_ == map_key &&
         ctx.session_id == last_session_id_;
-    if (!ctx.map) {
-      if (last_map_key_ != 0u || current_pos_.isValid() ||
-          selected_target_.isValid() || pending_select_instance_id_ != 0u) {
+    if (!ctx.read_only) {
+      if (!ctx.map) {
+        if (last_map_key_ != 0u || current_pos_.isValid() ||
+            selected_target_.isValid() || pending_select_instance_id_ != 0u) {
+          resetInspectorState();
+        }
+        last_map_key_ = 0u;
+        last_session_id_ = 0u;
+      } else if (last_map_key_ != 0u && !same_map_session) {
         resetInspectorState();
-      }
-      last_map_key_ = 0u;
-      last_session_id_ = 0u;
-    } else if (last_map_key_ != 0u && !same_map_session) {
-      resetInspectorState();
-      last_map_key_ = map_key;
-      last_session_id_ = ctx.session_id;
-    } else {
-      last_map_key_ = map_key;
-      last_session_id_ = ctx.session_id;
-      if (willSelectionSwitch(ctx)) {
-        flushPendingEditForCurrentTarget(ctx, emitAction);
+        last_map_key_ = map_key;
+        last_session_id_ = ctx.session_id;
+      } else {
+        last_map_key_ = map_key;
+        last_session_id_ = ctx.session_id;
+        if (willSelectionSwitch(ctx)) {
+          flushPendingEditForCurrentTarget(ctx, emitAction);
+        }
       }
     }
 
@@ -577,7 +588,8 @@ BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
         }
       }
 
-      if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+      if (!ctx.read_only &&
+          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
           !ImGui::IsAnyItemActive() &&
           !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
           selected_target_.isValid() && current_pos_.isValid() && ctx.map &&
@@ -588,7 +600,9 @@ BrowseTileWindow::render(const RenderContext &ctx, bool *p_visible) {
     }
   }
 
-  visible_ = *vis_ptr;
+  if (!ctx.read_only) {
+    visible_ = *vis_ptr;
+  }
   ImGui::End();
   return returned_action;
 }

@@ -436,7 +436,8 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
   Utils::SetTooltipOnHover("Close Advanced Replace Tool (Esc)");
 }
 
-ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
+ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx,
+                                        bool read_only) {
   ReplaceActionList actions;
   if (!is_open_) {
     is_focused_ = false;
@@ -480,7 +481,7 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
         is_open_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
     const ImVec2 win_sz = ImGui::GetWindowSize();
-    if (win_sz.x >= Services::ReplaceToolSettings::MIN_WINDOW_WIDTH &&
+    if (!read_only && win_sz.x >= Services::ReplaceToolSettings::MIN_WINDOW_WIDTH &&
         win_sz.y >= Services::ReplaceToolSettings::MIN_WINDOW_HEIGHT) {
       if (std::abs(settings.window_width - win_sz.x) > 1.0f ||
           std::abs(settings.window_height - win_sz.y) > 1.0f) {
@@ -492,7 +493,9 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
       }
     }
 
-    handleShortcuts(ctx, actions);
+    if (!read_only) {
+      handleShortcuts(ctx, actions);
+    }
 
     if (ctx.banner_visible && !ctx.banner_message.empty()) {
       if (Utils::renderInlineNotice(ctx.banner_severity, ctx.banner_message, {},
@@ -582,6 +585,9 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
   }
   ImGui::End();
 
+  if (read_only) {
+    return {};
+  }
   if (!open_flag) {
     // Route title-bar 'X' through RequestCloseAction so dirty-rules prompt works
     actions.push_back(RequestCloseAction{});

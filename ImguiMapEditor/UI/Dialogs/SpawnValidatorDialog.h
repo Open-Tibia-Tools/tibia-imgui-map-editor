@@ -44,6 +44,7 @@ public:
     Domain::History::HistoryManager *history = nullptr;
     const Services::ClientDataService *client_data = nullptr;
     uint64_t session_id = 0;
+    bool read_only = false;
     Core::UserFeedback::IFeedbackSink *feedback_sink = nullptr;
     std::function<void(const Domain::Position &)> on_jump_to_pos;
     std::function<void(Domain::Spawn *, const Domain::Position &)> on_edit_spawn;

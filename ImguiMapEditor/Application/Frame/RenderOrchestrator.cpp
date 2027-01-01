@@ -419,7 +419,7 @@ void RenderOrchestrator::renderEditorState(
 
   if (ctx.replace_mediator && !registries_busy) {
     ctx.replace_mediator->renderEditorWindow(session, client_data,
-                                             sprite_manager);
+                                             sprite_manager, op_running);
   }
   ImGui::EndDisabled();
 }
@@ -551,7 +551,7 @@ void RenderOrchestrator::renderDialogs(
   if (!registries_busy) {
     PropertiesWiring::processDialogsFrame(ctx, active, anim_ticks,
                                           /*read_only=*/op_running);
-    dialogs.set_outfit.render(client_data, sprite_manager);
+    dialogs.set_outfit.render(client_data, sprite_manager, op_running);
 
     if (!op_running) {
       dialogs.bulk_spawn_controller.processFrame(
@@ -579,6 +579,7 @@ void RenderOrchestrator::renderDialogs(
           .history = op_running ? nullptr : &active->getHistoryManager(),
           .client_data = client_data,
           .session_id = active_sid,
+          .read_only = op_running,
           .feedback_sink = op_running ? nullptr : ctx.feedback_service,
           .on_jump_to_pos =
               op_running
@@ -645,7 +646,8 @@ void RenderOrchestrator::renderDialogs(
     }
 
     if (ctx.replace_mediator) {
-      ctx.replace_mediator->renderModals(active, client_data, sprite_manager);
+      ctx.replace_mediator->renderModals(active, client_data, sprite_manager,
+                                         op_running);
     }
 
     dialogs.map_parity_validator_controller.render();

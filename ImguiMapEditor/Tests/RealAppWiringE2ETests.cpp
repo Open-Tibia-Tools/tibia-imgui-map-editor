@@ -886,7 +886,31 @@ void testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon() {
     rig.ui.search_results_panel->open();
   }
 
-  // Open floating work dialogs to verify they do not blink out during Ctrl+S.
+  // Open floating work dialogs + SpawnValidator (with a real groundless
+  // monster issue) + ReplaceDialog (with 1 rule) to verify zero blinking out
+  // and strict read-only suppression during the <150ms pre-popup save window.
+  auto *active_session = rig.tab_manager.getActiveSession();
+  require(active_session != nullptr && active_session->getMap() != nullptr,
+          "Active session must exist before Scenario 6 setup");
+  const auto active_sid = active_session->getID();
+  const Domain::Position bad_monster_pos{15, 15, 7};
+  {
+    auto *neighbor_tile = active_session->getMap()->getOrCreateTile(16, 15, 7);
+    neighbor_tile->setGround(std::make_unique<Domain::Item>(100u));
+    auto *bad_tile = active_session->getMap()->getOrCreateTile(bad_monster_pos);
+    bad_tile->setSpawn(std::make_unique<Domain::Spawn>(bad_monster_pos, 1));
+    auto orc = std::make_unique<Domain::Creature>();
+    orc->name = "Orc";
+    orc->is_npc = false;
+    orc->spawn_time = 60;
+    bad_tile->setMonster(std::move(orc));
+  }
+  rig.dialogs.spawn_validator_dialog.open(true);
+  rig.ui.replace_controller->open(active_sid);
+  const std::array<uint16_t, 1> replace_src{100u};
+  require(rig.ui.replace_controller->addRulesWithSources(active_sid,
+                                                         replace_src) == 1u,
+          "Adding Replace rule in Scenario 6 failed");
   rig.dialogs.export_minimap.show(Utils::fromUtf8Path(rig.tmp.path), "mm49", 7);
   rig.dialogs.bulk_spawn_value.open(UI::BulkSpawnValueDialog::Options{
       .title = "Change Spawn Size###Issue49BulkSpawn",
@@ -899,6 +923,20 @@ void testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon() {
 
   auto step = [&]() { rig.renderHeadlessFrame(); };
   step();
+  step();
+
+  // Select issue #1 in SpawnValidatorDialog so Delete exercises removeIssue().
+  {
+    ImGuiWindow *sv_win = findWindowContaining("###SpawnValidatorDialog");
+    ImGuiWindow *sv_tbl = findWindowContaining("##SpawnIssuesTable");
+    require(sv_win != nullptr && sv_tbl != nullptr,
+            "SpawnValidator window and issues table must exist");
+    ImGui::FocusWindow(sv_win);
+    step();
+    const float row1_x = sv_tbl->Pos.x + 24.0f;
+    const float row1_y = sv_tbl->Pos.y + ImGui::GetFrameHeight() + 10.0f;
+    PropertiesUiTestSupport::clickScreenPos(step, row1_x, row1_y);
+  }
   step();
 
   // Locate main dockspace and explicitly dock all 5 workspace panels into
@@ -990,8 +1028,10 @@ void testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon() {
     return imgui.clipboard;
   };
 
-  // Phase A: Active async save (op_running = true, registries_busy = false)
-  //          with ProgressModal open past 150ms.
+  // Phase A: Active async save (op_running = true, registries_busy = false).
+  //          First test the <150ms pre-popup window where ProgressModal is not
+  //          open yet: SpawnValidator Delete and Replace shortcuts/settings
+  //          saves MUST be suppressed.
   auto save_gate = launchGatedOp(rig, "Saving Map", OperationResourceLock::None);
   struct ScopedGate {
     std::shared_ptr<WorkerGate> g;
@@ -1003,6 +1043,56 @@ void testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon() {
 
   require(rig.op_coord.isRunning() && !rig.op_coord.locksClientRegistries(),
           "Async save phase must not lock ClientRegistries");
+  {
+    require(!rig.op_coord.shouldShowProgressModal(),
+            "Must still be inside <150ms pre-popup delay");
+    auto &io = ImGui::GetIO();
+    const float prev_replace_w =
+        rig.settings_registry.getAppSettings().replaceTool.window_width;
+
+    // 1. SpawnValidatorDialog focused + Delete key -> must NOT mutate map.
+    if (ImGuiWindow *sv_win = findWindowContaining("###SpawnValidatorDialog")) {
+      ImGui::FocusWindow(sv_win);
+    }
+    io.AddKeyEvent(ImGuiKey_Delete, true);
+    step();
+    io.AddKeyEvent(ImGuiKey_Delete, false);
+    step();
+    const auto *still_there =
+        active_session->getMap()->getTile(bad_monster_pos);
+    require(still_there != nullptr && still_there->hasMonster(),
+            "SpawnValidator Delete during <150ms AsyncSave must not mutate ChunkedMap");
+
+    // 2. ReplaceDialog focused + Ctrl+Z / Ctrl+D / Escape + resize -> must NOT
+    //    undo, duplicate, close, or mark/flush settings dirty.
+    if (ImGuiWindow *rep_win = findWindowContaining("###ReplaceDialog")) {
+      ImGui::FocusWindow(rep_win);
+      ImGui::SetWindowSize(rep_win, ImVec2(1111.0f, 666.0f));
+    }
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_Z, true);
+    step();
+    io.AddKeyEvent(ImGuiKey_Z, false);
+    io.AddKeyEvent(ImGuiKey_D, true);
+    step();
+    io.AddKeyEvent(ImGuiKey_D, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    step();
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    step();
+
+    const auto *rep_state = rig.ui.replace_controller->findSessionState(active_sid);
+    require(rep_state != nullptr && rep_state->rule_model.getRuleCount() == 1u,
+            "ReplaceMediator must suppress Ctrl+Z/Ctrl+D mutations while op_running");
+    require(rig.dialogs.replace_dialog.isOpen() &&
+                rig.ui.replace_controller->isWindowOpen(active_sid),
+            "ReplaceDialog must ignore Escape close while op_running");
+    require(rig.settings_registry.getAppSettings().replaceTool.window_width ==
+                prev_replace_w,
+            "ReplaceDialog must not write resized window_width settings while op_running");
+  }
+
   fake_now += std::chrono::milliseconds{200};
   for (int i = 0; i < 3; ++i) {
     step();
@@ -1039,8 +1129,27 @@ void testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon() {
   step();
   verifyPanelsMounted("AfterAsyncSave");
 
+  // Non-tautology check: once save completes, pressing Delete in the focused
+  // SpawnValidatorDialog with issue #1 selected actually removes the creature.
+  {
+    auto &io = ImGui::GetIO();
+    if (ImGuiWindow *sv_win = findWindowContaining("###SpawnValidatorDialog")) {
+      ImGui::FocusWindow(sv_win);
+    }
+    io.AddKeyEvent(ImGuiKey_Delete, true);
+    step();
+    io.AddKeyEvent(ImGuiKey_Delete, false);
+    step();
+    const auto *after_del = active_session->getMap()->getTile(bad_monster_pos);
+    require(!after_del || !after_del->hasMonster(),
+            "Non-tautology check: SpawnValidator Delete must remove issue once save finishes");
+  }
+
   // Phase B: Stage-1 client load (op_running = true, registries_busy = true).
-  //          All dock shells stay mounted without rendering Ribbon bodies.
+  //          All dock shells stay mounted with canonical titles without
+  //          rendering Ribbon bodies.
+  const std::string palette_title_before =
+      findWindowContaining("###PaletteWindow_1")->Name;
   auto stage1_gate = launchGatedOp(
       rig, "Loading Client", OperationResourceLock::ClientRegistries);
   ScopedGate stage1_guard{stage1_gate};
@@ -1050,6 +1159,9 @@ void testScenario6AsyncSaveAndClientLoadPreserveDockedPanelsAndRibbon() {
   for (int i = 0; i < 2; ++i) {
     step();
     verifyPanelsMounted("RegistriesBusy");
+    ImGuiWindow *pal = findWindowContaining("###PaletteWindow_1");
+    require(pal != nullptr && palette_title_before == pal->Name,
+            "PaletteWindow must keep its canonical title while ClientRegistries are locked");
   }
   {
     const std::string text = captureFrameText();

@@ -71,6 +71,7 @@ public:
     SelectRawCallback on_select_raw;
     DispatchContextActionCallback on_context_action;
     bool show_notifications = true;
+    bool read_only = false;
     Core::UserFeedback::IFeedbackSink *feedback = nullptr;
   };
 

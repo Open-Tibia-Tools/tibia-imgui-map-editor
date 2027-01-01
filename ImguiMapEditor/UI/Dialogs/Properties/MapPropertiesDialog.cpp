@@ -216,7 +216,7 @@ MapPropertiesDialog::render(bool modal_popup_open) {
   }
   ImGui::End();
 
-  if (!open_flag && result == Result::None) {
+  if (!modal_popup_open && !open_flag && result == Result::None) {
     result = Result::Cancelled;
   }
 

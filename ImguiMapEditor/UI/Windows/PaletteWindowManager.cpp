@@ -6,14 +6,10 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "Services/AppSettings.h"
 #include "UI/Helpers/AllBrushesModel.h"
-#include "UI/Utils/UIUtils.h"
 #include "UI/Windows/PaletteWindow.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
-#include <format>
-#include <imgui.h>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::UI {
@@ -475,42 +471,16 @@ void PaletteWindowManager::executeJumpToBrush(const std::string &paletteName,
 }
 
 void PaletteWindowManager::renderAllWindows(bool registries_busy) {
-  if (registries_busy) {
-    for (auto &window : windows_) {
-      if (!window || !window->isVisible()) {
-        continue;
-      }
-      ImGui::SetNextWindowSize(ImVec2(350, 450), ImGuiCond_FirstUseEver);
-      const uint32_t id = window->getInstanceId();
-      const std::string active_id = window->getActivePaletteId();
-      const std::string label =
-          (active_id.empty() || active_id.starts_with(kHardcodedPalettePrefix))
-              ? std::string("Palette")
-              : Utils::escapeImGuiLabel(active_id);
-      // Match PaletteWindowRenderer::formatWindowTitle's stable ### ID so
-      // ImGui keeps dock nodes mounted without reading cleared registries.
-      const std::string title =
-          id > 1 ? std::format("{} {} ({})###PaletteWindow_{}",
-                               ICON_FA_PALETTE, label, id, id)
-                 : std::format("{} {}###PaletteWindow_1",
-                               ICON_FA_PALETTE, label);
-      bool window_open = true;
-      ImGui::Begin(title.c_str(), &window_open);
-      ImGui::End();
-    }
-    return;
-  }
-
   renderingWindows_ = true;
   for (auto &window : windows_) {
-    window->render();
-    if (window->consumeWasFocused()) {
+    window->render(registries_busy);
+    if (!registries_busy && window->consumeWasFocused()) {
       activeWindowId_ = window->getInstanceId();
     }
   }
   renderingWindows_ = false;
 
-  if (pendingJump_.has_value()) {
+  if (!registries_busy && pendingJump_.has_value()) {
     const PendingJump jump = std::move(*pendingJump_);
     pendingJump_.reset();
     executeJumpToBrush(jump.paletteName, jump.tilesetName, jump.brush);

@@ -23,7 +23,8 @@ public:
             ApplyCallback on_apply);
   void close();
   void render(Services::ClientDataService *client_data,
-              Services::SpriteManager *sprite_manager);
+              Services::SpriteManager *sprite_manager,
+              bool read_only = false);
   void setAppSettings(Services::AppSettings *app_settings) noexcept {
     app_settings_ = app_settings;
   }
