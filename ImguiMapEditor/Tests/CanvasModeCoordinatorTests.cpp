@@ -1,4 +1,5 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
+#include "Application/Coordination/MapBrushFeedbackCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
@@ -21,9 +22,11 @@
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Map/MapPanelInput.h"
 #include "Tests/TestEntry.h"
+#include "Tests/WallUxTestHelpers.h"
 #include <imgui.h>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -456,6 +459,176 @@ void testBucketHoldAndMagicWandParity() {
         "Releasing Ctrl+D must end Bucket hold and restore Paint");
 }
 
+void testWallAltScrollResizePreservesMultiTilePreviewAndParity() {
+  CanvasTestHarness h;
+  auto wallPtr =
+      WallUxTests::makeFullWall("cm_alt_scroll_wall", 1000, h.reg, false);
+  auto *wall = wallPtr.get();
+  h.reg.addBrush(std::move(wallPtr));
+
+  h.brushSettings.setStandardSize(1);
+  check(h.coord.activateBrush(wall, BrushActivationReason::UserPick),
+        "WallBrush UserPick must succeed");
+
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
+  UI::MapViewCamera cam;
+  cam.setViewport({0.0f, 0.0f}, {640.0f, 480.0f});
+  cam.setCameraPosition(0.0f, 0.0f);
+  cam.setZoom(1.0f);
+  cam.setCurrentFloor(7);
+
+  Controllers::MapInputController inputWithFeedback(
+      h.selSettings, &h.cd,
+      std::make_unique<AppLogic::MapBrushFeedbackCoordinator>());
+  inputWithFeedback.setBrushController(&h.ctrl);
+  inputWithFeedback.setModeCoordinator(&h.coord);
+
+  UI::MapPanelInput panelInput;
+  panelInput.setBrushController(&h.ctrl);
+  panelInput.setModeCoordinator(&h.coord);
+
+  const Position anchor{10, 10, 7};
+  auto &previewService = h.session()->getPreviewService();
+
+  auto stepFrame = [&](bool altDown, bool ctrlDown, bool shiftDown,
+                       float wheelY, bool mouseDown = false,
+                       bool isHovered = true) {
+    const glm::vec2 screen = cam.tileToScreen(anchor) + glm::vec2(16.0f, 16.0f);
+    ImGuiIO &io = ImGui::GetIO();
+    io.DeltaTime = 1.0f / 60.0f;
+    io.AddMousePosEvent(screen.x, screen.y);
+    io.AddKeyEvent(ImGuiMod_Alt, altDown);
+    io.AddKeyEvent(ImGuiMod_Ctrl, ctrlDown);
+    io.AddKeyEvent(ImGuiMod_Shift, shiftDown);
+    if (wheelY != 0.0f) {
+      io.AddMouseWheelEvent(0.0f, wheelY);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, mouseDown);
+    ImGui::NewFrame();
+    panelInput.handleInput(cam, h.session(), &inputWithFeedback, &h.selSettings,
+                           isHovered, true, 0);
+    const uint32_t effBrushMods = panelInput.readEffectiveBrushModifiers(io);
+    const int effInputMods = panelInput.readEffectiveInputModifierMask(io);
+    previewService.updateModifiers(effBrushMods);
+    previewService.updateCursor(anchor);
+    previewService.prepare();
+    ImGui::EndFrame();
+    return std::pair{effBrushMods, effInputMods};
+  };
+
+  auto previewWallPositions = [&]() {
+    std::set<Position> positions;
+    for (const auto &tile : previewService.getPreviewTiles()) {
+      if (!tile.items.empty()) {
+        positions.emplace(anchor.x + tile.relativePosition.x,
+                          anchor.y + tile.relativePosition.y,
+                          static_cast<int16_t>(anchor.z +
+                                               tile.relativePosition.z));
+      }
+    }
+    return positions;
+  };
+
+  // 1) Plain Alt without scrolling still enters single-tile Wall Alt-click mode.
+  const auto [plainAltBrush, plainAltInput] =
+      stepFrame(true, false, false, 0.0f);
+  check((plainAltBrush & Brushes::Modifiers::Alt) != 0u &&
+            Core::hasMod(plainAltInput, KeyMod::Alt),
+        "Holding Alt without scrolling must preserve Alt modifier");
+  const auto singlePreview = previewWallPositions();
+  check(singlePreview.size() == 1u && singlePreview.contains(anchor),
+        "Plain Alt hold on WallBrush must collapse preview to anchor tile");
+
+  // 2) Alt + Scroll up/down suppresses Alt and dynamically resizes wall ring.
+  const auto [resizeUpBrush, resizeUpInput] =
+      stepFrame(true, false, false, -1.0f);
+  check(resizeUpBrush == 0u && resizeUpInput == 0,
+        "Alt+Scroll resize must suppress Alt modifier for preview and strokes");
+  const auto ringSize2 = previewWallPositions();
+  check(h.brushSettings.getStandardSize() == 2 && ringSize2.size() == 16u &&
+            !ringSize2.contains(anchor),
+        "Alt+Scroll resize to size 2 must preview the full 16-tile wall ring");
+
+  const auto [resizeDownBrush, resizeDownInput] =
+      stepFrame(true, false, false, 1.0f);
+  check(resizeDownBrush == 0u && resizeDownInput == 0,
+        "Continued Alt+Scroll must keep Alt suppressed while Alt is held");
+  const auto ringSize1 = previewWallPositions();
+  check(h.brushSettings.getStandardSize() == 1 && ringSize1.size() == 8u &&
+            !ringSize1.contains(anchor),
+        "Alt+Scroll resize back to size 1 must preview the full 8-tile wall ring");
+
+  // 3) Ctrl+Alt remains intact even while alt_scroll_resize_active_ is true.
+  const auto [ctrlAltBrush, ctrlAltInput] = stepFrame(true, true, false, 0.0f);
+  check((ctrlAltBrush & (Brushes::Modifiers::Ctrl | Brushes::Modifiers::Alt)) ==
+                (Brushes::Modifiers::Ctrl | Brushes::Modifiers::Alt) &&
+            Core::hasMod(ctrlAltInput, KeyMod::Control) &&
+            Core::hasMod(ctrlAltInput, KeyMod::Alt),
+        "Ctrl+Alt must preserve both modifiers during Alt+Scroll resize state");
+  const auto [afterCtrlBrush, afterCtrlInput] =
+      stepFrame(true, false, false, 0.0f);
+  check(afterCtrlBrush == 0u && afterCtrlInput == 0,
+        "Releasing Ctrl while keeping Alt held must keep Alt suppressed");
+
+  // 4) Clicking LMB before releasing Alt commits the exact displayed ring.
+  (void)stepFrame(true, false, false, 0.0f, true);
+  (void)stepFrame(true, false, false, 0.0f, false);
+  std::set<Position> committedWalls;
+  for (int y = anchor.y - 3; y <= anchor.y + 3; ++y) {
+    for (int x = anchor.x - 3; x <= anchor.x + 3; ++x) {
+      const Position p{x, y, anchor.z};
+      const Tile *t = h.map()->getTile(p);
+      if (!t) continue;
+      for (const auto &it : t->getItems()) {
+        if (it && wall->ownsItem(it.get())) {
+          committedWalls.insert(p);
+          break;
+        }
+      }
+    }
+  }
+  check(committedWalls == ringSize1,
+        "WallBrush commit while Alt remains held after Alt+Scroll must match displayed ring preview");
+
+  // 5) Releasing Alt (even off-canvas) clears the resize gesture state.
+  (void)stepFrame(false, false, false, 0.0f, false, false);
+  const auto [reAltBrush, reAltInput] = stepFrame(true, false, false, 0.0f);
+  check((reAltBrush & Brushes::Modifiers::Alt) != 0u &&
+            Core::hasMod(reAltInput, KeyMod::Alt) &&
+            previewWallPositions().size() == 1u,
+        "Releasing Alt must restore single-tile Wall Alt-click mode");
+
+  // 6) reset() clears alt_scroll_resize_active_ while Alt stays held.
+  (void)stepFrame(true, false, false, -1.0f);
+  panelInput.reset();
+  const auto [postResetBrush, postResetInput] =
+      stepFrame(true, false, false, 0.0f);
+  check((postResetBrush & Brushes::Modifiers::Alt) != 0u &&
+            Core::hasMod(postResetInput, KeyMod::Alt),
+        "MapPanelInput::reset() must clear Alt+Scroll resize suppression");
+
+  // 7) Ctrl+Alt+Scroll must NOT arm Alt+Scroll suppression.
+  (void)stepFrame(true, true, false, -1.0f);
+  const auto [postCtrlScrollBrush, postCtrlScrollInput] =
+      stepFrame(true, false, false, 0.0f);
+  check((postCtrlScrollBrush & Brushes::Modifiers::Alt) != 0u &&
+            Core::hasMod(postCtrlScrollInput, KeyMod::Alt),
+        "Ctrl+Alt+Scroll must not arm Alt+Scroll resize suppression");
+
+  // 8) Leaving Paint mode clears alt_scroll_resize_active_.
+  (void)stepFrame(true, false, false, -1.0f);
+  check(h.coord.setBaseTool(CanvasBaseTool::Select),
+        "Switching to Select tool must succeed");
+  (void)stepFrame(true, false, false, 0.0f);
+  check(h.coord.activateBrush(wall, BrushActivationReason::UserPick),
+        "Returning to WallBrush must succeed");
+  const auto [postModeExitBrush, postModeExitInput] =
+      stepFrame(true, false, false, 0.0f);
+  check((postModeExitBrush & Brushes::Modifiers::Alt) != 0u &&
+            Core::hasMod(postModeExitInput, KeyMod::Alt),
+        "Exiting Paint mode must clear Alt+Scroll resize suppression");
+}
+
 } // namespace
 
 TME_TEST_MAIN(CanvasModeCoordinatorTests) {
@@ -466,6 +639,7 @@ TME_TEST_MAIN(CanvasModeCoordinatorTests) {
     testMagicWandSpaceAndPaintToSelectTransitions();
     CanvasModeCoordinatorEdgeCases::runAll();
     testBucketHoldAndMagicWandParity();
+    testWallAltScrollResizePreservesMultiTilePreviewAndParity();
     std::cout << "CanvasModeCoordinatorTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

@@ -18,10 +18,24 @@ namespace UI {
 
 namespace {
 
-int readModifierMask(const ImGuiIO &io) noexcept {
+int readModifierMask(const ImGuiIO &io, bool suppress_alt = false) noexcept {
   constexpr Core::KeyMod kInputMods =
       Core::KeyMod::Control | Core::KeyMod::Shift | Core::KeyMod::Alt;
-  return static_cast<int>(Core::toMask(readImGuiMods(io) & kInputMods));
+  Core::KeyMod mods = readImGuiMods(io) & kInputMods;
+  if (suppress_alt) {
+    mods &= ~Core::KeyMod::Alt;
+  }
+  return static_cast<int>(Core::toMask(mods));
+}
+
+bool isAltKeyDown(const ImGuiIO &io) noexcept {
+  return Core::hasMod(readImGuiMods(io), Core::KeyMod::Alt) ||
+         ImGui::IsKeyDown(ImGuiKey_LeftAlt) ||
+         ImGui::IsKeyDown(ImGuiKey_RightAlt);
+}
+
+bool isCtrlKeyDown(const ImGuiIO &io) noexcept {
+  return Core::hasMod(readImGuiMods(io), Core::KeyMod::Control);
 }
 
 size_t dispatchMagicWandClick(const MapViewCamera &camera,
@@ -41,12 +55,41 @@ size_t dispatchMagicWandClick(const MapViewCamera &camera,
 
 } // namespace
 
+void MapPanelInput::syncAltScrollResizeState(const ImGuiIO &io) noexcept {
+  const bool in_paint_mode =
+      brush_controller_ && brush_controller_->isPaintMode();
+  if (!isAltKeyDown(io) || !in_paint_mode) {
+    alt_scroll_resize_active_ = false;
+  }
+}
+
+bool MapPanelInput::shouldSuppressAltModifier(
+    const ImGuiIO &io) const noexcept {
+  const Core::KeyMod mods = readImGuiMods(io);
+  return alt_scroll_resize_active_ && Core::hasMod(mods, Core::KeyMod::Alt) &&
+         !Core::hasMod(mods, Core::KeyMod::Control);
+}
+
 uint32_t MapPanelInput::readBrushModifiers(const ImGuiIO &io) noexcept {
   uint32_t mods = 0;
   if (io.KeyCtrl) mods |= Brushes::Modifiers::Ctrl;
   if (io.KeyShift) mods |= Brushes::Modifiers::Shift;
   if (io.KeyAlt) mods |= Brushes::Modifiers::Alt;
   return mods;
+}
+
+uint32_t
+MapPanelInput::readEffectiveBrushModifiers(const ImGuiIO &io) const noexcept {
+  uint32_t mods = readBrushModifiers(io);
+  if (shouldSuppressAltModifier(io)) {
+    mods &= ~Brushes::Modifiers::Alt;
+  }
+  return mods;
+}
+
+int MapPanelInput::readEffectiveInputModifierMask(
+    const ImGuiIO &io) const noexcept {
+  return readModifierMask(io, shouldSuppressAltModifier(io));
 }
 
 void MapPanelInput::syncToolShortcuts(
@@ -79,6 +122,7 @@ void MapPanelInput::reset(Core::IMapInputHandler *input_controller,
     input_controller->resetInputState(ui_state);
   }
   is_panning_ = false;
+  alt_scroll_resize_active_ = false;
   selection_gestures_.reset();
   show_context_menu_ = false;
   suppress_right_click_ = false;
@@ -90,6 +134,8 @@ bool MapPanelInput::handleInput(
     Core::IMapInputHandler *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, int64_t anim_time_ms) {
+  syncAltScrollResizeState(ImGui::GetIO());
+
   // FE-3 Teleport Eyedropper intercept: LMB picks tile, RMB cancels, while
   // camera pan/zoom and floor switching stay responsive.
   if (input_controller && input_controller->isTeleportPicking()) {
@@ -292,19 +338,23 @@ void MapPanelInput::handleMouseZoom(MapViewCamera &camera, bool is_hovered) {
   }
 
   const ImGuiIO &io = ImGui::GetIO();
-  const bool is_alt_down = io.KeyAlt || ImGui::IsKeyDown(ImGuiKey_LeftAlt) ||
-                           ImGui::IsKeyDown(ImGuiKey_RightAlt);
+  const bool is_alt_down = isAltKeyDown(io);
   const bool is_shift_down = io.KeyShift ||
                              ImGui::IsKeyDown(ImGuiKey_LeftShift) ||
                              ImGui::IsKeyDown(ImGuiKey_RightShift);
+  const bool is_ctrl_down = isCtrlKeyDown(io);
 
   if (brush_controller_ && brush_controller_->isPaintMode() &&
       (is_alt_down || is_shift_down) && io.MouseWheel != 0.0f) {
+    if (is_alt_down && !is_shift_down && !is_ctrl_down &&
+        !brush_controller_->isInStroke()) {
+      alt_scroll_resize_active_ = true;
+    }
     brush_controller_->stepBrushSize(io.MouseWheel > 0.0f ? -1 : 1);
     return;
   }
 
-  if (io.MouseWheel != 0.0f && !io.KeyCtrl) {
+  if (io.MouseWheel != 0.0f && !is_ctrl_down) {
     const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
     camera.adjustZoom(io.MouseWheel, mouse_pos);
   }
@@ -333,6 +383,8 @@ void MapPanelInput::handleTileSelection(
   const ImGuiIO &io = ImGui::GetIO();
   const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
   const int mods = readModifierMask(io);
+  const bool suppress_alt = shouldSuppressAltModifier(io);
+  const int effective_mods = readModifierMask(io, suppress_alt);
 
   selection_gestures_.setCurrentMousePos(mouse_pos);
 
@@ -344,6 +396,7 @@ void MapPanelInput::handleTileSelection(
       .is_hovered = is_hovered,
       .is_focused = is_focused,
       .suppress_right_click = suppress_right_click_,
+      .suppress_alt_modifier = suppress_alt,
       .anim_time_ms = anim_time_ms,
   };
 
@@ -401,8 +454,8 @@ void MapPanelInput::handleTileSelection(
   }
 
   // Handle normal click, double-click, box selection, item drag, brush stroke
-  selection_gestures_.handleNormalSelectionInput(camera, gesture_ctx, mouse_pos,
-                                                 tile_pos, mods);
+  selection_gestures_.handleNormalSelectionInput(
+      camera, gesture_ctx, mouse_pos, tile_pos, effective_mods);
 }
 
 void MapPanelInput::handleRightClickInput(

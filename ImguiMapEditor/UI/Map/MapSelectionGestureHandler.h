@@ -36,6 +36,7 @@ struct SelectionGestureContext {
   bool is_hovered = false;
   bool is_focused = false;
   bool suppress_right_click = false;
+  bool suppress_alt_modifier = false;
   int64_t anim_time_ms = 0;
 };
 

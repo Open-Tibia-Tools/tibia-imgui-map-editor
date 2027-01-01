@@ -138,9 +138,17 @@ public:
     mode_coordinator_ = mode_coordinator;
   }
 
+  void syncAltScrollResizeState(const ImGuiIO &io) noexcept;
+
   [[nodiscard]] static uint32_t readBrushModifiers(const ImGuiIO &io) noexcept;
+  [[nodiscard]] uint32_t
+  readEffectiveBrushModifiers(const ImGuiIO &io) const noexcept;
+  [[nodiscard]] int
+  readEffectiveInputModifierMask(const ImGuiIO &io) const noexcept;
 
 private:
+  [[nodiscard]] bool
+  shouldSuppressAltModifier(const ImGuiIO &io) const noexcept;
   void handleTeleportPickMode(MapViewCamera &camera,
                               Core::IMapInputHandler *input_controller,
                               bool is_hovered, bool is_focused);
@@ -171,6 +179,10 @@ private:
   // Panning state
   bool is_panning_ = false;
   glm::vec2 pan_start_{0, 0};
+
+  // Suppresses brush Alt-click semantics while resizing via Alt+Scroll until
+  // Alt is released or paint mode exits.
+  bool alt_scroll_resize_active_ = false;
 
   // Context menu state
   bool show_context_menu_ = false;
