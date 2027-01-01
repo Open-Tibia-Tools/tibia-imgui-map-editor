@@ -2,6 +2,7 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "IO/Compression/GzipCodec.h"
+#include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/SidecarPathUtils.h"
 #include "Utils/PathUtf8.h"
@@ -20,8 +21,6 @@
 namespace MapEditor::IO::OtbmFastDetail {
 namespace {
 
-constexpr uint8_t kNodeStart = 0xFE;
-constexpr uint8_t kNodeEnd = 0xFF;
 constexpr uint8_t kMaxFloor =
     static_cast<uint8_t>(Domain::ChunkedMap::FLOOR_MAX);
 
@@ -231,7 +230,7 @@ bool parseOtbmHeaderAndMapData(const uint8_t *&cur, const uint8_t *end,
     }
     return false;
   }
-  if (*cur != kNodeStart) {
+  if (*cur != NODE_START) {
     out.error = "Failed to read root node";
     return false;
   }
@@ -302,7 +301,7 @@ bool parseOtbmHeaderAndMapData(const uint8_t *&cur, const uint8_t *end,
     map->setVersion(map_ver);
   }
 
-  if (cur >= end || *cur != kNodeStart) {
+  if (cur >= end || *cur != NODE_START) {
     out.error = "No map data node found";
     return false;
   }
@@ -338,7 +337,7 @@ bool parseOtbmHeaderAndMapData(const uint8_t *&cur, const uint8_t *end,
 bool parseTownsNode(const uint8_t *&cur, const uint8_t *end,
                     Domain::ChunkedMap &map, OtbmReadResult &result,
                     std::vector<uint8_t> &scratch, std::string &error) {
-  while (cur < end && *cur == kNodeStart) {
+  while (cur < end && *cur == NODE_START) {
     ++cur;
     FastPayload tp = readNodePayload(cur, end, scratch);
     uint8_t type = 0;
@@ -375,7 +374,7 @@ bool parseTownsNode(const uint8_t *&cur, const uint8_t *end,
       return false;
     }
   }
-  if (cur >= end || *cur != kNodeEnd) {
+  if (cur >= end || *cur != NODE_END) {
     error = "Missing closing byte (0xFF) or stray byte in OTBM_TOWNS node";
     return false;
   }
@@ -388,7 +387,7 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
                         std::vector<uint8_t> &scratch,
                         std::unordered_set<std::string> &seen_names,
                         std::string &error) {
-  while (cur < end && *cur == kNodeStart) {
+  while (cur < end && *cur == NODE_START) {
     ++cur;
     FastPayload wp = readNodePayload(cur, end, scratch);
     uint8_t type = 0;
@@ -423,7 +422,7 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
       return false;
     }
   }
-  if (cur >= end || *cur != kNodeEnd) {
+  if (cur >= end || *cur != NODE_END) {
     error = "Missing closing byte (0xFF) or stray byte in OTBM_WAYPOINTS node";
     return false;
   }

@@ -21,7 +21,7 @@ namespace {
          a.outfit.lookItem == b.outfit.lookItem;
 }
 
-void resolveItemType(Domain::Item &item, const Domain::IClientDataProvider *clientData) {
+void hydrateItemType(Domain::Item &item, const Domain::IClientDataProvider *clientData) {
   if (!clientData) return;
   if (const auto *type = clientData->getItemTypeByServerId(item.getServerId())) {
     item.setType(type);
@@ -305,7 +305,7 @@ bool ActiveStrokeDiffTracker::buildTileDiff(const Domain::Position &pos,
   }
   if (is_erase_stroke_ && beforeGround && !sameGround) {
     Domain::Item removedCopy(*beforeGround);
-    resolveItemType(removedCopy, client_data_);
+    hydrateItemType(removedCopy, client_data_);
     out.removed_ground = std::move(removedCopy);
     out.has_alert = true;
   }
@@ -354,7 +354,7 @@ bool ActiveStrokeDiffTracker::buildTileDiff(const Domain::Position &pos,
     for (size_t i = 0; i < beforeCount; ++i) {
       if (beforeMatched[i] == 0u && beforeItems[i]) {
         Domain::Item removedCopy(*beforeItems[i]);
-        resolveItemType(removedCopy, client_data_);
+        hydrateItemType(removedCopy, client_data_);
         out.removed_items.push_back(std::move(removedCopy));
         out.has_alert = true;
       }

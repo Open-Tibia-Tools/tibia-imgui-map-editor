@@ -90,7 +90,7 @@ constexpr size_t kMaxTooltipTextPreview = 120;
   return total_count >= 1000 ? 40.0f : (total_count >= 100 ? 32.0f : 24.0f);
 }
 
-[[nodiscard]] bool pointInRect(ImVec2 pt, ImVec2 rmin, ImVec2 rmax) noexcept {
+[[nodiscard]] bool isPointInCardRect(ImVec2 pt, ImVec2 rmin, ImVec2 rmax) noexcept {
   return pt.x >= rmin.x && pt.x < rmax.x && pt.y >= rmin.y && pt.y < rmax.y;
 }
 
@@ -471,7 +471,7 @@ CardInteraction renderContainerChild(ImDrawList *draw_list, const ChildCardSpec 
   const ChildCardFrame card = drawChildCardFrame(draw_list, cmin, cmax, spec, ctx, "##container");
   const ImVec2 imin(card.slot_min.x + 1.0f, card.slot_min.y + 1.0f);
   const ImVec2 imax(card.slot_max.x - 1.0f, card.slot_max.y - 1.0f);
-  const bool main_hovered = card.hit.hovered && pointInRect(ImGui::GetIO().MousePos, card.slot_min, card.slot_max);
+  const bool main_hovered = card.hit.hovered && isPointInCardRect(ImGui::GetIO().MousePos, card.slot_min, card.slot_max);
   drawSpriteSlotChrome(
       draw_list, card.slot_min, card.slot_max,
       {.hovered = main_hovered,

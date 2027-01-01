@@ -53,7 +53,7 @@ struct MapSearchJobContext {
   const Domain::ItemDefinitionStore *item_store = nullptr;
   const Services::ClientDataService *client_data = nullptr;
   const Services::Selection::SelectionService *selection = nullptr;
-  const Brushes::BrushRegistry *brush_registry = nullptr;
+  const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
   Domain::Search::SearchQuery query{};
 };
 

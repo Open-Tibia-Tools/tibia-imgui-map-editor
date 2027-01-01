@@ -23,7 +23,7 @@ namespace MapEditor::Services {
 
 namespace {
 
-[[nodiscard]] bool isRegularFile(const std::filesystem::path &p) {
+[[nodiscard]] bool isDetectedAssetFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::is_regular_file(p, ec);
 }
@@ -46,7 +46,7 @@ namespace {
   std::filesystem::path full = p.is_absolute()
       ? p.lexically_normal()
       : (isSafeRelative(cand) ? (base_dir / p).lexically_normal() : std::filesystem::path{});
-  return isRegularFile(full) ? full : std::filesystem::path{};
+  return isDetectedAssetFile(full) ? full : std::filesystem::path{};
 }
 
 [[nodiscard]] std::filesystem::path resolveCandidate(const std::filesystem::path &base_dir,
@@ -120,7 +120,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   if (!metadata_file.empty() && !isJsonFileName(metadata_file)) {
     if (auto meta = resolveSinglePath(client_path, metadata_file); !meta.empty()) {
       const auto sib = IO::OtfiReader::resolveSiblingPath(meta);
-      return isRegularFile(sib) ? sib : findFileIgnoreCase(meta.parent_path(), Utils::fromUtf8Path(sib.filename()));
+      return isDetectedAssetFile(sib) ? sib : findFileIgnoreCase(meta.parent_path(), Utils::fromUtf8Path(sib.filename()));
     }
   }
   return {};
@@ -415,7 +415,7 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
                            dat_cand, spr_cand, out.base.warnings);
   if (!otfi_meta && !dat_cand.empty()) {
     const auto sib = IO::OtfiReader::resolveSiblingPath(dat_cand);
-    otfi_meta = tryLoadOtfi(isRegularFile(sib) ? sib : findFileIgnoreCase(dat_cand.parent_path(), Utils::fromUtf8Path(sib.filename())),
+    otfi_meta = tryLoadOtfi(isDetectedAssetFile(sib) ? sib : findFileIgnoreCase(dat_cand.parent_path(), Utils::fromUtf8Path(sib.filename())),
                             client_path, out);
   }
 

@@ -14,7 +14,7 @@ namespace MapEditor::Rendering {
 
 namespace {
 
-constexpr uint32_t kUnseenVersion = std::numeric_limits<uint32_t>::max();
+constexpr uint32_t kUnseenOverviewVersion = std::numeric_limits<uint32_t>::max();
 constexpr int32_t kSuperchunksPerPageSide =
     MinimapOverviewCache::CHUNKS_PER_PAGE_SIDE /
     Domain::ChunkedFloor::SUPERCHUNK_DIM; // 4
@@ -306,7 +306,7 @@ bool MinimapOverviewCache::stageChunkSubBlock(
               static_cast<size_t>(TEXELS_PER_CHUNK))) {
         pending_slots_.push_back(PendingSlotCommit{
             .slot = static_cast<uint16_t>(slot_idx),
-            .version = kUnseenVersion,
+            .version = kUnseenOverviewVersion,
             .nonempty = 0u,
         });
       } else {
@@ -460,7 +460,7 @@ SDL_GPUTexture *MinimapOverviewCache::syncAndGetPage(
 
   PageEntry &entry = table_.emplaceFront(key);
   entry.chunk_versions.assign(static_cast<size_t>(CHUNKS_PER_PAGE),
-                              kUnseenVersion);
+                              kUnseenOverviewVersion);
   entry.chunk_nonempty.assign(static_cast<size_t>(CHUNKS_PER_PAGE), 0);
 
   if (!buildAndUploadNewPage(device->handle(), staging, out_uploads, entry,

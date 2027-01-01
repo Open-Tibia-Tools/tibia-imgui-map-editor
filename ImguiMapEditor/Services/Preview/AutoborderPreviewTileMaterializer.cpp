@@ -26,11 +26,11 @@ namespace MapEditor::Services::Preview {
 
 namespace {
 
-bool canDrawOptionalBorder(const Brushes::IBrush *brush,
+bool canDrawOptionalBorder(const ::MapEditor::Brushes::IBrush *brush,
                            const Domain::ChunkedMap &map,
                            const Domain::Position &pos, bool forcePlace) {
-  if (const auto *optBrush =
-          Brushes::asBrush<Brushes::OptionalBorderBrush>(brush)) {
+  if (const auto *optBrush = ::MapEditor::Brushes::asBrush<
+          ::MapEditor::Brushes::OptionalBorderBrush>(brush)) {
     return optBrush->canDraw(map, pos, forcePlace);
   }
   return brush && brush->canDraw(map, pos);
@@ -93,7 +93,8 @@ bool hasAnyPreviewDelta(std::span<const PreviewTileData> tiles) noexcept {
 AutoborderPreviewTileMaterializer::AutoborderPreviewTileMaterializer(
     const ::MapEditor::Brushes::IBrush *brush,
     const ::MapEditor::Brushes::IBrushSettings *brushSettings,
-    const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
+    const Domain::ChunkedMap *map,
+    const ::MapEditor::Brushes::BrushRegistry *registry,
     const Domain::IClientDataProvider *clientData) noexcept
     : brush_(brush), brushSettings_(brushSettings), map_(map),
       registry_(registry), clientData_(clientData) {}
@@ -184,7 +185,7 @@ void AutoborderPreviewTileMaterializer::emitPlannedDiffs(
       if (beforeTile) {
         appendAllBeforeItemsAsRemoved(previewTile, *beforeTile);
         if (!previewTile.removed_items.empty() && brush_ != nullptr &&
-            brush_->getType() == Brushes::BrushType::Carpet) {
+            brush_->getType() == ::MapEditor::Brushes::BrushType::Carpet) {
           previewTile.use_closed_outer_silhouette = true;
         }
         previewTile.replace_map_hooks = true;
@@ -261,7 +262,8 @@ void AutoborderPreviewTileMaterializer::appendClassifiedTileItems(
   const size_t startItemIdx = previewTile.items.size();
   const bool isValidGroundFootprint =
       !mode.isErase && mode.inFootprint && !previewTile.is_invalid &&
-      brush_ != nullptr && brush_->getType() == Brushes::BrushType::Ground;
+      brush_ != nullptr &&
+      brush_->getType() == ::MapEditor::Brushes::BrushType::Ground;
   classifyGroundSlot(previewTile, afterTile.getGround(),
                      beforeTile ? beforeTile->getGround() : nullptr,
                      changedRole, unchangedRole);
@@ -325,9 +327,9 @@ void AutoborderPreviewTileMaterializer::appendClassifiedTileItems(
   if (beforeTile != nullptr) {
     const bool isAlignedMorph =
         hasAddedDelta && brush_ != nullptr &&
-        (brush_->getType() == Brushes::BrushType::Wall ||
-         brush_->getType() == Brushes::BrushType::Table ||
-         brush_->getType() == Brushes::BrushType::Carpet);
+        (brush_->getType() == ::MapEditor::Brushes::BrushType::Wall ||
+         brush_->getType() == ::MapEditor::Brushes::BrushType::Table ||
+         brush_->getType() == ::MapEditor::Brushes::BrushType::Carpet);
     for (size_t i = 0; i < beforeCount; ++i) {
       if (beforeKeys[i].matched || !beforeKeys[i].item) {
         continue;
@@ -356,7 +358,8 @@ void AutoborderPreviewTileMaterializer::appendClassifiedTileItems(
                         std::nullopt, itemRole);
   }
 
-  if (brush_ != nullptr && brush_->getType() == Brushes::BrushType::Carpet &&
+  if (brush_ != nullptr &&
+      brush_->getType() == ::MapEditor::Brushes::BrushType::Carpet &&
       shouldUseCarpetClosedSilhouette(previewTile, startItemIdx)) {
     previewTile.use_closed_outer_silhouette = true;
   }
@@ -384,9 +387,10 @@ void AutoborderPreviewTileMaterializer::applyNoOpFootprintFallbackIfUnchanged(
 void AutoborderPreviewTileMaterializer::promoteNoOpFootprintTile(
     PreviewTileData &pt, const Domain::Tile &beforeTile) const {
   const auto brushType = brush_->getType();
-  const bool isOptBorder = (brushType == Brushes::BrushType::OptionalBorder);
-  const bool isGround = (brushType == Brushes::BrushType::Ground);
-  const bool isCarpet = (brushType == Brushes::BrushType::Carpet);
+  const bool isOptBorder =
+      (brushType == ::MapEditor::Brushes::BrushType::OptionalBorder);
+  const bool isGround = (brushType == ::MapEditor::Brushes::BrushType::Ground);
+  const bool isCarpet = (brushType == ::MapEditor::Brushes::BrushType::Carpet);
 
   auto isOwnedTarget = [&](const Domain::Item *domItem) -> bool {
     if (!domItem) {
@@ -467,14 +471,16 @@ void AutoborderPreviewTileMaterializer::materializeFloorBelow(
       request.anchor.z >= Config::Map::MAX_FLOOR) {
     return;
   }
-  const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush_);
+  const auto *gb =
+      ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::GroundBrush>(brush_);
   if (!gb) {
     return;
   }
 
-  Brushes::DrawContext localCtx;
+  ::MapEditor::Brushes::DrawContext localCtx;
   localCtx.modifiers = request.modifiers;
-  localCtx.forcePlace = Brushes::Modifiers::isForcePlace(request.modifiers);
+  localCtx.forcePlace =
+      ::MapEditor::Brushes::Modifiers::isForcePlace(request.modifiers);
   localCtx.brushSettings = brushSettings_;
   localCtx.brushRegistry = registry_;
   localCtx.clientData = clientData_;
@@ -483,9 +489,9 @@ void AutoborderPreviewTileMaterializer::materializeFloorBelow(
   localCtx.ownerBrushId =
       registry_ ? registry_->getBrushId(brush_) : Core::InvalidBrushId;
 
-  const auto plan = Brushes::planGroundFloorBelow(
+  const auto plan = ::MapEditor::Brushes::planGroundFloorBelow(
       *map_, registry_, *gb, request.positions, localCtx,
-      Brushes::FloorBelowPlanOptions{
+      ::MapEditor::Brushes::FloorBelowPlanOptions{
           .offsetX = brushSettings_->getFloorBelowOffsetX(),
           .offsetY = brushSettings_->getFloorBelowOffsetY(),
           .autoBorder = brushSettings_->getAutoBorder() &&
@@ -548,10 +554,12 @@ void AutoborderPreviewTileMaterializer::appendFallbackFootprint(
   }
 
   const auto type = brush_->getType();
-  if (type == Brushes::BrushType::OptionalBorder) {
+  if (type == ::MapEditor::Brushes::BrushType::OptionalBorder) {
     const auto *optBrush =
-        Brushes::asBrush<Brushes::OptionalBorderBrush>(brush_);
-    const bool forcePlace = (modifiers & Brushes::Modifiers::Alt) != 0u;
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::OptionalBorderBrush>(
+            brush_);
+    const bool forcePlace =
+        (modifiers & ::MapEditor::Brushes::Modifiers::Alt) != 0u;
     out.tiles.reserve(positions.size());
     for (const auto &pos : positions) {
       PreviewTileData previewTile(pos.x - anchor.x, pos.y - anchor.y,
@@ -566,10 +574,12 @@ void AutoborderPreviewTileMaterializer::appendFallbackFootprint(
     return;
   }
 
-  if (type != Brushes::BrushType::WallDecoration &&
-      type != Brushes::BrushType::Ground && type != Brushes::BrushType::Wall &&
-      type != Brushes::BrushType::Carpet && type != Brushes::BrushType::Table &&
-      type != Brushes::BrushType::Border) {
+  if (type != ::MapEditor::Brushes::BrushType::WallDecoration &&
+      type != ::MapEditor::Brushes::BrushType::Ground &&
+      type != ::MapEditor::Brushes::BrushType::Wall &&
+      type != ::MapEditor::Brushes::BrushType::Carpet &&
+      type != ::MapEditor::Brushes::BrushType::Table &&
+      type != ::MapEditor::Brushes::BrushType::Border) {
     return;
   }
 
@@ -579,7 +589,7 @@ void AutoborderPreviewTileMaterializer::appendFallbackFootprint(
     PreviewTileData previewTile(pos.x - anchor.x, pos.y - anchor.y,
                                 pos.z - anchor.z);
     if (const auto *t = map_->getTile(pos)) {
-      if (type == Brushes::BrushType::Ground) {
+      if (type == ::MapEditor::Brushes::BrushType::Ground) {
         if (t->getGround() && brush_->ownsItem(t->getGround())) {
           previewTile.addItem(t->getGround()->getServerId(),
                               t->getGround()->getCount());
@@ -601,7 +611,7 @@ void AutoborderPreviewTileMaterializer::appendFallbackFootprint(
     }
 
     if (!previewTile.empty()) {
-      if (type == Brushes::BrushType::Carpet) {
+      if (type == ::MapEditor::Brushes::BrushType::Carpet) {
         previewTile.use_closed_outer_silhouette = true;
       }
       out.bounds.expand(previewTile.relativePosition);

@@ -2,6 +2,7 @@
 #include "Domain/FormatRules.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/Zones/TfsZoneStore.h"
+#include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmFastMetaParser.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include <algorithm>
@@ -16,10 +17,6 @@
 
 namespace MapEditor::IO {
 namespace {
-
-constexpr uint8_t kNodeStart = 0xFE;
-constexpr uint8_t kNodeEnd = 0xFF;
-constexpr uint8_t kNodeEscape = 0xFD;
 
 struct AreaSlice {
   const uint8_t *start = nullptr;
@@ -39,7 +36,7 @@ uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
   if (cur >= end) {
     return 0;
   }
-  if (*cur == kNodeEscape && cur + 1 < end) {
+  if (*cur == NODE_ESCAPE && cur + 1 < end) {
     return cur[1];
   }
   return *cur;
@@ -55,7 +52,7 @@ bool indexMapDataChildren(const uint8_t *&cur, const uint8_t *end,
   std::unordered_set<std::string> seen_waypoints;
   size_t visited = 0u;
 
-  while (cur < end && *cur == kNodeStart) {
+  while (cur < end && *cur == NODE_START) {
     if ((visited++ & 0xFFu) == 0u && is_cancelled && is_cancelled()) {
       out_cancelled = true;
       error = "Map loading cancelled";
@@ -90,14 +87,14 @@ bool indexMapDataChildren(const uint8_t *&cur, const uint8_t *end,
     }
   }
 
-  if (cur >= end || *cur != kNodeEnd) {
+  if (cur >= end || *cur != NODE_END) {
     error =
         "Missing closing byte (0xFF) or unexpected stray byte in MapData node";
     return false;
   }
   ++cur;
 
-  if (cur >= end || *cur != kNodeEnd) {
+  if (cur >= end || *cur != NODE_END) {
     error = "Missing closing byte (0xFF) or unexpected stray byte in root node";
     return false;
   }

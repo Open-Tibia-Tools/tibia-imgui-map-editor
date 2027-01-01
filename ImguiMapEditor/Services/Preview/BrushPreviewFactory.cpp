@@ -53,14 +53,15 @@ std::unique_ptr<IPreviewProvider>
 BrushPreviewFactory::createProvider(
     const ::MapEditor::Brushes::IBrush *brush,
     const ::MapEditor::Brushes::IBrushSettings *settings,
-    const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
+    const Domain::ChunkedMap *map,
+    const ::MapEditor::Brushes::BrushRegistry *registry,
     const Domain::IClientDataProvider *clientData) {
   if (!brush) {
     return nullptr;
   }
 
   switch (brush->getTraits().previewKind) {
-  case Brushes::CanvasPreviewKind::RawItem: {
+  case ::MapEditor::Brushes::CanvasPreviewKind::RawItem: {
     const uint16_t itemId = brush->getPreviewItemId();
     if (itemId == 0) {
       return nullptr;
@@ -70,7 +71,9 @@ BrushPreviewFactory::createProvider(
         clientData ? clientData->getItemTypeByServerId(itemId) : nullptr;
     std::optional<RawBrushPreviewProvider::PlacedItemTraits> fallbackTraits;
     if (!type && !clientData) {
-      if (const auto *rawBrush = Brushes::asBrush<Brushes::RawBrush>(brush)) {
+      if (const auto *rawBrush =
+              ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::RawBrush>(
+                  brush)) {
         type = rawBrush->getCachedType();
       }
       if (type) {
@@ -90,8 +93,10 @@ BrushPreviewFactory::createProvider(
         fallbackTraits);
   }
 
-  case Brushes::CanvasPreviewKind::Creature: {
-    const auto *creatureBrush = Brushes::asBrush<Brushes::CreatureBrush>(brush);
+  case ::MapEditor::Brushes::CanvasPreviewKind::Creature: {
+    const auto *creatureBrush =
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::CreatureBrush>(
+            brush);
     if (!creatureBrush) {
       return nullptr;
     }
@@ -101,38 +106,42 @@ BrushPreviewFactory::createProvider(
         map);
   }
 
-  case Brushes::CanvasPreviewKind::Spawn: {
-    const auto *spawnBrush = Brushes::asBrush<Brushes::SpawnBrush>(brush);
+  case ::MapEditor::Brushes::CanvasPreviewKind::Spawn: {
+    const auto *spawnBrush =
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::SpawnBrush>(brush);
     return std::make_unique<SpawnPreviewProvider>(
         settings, map, spawnBrush && spawnBrush->isNpcSpawn());
   }
 
-  case Brushes::CanvasPreviewKind::Autoborder:
+  case ::MapEditor::Brushes::CanvasPreviewKind::Autoborder:
     return std::make_unique<AutoborderBrushPreviewProvider>(
         brush, settings, map, registry, clientData);
 
-  case Brushes::CanvasPreviewKind::Door: {
-    const auto *doorBrush = Brushes::asBrush<Brushes::DoorBrush>(brush);
+  case ::MapEditor::Brushes::CanvasPreviewKind::Door: {
+    const auto *doorBrush =
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::DoorBrush>(brush);
     return doorBrush
                ? std::make_unique<DoorBrushPreviewProvider>(doorBrush, settings,
                                                             map)
                : nullptr;
   }
 
-  case Brushes::CanvasPreviewKind::Doodad: {
-    const auto *doodadBrush = Brushes::asBrush<Brushes::DoodadBrush>(brush);
+  case ::MapEditor::Brushes::CanvasPreviewKind::Doodad: {
+    const auto *doodadBrush =
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::DoodadBrush>(brush);
     return doodadBrush
                ? std::make_unique<DoodadBrushPreviewProvider>(*doodadBrush,
                                                               settings, map)
                : nullptr;
   }
 
-  case Brushes::CanvasPreviewKind::HouseExit:
+  case ::MapEditor::Brushes::CanvasPreviewKind::HouseExit:
     return std::make_unique<ZoneBrushPreviewProvider>(
         0u, settings, true, Core::TileIndicatorType::HouseEntry, brush, map);
 
-  case Brushes::CanvasPreviewKind::Flag: {
-    const auto *flagBrush = Brushes::asBrush<Brushes::FlagBrush>(brush);
+  case ::MapEditor::Brushes::CanvasPreviewKind::Flag: {
+    const auto *flagBrush =
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::FlagBrush>(brush);
     if (!flagBrush) {
       return nullptr;
     }
@@ -141,7 +150,7 @@ BrushPreviewFactory::createProvider(
         Core::TileIndicatorType::None, flagBrush, map);
   }
 
-  case Brushes::CanvasPreviewKind::Eraser:
+  case ::MapEditor::Brushes::CanvasPreviewKind::Eraser:
     if (map != nullptr) {
       return std::make_unique<AutoborderBrushPreviewProvider>(
           brush, settings, map, registry, clientData);
@@ -149,26 +158,26 @@ BrushPreviewFactory::createProvider(
     return std::make_unique<ZoneBrushPreviewProvider>(kEraserBrushColor,
                                                       settings);
 
-  case Brushes::CanvasPreviewKind::House:
+  case ::MapEditor::Brushes::CanvasPreviewKind::House:
     return std::make_unique<ZoneBrushPreviewProvider>(
         packPreviewArgb(
             Core::getTileIndicatorVisual(Core::TileIndicatorType::House)),
         settings, false, Core::TileIndicatorType::None, brush, map);
 
-  case Brushes::CanvasPreviewKind::Waypoint:
+  case ::MapEditor::Brushes::CanvasPreviewKind::Waypoint:
     return std::make_unique<ZoneBrushPreviewProvider>(
         0u, settings, true, Core::TileIndicatorType::Waypoint, brush, map);
 
-  case Brushes::CanvasPreviewKind::TownTemple:
+  case ::MapEditor::Brushes::CanvasPreviewKind::TownTemple:
     return std::make_unique<ZoneBrushPreviewProvider>(
         0u, settings, true, Core::TileIndicatorType::TownTemple, brush, map);
 
-  case Brushes::CanvasPreviewKind::Zone:
+  case ::MapEditor::Brushes::CanvasPreviewKind::Zone:
     return std::make_unique<ZoneBrushPreviewProvider>(
         kEraserBrushColor, settings, false, Core::TileIndicatorType::None,
         brush, map);
 
-  case Brushes::CanvasPreviewKind::None:
+  case ::MapEditor::Brushes::CanvasPreviewKind::None:
   default:
     spdlog::debug("[BrushPreviewFactory] No preview provider for brush: {}",
                   brush->getName());

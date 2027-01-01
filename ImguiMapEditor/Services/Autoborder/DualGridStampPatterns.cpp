@@ -24,12 +24,12 @@ namespace MapEditor::Services::Autoborder {
 namespace {
 
 using Brushes::EdgeType;
-struct Coord2D {
+struct StampCoord2D {
   int64_t x = 0, y = 0;
-  [[nodiscard]] bool operator==(const Coord2D &) const noexcept = default;
-  [[nodiscard]] bool operator<(const Coord2D &o) const noexcept { return (x != o.x) ? (x < o.x) : (y < o.y); }
+  [[nodiscard]] bool operator==(const StampCoord2D &) const noexcept = default;
+  [[nodiscard]] bool operator<(const StampCoord2D &o) const noexcept { return (x != o.x) ? (x < o.x) : (y < o.y); }
 };
-constexpr std::array<Coord2D, 8> kDirs8{
+constexpr std::array<StampCoord2D, 8> kDirs8{
     {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}}};
 
 [[nodiscard]] int randRange(std::mt19937 &rng, int lo, int hi) {
@@ -43,7 +43,7 @@ constexpr std::array<Coord2D, 8> kDirs8{
   return b.hasItemsFor(EdgeType::DNW) || b.hasItemsFor(EdgeType::DNE) ||
          b.hasItemsFor(EdgeType::DSW) || b.hasItemsFor(EdgeType::DSE);
 }
-[[nodiscard]] bool fitsInt32(int64_t v) noexcept {
+[[nodiscard]] bool fitsStampInt32(int64_t v) noexcept {
   return v >= std::numeric_limits<int32_t>::min() && v <= std::numeric_limits<int32_t>::max();
 }
 [[nodiscard]] int computeSpan(std::span<const Domain::Position> pts) noexcept {
@@ -55,25 +55,25 @@ constexpr std::array<Coord2D, 8> kDirs8{
   }
   return static_cast<int>(std::clamp<int64_t>(std::max(maxX - minX + 1, maxY - minY + 1), 1, 101));
 }
-[[nodiscard]] bool isInBounds(const Domain::ChunkedMap &map, int64_t tx, int64_t ty, int16_t z) noexcept {
-  if (z < Config::Map::MIN_FLOOR || z > Config::Map::MAX_FLOOR || !fitsInt32(tx) || !fitsInt32(ty)) return false;
+[[nodiscard]] bool isStampInBounds(const Domain::ChunkedMap &map, int64_t tx, int64_t ty, int16_t z) noexcept {
+  if (z < Config::Map::MIN_FLOOR || z > Config::Map::MAX_FLOOR || !fitsStampInt32(tx) || !fitsStampInt32(ty)) return false;
   const uint16_t w = map.getWidth(), h = map.getHeight();
   return (w == 0 || h == 0) || (tx >= 0 && ty >= 0 && tx < static_cast<int64_t>(w) && ty < static_cast<int64_t>(h));
 }
-[[nodiscard]] bool completes2x2(const std::set<Coord2D> &occ, const Coord2D &p) {
+[[nodiscard]] bool completes2x2(const std::set<StampCoord2D> &occ, const StampCoord2D &p) {
   for (int64_t oy = -1; oy <= 0; ++oy)
     for (int64_t ox = -1; ox <= 0; ++ox) {
       int n = 0;
       for (int64_t dy = 0; dy <= 1; ++dy)
         for (int64_t dx = 0; dx <= 1; ++dx)
-          if (const Coord2D q{p.x + ox + dx, p.y + oy + dy}; q == p || occ.contains(q)) ++n;
+          if (const StampCoord2D q{p.x + ox + dx, p.y + oy + dy}; q == p || occ.contains(q)) ++n;
       if (n == 4) return true;
     }
   return false;
 }
-[[nodiscard]] int countAdj(const std::set<Coord2D> &occ, const Coord2D &p, bool diag) {
+[[nodiscard]] int countAdj(const std::set<StampCoord2D> &occ, const StampCoord2D &p, bool diag) {
   int hits = 0;
-  for (size_t i = diag ? 1u : 0u; i < 8u; i += 2u) if (occ.contains(Coord2D{p.x + kDirs8[i].x, p.y + kDirs8[i].y})) ++hits;
+  for (size_t i = diag ? 1u : 0u; i < 8u; i += 2u) if (occ.contains(StampCoord2D{p.x + kDirs8[i].x, p.y + kDirs8[i].y})) ++hits;
   return hits;
 }
 [[nodiscard]] size_t pickWeighted(std::mt19937 &rng, std::span<const int> weights, int totalW) {
@@ -82,7 +82,7 @@ constexpr std::array<Coord2D, 8> kDirs8{
   return 0;
 }
 
-std::vector<Coord2D> generateMicroPatchOffsets(int span, std::mt19937 &rng) {
+std::vector<StampCoord2D> generateMicroPatchOffsets(int span, std::mt19937 &rng) {
   const int hi = std::clamp(
       static_cast<int>(span * 2.2f + (span * span) * 0.015f), 6, 380);
   const int target = (span <= 1) ? randRange(rng, 1, 3) : (span == 2) ? randRange(rng, 2, 4)
@@ -97,7 +97,7 @@ std::vector<Coord2D> generateMicroPatchOffsets(int span, std::mt19937 &rng) {
     return std::abs(x) <= maxRad && std::abs(y) <= maxRad &&
            state[static_cast<size_t>((y + maxRad) * side + (x + maxRad))] == 2u;
   };
-  auto completes2x2Flat = [&](const Coord2D &p) noexcept {
+  auto completes2x2Flat = [&](const StampCoord2D &p) noexcept {
     for (int64_t oy = -1; oy <= 0; ++oy)
       for (int64_t ox = -1; ox <= 0; ++ox) {
         int n = 0;
@@ -108,16 +108,16 @@ std::vector<Coord2D> generateMicroPatchOffsets(int span, std::mt19937 &rng) {
       }
     return false;
   };
-  auto countAdjFlat = [&](const Coord2D &p, bool diag) noexcept {
+  auto countAdjFlat = [&](const StampCoord2D &p, bool diag) noexcept {
     int hits = 0;
     for (size_t i = diag ? 1u : 0u; i < 8u; i += 2u) if (isOcc(p.x + kDirs8[i].x, p.y + kDirs8[i].y)) ++hits;
     return hits;
   };
-  std::vector<Coord2D> rel{{0, 0}}, frontier;
+  std::vector<StampCoord2D> rel{{0, 0}}, frontier;
   at(0, 0) = 2u;
-  auto pushNeighbors = [&](const Coord2D &v) {
+  auto pushNeighbors = [&](const StampCoord2D &v) {
     for (const auto &d : kDirs8)
-      if (const Coord2D c{v.x + d.x, v.y + d.y};
+      if (const StampCoord2D c{v.x + d.x, v.y + d.y};
           std::abs(c.x) <= maxRad && std::abs(c.y) <= maxRad && at(c.x, c.y) == 0u) {
         at(c.x, c.y) = 1u; frontier.push_back(c);
       }
@@ -134,7 +134,7 @@ std::vector<Coord2D> generateMicroPatchOffsets(int span, std::mt19937 &rng) {
       weights.push_back(w); totalW += w;
     }
     const size_t pick = pickWeighted(rng, weights, totalW);
-    const Coord2D chosen = frontier[pick];
+    const StampCoord2D chosen = frontier[pick];
     frontier[pick] = frontier.back(); frontier.pop_back();
     rel.push_back(chosen); at(chosen.x, chosen.y) = 2u;
     pushNeighbors(chosen);
@@ -142,19 +142,19 @@ std::vector<Coord2D> generateMicroPatchOffsets(int span, std::mt19937 &rng) {
   return rel;
 }
 
-std::vector<Coord2D> generateBranchingVeinOffsets(int span, std::mt19937 &rng) {
+std::vector<StampCoord2D> generateBranchingVeinOffsets(int span, std::mt19937 &rng) {
   const int64_t maxRad = std::max<int64_t>(3, (span + 1) / 2);
   const int spineLen = (span <= 1) ? 3 : (span == 2) ? 5 : (span == 3) ? 7 : std::clamp(span * 2, 8, 160);
   const int dir = randRange(rng, 0, 3) * 2 + (randRange(rng, 0, 99) < 70 ? 1 : 0);
-  std::vector<Coord2D> rel{{0, 0}}; std::vector<std::pair<Coord2D, int>> spine{{{0, 0}, dir}}; std::set<Coord2D> occ{{0, 0}};
-  auto walk = [&](Coord2D cur, int curDir, int steps, bool toSpine) {
+  std::vector<StampCoord2D> rel{{0, 0}}; std::vector<std::pair<StampCoord2D, int>> spine{{{0, 0}, dir}}; std::set<StampCoord2D> occ{{0, 0}};
+  auto walk = [&](StampCoord2D cur, int curDir, int steps, bool toSpine) {
     static constexpr std::array<std::pair<int, int>, 5> kTurns{{{0, 55}, {1, 22}, {-1, 22}, {2, 6}, {-2, 6}}};
     for (int s = 0; s < steps; ++s) {
-      std::array<Coord2D, 5> cands{}; std::array<int, 5> dirs{}, weights{};
+      std::array<StampCoord2D, 5> cands{}; std::array<int, 5> dirs{}, weights{};
       size_t count = 0; int totalW = 0;
       for (const auto &[delta, baseW] : kTurns) {
         const int nd = (curDir + delta + 8) & 7;
-        const Coord2D nxt{cur.x + kDirs8[nd].x, cur.y + kDirs8[nd].y};
+        const StampCoord2D nxt{cur.x + kDirs8[nd].x, cur.y + kDirs8[nd].y};
         if (std::abs(nxt.x) > maxRad || std::abs(nxt.y) > maxRad || occ.contains(nxt) || completes2x2(occ, nxt)) continue;
         const int w = (countAdj(occ, nxt, false) <= 1) ? baseW : std::max(1, baseW / 5);
         cands[count] = nxt; dirs[count] = nd; weights[count] = w; totalW += w; ++count;
@@ -185,10 +185,10 @@ TileDiffList eraseOverFootprint(const Domain::ChunkedMap &baseMap, std::span<con
   if (positions.empty()) return {};
   std::vector<Domain::Position> targets;
   targets.reserve(positions.size() * (full4x4 ? 16u : 12u));
-  static constexpr std::array<Coord2D, 12> kDiamond{{
+  static constexpr std::array<StampCoord2D, 12> kDiamond{{
       {-1, -1}, {0, -1}, {-1, 0}, {0, 0}, {-1, -2}, {0, -2}, {-2, -1}, {-2, 0}, {1, -1}, {1, 0}, {-1, 1}, {0, 1}}};
   auto tryPush = [&](int64_t tx, int64_t ty, int16_t z) {
-    if (isInBounds(baseMap, tx, ty, z)) targets.emplace_back(static_cast<int32_t>(tx), static_cast<int32_t>(ty), z);
+    if (isStampInBounds(baseMap, tx, ty, z)) targets.emplace_back(static_cast<int32_t>(tx), static_cast<int32_t>(ty), z);
   };
   for (const auto &p : positions) {
     if (full4x4) {
@@ -332,7 +332,7 @@ std::vector<Domain::Position> generateBorderArtStampVertices(
                            ? generateBranchingVeinOffsets(span, rng) : generateMicroPatchOffsets(span, rng);
   std::vector<Domain::Position> result; result.reserve(offsets.size());
   for (const auto &o : offsets)
-    if (const int64_t wx = static_cast<int64_t>(anchor.x) + o.x, wy = static_cast<int64_t>(anchor.y) + o.y; fitsInt32(wx) && fitsInt32(wy))
+    if (const int64_t wx = static_cast<int64_t>(anchor.x) + o.x, wy = static_cast<int64_t>(anchor.y) + o.y; fitsStampInt32(wx) && fitsStampInt32(wy))
       result.emplace_back(static_cast<int32_t>(wx), static_cast<int32_t>(wy), anchor.z);
   return result;
 }

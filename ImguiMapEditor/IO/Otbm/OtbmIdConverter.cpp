@@ -17,11 +17,6 @@
 #include <vector>
 
 namespace MapEditor::IO {
-namespace {
-
-constexpr uint8_t kNodeStart = 0xFE;
-
-} // namespace
 
 OtbmConvertResult OtbmIdConverter::convert(
     const std::filesystem::path &input_path,
@@ -146,7 +141,7 @@ OtbmConvertResult OtbmIdConverter::convert(
 
   const uint8_t *cur = raw_bytes.data() + 4;
   const uint8_t *end = raw_bytes.data() + raw_bytes.size();
-  if (cur >= end || *cur != kNodeStart) {
+  if (cur >= end || *cur != NODE_START) {
     ctx.error = "Failed to read root node";
   } else {
     rewriteOtbmNodeTree(cur, end, writer, ctx, 0);

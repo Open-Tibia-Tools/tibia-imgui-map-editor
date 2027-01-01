@@ -392,7 +392,7 @@ bool CatalogContentCodec::loadFromFile(const std::filesystem::path& path,
 
 namespace {
 
-[[nodiscard]] bool isRegularFile(const std::filesystem::path& path) noexcept {
+[[nodiscard]] bool isCatalogRegularFile(const std::filesystem::path& path) noexcept {
     std::error_code ec;
     return !path.empty() && std::filesystem::is_regular_file(path, ec) && !ec;
 }
@@ -464,7 +464,7 @@ namespace {
         const auto spr = resolveConfiguredFile(client_path, sprites_file,
                                                !client_path.empty());
         if (isJsonFilePath(Utils::toUtf8Path(sprites_file))) {
-            if (isJsonFilePath(spr) && isRegularFile(spr)) {
+            if (isJsonFilePath(spr) && isCatalogRegularFile(spr)) {
                 return spr;
             }
             if (fail_closed_on_explicit) {
@@ -476,7 +476,7 @@ namespace {
         const auto meta = resolveConfiguredFile(client_path, metadata_file,
                                                 !client_path.empty());
         if (isJsonFilePath(Utils::toUtf8Path(metadata_file))) {
-            if (isJsonFilePath(meta) && isRegularFile(meta)) {
+            if (isJsonFilePath(meta) && isCatalogRegularFile(meta)) {
                 return meta;
             }
             if (fail_closed_on_explicit) {
@@ -484,7 +484,7 @@ namespace {
             }
         } else if (!meta.empty()) {
             const auto sibling = (meta.parent_path() / "catalog-content.json").lexically_normal();
-            if (isRegularFile(sibling)) {
+            if (isCatalogRegularFile(sibling)) {
                 return sibling;
             }
         }
@@ -492,7 +492,7 @@ namespace {
     if (!client_path.empty()) {
         for (const auto& cand : {client_path / "assets" / "catalog-content.json",
                                  client_path / "catalog-content.json"}) {
-            if (isRegularFile(cand)) {
+            if (isCatalogRegularFile(cand)) {
                 return cand.lexically_normal();
             }
         }
@@ -525,17 +525,17 @@ std::filesystem::path CatalogContentCodec::findCatalogPath(
     if (!client_version.getSpritesFile().empty() &&
         isJsonFilePath(Utils::toUtf8Path(client_version.getSpritesFile()))) {
         const auto spr = client_version.getSprPath();
-        return isRegularFile(spr) ? spr.lexically_normal()
+        return isCatalogRegularFile(spr) ? spr.lexically_normal()
                                   : std::filesystem::path{};
     }
     if (!client_version.getMetadataFile().empty() &&
         isJsonFilePath(Utils::toUtf8Path(client_version.getMetadataFile()))) {
         const auto meta = client_version.getDatPath();
-        return isRegularFile(meta) ? meta.lexically_normal()
+        return isCatalogRegularFile(meta) ? meta.lexically_normal()
                                    : std::filesystem::path{};
     }
     const auto direct = client_version.getCatalogPath();
-    if (isJsonFilePath(direct) && isRegularFile(direct)) {
+    if (isJsonFilePath(direct) && isCatalogRegularFile(direct)) {
         return direct.lexically_normal();
     }
     return findCatalogPath(client_version.getClientPath(),
@@ -558,12 +558,12 @@ std::filesystem::path CatalogContentCodec::findAppearancesPath(
             return {};
         }
         const std::filesystem::path app_rel = Utils::toUtf8Path(*app_file);
-        if (isRegularFile(catalog_dir / app_rel)) {
+        if (isCatalogRegularFile(catalog_dir / app_rel)) {
             return (catalog_dir / app_rel).lexically_normal();
         }
         if (!client_path.empty()) {
             for (const auto& cand : {client_path / app_rel, client_path / "assets" / app_rel}) {
-                if (isRegularFile(cand)) {
+                if (isCatalogRegularFile(cand)) {
                     return cand.lexically_normal();
                 }
             }
@@ -574,7 +574,7 @@ std::filesystem::path CatalogContentCodec::findAppearancesPath(
     if (!configured_metadata_path.empty() &&
         Utils::equalsIgnoreCaseAscii(
             Utils::fromUtf8Path(configured_metadata_path.extension()), ".dat")) {
-        return isRegularFile(configured_metadata_path)
+        return isCatalogRegularFile(configured_metadata_path)
                    ? configured_metadata_path.lexically_normal()
                    : std::filesystem::path{};
     }
@@ -624,7 +624,7 @@ bool CatalogContentCodec::validateClientProtobufFiles(
     std::string* out_error,
     const std::filesystem::path& client_path_override) {
     const auto catalog_path = findCatalogPath(client_version, client_path_override);
-    if (catalog_path.empty() || !isRegularFile(catalog_path)) {
+    if (catalog_path.empty() || !isCatalogRegularFile(catalog_path)) {
         if (out_error) {
             *out_error = "Protobuf catalog-content.json was not found.";
         }
@@ -657,7 +657,7 @@ bool CatalogContentCodec::validateClientProtobufFiles(
         findAppearancesPath(catalog_path, effective_client_path, doc,
                             has_override ? std::filesystem::path{}
                                          : client_version.getDatPath());
-    if (appearances_path.empty() || !isRegularFile(appearances_path)) {
+    if (appearances_path.empty() || !isCatalogRegularFile(appearances_path)) {
         if (out_error) {
             *out_error = "Appearances .dat file declared in catalog-content.json was not found.";
         }

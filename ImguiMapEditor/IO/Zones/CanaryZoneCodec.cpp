@@ -21,13 +21,13 @@ namespace MapEditor::IO {
 
 namespace {
 
-bool isRegularFile(const std::filesystem::path &p) {
+bool isZoneSidecarFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::is_regular_file(p, ec) && !ec;
 }
 
 bool looksLikeCanaryZonesXml(const std::filesystem::path &p) {
-  return isRegularFile(p) &&
+  return isZoneSidecarFile(p) &&
          XmlUtils::peekRootElement(p).root_name_lower == "zones";
 }
 
@@ -247,7 +247,7 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
     const std::string fb = stem + "-zones.xml";
     if (isSafeSidecarPath(fb)) {
       const auto cand = map_dir / Utils::toUtf8Path(fb);
-      if (isRegularFile(cand)) {
+      if (isZoneSidecarFile(cand)) {
         resolved = cand;
         rel_name = fb;
         used_fallback = true;

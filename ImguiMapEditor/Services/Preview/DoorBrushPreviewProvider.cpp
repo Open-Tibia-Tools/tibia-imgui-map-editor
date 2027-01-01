@@ -70,7 +70,7 @@ void DoorBrushPreviewProvider::buildPreview() {
   }
   cachedMapRevision_ = map_->getRevision();
 
-  const bool forceOpen = (modifiers_ & Brushes::Modifiers::Alt) != 0;
+  const bool forceOpen = (modifiers_ & ::MapEditor::Brushes::Modifiers::Alt) != 0;
   const bool preferLocked = brushSettings_ && brushSettings_->getLockDoors();
   const Domain::Tile *tile = map_->getTile(anchor_);
 
