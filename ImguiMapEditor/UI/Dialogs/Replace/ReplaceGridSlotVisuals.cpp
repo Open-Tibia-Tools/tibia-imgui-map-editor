@@ -27,12 +27,12 @@ namespace {
 
 namespace SC = SemanticColors;
 
-[[nodiscard]] Rendering::Texture *
-resolveAnimatedItemTexture(Services::SpriteManager *sprites,
-                           const Domain::ItemType *type, bool animate,
-                           int64_t anim_ms) {
+[[nodiscard]] Core::UiTextureRegion
+resolveAnimatedItemRegion(Services::SpriteManager *sprites,
+                          const Domain::ItemType *type, bool animate,
+                          int64_t anim_ms) {
   if (!sprites || !type) {
-    return nullptr;
+    return {};
   }
   const int frame =
       (animate && type->frames > 1)
@@ -196,8 +196,8 @@ resolveReplaceGridSlotVisuals(const ReplaceDialogRenderContext &ctx,
             (pid != 0u && ctx.item_store)
                 ? ctx.item_store->getItemTypeByServerId(pid)
                 : nullptr) {
-      out.preview.texture =
-          resolveAnimatedItemTexture(ctx.sprite_manager, t, animate, anim_ms);
+      out.preview.region =
+          resolveAnimatedItemRegion(ctx.sprite_manager, t, animate, anim_ms);
       out.preview.isItem = true;
       out.preview.previewId = pid;
     }
@@ -222,8 +222,8 @@ resolveReplaceGridSlotVisuals(const ReplaceDialogRenderContext &ctx,
         Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
   }
   if (out.indicator == Core::TileIndicatorType::None) {
-    out.preview.texture =
-        resolveAnimatedItemTexture(ctx.sprite_manager, type, animate, anim_ms);
+    out.preview.region =
+        resolveAnimatedItemRegion(ctx.sprite_manager, type, animate, anim_ms);
   }
   return out;
 }

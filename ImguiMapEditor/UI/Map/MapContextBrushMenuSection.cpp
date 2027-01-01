@@ -8,7 +8,6 @@
 #include "Domain/House.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/EntityBrushResolver.h"
@@ -61,19 +60,6 @@ constexpr std::array<BrushOptionSpec,
          Brushes::BrushPickMode::HouseExit},
     }};
 
-[[nodiscard]] Utils::MenuVisualIcon
-makeTextureIcon(const Rendering::Texture *texture,
-                const char *fallback_glyph) noexcept {
-  if (!texture || !texture->isValid()) {
-    return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
-  }
-  return Utils::MenuVisualIcon::fromTexture(
-      Core::TextureHandle::fromUint(texture->id()),
-      static_cast<float>(std::max<uint32_t>(1u, texture->getWidth())),
-      static_cast<float>(std::max<uint32_t>(1u, texture->getHeight())),
-      fallback_glyph);
-}
-
 [[nodiscard]] Utils::MenuVisualIcon resolveItemVisualIcon(
     uint16_t server_id, const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
@@ -90,9 +76,10 @@ makeTextureIcon(const Rendering::Texture *texture,
     return Utils::MenuVisualIcon::fromIndicator(ind, fallback_glyph);
   }
   if (sprite_manager && item_type) {
-    if (auto *tex = Utils::GetItemPreview(*sprite_manager, item_type);
-        tex && tex->isValid()) {
-      return makeTextureIcon(tex, fallback_glyph);
+    if (const Core::UiTextureRegion reg =
+            Utils::GetItemPreview(*sprite_manager, item_type);
+        reg.isValid()) {
+      return Utils::MenuVisualIcon::fromRegion(reg, fallback_glyph);
     }
   }
   return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
@@ -203,8 +190,8 @@ Utils::MenuVisualIcon MapContextBrushMenuSection::resolveCandidateIcon(
     }
     const auto preview = Utils::ResolveBrushPreview(
         sel.brush, client_data, ctx.sprite_manager, false, 0);
-    if (preview.texture && preview.texture->isValid()) {
-      return makeTextureIcon(preview.texture, fallback_glyph);
+    if (preview.region.isValid()) {
+      return Utils::MenuVisualIcon::fromRegion(preview.region, fallback_glyph);
     }
     return std::nullopt;
   };

@@ -5,6 +5,7 @@
 // Rendering::Texture and Rendering::AtlasRegion objects for creature/outfit
 // preview (UI) and GPU batch rendering. It composes colorized sprite data
 // but delegates all GL uploads to the Rendering layer via AtlasManager.
+#include "Rendering/Core/SpriteUploadStager.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
@@ -47,6 +48,8 @@ public:
   void setActiveCopyPass(SDL_GPUCopyPass *copy_pass) noexcept {
     active_copy_pass_ = copy_pass;
   }
+  void beginCopyPassBatch();
+  void flushCopyPassBatch(SDL_GPUCopyPass *copy_pass);
 
   // Non-copyable
   CreatureSpriteService(const CreatureSpriteService &) = delete;
@@ -127,6 +130,8 @@ private:
   Rendering::AtlasManager &atlas_manager_;
   Rendering::GpuDevice *device_ = nullptr;
   SDL_GPUCopyPass *active_copy_pass_ = nullptr;
+  Rendering::SpriteUploadStager upload_stager_;
+  bool copy_pass_batch_active_ = false;
 
   // Colorized outfit texture cache (bounded LRU)
   static constexpr size_t MAX_COLORIZED_TEXTURE_CACHE_SIZE = 2048u;

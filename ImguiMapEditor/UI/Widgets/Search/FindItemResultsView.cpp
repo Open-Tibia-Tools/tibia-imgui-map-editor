@@ -13,7 +13,6 @@
 #include "Brushes/Core/IBrush.h"
 #include "Domain/ItemType.h"
 #include "Rendering/Animation/ItemAnimation.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/SlotChrome.h"
@@ -56,9 +55,9 @@ struct SlotVisuals {
     out.preview.previewId = static_cast<uint32_t>(entry.creature_outfit.lookType);
     if (ctx.client_data && ctx.sprite_manager) {
       const auto kind = entry.is_npc ? UI::Utils::CreaturePreviewKind::Npc : UI::Utils::CreaturePreviewKind::Monster;
-      out.preview.texture = UI::Utils::GetCreaturePreview(
+      out.preview.region = UI::Utils::GetCreaturePreview(
           *ctx.client_data, *ctx.sprite_manager, entry.creature_outfit,
-          {.kind = kind, .animate = animate, .elapsed_ms = anim_ms}).texture;
+          {.kind = kind, .animate = animate, .elapsed_ms = anim_ms}).region;
     }
     return out;
   }
@@ -77,7 +76,7 @@ struct SlotVisuals {
   if (out.indicator == Core::TileIndicatorType::None && ctx.sprite_manager && type) {
     const int frame = (animate && type->frames > 1)
                           ? Rendering::ItemAnimation::getPhase(*type, anim_ms, 0, 0, 0) : 0;
-    out.preview.texture = UI::Utils::GetItemPreview(*ctx.sprite_manager, type, std::nullopt, frame);
+    out.preview.region = UI::Utils::GetItemPreview(*ctx.sprite_manager, type, std::nullopt, frame);
   }
   return out;
 }

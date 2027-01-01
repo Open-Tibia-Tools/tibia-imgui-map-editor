@@ -5,7 +5,6 @@
 #include "Domain/Creature.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/SlotChrome.h"
@@ -170,18 +169,19 @@ void renderCreatureRow(const Domain::Creature &creature,
         .sprite_manager = ctx.sprite_manager,
         .technical_items = ctx.technical_items,
     };
-    if (const auto *tex = resolveCreatureDirectionTexture(creature, hdr_ctx,
-                                                          creature.direction);
-        tex && tex->isValid()) {
+    if (const Core::UiTextureRegion reg = resolveCreatureDirectionRegion(
+            creature, hdr_ctx, creature.direction);
+        reg.isValid()) {
       const Utils::FittedRect fit = Utils::FitSpriteInSlot(
           ImVec2(icon_min.x + kWellInset, icon_min.y + kWellInset),
           ImVec2(icon_max.x - kWellInset, icon_max.y - kWellInset),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-      UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex->id()),
+          static_cast<float>(std::max<uint16_t>(1u, reg.width)),
+          static_cast<float>(std::max<uint16_t>(1u, reg.height)));
+      UI::addImageNearest(dl, reg.texture,
                           ImVec2(fit.min_x, fit.min_y),
-                          ImVec2(fit.max_x, fit.max_y), ImVec2(0.0f, 0.0f),
-                          ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+                          ImVec2(fit.max_x, fit.max_y),
+                          ImVec2(reg.u0, reg.v0), ImVec2(reg.u1, reg.v1),
+                          IM_COL32_WHITE);
       drew_sprite = true;
     }
   }

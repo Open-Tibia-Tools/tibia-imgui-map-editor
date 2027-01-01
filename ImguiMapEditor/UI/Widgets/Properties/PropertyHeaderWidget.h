@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/UiTextureRegion.h"
 #include <cstdint>
 #include <imgui.h>
 #include <optional>
@@ -13,10 +14,6 @@ class Item;
 class ItemDefinition;
 using ItemType = ItemDefinition;
 } // namespace Domain
-
-namespace Rendering {
-class Texture;
-} // namespace Rendering
 
 namespace Services {
 struct AppSettings;
@@ -60,11 +57,11 @@ struct ItemHeaderPreviewOverride {
   std::optional<uint16_t> subtype;
 };
 
-// Resolves a creature's preview texture facing `direction` (0=N, 1=E, 2=S, 3=W).
-[[nodiscard]] Rendering::Texture *
-resolveCreatureDirectionTexture(const Domain::Creature &creature,
-                                const PropertyHeaderContext &ctx,
-                                int direction);
+// Resolves a creature's preview texture region facing `direction` (0=N, 1=E, 2=S, 3=W).
+[[nodiscard]] Core::UiTextureRegion
+resolveCreatureDirectionRegion(const Domain::Creature &creature,
+                               const PropertyHeaderContext &ctx,
+                               int direction);
 
 // Renders a 32x32 item sprite preview, bold item Name (Body), and
 // "SID: X  CID: Y" (or "ID: X" when cid == 0 || cid == sid) in Small.

@@ -224,7 +224,7 @@ public:
     }
 
 private:
-    static constexpr size_t kLocalSheetCacheSlots = 8u;
+    static constexpr size_t kLocalSheetCacheSlots = 16u;
     static constexpr size_t kInvalidSheet = std::numeric_limits<size_t>::max();
 
     struct LocalSheetSlot {

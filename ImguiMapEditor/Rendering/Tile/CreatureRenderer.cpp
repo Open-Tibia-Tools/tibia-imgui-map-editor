@@ -99,7 +99,9 @@ struct OutfitGridContext {
 
 void recordAnimatedOutfitPatch(const OutfitGridContext &ctx, int cx, int cy,
                                int y_pattern, uint32_t lut_id, uint16_t pw,
-                               uint16_t ph) {
+                               uint16_t ph, float se_x = 0.0f,
+                               float se_y = 0.0f,
+                               bool single_cell_1x1 = false) {
   if (!ctx.track_anim) {
     return;
   }
@@ -122,6 +124,10 @@ void recordAnimatedOutfitPatch(const OutfitGridContext &ctx, int cx, int cy,
     cp.last_pixel_w = pw;
     cp.last_pixel_h = ph;
     cp.current_lut_id = lut_id;
+    cp.se_x = se_x;
+    cp.se_y = se_y;
+    cp.last_frame = static_cast<int16_t>(ctx.frame);
+    cp.single_cell_1x1 = single_cell_1x1;
     cpatches->push_back(cp);
   }
 }
@@ -158,7 +164,7 @@ fetchOutfitPartRegion(const OutfitGridContext &ctx, int cx, int cy,
 void emitOutfitPartQuad(const OutfitGridContext &ctx, int cx, int cy,
                         int y_pattern, const AtlasRegion &region,
                         uint32_t lut_id, float cell_se_x, float cell_se_y,
-                        bool clamp_min_32) {
+                        bool clamp_min_32, bool single_cell_1x1 = false) {
   const float quad_w = static_cast<float>(region.pixel_width) * ctx.scale;
   const float quad_h = static_cast<float>(region.pixel_height) * ctx.scale;
   const float raw_x =
@@ -174,7 +180,8 @@ void emitOutfitPartQuad(const OutfitGridContext &ctx, int cx, int cy,
                          ctx.color.g, ctx.color.b, ctx.alpha);
     recordAnimatedOutfitPatch(ctx, cx, cy, y_pattern, lut_id,
                               static_cast<uint16_t>(region.pixel_width),
-                              static_cast<uint16_t>(region.pixel_height));
+                              static_cast<uint16_t>(region.pixel_height),
+                              cell_se_x, cell_se_y, single_cell_1x1);
   } else {
     ctx.emitter.emit(dx, dy, quad_w, quad_h, region, ctx.color.r, ctx.color.g,
                      ctx.color.b, ctx.alpha);
@@ -182,7 +189,9 @@ void emitOutfitPartQuad(const OutfitGridContext &ctx, int cx, int cy,
 }
 
 void emitTransparentOutfitQuad(const OutfitGridContext &ctx, int cx, int cy,
-                               int y_pattern, float dx, float dy) {
+                               int y_pattern, float dx, float dy,
+                               float se_x = 0.0f, float se_y = 0.0f,
+                               bool single_cell_1x1 = false) {
   const float tile_px = 32.0f * ctx.scale;
   const float tx = ctx.snap_coords ? std::round(dx) : dx;
   const float ty = ctx.snap_coords ? std::round(dy) : dy;
@@ -190,7 +199,8 @@ void emitTransparentOutfitQuad(const OutfitGridContext &ctx, int cx, int cy,
                        SpriteAtlasLUT::TRANSPARENT_LUT_ID, ctx.color.r,
                        ctx.color.g, ctx.color.b, ctx.alpha);
   recordAnimatedOutfitPatch(ctx, cx, cy, y_pattern,
-                            SpriteAtlasLUT::TRANSPARENT_LUT_ID, 32, 32);
+                            SpriteAtlasLUT::TRANSPARENT_LUT_ID, 32, 32, se_x,
+                            se_y, single_cell_1x1);
 }
 
 void emitMultiCellOutfitGrid(const OutfitGridContext &ctx, int width,
@@ -519,7 +529,7 @@ void CreatureRenderer::emitOutfitGrid(
                                      0, dir, y_pattern, z_pattern,
                                      anim_frame_count)) {
           emitTransparentOutfitQuad(ctx, 0, 0, y_pattern, adjusted_x,
-                                    adjusted_y);
+                                    adjusted_y, se_x, se_y, true);
         }
         continue;
       }
@@ -529,7 +539,7 @@ void CreatureRenderer::emitOutfitGrid(
         continue;
       }
       emitOutfitPartQuad(ctx, 0, 0, y_pattern, *region, lut_id, se_x, se_y,
-                         true);
+                         true, true);
     }
     return;
   }

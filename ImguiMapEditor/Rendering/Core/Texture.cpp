@@ -14,6 +14,8 @@ Texture::Texture(GpuDevice &device, uint32_t width, uint32_t height,
   (void)create(device, width, height, rgba_data, copy_pass);
 }
 
+Texture::~Texture() { reset(); }
+
 Texture::Texture(Texture &&other) noexcept
     : gpu_texture_(std::move(other.gpu_texture_)),
       device_(std::exchange(other.device_, nullptr)) {}
@@ -32,7 +34,12 @@ bool Texture::isValid() const noexcept {
 }
 
 void Texture::reset() noexcept {
-  gpu_texture_.reset();
+  if (device_ != nullptr && device_->isValid() && gpu_texture_.isValid() &&
+      device_->isFrameTextureUploadsOpen()) {
+    device_->deferReleaseTexture(gpu_texture_.releaseHandle());
+  } else {
+    gpu_texture_.reset();
+  }
   device_ = nullptr;
 }
 
@@ -85,8 +92,8 @@ bool Texture::uploadRgba(const uint8_t *rgba_data,
   const uint32_t total_bytes = static_cast<uint32_t>(total_bytes_64);
 
   if (copy_pass == nullptr) {
-    return device_->uploadTextureImmediate(gpu_texture_.handle(), rgba_data, w,
-                                           h, 4u);
+    return device_->uploadOrStageTexture(gpu_texture_.handle(), rgba_data, w, h,
+                                         4u);
   }
 
   SDL_GPUTransferBufferCreateInfo tb_info{};

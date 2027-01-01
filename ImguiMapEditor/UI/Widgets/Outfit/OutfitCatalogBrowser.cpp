@@ -211,7 +211,7 @@ bool OutfitCatalogBrowser::renderGrid(
             (anim_mode == UiAnimationMode::Always) ||
             (anim_mode == UiAnimationMode::OnHover &&
              card_key == last_hovered_card_key_);
-        Rendering::Texture *tex = OutfitWidgets::resolveBrowserCardTexture(
+        const Core::UiTextureRegion tex = OutfitWidgets::resolveBrowserCardTexture(
             entry.id, is_mount, use_mount_colors, preview_colors, animate_card,
             elapsed_ms, client_data, sprite_manager);
         std::array<char, 24> cap_buf{};

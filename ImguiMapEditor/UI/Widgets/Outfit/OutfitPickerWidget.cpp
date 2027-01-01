@@ -68,7 +68,7 @@ void drawPreviewBox(const Domain::Outfit &outfit, uint8_t dir, bool show_outfit,
   const int64_t elapsed_ms = std::max<int64_t>(0, OutfitWidgets::nowMs() - opened_time_ms);
   const bool animate =
       !ctx.app_settings || ctx.app_settings->uiAnimationMode != UiAnimationMode::Off;
-  Rendering::Texture *tex = OutfitWidgets::resolvePreviewTexture(
+  const Core::UiTextureRegion tex = OutfitWidgets::resolvePreviewTexture(
       outfit, static_cast<int>(dir & 3u), animate, elapsed_ms, ctx.client_data,
       ctx.sprite_manager, show_outfit, show_mount);
   OutfitWidgets::drawFittedTexture(dl, tex, box_min, box_max, 6.0f, empty_label);

@@ -2,7 +2,6 @@
 #include "Core/OutfitColors.h"
 #include "IO/Loader/SourceFragments.h"
 #include "Rendering/Animation/CreatureAnimation.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Services/ClientDataService.h"
@@ -89,11 +88,11 @@ void drawCheckerBackdrop(ImDrawList *dl, ImVec2 min_p, ImVec2 max_p, float cell)
   dl->AddRect(min_p, max_p, ImGui::GetColorU32(ImGuiCol_Border));
 }
 
-void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
+void drawFittedTexture(ImDrawList *dl, const Core::UiTextureRegion &reg,
                        ImVec2 box_min, ImVec2 box_max, float pad,
                        const char *empty_label) {
   if (!dl) return;
-  if (!tex || !tex->isValid() || tex->getWidth() == 0 || tex->getHeight() == 0) {
+  if (!reg.isValid() || reg.width == 0 || reg.height == 0) {
     const char *msg = (empty_label && empty_label[0] != '\0') ? empty_label : "No Preview";
     const ImVec2 ts = ImGui::CalcTextSize(msg);
     dl->AddText(ImVec2(box_min.x + ((box_max.x - box_min.x) - ts.x) * 0.5f,
@@ -103,18 +102,18 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
   }
   const float aw = std::max(1.0f, (box_max.x - box_min.x) - pad * 2.0f);
   const float ah = std::max(1.0f, (box_max.y - box_min.y) - pad * 2.0f);
-  const float tw = static_cast<float>(tex->getWidth());
-  const float th = static_cast<float>(tex->getHeight());
+  const float tw = static_cast<float>(reg.width);
+  const float th = static_cast<float>(reg.height);
   const float scale = std::min(aw / tw, ah / th);
   const float dw = tw * scale;
   const float dh = th * scale;
   const ImVec2 p0(box_min.x + ((box_max.x - box_min.x) - dw) * 0.5f,
                   box_min.y + ((box_max.y - box_min.y) - dh) * 0.5f);
-  UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex->id()), p0,
-                      ImVec2(p0.x + dw, p0.y + dh), ImVec2(0, 0), ImVec2(1, 1));
+  UI::addImageNearest(dl, reg.texture, p0, ImVec2(p0.x + dw, p0.y + dh),
+                      ImVec2(reg.u0, reg.v0), ImVec2(reg.u1, reg.v1));
 }
 
-bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
+bool drawBrowserCard(const char *id, const Core::UiTextureRegion &reg,
                      std::string_view caption, std::string_view tooltip,
                      float card_w, float thumb_sz, bool selected,
                      const SlotChromeColors *pre_resolved) {
@@ -133,7 +132,7 @@ bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
       {.selected = selected, .hovered = hovered, .divider_y = tmax.y + 2.0f},
       pre_resolved);
 
-  drawFittedTexture(dl, tex, tmin, tmax, 2.0f);
+  drawFittedTexture(dl, reg, tmin, tmax, 2.0f);
 
   dl->PushClipRect(ImVec2(pos.x + pad, tmax.y), ImVec2(max_p.x - pad, max_p.y), true);
   dl->AddText(ImVec2(pos.x + pad, tmax.y + pad),
@@ -346,17 +345,17 @@ bool drawDirectionRotator(uint8_t &direction, float avail_width, const char *id_
   return changed;
 }
 
-Rendering::Texture *resolvePreviewTexture(
+Core::UiTextureRegion resolvePreviewTexture(
     const Domain::Outfit &outfit, int dir, bool animate, int64_t elapsed_ms,
     const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager, bool show_outfit, bool show_mount) {
-  if (!client_data || !sprite_manager) return nullptr;
+  if (!client_data || !sprite_manager) return {};
 
   const IO::ClientItem *outfit_data =
       (show_outfit && outfit.lookType != 0) ? client_data->getOutfitData(outfit.lookType) : nullptr;
   const IO::ClientItem *mount_data =
       (show_mount && outfit.lookMount != 0) ? client_data->getOutfitData(outfit.lookMount) : nullptr;
-  if (!outfit_data && !mount_data) return nullptr;
+  if (!outfit_data && !mount_data) return {};
 
   const int64_t anim_ms = animate ? elapsed_ms : 0;
   Rendering::ResolvedCreatureFrame body_res{};
@@ -371,19 +370,19 @@ Rendering::Texture *resolvePreviewTexture(
   Domain::Outfit effective = outfit;
   if (!outfit_data) effective.lookType = 0;
   if (!mount_data) effective.lookMount = 0;
-  return sprite_manager->getUiSpriteFactory().getOutfitTexture(
+  return sprite_manager->getUiSpriteFactory().getOutfitRegion(
       outfit_data, effective, dir, body_res.frame, body_res.use_walking_group,
       mount_data, mount_res.frame, mount_res.use_walking_group);
 }
 
-Rendering::Texture *resolveBrowserCardTexture(
+Core::UiTextureRegion resolveBrowserCardTexture(
     uint16_t entry_id, bool is_mount, bool use_mount_colors,
     const Domain::Outfit &colors_and_addons, bool animate, int64_t elapsed_ms,
     const Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager) {
-  if (!client_data || !sprite_manager || entry_id == 0) return nullptr;
+  if (!client_data || !sprite_manager || entry_id == 0) return {};
   const IO::ClientItem *data = client_data->getOutfitData(entry_id);
-  if (!data) return nullptr;
+  if (!data) return {};
   const auto res = Rendering::CreatureAnimation::resolveStandingFrame(
       *data, animate, animate ? elapsed_ms : 0);
 
@@ -392,13 +391,13 @@ Rendering::Texture *resolveBrowserCardTexture(
     mount_only.lookType = 0;
     mount_only.lookAddons = 0;
     mount_only.lookMount = entry_id;
-    return sprite_manager->getUiSpriteFactory().getOutfitTexture(
+    return sprite_manager->getUiSpriteFactory().getOutfitRegion(
         nullptr, mount_only, 2, 0, false, data, res.frame, res.use_walking_group);
   }
 
   Domain::Outfit card_outfit = colors_and_addons;
   if (is_mount) card_outfit.lookAddons = 0;
-  return sprite_manager->getUiSpriteFactory().getOutfitTexture(
+  return sprite_manager->getUiSpriteFactory().getOutfitRegion(
       data, card_outfit, 2, res.frame, res.use_walking_group);
 }
 

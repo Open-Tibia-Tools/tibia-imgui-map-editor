@@ -195,6 +195,8 @@ set(RENDERING_SOURCES
     Rendering/Resources/SpriteAtlasLUT.cpp
     Rendering/Sprites/CreatureSpriteService.cpp
     Rendering/Sprites/SpriteFrameCache.cpp
+    Rendering/Sprites/UiSpriteAtlas.cpp
+    Rendering/Sprites/UiSpriteAsyncCompositor.cpp
     Rendering/Sprites/UiSpriteFactory.cpp
     Rendering/Sprites/UiOutfitSpriteCompositor.cpp
     Rendering/Sprites/SpriteAlphaMaskCache.cpp

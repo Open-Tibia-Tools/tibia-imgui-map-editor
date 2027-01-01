@@ -11,7 +11,6 @@
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
 #include "Rendering/Animation/ItemAnimation.h"
-#include "Rendering/Core/Texture.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/SlotChrome.h"
 #include "UI/Core/Typography.h"
@@ -56,14 +55,14 @@ void drawMissingFallback(ImDrawList *dl, ImVec2 smin, ImVec2 smax, const Palette
   drawCenteredText(dl, smin, smax, tokens.meta_muted, "?");
 }
 
-void drawFittedTexture(ImDrawList *dl, const Rendering::Texture &tex, ImVec2 smin, ImVec2 smax) {
+void drawFittedTexture(ImDrawList *dl, const Core::UiTextureRegion &reg, ImVec2 smin, ImVec2 smax) {
   const Utils::FittedRect fit = Utils::FitSpriteInSlot(
-      smin, smax, static_cast<float>(std::max<uint32_t>(1u, tex.getWidth())),
-      static_cast<float>(std::max<uint32_t>(1u, tex.getHeight())));
-  UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex.id()),
+      smin, smax, static_cast<float>(std::max<uint16_t>(1u, reg.width)),
+      static_cast<float>(std::max<uint16_t>(1u, reg.height)));
+  UI::addImageNearest(dl, reg.texture,
                       ImVec2(fit.min_x, fit.min_y),
-                      ImVec2(fit.max_x, fit.max_y), ImVec2(0.0f, 0.0f),
-                      ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+                      ImVec2(fit.max_x, fit.max_y), ImVec2(reg.u0, reg.v0),
+                      ImVec2(reg.u1, reg.v1), IM_COL32_WHITE);
 }
 
 [[nodiscard]] std::string_view lookupItemName(const Services::ClientDataService *data,
@@ -182,9 +181,9 @@ void drawItemSpriteInSlot(ImDrawList *draw_list, ImVec2 slot_min, ImVec2 slot_ma
                           ? Rendering::ItemAnimation::getPhase(*type, effectiveElapsedMs(ctx), 0, 0, 0)
                           : 0;
     const auto opt_sub = subtype > 0 ? std::optional<uint16_t>{subtype} : std::nullopt;
-    if (const Rendering::Texture *tex = Utils::GetItemPreview(*ctx.sprite_manager, type, opt_sub, frame);
-        tex && tex->isValid()) {
-      drawFittedTexture(draw_list, *tex, slot_min, slot_max);
+    if (const Core::UiTextureRegion reg = Utils::GetItemPreview(*ctx.sprite_manager, type, opt_sub, frame);
+        reg.isValid()) {
+      drawFittedTexture(draw_list, reg, slot_min, slot_max);
       return;
     }
   }
@@ -213,8 +212,8 @@ void drawCreatureSpriteInSlot(ImDrawList *draw_list, ImVec2 slot_min, ImVec2 slo
         preview = Utils::GetCreaturePreview(*ctx.client_data, *ctx.sprite_manager, creature_name, opts);
       }
     }
-    if (preview.texture && preview.texture->isValid()) {
-      drawFittedTexture(draw_list, *preview.texture, slot_min, slot_max);
+    if (preview.region.isValid()) {
+      drawFittedTexture(draw_list, preview.region, slot_min, slot_max);
       return;
     }
   }

@@ -16,8 +16,29 @@ CreatureSpriteService::CreatureSpriteService(
 void CreatureSpriteService::setGpuDevice(Rendering::GpuDevice *device) {
   if (device_ != device) {
     clearCache();
+    upload_stager_.shutdown();
+    copy_pass_batch_active_ = false;
     device_ = device;
   }
+}
+
+void CreatureSpriteService::beginCopyPassBatch() {
+  if (copy_pass_batch_active_ || device_ == nullptr || !device_->isValid()) {
+    return;
+  }
+  if (!upload_stager_.isInitialized() &&
+      !upload_stager_.initialize(device_->handle())) {
+    return;
+  }
+  copy_pass_batch_active_ = upload_stager_.beginBatch(true);
+}
+
+void CreatureSpriteService::flushCopyPassBatch(SDL_GPUCopyPass *copy_pass) {
+  if (!copy_pass_batch_active_) {
+    return;
+  }
+  upload_stager_.flush(copy_pass);
+  copy_pass_batch_active_ = false;
 }
 
 CreatureSpriteService::OutfitColorKey
@@ -188,12 +209,24 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
     atlas_manager_.evictSprite(atlas_sprite_id);
   }
 
-  const Rendering::AtlasRegion *region = atlas_manager_.addSprite(
-      atlas_sprite_id, colorized->rgba_data.data(), colorized->width,
-      colorized->height, active_copy_pass_);
+  const bool use_batch =
+      copy_pass_batch_active_ && active_copy_pass_ != nullptr;
+  const Rendering::AtlasRegion *region =
+      use_batch
+          ? atlas_manager_.addSpriteFromStager(
+                atlas_sprite_id, upload_stager_, colorized->rgba_data.data(),
+                colorized->width, colorized->height, active_copy_pass_)
+          : atlas_manager_.addSprite(atlas_sprite_id,
+                                     colorized->rgba_data.data(),
+                                     colorized->width, colorized->height,
+                                     active_copy_pass_);
   if (region) {
     if (sprite_lut_ && sprite_lut_->isInitialized()) {
-      sprite_lut_->update(atlas_sprite_id, *region, active_copy_pass_);
+      if (use_batch) {
+        sprite_lut_->stageUpdate(atlas_sprite_id, *region);
+      } else {
+        sprite_lut_->update(atlas_sprite_id, *region, active_copy_pass_);
+      }
     }
     colorized_region_lru_.push_front(cache_key);
     colorized_region_lru_map_[cache_key] = colorized_region_lru_.begin();
@@ -206,6 +239,10 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
 }
 
 void CreatureSpriteService::clearCache() {
+  if (copy_pass_batch_active_) {
+    upload_stager_.reset();
+    copy_pass_batch_active_ = false;
+  }
   if (atlas_manager_.isInitialized()) {
     for (const auto &[key, cached] : colorized_outfit_region_cache_) {
       atlas_manager_.evictSprite(cached.lut_sprite_id);

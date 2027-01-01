@@ -54,7 +54,8 @@ private:
 
   void prepareSingleFloor(SDL_GPUCopyPass *copy_pass,
                           const RenderContext &context, int ghost_floor,
-                          float alpha, uint64_t view_key);
+                          float alpha, uint64_t view_key, bool animate_items,
+                          bool animate_creatures);
 
   TileRenderer &tile_renderer_;
   SpriteBatch &sprite_batch_;

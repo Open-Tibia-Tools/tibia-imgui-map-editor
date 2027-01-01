@@ -59,8 +59,9 @@ Install SDL3 system development packages (Wayland, X11, Vulkan, DBus):
 sudo apt-get update && sudo apt-get install -y \
   build-essential cmake ninja-build pkg-config \
   libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev \
-  libvulkan-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev \
-  libxinerama-dev libxcursor-dev libxi-dev libxmu-dev
+  libegl-dev libgl-dev libvulkan-dev libdbus-1-dev libx11-dev libxext-dev \
+  libxfixes-dev libxrandr-dev libxrender-dev libxinerama-dev libxcursor-dev \
+  libxi-dev libxmu-dev libxtst-dev
 ```
 
 Then configure and build with vcpkg:

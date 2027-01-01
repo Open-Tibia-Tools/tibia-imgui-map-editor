@@ -1,8 +1,8 @@
 #include "UI/Widgets/PaletteTooltipPainter.h"
 
+#include "Core/UiTextureRegion.h"
 #include "Domain/ItemType.h"
 #include "Rendering/Animation/ItemAnimation.h"
-#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/SlotChrome.h"
@@ -124,20 +124,22 @@ void drawTooltipSlotBox(ImDrawList *dl, float x, float y, float w, float h,
   drawBevel1px(dl, x0, y0, x1, y1, p.slotBevelDark, p.slotBevelLight);
 }
 
-bool drawTextureFitted(ImDrawList *dl, const Rendering::Texture *tex, float sx, float sy,
-                       float sw, float sh, float innerPad, bool snapEdges) {
-  if (!tex || !tex->isValid()) return false;
+bool drawTextureFitted(ImDrawList *dl, const Core::UiTextureRegion &reg,
+                       float sx, float sy, float sw, float sh, float innerPad,
+                       bool snapEdges) {
+  if (!reg.isValid()) return false;
   const auto snap = [snapEdges](float v) { return snapEdges ? std::round(v) : std::floor(v); };
   const ImVec2 innerMin(snap(sx + innerPad), snap(sy + innerPad));
   const ImVec2 innerMax(snap(sx + sw - innerPad), snap(sy + sh - innerPad));
   if (innerMax.x <= innerMin.x || innerMax.y <= innerMin.y) return false;
 
   const Utils::FittedRect fit = Utils::FitSpriteInSlot(
-      innerMin, innerMax, static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
-      static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
-  UI::addImageNearest(dl, Core::TextureHandle::fromUint(tex->id()),
+      innerMin, innerMax,
+      static_cast<float>(std::max<uint16_t>(1u, reg.width)),
+      static_cast<float>(std::max<uint16_t>(1u, reg.height)));
+  UI::addImageNearest(dl, reg.texture,
                       {fit.min_x, fit.min_y}, {fit.max_x, fit.max_y},
-                      {0.0f, 0.0f}, {1.0f, 1.0f}, IM_COL32_WHITE);
+                      {reg.u0, reg.v0}, {reg.u1, reg.v1}, IM_COL32_WHITE);
   return true;
 }
 
@@ -225,8 +227,8 @@ void renderHeaderVisual(ImDrawList *dl, const ImVec2 &origin, const TooltipCardD
     const bool animate = (ctx.uiAnimationMode != UiAnimationMode::Off);
     const auto preview = Utils::ResolveBrushPreview(ctx.brush, ctx.clientData, ctx.spriteManager,
                                                     animate, ctx.elapsedMs);
-    if (preview.texture && preview.texture->isValid()) {
-      drawTextureFitted(dl, preview.texture, sx, sy, sw, sh, 2.0f, false);
+    if (preview.region.isValid()) {
+      drawTextureFitted(dl, preview.region, sx, sy, sw, sh, 2.0f, false);
       return;
     }
     if (!preview.fallbackLabel.empty()) {

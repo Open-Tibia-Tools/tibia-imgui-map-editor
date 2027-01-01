@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
+#include "Core/UiTextureRegion.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include <cstdint>
@@ -11,14 +12,10 @@ using ItemType = ItemDefinition;
 struct Outfit;
 } // namespace MapEditor::Domain
 
-namespace MapEditor::Rendering {
-class Texture;
-} // namespace MapEditor::Rendering
-
 namespace MapEditor::UI::Utils {
 
 struct ResolvedBrushPreview {
-  Rendering::Texture *texture = nullptr;
+  Core::UiTextureRegion region{};
   bool isCreature = false;
   bool isItem = false;
   uint32_t previewId = 0;

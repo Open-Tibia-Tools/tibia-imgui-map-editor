@@ -197,3 +197,4 @@ runs:
       with:
         vcpkgGitCommitId: ${{ inputs.vcpkg-commit-id }}
         doNotUpdateVcpkg: true
+        doNotCache: true
