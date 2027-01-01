@@ -1,18 +1,12 @@
 #include "OtbmFastOpaqueParser.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "IO/NodeFileWriter.h"
 #include <cstring>
 #include <memory>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::IO::OtbmFastDetail {
-namespace {
-
-constexpr uint8_t kNodeStart = 0xFE;
-constexpr uint8_t kNodeEnd = 0xFF;
-constexpr uint8_t kNodeEscape = 0xFD;
-
-} // namespace
 
 FastPayload readNodePayload(const uint8_t *&cur, const uint8_t *end,
                             std::vector<uint8_t> &scratch) {
@@ -22,8 +16,8 @@ FastPayload readNodePayload(const uint8_t *&cur, const uint8_t *end,
 
   while (p < end) {
     const uint8_t b = *p;
-    if (b >= kNodeEscape) {
-      if (b == kNodeEscape) {
+    if (b >= NODE_ESCAPE) {
+      if (b == NODE_ESCAPE) {
         has_escape = true;
         p += (p + 1 < end) ? 2 : 1;
         continue;
@@ -43,7 +37,7 @@ FastPayload readNodePayload(const uint8_t *&cur, const uint8_t *end,
   const uint8_t *q = start;
   while (q < p) {
     uint8_t b = *q++;
-    if (b == kNodeEscape && q < p) {
+    if (b == NODE_ESCAPE && q < p) {
       b = *q++;
     }
     scratch.push_back(b);
@@ -55,12 +49,12 @@ bool skipRestOfNode(const uint8_t *&cur, const uint8_t *end) {
   int depth = 1;
   while (cur < end) {
     const uint8_t b = *cur++;
-    if (b >= kNodeEscape) {
-      if (b == kNodeEscape) {
+    if (b >= NODE_ESCAPE) {
+      if (b == NODE_ESCAPE) {
         if (cur < end) {
           ++cur;
         }
-      } else if (b == kNodeStart) {
+      } else if (b == NODE_START) {
         ++depth;
       } else {
         if (--depth == 0) {
@@ -107,7 +101,7 @@ bool captureOpaqueNodeFromStart(const uint8_t *node_start, const uint8_t *end,
                                 Domain::OpaqueChildNode &out,
                                 const uint8_t **out_after, int depth) {
   if (depth >= kMaxOpaqueNodeDepth || !node_start || node_start >= end ||
-      *node_start != kNodeStart) {
+      *node_start != NODE_START) {
     return false;
   }
 
@@ -127,7 +121,7 @@ bool captureOpaqueNodeFromStart(const uint8_t *node_start, const uint8_t *end,
   }
 
   // Copy payload bytes BEFORE recursing because recursive calls reuse scratch.
-  while (cur < end && *cur == kNodeStart) {
+  while (cur < end && *cur == NODE_START) {
     Domain::OpaqueChildNode child;
     if (!captureOpaqueNodeFromStart(cur, end, scratch, child, &cur,
                                     depth + 1)) {
@@ -136,7 +130,7 @@ bool captureOpaqueNodeFromStart(const uint8_t *node_start, const uint8_t *end,
     out.children.push_back(std::move(child));
   }
 
-  if (cur >= end || *cur != kNodeEnd) {
+  if (cur >= end || *cur != NODE_END) {
     return false;
   }
   ++cur;
@@ -182,9 +176,7 @@ bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
                         const uint8_t *end, FastPayload &child,
                         Domain::Tile &tile, std::vector<uint8_t> &scratch,
                         OtbmWorkerBatch &batch) {
-  constexpr uint8_t kNodeStartLocal = 0xFE;
-  constexpr uint8_t kNodeEndLocal = 0xFF;
-  const bool has_subchildren = (cur < end && *cur == kNodeStartLocal);
+  const bool has_subchildren = (cur < end && *cur == NODE_START);
   const size_t rem = child.remaining();
   if (!has_subchildren && rem >= sizeof(uint16_t)) {
     uint16_t zcount = 0;
@@ -212,7 +204,7 @@ bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
         auto &dst = batch.canary_zone_tiles[pos];
         dst.insert(dst.end(), zids.begin(), zids.end());
       }
-      if (cur >= end || *cur != kNodeEndLocal) {
+      if (cur >= end || *cur != NODE_END) {
         batch.error = "Missing closing byte or stray byte in OTBM_TILE_ZONE at " +
                       formatTilePos(tile.getPosition());
         return false;

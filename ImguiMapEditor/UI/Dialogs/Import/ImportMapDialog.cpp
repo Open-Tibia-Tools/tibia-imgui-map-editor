@@ -18,7 +18,7 @@ namespace MapEditor::UI {
 
 namespace {
 
-constexpr const char *kPopupTitle = "Import Map###ImportMapDialog";
+constexpr const char *kImportMapPopupTitle = "Import Map###ImportMapDialog";
 
 constexpr std::array<const char *, 4> kEntityBehaviorLabels{{
     "Smart Merge",
@@ -270,7 +270,7 @@ ImportMapDialog::Result ImportMapDialog::render() {
                                       ImGuiWindowFlags_AlwaysAutoResize |
                                       ImGuiWindowFlags_NoResize;
   bool keep_open = true;
-  if (ImGui::Begin(kPopupTitle, &keep_open, kFlags)) {
+  if (ImGui::Begin(kImportMapPopupTitle, &keep_open, kFlags)) {
     const float frame_h = ImGui::GetFrameHeight();
 
     renderFileSection(frame_h);

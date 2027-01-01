@@ -53,7 +53,7 @@ public:
 private:
   std::string creatureName_;
   const ::MapEditor::Brushes::IBrushSettings *brushSettings_ = nullptr;
-  const Brushes::CreatureBrush *brush_ = nullptr;
+  const ::MapEditor::Brushes::CreatureBrush *brush_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
   uint8_t direction_ = 2;
   uint8_t lastDirection_ = 2;

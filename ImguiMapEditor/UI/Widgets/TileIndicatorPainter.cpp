@@ -19,7 +19,7 @@ namespace {
   return IM_COL32(ch(r), ch(g), ch(b), a);
 }
 
-void drawBevel1px(ImDrawList *dl, float x0, float y0, float x1, float y1,
+void drawIndicatorBevel1px(ImDrawList *dl, float x0, float y0, float x1, float y1,
                   ImU32 topLeftCol, ImU32 bottomRightCol) {
   if (x1 <= x0 + 1.0f || y1 <= y0 + 1.0f) {
     return;
@@ -64,7 +64,7 @@ void drawIndicatorBadgeImpl(ImDrawList *dl, uint8_t r, uint8_t g, uint8_t b,
   dl->AddRectFilled({x0, y0}, {x1, y1}, outerCol, 0.0f);
   dl->AddRectFilled({x0 + 1.0f, y0 + 1.0f}, {x1 - 1.0f, y1 - 1.0f}, fillCol,
                     0.0f);
-  drawBevel1px(dl, x0 + 1.0f, y0 + 1.0f, x1 - 1.0f, y1 - 1.0f, hiCol, shCol);
+  drawIndicatorBevel1px(dl, x0 + 1.0f, y0 + 1.0f, x1 - 1.0f, y1 - 1.0f, hiCol, shCol);
 
   if (ImGui::GetCurrentContext() == nullptr) {
     return;

@@ -39,7 +39,7 @@ using Domain::Search::SearchResultEntry;
 using Domain::Search::SearchResultKind;
 using Domain::Search::SearchSessionState;
 
-constexpr uint16_t kMaxContainerBfsDepth = 64u;
+constexpr uint16_t kTrackerMaxContainerBfsDepth = 64u;
 
 struct LiveEntitySnapshot {
   Position pos{};
@@ -56,7 +56,7 @@ struct MutatedTileScan {
 };
 
 [[nodiscard]] constexpr std::string_view
-creatureDirectionName(int32_t dir) noexcept {
+trackerCreatureDirectionName(int32_t dir) noexcept {
   switch (dir) {
   case 0: return "North";
   case 1: return "East";
@@ -154,7 +154,7 @@ void collectItemTreeSnapshots(
   bfs.emplace_back(&root, uint16_t{0u});
   for (size_t head = 0; head < bfs.size(); ++head) {
     const auto [container, depth] = bfs[head];
-    if (!container || depth >= kMaxContainerBfsDepth) {
+    if (!container || depth >= kTrackerMaxContainerBfsDepth) {
       continue;
     }
     const std::string_view parent_name =
@@ -174,7 +174,7 @@ void collectItemTreeSnapshots(
             .parent_container_name = std::string(parent_name),
         };
       }
-      if (next_depth < kMaxContainerBfsDepth && child->isContainer()) {
+      if (next_depth < kTrackerMaxContainerBfsDepth && child->isContainer()) {
         bfs.emplace_back(child.get(), next_depth);
       }
     }
@@ -274,7 +274,7 @@ scanMutatedTiles(const ChunkedMap &map, const ItemDefinitionStore *item_store,
   const Outfit outfit = resolveCreatureOutfit(creature, client_data);
   const std::string subtitle = std::format(
       "{} | Spawn: {}s | Dir: {}", creature.is_npc ? "NPC" : "Monster",
-      creature.spawn_time, creatureDirectionName(creature.direction));
+      creature.spawn_time, trackerCreatureDirectionName(creature.direction));
 
   if (entry.creature_name != display_name) {
     entry.creature_name = display_name;

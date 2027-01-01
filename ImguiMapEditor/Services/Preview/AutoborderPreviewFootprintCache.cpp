@@ -117,11 +117,13 @@ size_t AutoborderPreviewFootprintCache::estimateTileCount(
   if (!brush_) {
     return 0u;
   }
-  const bool isEraseMode = (modifiers & Brushes::Modifiers::Ctrl) != 0u;
-  const bool isShift = (modifiers & Brushes::Modifiers::Shift) != 0u;
-  const bool isAlt = (modifiers & Brushes::Modifiers::Alt) != 0u;
+  const bool isEraseMode =
+      (modifiers & ::MapEditor::Brushes::Modifiers::Ctrl) != 0u;
+  const bool isShift =
+      (modifiers & ::MapEditor::Brushes::Modifiers::Shift) != 0u;
+  const bool isAlt = (modifiers & ::MapEditor::Brushes::Modifiers::Alt) != 0u;
   if (!isEraseMode && !isShift && isAlt &&
-      brush_->getType() == Brushes::BrushType::Wall) {
+      brush_->getType() == ::MapEditor::Brushes::BrushType::Wall) {
     return 1u;
   }
   if (!customPositions_.empty()) {
@@ -131,7 +133,7 @@ size_t AutoborderPreviewFootprintCache::estimateTileCount(
     return 1u;
   }
   const auto fp = brushSettings_->getBrushFootprint();
-  if (brush_->getType() == Brushes::BrushType::Wall &&
+  if (brush_->getType() == ::MapEditor::Brushes::BrushType::Wall &&
       (fp.span_x > 1 || fp.span_y > 1)) {
     return static_cast<size_t>(std::max(1, 2 * (fp.span_x + fp.span_y) - 4));
   }
@@ -172,7 +174,9 @@ void AutoborderPreviewFootprintCache::populateBorderArtMask(
     const ::MapEditor::Brushes::AutoborderExperimentalConfig &expCfg) {
   const auto baseRel = buildLocalBasePositions();
   if (isEraseMode) {
-    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush_);
+    const auto *gb =
+        ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::GroundBrush>(
+            brush_);
     stampBorderArtEraseLocalMask(
         baseRel, gb != nullptr && Autoborder::is25DCliffGroundBrush(*gb),
         cachedFootprintMask_);
@@ -191,7 +195,8 @@ void AutoborderPreviewFootprintCache::populateWallMask() {
   const auto offsets = brushSettings_->getCachedOffsets();
   if (offsets.size() > 1u) {
     for (const auto &p :
-         Brushes::computeOuterBoundary8FromOffsets({0, 0, 0}, offsets)) {
+         ::MapEditor::Brushes::computeOuterBoundary8FromOffsets({0, 0, 0},
+                                                                  offsets)) {
       (void)cachedFootprintMask_.set(p);
     }
   } else {
@@ -226,8 +231,9 @@ void AutoborderPreviewFootprintCache::ensureBuilt(
   const uint64_t settingsRev =
       brushSettings_ ? brushSettings_->getRevision() : 0u;
   const uint32_t shapeMods =
-      modifiers & (Brushes::Modifiers::Ctrl | Brushes::Modifiers::Alt |
-                   Brushes::Modifiers::Shift);
+      modifiers & (::MapEditor::Brushes::Modifiers::Ctrl |
+                   ::MapEditor::Brushes::Modifiers::Alt |
+                   ::MapEditor::Brushes::Modifiers::Shift);
   const bool customValid =
       customPositions_.empty() || (fpCustomAnchor_ == anchor);
   if (footprintCacheValid_ && fpSettingsRev_ == settingsRev &&
@@ -241,17 +247,20 @@ void AutoborderPreviewFootprintCache::ensureBuilt(
   cachedHasFeathering_ = false;
 
   const auto brushType = brush_->getType();
-  const bool isEraseMode = (shapeMods & Brushes::Modifiers::Ctrl) != 0u;
-  const bool isAlt = (shapeMods & Brushes::Modifiers::Alt) != 0u;
-  const bool isShift = (shapeMods & Brushes::Modifiers::Shift) != 0u;
+  const bool isEraseMode =
+      (shapeMods & ::MapEditor::Brushes::Modifiers::Ctrl) != 0u;
+  const bool isAlt = (shapeMods & ::MapEditor::Brushes::Modifiers::Alt) != 0u;
+  const bool isShift =
+      (shapeMods & ::MapEditor::Brushes::Modifiers::Shift) != 0u;
   const bool isWallAltClick =
-      !isEraseMode && !isShift && brushType == Brushes::BrushType::Wall && isAlt;
+      !isEraseMode && !isShift &&
+      brushType == ::MapEditor::Brushes::BrushType::Wall && isAlt;
   const auto *expCfg =
       brushSettings_ ? &brushSettings_->getExperimentalAutoborder() : nullptr;
   const bool previewBorder =
       !brushSettings_ || brushSettings_->getPreviewBorder();
   const bool drawOnFloorBelow =
-      brushType == Brushes::BrushType::Ground && brushSettings_ &&
+      brushType == ::MapEditor::Brushes::BrushType::Ground && brushSettings_ &&
       brushSettings_->isDrawOnFloorBelow() && !isEraseMode && !isAlt;
   const bool borderArtActive =
       previewBorder && expCfg && expCfg->enable_border_art &&
@@ -273,7 +282,8 @@ void AutoborderPreviewFootprintCache::ensureBuilt(
     fpCustomAnchor_ = anchor;
   } else if (borderArtActive) {
     populateBorderArtMask(isEraseMode, seed, *expCfg);
-  } else if (brushType == Brushes::BrushType::Wall && brushSettings_) {
+  } else if (brushType == ::MapEditor::Brushes::BrushType::Wall &&
+             brushSettings_) {
     populateWallMask();
   } else if (featherActive) {
     populateFeatheredMask(seed, *expCfg);
@@ -299,16 +309,18 @@ AutoborderPreviewFootprintCache::buildMaskView(
     return std::nullopt;
   }
   const auto brushType = brush_->getType();
-  const bool isEraseMode = (modifiers & Brushes::Modifiers::Ctrl) != 0u;
-  const bool isAlt = (modifiers & Brushes::Modifiers::Alt) != 0u;
-  if (brushType == Brushes::BrushType::Ground && brushSettings_ &&
+  const bool isEraseMode =
+      (modifiers & ::MapEditor::Brushes::Modifiers::Ctrl) != 0u;
+  const bool isAlt = (modifiers & ::MapEditor::Brushes::Modifiers::Alt) != 0u;
+  if (brushType == ::MapEditor::Brushes::BrushType::Ground && brushSettings_ &&
       brushSettings_->isDrawOnFloorBelow() && !isEraseMode && !isAlt &&
       anchor.z >= Config::Map::MAX_FLOOR) {
     return std::nullopt;
   }
 
-  const bool isEraser = (brushType == Brushes::BrushType::Eraser);
-  const bool isOptBorder = (brushType == Brushes::BrushType::OptionalBorder);
+  const bool isEraser = (brushType == ::MapEditor::Brushes::BrushType::Eraser);
+  const bool isOptBorder =
+      (brushType == ::MapEditor::Brushes::BrushType::OptionalBorder);
   uint32_t zoneColor = 0u;
   if (isOptBorder && !isEraseMode) {
     zoneColor = kOptionalBorderColor;
@@ -347,8 +359,10 @@ AutoborderPreviewFootprintCache::buildPlacementPositions(
   }
 
   const auto offsets = brushSettings_->getCachedOffsets();
-  if (brush_->getType() == Brushes::BrushType::Wall && offsets.size() > 1u) {
-    return Brushes::computeOuterBoundary8FromOffsets(anchor, offsets);
+  if (brush_->getType() == ::MapEditor::Brushes::BrushType::Wall &&
+      offsets.size() > 1u) {
+    return ::MapEditor::Brushes::computeOuterBoundary8FromOffsets(anchor,
+                                                                   offsets);
   }
 
   positions.reserve(offsets.size());
@@ -384,9 +398,10 @@ AutoborderPreviewFootprintCache::resolvePlacementPositions(
       request.frameCtx->has_viewport && !request.borderArtActive &&
       !request.floorBelowActive) {
     const int32_t margin =
-        (brush_ && (brush_->getType() == Brushes::BrushType::Carpet ||
-                    brush_->getType() == Brushes::BrushType::Border ||
-                    brush_->getType() == Brushes::BrushType::Eraser))
+        (brush_ &&
+         (brush_->getType() == ::MapEditor::Brushes::BrushType::Carpet ||
+          brush_->getType() == ::MapEditor::Brushes::BrushType::Border ||
+          brush_->getType() == ::MapEditor::Brushes::BrushType::Eraser))
             ? 4
             : 2;
     const int32_t minX = request.frameCtx->viewport_bounds.min_x - margin;
@@ -408,7 +423,8 @@ std::vector<Domain::Position>
 AutoborderPreviewFootprintCache::buildSortedFootprintPositions(
     const Domain::ChunkedMap &map,
     std::span<const Domain::Position> positions,
-    const Brushes::GroundBrush *groundBrush, bool borderArtErase) {
+    const ::MapEditor::Brushes::GroundBrush *groundBrush,
+    bool borderArtErase) {
   std::vector<Domain::Position> sorted;
   if (borderArtErase) {
     const bool full4x4 = groundBrush != nullptr &&

@@ -20,7 +20,7 @@
 namespace MapEditor::UI {
 namespace {
 
-constexpr const char *kPopupTitle = "Edit House###EditHouseDialog";
+constexpr const char *kEditHousePopupTitle = "Edit House###EditHouseDialog";
 
 } // namespace
 
@@ -304,7 +304,7 @@ EditHouseResult EditHouseDialog::render(
   constexpr ImGuiWindowFlags kFlags = Utils::kWorkDialogWindowFlags |
                                       ImGuiWindowFlags_AlwaysAutoResize |
                                       ImGuiWindowFlags_NoResize;
-  if (ImGui::Begin(kPopupTitle, nullptr, kFlags)) {
+  if (ImGui::Begin(kEditHousePopupTitle, nullptr, kFlags)) {
     if (!map || !map->getHouse(originalId_)) {
       isOpen_ = false;
       escape_guard_.reset();

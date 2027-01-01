@@ -57,7 +57,7 @@ using namespace TileBrushMatchers;
   return true;
 }
 
-[[nodiscard]] size_t appendUnique(std::vector<ResolvedBrushSelection> &out,
+[[nodiscard]] size_t appendUniqueCandidate(std::vector<ResolvedBrushSelection> &out,
                                   std::optional<ResolvedBrushSelection> candidate) {
   if (!candidate.has_value() || !candidate->isValid()) {
     return out.size();
@@ -78,7 +78,7 @@ using namespace TileBrushMatchers;
 }
 
 [[nodiscard]] const Domain::ItemType *
-resolveItemType(const Domain::Item *item,
+resolveCandidateItemType(const Domain::Item *item,
                 const Domain::IClientDataProvider *clientData) noexcept {
   if (!item) {
     return nullptr;
@@ -112,7 +112,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
   // Bucket 3 (visual topmost): OnTop items, reverse order
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     const auto *item = it->get();
-    const auto *type = resolveItemType(item, clientData);
+    const auto *type = resolveCandidateItemType(item, clientData);
     if (item && type && type->isOnTop()) {
       ordered.push_back(item);
     }
@@ -120,7 +120,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
   // Bucket 2 (visual middle): Common items, reverse order
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     const auto *item = it->get();
-    const auto *type = resolveItemType(item, clientData);
+    const auto *type = resolveCandidateItemType(item, clientData);
     if (item && (!type || (!type->isOnTop() && !type->isOnBottom()))) {
       ordered.push_back(item);
     }
@@ -128,7 +128,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
   // Bucket 1 (visual bottom above ground): OnBottom (non-OnTop), reverse order
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     const auto *item = it->get();
-    const auto *type = resolveItemType(item, clientData);
+    const auto *type = resolveCandidateItemType(item, clientData);
     if (item && type && type->isOnBottom() && !type->isOnTop()) {
       ordered.push_back(item);
     }
@@ -363,7 +363,7 @@ void emitDoorItemCandidates(const ItemBrushCandidateContext &ctx,
                                             bool isPreferred) {
   return [&result, &primaryIdx,
           isPreferred](std::optional<ResolvedBrushSelection> sel) {
-    const size_t idx = appendUnique(result.candidates, sel);
+    const size_t idx = appendUniqueCandidate(result.candidates, sel);
     recordPreferredPrimary(result, primaryIdx, idx, isPreferred, sel);
   };
 }
@@ -378,7 +378,7 @@ void collectRawCandidates(const BrushRegistry *registry,
       return;
     }
     auto sel = makeRawItemBrushSelection(*item);
-    const size_t idx = appendUnique(result.candidates, sel);
+    const size_t idx = appendUniqueCandidate(result.candidates, sel);
     recordPreferredPrimary(result, primaryIdx, idx, item == preferredItem, sel);
   };
 
@@ -415,7 +415,7 @@ void collectGroundCandidates(const BrushRegistry *registry,
                                  item == preferredItem));
   }
   if (auto tileGroundSel = selectGroundBrush(registry, tile)) {
-    const size_t idx = appendUnique(result.candidates, tileGroundSel);
+    const size_t idx = appendUniqueCandidate(result.candidates, tileGroundSel);
     tileGroundPrimaryIdx = idx;
     if (preferredItem == tileGround) {
       preferredPrimaryIdx = idx;
@@ -600,7 +600,7 @@ void collectHouseExitCandidates(const BrushTileResolver::Context &ctx,
     if (houseId == 0) {
       continue;
     }
-    (void)appendUnique(result.candidates,
+    (void)appendUniqueCandidate(result.candidates,
                        ResolvedBrushSelection{
                            .brush = exitBrush,
                            .mode = BrushPickMode::HouseExit,
@@ -633,7 +633,7 @@ void collectItemBrushCandidates(const ItemBrushCandidateContext &ctx,
                                 BrushPickMode mode,
                                 std::vector<ResolvedBrushSelection> &out) {
   auto emit = [&out](std::optional<ResolvedBrushSelection> sel) {
-    (void)appendUnique(out, std::move(sel));
+    (void)appendUniqueCandidate(out, std::move(sel));
   };
 
   if (mode == BrushPickMode::Raw) {
@@ -706,13 +706,13 @@ collectBrushCandidatesFromTile(const BrushTileResolver::Context &ctx,
       if (sel->houseId.has_value() && *sel->houseId != 0) {
         sel->displayName = formatHouseLabel(ctx.map, *sel->houseId);
       }
-      (void)appendUnique(result.candidates, std::move(sel));
+      (void)appendUniqueCandidate(result.candidates, std::move(sel));
     }
     return result;
   default:
     if (auto sel = BrushTileResolver::resolveBrushFromTile(ctx, tile, mode,
                                                            preferredItem)) {
-      (void)appendUnique(result.candidates, std::move(sel));
+      (void)appendUniqueCandidate(result.candidates, std::move(sel));
     }
     return result;
   }
