@@ -137,7 +137,7 @@ inline void verifyDoorPreviewAndPrecedence(
   ItemType doorItem;
   doorItem.server_id = kDoorServerId;
   doorItem.client_id = 1632;
-  clientData.setItems({doorItem});
+  clientData.getMutableItemDefinitionStore().upsertItem(std::move(doorItem));
 
   auto wallBrush =
       std::make_unique<WallBrush>("Test Door Wall", 1025, registry);
