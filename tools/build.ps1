@@ -49,10 +49,25 @@ if (-not $env:CCACHE_DIR) {
 }
 $env:CCACHE_BASEDIR = Split-Path $RepoRoot -Parent
 $env:CCACHE_NOHASHDIR = "1"
-$env:CCACHE_DEPEND = "1"
 $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
 $env:CCACHE_COMPILERCHECK = "content"
-Remove-Item Env:CCACHE_DISABLE -ErrorAction SilentlyContinue
+$rulesNinja = Join-Path $BuildPath "CMakeFiles\rules.ninja"
+$msvcDepPrefix = $null
+if (Test-Path $rulesNinja) {
+    foreach ($line in Get-Content -LiteralPath $rulesNinja -TotalCount 40) {
+        if ($line -match '^\s*msvc_deps_prefix\s*=\s*(.+?)\s*$') {
+            $msvcDepPrefix = $Matches[1].Trim()
+            break
+        }
+    }
+}
+if ($msvcDepPrefix) {
+    $env:CCACHE_MSVC_DEP_PREFIX = $msvcDepPrefix
+    $env:CCACHE_DEPEND = "1"
+} else {
+    Remove-Item Env:CCACHE_MSVC_DEP_PREFIX -ErrorAction SilentlyContinue
+    Remove-Item Env:CCACHE_DEPEND -ErrorAction SilentlyContinue
+}
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) {

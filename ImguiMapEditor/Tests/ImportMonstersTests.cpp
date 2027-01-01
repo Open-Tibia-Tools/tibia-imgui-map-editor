@@ -542,7 +542,7 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
             "P2-3: commitDefinitionImport must forward warnings to IFeedbackSink::postWarnings");
     feedback.resolveFrontWarnings();
 
-    // 2. Spawn XML with radius=0 & spawntime<10 emits parse warnings
+    // 2. Spawn XML with radius=0 emits parse warning; spawntime<10 silently normalizes to 10s
     const auto spawn_xml = writeTempFile(
         dir, "spawns_with_warn.xml",
         R"xml(<?xml version="1.0"?><spawns>
@@ -565,6 +565,18 @@ void testRestampCoLocatedNpcWarningsAndDialogReset(
                     Services::UserFeedback::ModalKind::Warnings &&
                 spawn_warn_modal->title == "Import Spawns Warnings",
             "P2-3: commitSpawnImport must forward parsed.warnings to IFeedbackSink::postWarnings");
+    require(std::ranges::none_of(
+                spawn_warn_modal->details,
+                [](const std::string &w) {
+                  return w.find("spawntime") != std::string::npos;
+                }),
+            "Normalizing spawntime < 10s must not emit a warning in Import Spawns Warnings");
+    const Domain::Tile *rat_tile =
+        tabs.getActiveSession()->getMap()->getTile({10, 10, 7});
+    require(rat_tile && rat_tile->getMonster() &&
+                rat_tile->getMonster()->spawn_time ==
+                    Config::Spawn::MIN_SPAWN_TIME,
+            "Imported Rat spawntime=2 must silently normalize to MIN_SPAWN_TIME (10s)");
     feedback.resolveFrontWarnings();
   }
 

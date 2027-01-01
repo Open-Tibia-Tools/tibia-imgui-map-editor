@@ -308,7 +308,7 @@ void testLargeRadiusAndProperties(const Domain::ItemType *ground) {
   {
     std::ofstream out(normXml, std::ios::binary | std::ios::trunc);
     out << "<npcs><npc centerx=\"10\" centery=\"10\" centerz=\"6\" radius=\"-1\">"
-        << "<npc name=\"Oracle\" x=\"440\" y=\"0\" z=\"6\" spawntime=\"5\" />"
+        << "<npc name=\"Oracle\" x=\"440\" y=\"0\" z=\"6\" spawntime=\"5\" direction=\"99\" />"
         << "<npc name=\"BadOffset\" x=\"-2147483648\" y=\"0\" z=\"6\" spawntime=\"60\" />"
         << "</npc></npcs>\n";
   }
@@ -320,11 +320,20 @@ void testLargeRadiusAndProperties(const Domain::ItemType *ground) {
   const auto *wideSpawn = map.getTile(wideNpcCenter)->getSpawn();
   require(wideSpawn && wideSpawn->isNpcOnly() && wideSpawn->npc_radius == 440,
           "radius=-1 on XML load must normalize to exact finite covering radius 440 (ignoring INT32_MIN invalid child)");
+  const auto *oracle = map.getTile(veryFarNpc)->getNpc();
+  require(oracle && oracle->spawn_time == Config::Spawn::MIN_SPAWN_TIME,
+          "Oracle spawntime=5 must silently normalize to MIN_SPAWN_TIME (10s) on load");
+  require(std::ranges::none_of(
+              normRes.warnings,
+              [](const std::string &w) {
+                return w.find("spawntime 5s") != std::string::npos;
+              }),
+          "Normalizing spawntime 5s -> 10s must not emit a warning");
   // Regression for use-after-move in parseCreatureEntry: warning must include 'Oracle', not ''
   const bool hasNamedWarning = std::ranges::any_of(normRes.warnings, [](const std::string &w) {
-    return w.find("'Oracle'") != std::string::npos && w.find("spawntime 5s") != std::string::npos;
+    return w.find("'Oracle'") != std::string::npos && w.find("invalid direction") != std::string::npos;
   });
-  require(hasNamedWarning, "Low spawntime warning must include creature name 'Oracle' (not empty string)");
+  require(hasNamedWarning, "Invalid direction warning must include creature name 'Oracle' (not empty string)");
 
   // SpawnQueries finds dist=100 & dist=440 finite spawns without artificial 30 cap
   require(Domain::hasCoveringSpawn(map, farMon, Config::Spawn::MAX_RADIUS, false),

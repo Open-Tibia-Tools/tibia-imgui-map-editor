@@ -1,6 +1,7 @@
 #include "OtbmWriterInternal.h"
 #include "OtbmWriter.h"
 #include "OtbmItemAttrCodec.h"
+#include "OtbmTileAreaWriter.h"
 #include "IO/NodeFileWriter.h"
 #include "IO/SidecarPathUtils.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
@@ -10,18 +11,16 @@
 #include "Domain/Tile.h"
 #include <algorithm>
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace MapEditor::IO {
 using OtbmWriterDetail::ConversionContext;
 using OtbmWriterDetail::emitSummaryWarnings;
 using OtbmWriterDetail::isValidOtbmPosition;
-using OtbmWriterDetail::writeTile;
+using OtbmWriterDetail::writeTileAreas;
 
 namespace {
 
@@ -229,161 +228,6 @@ void writeMapDataHeaderAttrs(
     }
 }
 
-void writeTileAreas(
-    NodeFileWriteHandle& writer,
-    const Domain::ChunkedMap& map,
-    OtbmVersion version,
-    ConversionContext& ctx,
-    OtbmWriteResult& result,
-    const OtbmWriteOptions& options,
-    const OtbmWriteProgressCallback& progress
-) {
-    if (progress) {
-        progress(10, "Writing tile areas...");
-    }
-
-    std::map<std::tuple<int, int, int>, std::vector<const Domain::Chunk*>> area_chunks;
-    map.forEachChunk([&](const Domain::Chunk* chunk, int16_t z) {
-        if (!chunk || chunk->isEmpty()) {
-            return;
-        }
-        const int area_x = chunk->world_x >> 8;
-        const int area_y = chunk->world_y >> 8;
-        area_chunks[std::make_tuple(area_x, area_y, static_cast<int>(z))].push_back(chunk);
-    });
-
-    // Also include zone-only positions where no Domain::Tile exists yet.
-    std::map<std::tuple<int, int, int>, std::vector<Domain::Position>> zone_only_areas;
-    if (ctx.zone_store && !ctx.zone_store->empty()) {
-        std::vector<Domain::Position> occupied;
-        ctx.zone_store->collectOccupiedPositions(occupied);
-        for (const Domain::Position& zpos : occupied) {
-            if (map.getTile(zpos) != nullptr) {
-                continue;
-            }
-            const auto key = std::make_tuple(zpos.x >> 8, zpos.y >> 8, static_cast<int>(zpos.z));
-            zone_only_areas[key].push_back(zpos);
-            (void)area_chunks[key];
-        }
-    }
-
-    const size_t total_areas = area_chunks.size();
-    size_t current_area = 0;
-
-    for (const auto& [key, chunks] : area_chunks) {
-        if (isCancelled(options)) {
-            result.error = "Cancelled";
-            return;
-        }
-        if (!writer.isOk()) {
-            return;
-        }
-
-        const auto [area_x, area_y, area_z] = key;
-        if (area_x < 0 || area_x > 255 || area_y < 0 || area_y > 255 ||
-            area_z < 0 || area_z > 15) {
-            for (const auto* chunk : chunks) {
-                chunk->forEachTile([&ctx](const Domain::Tile* tile) {
-                    if (!tile) {
-                        return;
-                    }
-                    const bool has_zone =
-                        ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition());
-                    if (tile->hasOtbmContent() || has_zone) {
-                        ctx.skipped_out_of_range_tiles++;
-                    } else if (tile->hasSerializableContent()) {
-                        ctx.diagnostics.skipped_spawn_only_tiles++;
-                    }
-                });
-            }
-            if (const auto zit = zone_only_areas.find(key); zit != zone_only_areas.end()) {
-                ctx.skipped_out_of_range_tiles += zit->second.size();
-            }
-            current_area++;
-            continue;
-        }
-
-        std::vector<const Domain::Chunk*> sorted_chunks = chunks;
-        std::sort(sorted_chunks.begin(), sorted_chunks.end(),
-            [](const Domain::Chunk* a, const Domain::Chunk* b) {
-                return std::tie(a->world_y, a->world_x) < std::tie(b->world_y, b->world_x);
-            });
-
-        bool area_opened = false;
-        auto ensureAreaOpened = [&]() {
-            if (!area_opened) {
-                writer.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
-                writer.writeU16(static_cast<uint16_t>(area_x * 256));
-                writer.writeU16(static_cast<uint16_t>(area_y * 256));
-                writer.writeU8(static_cast<uint8_t>(area_z));
-                area_opened = true;
-            }
-        };
-
-        for (const auto* chunk : sorted_chunks) {
-            if (isCancelled(options)) {
-                if (area_opened) {
-                    writer.endNode();
-                }
-                result.error = "Cancelled";
-                return;
-            }
-            chunk->forEachTile([&](const Domain::Tile* tile) {
-                if (!tile) {
-                    return;
-                }
-                const bool has_zone =
-                    ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition());
-                if (!tile->hasOtbmContent() && !has_zone) {
-                    if (tile->hasSerializableContent()) {
-                        ctx.diagnostics.skipped_spawn_only_tiles++;
-                    }
-                    return;
-                }
-                if (!isValidOtbmPosition(tile->getPosition())) {
-                    ctx.skipped_out_of_range_tiles++;
-                    return;
-                }
-                ensureAreaOpened();
-                if (writeTile(writer, tile->getPosition(), *tile, result.items_written,
-                              version, ctx)) {
-                    result.tiles_written++;
-                }
-            });
-        }
-
-        if (const auto zit = zone_only_areas.find(key); zit != zone_only_areas.end()) {
-            auto sorted_zpos = zit->second;
-            std::sort(sorted_zpos.begin(), sorted_zpos.end(),
-                      [](const Domain::Position& a, const Domain::Position& b) {
-                          return std::tie(a.y, a.x) < std::tie(b.y, b.x);
-                      });
-            for (const Domain::Position& zpos : sorted_zpos) {
-                if (!isValidOtbmPosition(zpos)) {
-                    ctx.skipped_out_of_range_tiles++;
-                    continue;
-                }
-                ensureAreaOpened();
-                const Domain::Tile empty_tile(zpos);
-                if (writeTile(writer, zpos, empty_tile, result.items_written,
-                              version, ctx)) {
-                    result.tiles_written++;
-                }
-            }
-        }
-
-        if (area_opened) {
-            writer.endNode();
-        }
-
-        current_area++;
-        if (progress && total_areas > 0) {
-            const int percent = 10 + static_cast<int>(80.0 * current_area / total_areas);
-            progress(percent, "Writing tiles...");
-        }
-    }
-}
-
 void writeTownsNode(
     NodeFileWriteHandle& writer,
     const Domain::ChunkedMap& map,
@@ -561,6 +405,7 @@ OtbmWriteResult OtbmWriter::write(
         if (map.getZoneStore() &&
             map.getZoneStore()->systemId() == target_zone_id) {
             ctx.zone_store = map.getZoneStore();
+            ctx.has_any_zones = !ctx.zone_store->empty();
         }
     }
 
@@ -587,16 +432,20 @@ OtbmWriteResult OtbmWriter::write(
     }
 
     writeMapTree(writer, logical_path, map, version, ctx, waypoint_target, result, options, progress);
+    if (result.error == "Cancelled") {
+        writer.abort();
+        result.items_converted = ctx.items_converted;
+        result.items_skipped = ctx.items_skipped;
+        result.diagnostics = ctx.diagnostics;
+        result.success = false;
+        return result;
+    }
     writer.close();
 
     result.items_converted = ctx.items_converted;
     result.items_skipped = ctx.items_skipped;
     result.diagnostics = ctx.diagnostics;
 
-    if (result.error == "Cancelled") {
-        result.success = false;
-        return result;
-    }
     if (!writer.isOk()) {
         result.success = false;
         result.error = writer.getError().empty() ? "Write error occurred" : writer.getError();

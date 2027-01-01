@@ -111,7 +111,6 @@ if ($ccachePath) {
     $worktreeBase = Split-Path $RepoRoot -Parent
     $env:CCACHE_BASEDIR = $worktreeBase
     $env:CCACHE_NOHASHDIR = "1"
-    $env:CCACHE_DEPEND = "1"
     $env:CCACHE_SLOPPINESS = "pch_defines,time_macros,include_file_mtime,include_file_ctime"
     $env:CCACHE_COMPILERCHECK = "content"
     Write-Host "ccache: $ccachePath (CCACHE_DIR=$env:CCACHE_DIR, CCACHE_BASEDIR=$env:CCACHE_BASEDIR)"
@@ -212,6 +211,25 @@ if (Test-Path $ccJsonSrc) {
 }
 
 if ($BuildCore -and -not $ConfigureOnly) {
+    if ($ccachePath) {
+        $rulesNinja = Join-Path $BuildPath "CMakeFiles\rules.ninja"
+        $msvcDepPrefix = $null
+        if (Test-Path $rulesNinja) {
+            foreach ($line in Get-Content -LiteralPath $rulesNinja -TotalCount 40) {
+                if ($line -match '^\s*msvc_deps_prefix\s*=\s*(.+?)\s*$') {
+                    $msvcDepPrefix = $Matches[1].Trim()
+                    break
+                }
+            }
+        }
+        if ($msvcDepPrefix) {
+            $env:CCACHE_MSVC_DEP_PREFIX = $msvcDepPrefix
+            $env:CCACHE_DEPEND = "1"
+        } else {
+            Remove-Item Env:CCACHE_MSVC_DEP_PREFIX -ErrorAction SilentlyContinue
+            Remove-Item Env:CCACHE_DEPEND -ErrorAction SilentlyContinue
+        }
+    }
     $jobs = if ($env:TME_BUILD_JOBS -and ($env:TME_BUILD_JOBS -as [int]) -gt 0 -and -not $PSBoundParameters.ContainsKey("MaxParallelJobs")) {
         [int]$env:TME_BUILD_JOBS
     } else {

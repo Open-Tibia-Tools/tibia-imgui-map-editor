@@ -108,7 +108,6 @@ if defined CCACHE_EXE (
     if not defined CCACHE_DIR set "CCACHE_DIR=%LOCALAPPDATA%\tme-cache\ccache"
     for %%D in ("%PROJECT_ROOT%\..") do set "CCACHE_BASEDIR=%%~fD"
     set "CCACHE_NOHASHDIR=1"
-    set "CCACHE_DEPEND=1"
     set "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
     set "CCACHE_COMPILERCHECK=content"
     set "CMAKE_CACHE_ARGS=-DCMAKE_CXX_COMPILER_LAUNCHER="!CCACHE_FWD!" -DCMAKE_C_COMPILER_LAUNCHER="!CCACHE_FWD!" -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
@@ -169,6 +168,16 @@ if !CFG_ERR! neq 0 (
 echo OK - Configuration complete.
 
 echo [5/6] Building TibiaMapEditor...
+if defined CCACHE_EXE (
+    set "CCACHE_MSVC_DEP_PREFIX="
+    set "CCACHE_DEPEND="
+    if exist "%BUILD_DIR%\CMakeFiles\rules.ninja" (
+        for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "$p = Get-Content -LiteralPath '%BUILD_DIR%\CMakeFiles\rules.ninja' -TotalCount 40 | ForEach-Object { if ($_ -match '^\s*msvc_deps_prefix\s*=\s*(.+?)\s*$') { $Matches[1].Trim() } } | Select-Object -First 1; if ($p) { Write-Output $p }"`) do (
+            set "CCACHE_MSVC_DEP_PREFIX=%%p"
+            set "CCACHE_DEPEND=1"
+        )
+    )
+)
 tasklist /FI "IMAGENAME eq TibiaMapEditor.exe" 2>nul | find /I "TibiaMapEditor.exe" >nul
 if !ERRORLEVEL! equ 0 (
     echo ERROR: TibiaMapEditor.exe is currently running. Close it before running build_ninja.bat,

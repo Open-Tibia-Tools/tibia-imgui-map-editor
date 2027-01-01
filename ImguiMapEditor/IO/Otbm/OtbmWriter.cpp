@@ -17,6 +17,7 @@ void writeTileFlags(
     const Domain::Position& pos,
     const Domain::Tile& tile,
     bool strict_tile_mode,
+    bool has_zone_data,
     ConversionContext& ctx,
     bool& out_omitted_disallowed_zone
 ) {
@@ -39,7 +40,7 @@ void writeTileFlags(
     }
 
     bool write_zone_flag_bytes = false;
-    if (ctx.active_zone_codec && ctx.zone_store) {
+    if (has_zone_data && ctx.active_zone_codec && ctx.zone_store) {
         const uint32_t zmask =
             ctx.active_zone_codec->tileFlagMaskFor(pos, *ctx.zone_store);
         if (zmask != 0u) {
@@ -257,9 +258,9 @@ bool writeTile(
     const Domain::Tile& tile,
     size_t& items_written,
     OtbmVersion version,
-    ConversionContext& ctx
+    ConversionContext& ctx,
+    bool has_zone_data
 ) {
-    const bool has_zone_data = ctx.zone_store && ctx.zone_store->hasDataAt(pos);
     if (!tile.hasOtbmContent() && !has_zone_data) {
         if (tile.hasSerializableContent()) {
             ctx.diagnostics.skipped_spawn_only_tiles++;
@@ -293,7 +294,8 @@ bool writeTile(
     }
 
     bool omitted_disallowed_zone = false;
-    writeTileFlags(writer, pos, tile, strict_tile_mode, ctx, omitted_disallowed_zone);
+    writeTileFlags(writer, pos, tile, strict_tile_mode, has_zone_data, ctx,
+                   omitted_disallowed_zone);
 
     bool defer_ground_node = false;
     size_t inline_prefix_count = 0;
@@ -305,9 +307,9 @@ bool writeTile(
                                  items_written, ctx);
 
     // Pluggable zone tile child node (e.g. Canary TileZone node 19)
-    if (ctx.active_zone_codec && ctx.zone_store) {
+    if (has_zone_data && ctx.active_zone_codec && ctx.zone_store) {
         if (!ctx.active_zone_codec->isAllowedBy(ctx.rules)) {
-            if (!omitted_disallowed_zone && ctx.zone_store->hasDataAt(pos)) {
+            if (!omitted_disallowed_zone) {
                 ctx.diagnostics.omitted_disallowed_zone_tiles++;
             }
         } else {

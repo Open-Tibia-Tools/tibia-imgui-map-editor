@@ -12,6 +12,7 @@
 #include "IO/Compression/GzipCodec.h"
 #include "IO/HouseXmlReader.h"
 #include "IO/HouseXmlWriter.h"
+#include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmIdConverter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmWriter.h"
@@ -22,9 +23,12 @@
 #include "IO/ZonesXmlWriter.h"
 #include "Services/ItemDefinitionResolver.h"
 #include "Services/Map/MapSavingService.h"
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -382,6 +386,198 @@ void testItemDefinitionResolverProtobuf() {
             "Protobuf resolver should map has_charges to ItemFlag::ClientCharges");
 }
 
+uint32_t independentCrc32(const std::vector<uint8_t>& bytes) noexcept {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (uint8_t b : bytes) {
+        crc ^= b;
+        for (int k = 0; k < 8; ++k) {
+            const uint32_t mask = static_cast<uint32_t>(-(static_cast<int32_t>(crc & 1u)));
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+    return ~crc;
+}
+
+std::vector<uint8_t> readBinaryFile(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    require(in.good(), "Failed to read binary file: " + p.string());
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),
+                                std::istreambuf_iterator<char>());
+}
+
+uint32_t readLeU32(const std::vector<uint8_t>& data, size_t offset) {
+    return static_cast<uint32_t>(data[offset]) |
+           (static_cast<uint32_t>(data[offset + 1]) << 8) |
+           (static_cast<uint32_t>(data[offset + 2]) << 16) |
+           (static_cast<uint32_t>(data[offset + 3]) << 24);
+}
+
+void testParallelGzipAndTileAreaParity(const fs::path& rootDir,
+                                       const ItemDefinitionStore& store) {
+    // 1. Multi-block (> 5 MiB) NodeFileWriteHandle single-member RFC 1952 GZIP
+    // with escape bytes (0xFD, 0xFE, 0xFF) spanning 3 x 2 MiB blocks.
+    const fs::path rawNode = rootDir / "multi_block_raw.otbm";
+    const fs::path gzNode = rootDir / "multi_block_gz.otbm";
+    {
+        NodeFileWriteHandle wrPlain(rawNode, "OTBM", false);
+        NodeFileWriteHandle wrGz(gzNode, "OTBM", true);
+        require(wrPlain.isOk() && wrGz.isOk(), "Failed opening multi-block writers");
+        std::vector<uint8_t> payload(520u * 1024u);
+        for (size_t i = 0; i < payload.size(); ++i) {
+            payload[i] = static_cast<uint8_t>((i * 131u + 17u) & 0xFFu);
+        }
+        payload[100] = NODE_ESCAPE;
+        payload[101] = NODE_START;
+        payload[102] = NODE_END;
+        for (int b = 0; b < 11; ++b) {
+            wrPlain.startNode(4);
+            wrPlain.writeRAW(payload.data(), payload.size());
+            wrPlain.endNode();
+            wrGz.startNode(4);
+            wrGz.writeRAW(payload.data(), payload.size());
+            wrGz.endNode();
+        }
+        wrPlain.close();
+        wrGz.close();
+        require(wrPlain.isOk() && wrGz.isOk(), "Multi-block writer close failed");
+    }
+
+    const auto plainBytes = readBinaryFile(rawNode);
+    const auto gzBytes = readBinaryFile(gzNode);
+    require(plainBytes.size() > 5u * 1024u * 1024u,
+            "Multi-block GZIP payload must exceed 5 MiB");
+    require(gzBytes.size() >= 18u && gzBytes[0] == 0x1Fu && gzBytes[1] == 0x8Bu &&
+                gzBytes[2] == 0x08u && gzBytes[3] == 0x00u,
+            "Parallel GZIP output must start with RFC 1952 header 1F 8B 08 00");
+    const uint32_t expectedCrc = independentCrc32(plainBytes);
+    const uint32_t trailerCrc = readLeU32(gzBytes, gzBytes.size() - 8u);
+    const uint32_t trailerSize = readLeU32(gzBytes, gzBytes.size() - 4u);
+    require(trailerCrc == expectedCrc,
+            "Parallel single-member GZIP CRC32 trailer mismatch");
+    require(trailerSize == static_cast<uint32_t>(plainBytes.size() & 0xFFFFFFFFu),
+            "Parallel single-member GZIP ISIZE trailer mismatch");
+
+    std::vector<uint8_t> inflated;
+    std::string gzErr;
+    require(GzipCodec::decompressFile(gzNode, inflated, gzErr),
+            "GzipCodec::decompressFile failed on parallel GZIP: " + gzErr);
+    require(inflated == plainBytes,
+            "Parallel GZIP decompressed stream does not match uncompressed bytes");
+
+    // 2. Parallel OTBM_TILE_AREA writer (>= 24 areas) + zones + byte-exactness + cancel
+    ChunkedMap map;
+    map.createNew(8192, 4096, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4,
+                  "Parallel tile areas");
+    {
+        auto prof = map.getFormatProfile();
+        prof.compress_gzip = true;
+        map.setFormatProfile(prof);
+    }
+    map.setZoneFile("areas-zones.xml");
+    auto* zs = map.getCanaryZoneStore();
+    for (int ax = 0; ax < 6; ++ax) {
+        for (int ay = 0; ay < 4; ++ay) {
+            const Position p{ax * 256 + 10, ay * 256 + 12, 7};
+            auto* t = map.getOrCreateTile(p);
+            auto g = std::make_unique<Item>(100);
+            g->setType(store.getItemTypeByServerId(100));
+            t->setGround(std::move(g));
+            if ((ax + ay) % 3 == 0 && zs) {
+                zs->addZoneId(p, static_cast<uint16_t>(ax * 10 + ay + 1));
+            }
+        }
+    }
+
+    const fs::path areaPlain = rootDir / "areas_plain.otbm";
+    const fs::path areaGz = rootDir / "areas_gz.otbm";
+    OtbmWriteOptions plainOpts;
+    plainOpts.compress_gzip = false;
+    OtbmWriteOptions gzOpts;
+    gzOpts.compress_gzip = true;
+    const auto rp = OtbmWriter::write(areaPlain, map, OtbmVersion::V5, &store,
+                                      OtbmConversionMode::None,
+                                      OtbmWriteTarget::Otbm, nullptr, plainOpts);
+    const auto rg = OtbmWriter::write(areaGz, map, OtbmVersion::V5, &store,
+                                      OtbmConversionMode::None,
+                                      OtbmWriteTarget::Otbm, nullptr, gzOpts);
+    require(rp.success && rg.success && rp.tiles_written == 24u &&
+                rg.tiles_written == 24u,
+            "Parallel TileArea write failed");
+    std::vector<uint8_t> areaInflated;
+    require(GzipCodec::decompressFile(areaGz, areaInflated, gzErr) &&
+                areaInflated == readBinaryFile(areaPlain),
+            "Parallel TileArea GZIP output must match uncompressed output byte-for-byte");
+
+    // Cooperative cancel mid-write on multi-TileArea GZIP
+    std::atomic<int> progress_calls{0};
+    OtbmWriteOptions cancelOpts;
+    cancelOpts.compress_gzip = true;
+    cancelOpts.is_cancelled = [&]() {
+        return progress_calls.load(std::memory_order_relaxed) >= 1;
+    };
+    const auto rc = OtbmWriter::write(
+        rootDir / "areas_cancel.otbm", map, OtbmVersion::V5, &store,
+        OtbmConversionMode::None, OtbmWriteTarget::Otbm,
+        [&](int pct, const std::string&) {
+            if (pct >= 15) {
+                progress_calls.fetch_add(1, std::memory_order_relaxed);
+            }
+        },
+        cancelOpts);
+    require(!rc.success && rc.error == "Cancelled",
+            "Cooperative cancel during parallel TileArea write must return Cancelled");
+}
+
+void testSpatialSpawnClaimAndLargeRadius(const fs::path& rootDir) {
+    ChunkedMap map;
+    map.createNew(1024, 1024, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4);
+    const auto rules = resolveFormatRules(map.getFormatProfile(), nullptr, 4, 4);
+
+    // Two overlapping monster spawns: (100,100,7) precedes (102,100,7) in Position::operator<.
+    // Shared monster at (101,100,7) must be claimed by (100,100,7).
+    // Co-located Monster + NPC at (101,100,7) must emit to their respective split files.
+    auto putCreatureTile = [&](Position p) -> Tile* {
+        auto* t = map.getOrCreateTile(p);
+        t->setGround(std::make_unique<Item>(100));
+        return t;
+    };
+    putCreatureTile({100, 100, 7})->setSpawn(std::make_unique<Spawn>(Position{100, 100, 7}, 2, SpawnKind::Monster | SpawnKind::Npc));
+    putCreatureTile({102, 100, 7})->setSpawn(std::make_unique<Spawn>(Position{102, 100, 7}, 2, SpawnKind::Monster));
+    Tile* shared = putCreatureTile({101, 100, 7});
+    shared->setMonster(std::make_unique<Creature>("Orc", 60, 0, false));
+    shared->setNpc(std::make_unique<Creature>("Guide", 60, 2, true));
+    putCreatureTile({100, 101, 7})->setMonster(std::make_unique<Creature>("Rat", 60, 0, false));
+    putCreatureTile({103, 100, 7})->setMonster(std::make_unique<Creature>("Wolf", 60, 0, false));
+
+    // Large radius (> 256 chunk bounding box) triggers sorted floor fallback path.
+    putCreatureTile({500, 500, 7})->setSpawn(std::make_unique<Spawn>(Position{500, 500, 7}, 400, SpawnKind::Monster));
+    putCreatureTile({880, 500, 7})->setMonster(std::make_unique<Creature>("Dragon", 90, 1, false));
+
+    const fs::path monXml = rootDir / "spatial-monster.xml";
+    const fs::path npcXml = rootDir / "spatial-npc.xml";
+    const auto rm = SpawnXmlWriter::write(monXml, map, {.filter = SpawnKindFilter::MonstersOnly, .rules = rules});
+    const auto rn = SpawnXmlWriter::write(npcXml, map, {.filter = SpawnKindFilter::NpcsOnly, .rules = rules});
+    require(rm.success && rm.creatures_written == 4u && rn.success && rn.creatures_written == 1u,
+            "Spatial spawn writer creature counts mismatch");
+
+    const auto monTextBytes = readBinaryFile(monXml);
+    const std::string monText(monTextBytes.begin(), monTextBytes.end());
+    const auto s1 = monText.find("centerx=\"100\"");
+    const auto s2 = monText.find("centerx=\"102\"");
+    const auto s3 = monText.find("centerx=\"500\"");
+    require(s1 != std::string::npos && s2 != std::string::npos && s3 != std::string::npos &&
+                s1 < s2 && s2 < s3,
+            "Spawns must be emitted in Position::operator< order");
+    const auto ratPos = monText.find("name=\"Rat\"");
+    const auto orcPos = monText.find("name=\"Orc\"");
+    const auto wolfPos = monText.find("name=\"Wolf\"");
+    const auto dragonPos = monText.find("name=\"Dragon\"");
+    require(ratPos > s1 && ratPos < orcPos && orcPos < s2,
+            "First spawn must emit Rat (x=100) before shared Orc (x=101)");
+    require(wolfPos > s2 && wolfPos < s3 && dragonPos > s3,
+            "Second spawn must keep Wolf only; large-radius spawn must claim Dragon");
+}
+
 } // namespace
 
 #include "OtbmV5SpawnSchemaTests.h"
@@ -395,6 +591,8 @@ int main() {
         testOtbmIdConverterGzipV5(tmp.path, store);
         testHistoryUndoRedoV5(store);
         testItemDefinitionResolverProtobuf();
+        testParallelGzipAndTileAreaParity(tmp.path, store);
+        testSpatialSpawnClaimAndLargeRadius(tmp.path);
         testOtbm5SpawnKindAndCreatureAlternatives(tmp.path);
         std::cout << "OtbmV5GzipTests PASSED\n";
         return 0;
