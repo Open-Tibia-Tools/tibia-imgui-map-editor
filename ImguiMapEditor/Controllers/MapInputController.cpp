@@ -97,7 +97,7 @@ bool shouldPreserveContextSelection(
 
 MapInputController::MapInputController(
     Domain::SelectionSettings &settings,
-    Services::ClientDataService *client_data,
+    const Services::ClientDataService *client_data,
     std::unique_ptr<Core::IMapBrushFeedbackCoordinator> brush_feedback)
     : settings_(settings), client_data_(client_data),
       magic_wand_preview_cache_(std::make_unique<MagicWandPreviewCache>()),
@@ -109,7 +109,7 @@ MapInputController::~MapInputController() = default;
 
 void MapInputController::ensureCorrectStrategy(
     const Core::IMapDocumentView *document) {
-  auto *effective_client =
+  const auto *effective_client =
       client_data_ ? client_data_ : (document ? document->getClientData() : nullptr);
   const bool want_pixel_perfect =
       settings_.use_pixel_perfect && (effective_client != nullptr);
@@ -122,7 +122,7 @@ void MapInputController::ensureCorrectStrategy(
   }
 }
 
-void MapInputController::setClientDataService(Services::ClientDataService *client_data) {
+void MapInputController::setClientDataService(const Services::ClientDataService *client_data) {
   client_data_ = client_data;
   current_strategy_.reset();
   clearMagicWandPreview();

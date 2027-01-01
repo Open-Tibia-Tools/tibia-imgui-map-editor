@@ -79,12 +79,13 @@ public:
   void registerExternalBrush(IBrush *brush);
   void unregisterExternalBrush(IBrush *brush);
 
-  IBrush *getBrush(const std::string &name) const;
+  IBrush *getBrush(const std::string &name);
+  const IBrush *getBrush(const std::string &name) const;
   IBrush *getOrCreateRAWBrush(uint16_t itemId);
   IBrush *getOrCreatePlaceholderBrush(const std::string &name);
 
-  void setClientDataService(Domain::IClientDataProvider *clientData);
-  Domain::IClientDataProvider *getClientDataService() const {
+  void setClientDataService(const Domain::IClientDataProvider *clientData);
+  const Domain::IClientDataProvider *getClientDataService() const {
     return clientData_;
   }
 
@@ -99,22 +100,27 @@ public:
   void registerCreatureBinding(std::string_view creatureName, IBrush *brush,
                                bool isNpc);
   [[nodiscard]] IBrush *getBrushForCreature(std::string_view creatureName,
-                                            bool isNpc) const;
-  [[nodiscard]] IBrush *
+                                            bool isNpc);
+  [[nodiscard]] const IBrush *getBrushForCreature(std::string_view creatureName,
+                                                  bool isNpc) const;
+  [[nodiscard]] IBrush *getBrushForCreatureAny(std::string_view creatureName);
+  [[nodiscard]] const IBrush *
   getBrushForCreatureAny(std::string_view creatureName) const;
   IBrush *upsertCreatureBrush(std::string_view creatureName,
                               const Domain::Outfit &outfit, bool isNpc);
 
-  IBrush *getBrushForItem(uint16_t itemId) const;
-  std::vector<IBrush *> getBrushesForItem(uint16_t itemId) const;
+  IBrush *getBrushForItem(uint16_t itemId);
+  const IBrush *getBrushForItem(uint16_t itemId) const;
+  std::vector<IBrush *> getBrushesForItem(uint16_t itemId);
+  std::vector<const IBrush *> getBrushesForItem(uint16_t itemId) const;
   [[nodiscard]] std::span<IBrush *const>
+  getRegisteredBrushesForItem(uint16_t itemId) noexcept;
+  [[nodiscard]] std::span<const IBrush *const>
   getRegisteredBrushesForItem(uint16_t itemId) const noexcept;
 
   BrushId getBrushId(const IBrush *brush) const;
-  IBrush *getBrushById(BrushId brushId) const;
-  [[nodiscard]] IBrush *getMutableBrush(BrushId brushId) noexcept {
-    return getBrushById(brushId);
-  }
+  IBrush *getBrushById(BrushId brushId);
+  const IBrush *getBrushById(BrushId brushId) const;
 
   std::unique_ptr<Domain::Item>
   createItem(uint16_t itemId,
@@ -149,10 +155,17 @@ public:
   const BorderBlock *getBorderTemplate(uint32_t id) const {
     return border_metadata_.getTemplate(id);
   }
-  [[nodiscard]] BorderBrush *getBorderBrush(uint32_t borderId) const noexcept {
+  [[nodiscard]] BorderBrush *getBorderBrush(uint32_t borderId) noexcept {
+    return border_metadata_.getBorderBrush(borderId);
+  }
+  [[nodiscard]] const BorderBrush *
+  getBorderBrush(uint32_t borderId) const noexcept {
     return border_metadata_.getBorderBrush(borderId);
   }
   [[nodiscard]] std::vector<GroundBrush *>
+  getGroundBrushesUsingBorder(uint32_t borderId,
+                              uint16_t fallbackServerId = 0);
+  [[nodiscard]] std::vector<const GroundBrush *>
   getGroundBrushesUsingBorder(uint32_t borderId,
                               uint16_t fallbackServerId = 0) const;
   const BorderItemMetadata *getBorderItemMetadata(uint16_t itemId) const {
@@ -174,8 +187,10 @@ public:
     return named_brush_epoch_;
   }
 
-  std::vector<IBrush *> getAllBrushes() const;
-  [[nodiscard]] std::vector<IBrush *> getNamedBrushes() const;
+  std::vector<IBrush *> getAllBrushes();
+  std::vector<const IBrush *> getAllBrushes() const;
+  [[nodiscard]] std::vector<IBrush *> getNamedBrushes();
+  [[nodiscard]] std::vector<const IBrush *> getNamedBrushes() const;
 
 private:
   struct ListenerEntry {
@@ -218,7 +233,7 @@ private:
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;
   uint64_t named_brush_epoch_ = 1;
-  Domain::IClientDataProvider *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   std::mt19937 rng_;
 };
 

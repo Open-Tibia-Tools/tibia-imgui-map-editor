@@ -45,7 +45,8 @@ namespace MapEditor::Presentation {
 class WorkspaceController {
 public:
   struct SessionHooks {
-    std::function<void(Services::ClientDataService *)> on_client_data_changed;
+    std::function<void(const Services::ClientDataService *)>
+        on_client_data_changed;
     std::function<void(Services::SpriteManager *)> on_sprite_manager_changed;
     std::function<void()> on_close_properties_dialogs;
   };
@@ -63,7 +64,7 @@ public:
    * Updates all UI components with the new map, client data, and renderer.
    */
   void bindSession(Core::IEditorSessionView *session,
-                   Services::ClientDataService *client_data,
+                   const Services::ClientDataService *client_data,
                    Services::SpriteManager *sprite_manager,
                    Domain::Tileset::TilesetRegistry *tileset_registry,
                    Domain::Palette::PaletteRegistry *palette_registry,
@@ -79,7 +80,7 @@ public:
 
   using SearchSessionBoundCallback =
       std::function<void(const Core::IEditorSessionView *,
-                         Services::ClientDataService *)>;
+                         const Services::ClientDataService *)>;
   void setSearchSessionBoundCallback(SearchSessionBoundCallback cb) {
     on_search_session_bound_ = std::move(cb);
   }

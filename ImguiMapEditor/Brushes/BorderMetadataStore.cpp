@@ -154,7 +154,7 @@ bool BorderMetadataStore::isWallHateMeItem(uint16_t itemId) const noexcept {
 }
 
 bool BorderMetadataStore::isRegisteredBorderItem(
-    uint16_t itemId, std::span<IBrush *const> itemBrushes) const {
+    uint16_t itemId, std::span<const IBrush *const> itemBrushes) const {
   if (itemId == 0) {
     return false;
   }
@@ -171,7 +171,7 @@ bool BorderMetadataStore::isRegisteredBorderItem(
 }
 
 bool BorderMetadataStore::isOptionalBorderItem(
-    uint16_t itemId, std::span<IBrush *const> itemBrushes) const {
+    uint16_t itemId, std::span<const IBrush *const> itemBrushes) const {
   if (itemId == 0) {
     return false;
   }
@@ -206,7 +206,12 @@ const BorderBlock *BorderMetadataStore::getTemplate(uint32_t id) const {
   return it != templates_.end() ? &it->second : nullptr;
 }
 
-BorderBrush *
+BorderBrush *BorderMetadataStore::getBorderBrush(uint32_t borderId) noexcept {
+  const auto it = brushes_by_id_.find(borderId);
+  return it != brushes_by_id_.end() ? it->second : nullptr;
+}
+
+const BorderBrush *
 BorderMetadataStore::getBorderBrush(uint32_t borderId) const noexcept {
   const auto it = brushes_by_id_.find(borderId);
   return it != brushes_by_id_.end() ? it->second : nullptr;
@@ -218,19 +223,22 @@ BorderMetadataStore::getItemMetadata(uint16_t itemId) const {
   return it != item_metadata_.end() ? &it->second : nullptr;
 }
 
-std::vector<GroundBrush *> BorderMetadataStore::getGroundBrushesUsingBorder(
+namespace {
+
+template <typename GroundPtr, typename CandidatePtr>
+[[nodiscard]] std::vector<GroundPtr> collectGroundBrushesUsingBorder(
     uint32_t borderId, uint16_t fallbackServerId,
-    std::span<IBrush *const> candidates) const {
+    std::span<CandidatePtr> candidates) {
   if (borderId == 0 && fallbackServerId == 0) {
     return {};
   }
 
-  std::vector<GroundBrush *> matches;
-  for (IBrush *brush : candidates) {
+  std::vector<GroundPtr> matches;
+  for (CandidatePtr brush : candidates) {
     if (!brush || brush->getType() != BrushType::Ground) {
       continue;
     }
-    auto *gb = static_cast<GroundBrush *>(brush);
+    auto gb = static_cast<GroundPtr>(brush);
     if (gb->getName().empty()) {
       continue;
     }
@@ -270,6 +278,23 @@ std::vector<GroundBrush *> BorderMetadataStore::getGroundBrushesUsingBorder(
             });
   matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
   return matches;
+}
+
+} // namespace
+
+std::vector<GroundBrush *> BorderMetadataStore::getGroundBrushesUsingBorder(
+    uint32_t borderId, uint16_t fallbackServerId,
+    std::span<IBrush *const> candidates) {
+  return collectGroundBrushesUsingBorder<GroundBrush *>(
+      borderId, fallbackServerId, candidates);
+}
+
+std::vector<const GroundBrush *>
+BorderMetadataStore::getGroundBrushesUsingBorder(
+    uint32_t borderId, uint16_t fallbackServerId,
+    std::span<const IBrush *const> candidates) const {
+  return collectGroundBrushesUsingBorder<const GroundBrush *>(
+      borderId, fallbackServerId, candidates);
 }
 
 void BorderMetadataStore::bindBorderMetadataToStore(

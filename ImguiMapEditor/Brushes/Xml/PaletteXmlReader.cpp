@@ -98,7 +98,7 @@ void PaletteXmlReader::parsePaletteNode(const pugi::xml_node &node,
       if (tileset) {
         if (isCollectionPalette && brush_registry_) {
           for (const Core::BrushId brushId : tileset->getBrushIds()) {
-            if (auto *brush = brush_registry_->getMutableBrush(brushId);
+            if (auto *brush = brush_registry_->getBrushById(brushId);
                 brush && brush->getType() != Brushes::BrushType::Placeholder) {
               brush->setCollection();
             }

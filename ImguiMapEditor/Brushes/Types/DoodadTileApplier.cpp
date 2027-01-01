@@ -27,14 +27,14 @@ namespace MapEditor::Brushes {
 
 namespace {
 
-std::vector<WallBrush *> collectNonDecoWallBrushes(const BrushRegistry &registry,
-                                                   uint16_t serverId) {
-  std::vector<WallBrush *> result;
+std::vector<const WallBrush *>
+collectNonDecoWallBrushes(const BrushRegistry &registry, uint16_t serverId) {
+  std::vector<const WallBrush *> result;
   if (serverId == 0) {
     return result;
   }
-  for (auto *b : registry.getBrushesForItem(serverId)) {
-    if (auto *wb = asBrush<WallBrush>(b);
+  for (const auto *b : registry.getBrushesForItem(serverId)) {
+    if (const auto *wb = asBrush<WallBrush>(b);
         wb && wb->getType() != BrushType::WallDecoration) {
       if (std::find(result.begin(), result.end(), wb) == result.end()) {
         result.push_back(wb);
@@ -47,20 +47,20 @@ std::vector<WallBrush *> collectNonDecoWallBrushes(const BrushRegistry &registry
 void addGroundBrushesForItem(const BrushRegistry &registry,
                              const Domain::Item *item,
                              std::unordered_set<const IBrush *> &seen,
-                             std::vector<GroundBrush *> &out) {
+                             std::vector<const GroundBrush *> &out) {
   if (!item) {
     return;
   }
   if (const auto ownerId = item->getOwnerBrushId(); ownerId != InvalidBrushId) {
-    if (auto *gb = asBrush<GroundBrush>(registry.getBrushById(ownerId))) {
+    if (const auto *gb = asBrush<GroundBrush>(registry.getBrushById(ownerId))) {
       if (seen.insert(gb).second) {
         out.push_back(gb);
       }
     }
   }
-  for (auto *b :
+  for (const auto *b :
        registry.getBrushesForItem(static_cast<uint16_t>(item->getServerId()))) {
-    if (auto *gb = asBrush<GroundBrush>(b)) {
+    if (const auto *gb = asBrush<GroundBrush>(b)) {
       if (seen.insert(gb).second) {
         out.push_back(gb);
       }
@@ -71,19 +71,19 @@ void addGroundBrushesForItem(const BrushRegistry &registry,
 void addWallBrushesForItem(const BrushRegistry &registry,
                            const Domain::Item *item,
                            std::unordered_set<const IBrush *> &seen,
-                           std::vector<WallBrush *> &out) {
+                           std::vector<const WallBrush *> &out) {
   if (!item) {
     return;
   }
   if (const auto ownerId = item->getOwnerBrushId(); ownerId != InvalidBrushId) {
-    if (auto *wb = asBrush<WallBrush>(registry.getBrushById(ownerId));
+    if (const auto *wb = asBrush<WallBrush>(registry.getBrushById(ownerId));
         wb && wb->getType() != BrushType::WallDecoration) {
       if (seen.insert(wb).second) {
         out.push_back(wb);
       }
     }
   }
-  for (auto *wb : collectNonDecoWallBrushes(
+  for (const auto *wb : collectNonDecoWallBrushes(
            registry, static_cast<uint16_t>(item->getServerId()))) {
     if (seen.insert(wb).second) {
       out.push_back(wb);
@@ -176,7 +176,7 @@ void DoodadTileApplier::rebuildBrushesAtPosition(
   }
 
   std::unordered_set<const IBrush *> seenGround;
-  std::vector<GroundBrush *> groundBrushes;
+  std::vector<const GroundBrush *> groundBrushes;
   bool tileHasGround = false;
 
   if (const auto *tile = map.getTile(position)) {
@@ -212,19 +212,19 @@ void DoodadTileApplier::rebuildBrushesAtPosition(
     }
   }
 
-  for (auto *gb : groundBrushes) {
+  for (const auto *gb : groundBrushes) {
     gb->rebuildTile(map, position, rng);
   }
 
   std::unordered_set<const IBrush *> seenWalls;
-  std::vector<WallBrush *> wallBrushes;
+  std::vector<const WallBrush *> wallBrushes;
   if (const auto *tile = map.getTile(position)) {
     for (const auto &item : tile->getItems()) {
       addWallBrushesForItem(registry_, item.get(), seenWalls, wallBrushes);
     }
   }
 
-  for (auto *wb : wallBrushes) {
+  for (const auto *wb : wallBrushes) {
     wb->rebuildTile(map, position, rng);
   }
 }

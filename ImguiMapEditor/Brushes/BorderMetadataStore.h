@@ -54,10 +54,10 @@ public:
   [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const noexcept;
   [[nodiscard]] bool
   isRegisteredBorderItem(uint16_t itemId,
-                         std::span<IBrush *const> itemBrushes) const;
+                         std::span<const IBrush *const> itemBrushes) const;
   [[nodiscard]] bool
   isOptionalBorderItem(uint16_t itemId,
-                       std::span<IBrush *const> itemBrushes) const;
+                       std::span<const IBrush *const> itemBrushes) const;
   [[nodiscard]] bool hasAnyItemMetadataBit(uint16_t itemId) const noexcept {
     return hasMetadataBit(itemId);
   }
@@ -67,12 +67,17 @@ public:
   }
 
   [[nodiscard]] const BorderBlock *getTemplate(uint32_t id) const;
-  [[nodiscard]] BorderBrush *getBorderBrush(uint32_t borderId) const noexcept;
+  [[nodiscard]] BorderBrush *getBorderBrush(uint32_t borderId) noexcept;
+  [[nodiscard]] const BorderBrush *
+  getBorderBrush(uint32_t borderId) const noexcept;
   [[nodiscard]] const BorderItemMetadata *
   getItemMetadata(uint16_t itemId) const;
   [[nodiscard]] std::vector<GroundBrush *> getGroundBrushesUsingBorder(
       uint32_t borderId, uint16_t fallbackServerId,
-      std::span<IBrush *const> candidates) const;
+      std::span<IBrush *const> candidates);
+  [[nodiscard]] std::vector<const GroundBrush *> getGroundBrushesUsingBorder(
+      uint32_t borderId, uint16_t fallbackServerId,
+      std::span<const IBrush *const> candidates) const;
 
   void bindBorderMetadataToStore(Domain::ItemDefinitionStore &store) const;
   void clear() noexcept;

@@ -55,7 +55,7 @@ public:
   BrushSelectionState &operator=(const BrushSelectionState &) = delete;
 
   void bindContext(Domain::ChunkedMap *map,
-                   Domain::IClientDataProvider *clientData) noexcept;
+                   const Domain::IClientDataProvider *clientData) noexcept;
   void setBrushRegistry(BrushRegistry *registry);
   void setPreviewService(IPreviewSession *previewService) noexcept;
   void setPreviewFactory(IBrushPreviewFactory *factory) noexcept;
@@ -148,6 +148,7 @@ public:
 
 private:
   [[nodiscard]] bool isBrushSelectable(const IBrush *brush) const noexcept;
+  [[nodiscard]] IBrush *resolveMutableBrush(const IBrush *brush) noexcept;
   void invalidateAll();
   void handleBeforeBrushDestroyed(const IBrush *brush);
   void handleRegistryCleared();
@@ -160,7 +161,7 @@ private:
   BuiltinBrushSet &builtins_;
   Hooks hooks_;
   Domain::ChunkedMap *map_ = nullptr;
-  Domain::IClientDataProvider *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   BrushRegistry *registry_ = nullptr;
   IPreviewSession *previewService_ = nullptr;
   IBrushPreviewFactory *previewFactory_ = nullptr;

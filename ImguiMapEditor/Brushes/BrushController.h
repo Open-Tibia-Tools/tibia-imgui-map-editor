@@ -68,7 +68,7 @@ public:
 
   void initialize(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *historyManager,
-                  Domain::IClientDataProvider *clientData,
+                  const Domain::IClientDataProvider *clientData,
                   uint64_t sessionId = 0);
   [[nodiscard]] uint64_t boundSessionId() const noexcept {
     return stroke_.boundSessionId();
@@ -214,7 +214,7 @@ public:
   [[nodiscard]] BrushCandidateList
   resolveBrushesFromTile(const Domain::Tile &tile, BrushPickMode mode,
                          const Domain::Item *preferredItem = nullptr) const;
-  [[nodiscard]] std::vector<IBrush *> resolveGroundBrushesFromTile(
+  [[nodiscard]] std::vector<const IBrush *> resolveGroundBrushesFromTile(
       const Domain::Tile &tile,
       const Domain::Item *preferredItem = nullptr) const;
 
@@ -381,7 +381,7 @@ private:
 
   Domain::ChunkedMap *map_ = nullptr;
   Domain::History::HistoryManager *historyManager_ = nullptr;
-  Domain::IClientDataProvider *clientData_ = nullptr;
+  const Domain::IClientDataProvider *clientData_ = nullptr;
   uint64_t settingsListenerId_ = 0;
 
   std::unique_ptr<BuiltinBrushSet> builtins_;

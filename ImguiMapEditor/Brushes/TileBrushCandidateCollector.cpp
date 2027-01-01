@@ -137,7 +137,7 @@ buildVisualStackedItemsTopToBottom(const Domain::Tile &tile,
 }
 
 [[nodiscard]] std::optional<ResolvedBrushSelection>
-makeItemMatchedSelection(IBrush *brush, BrushPickMode mode,
+makeItemMatchedSelection(const IBrush *brush, BrushPickMode mode,
                          const Domain::Item *item) {
   auto sel = makeSelection(brush, mode);
   if (!sel) {
@@ -201,7 +201,7 @@ void emitGroundItemCandidates(const BrushRegistry &registry,
     }
     return;
   }
-  for (GroundBrush *gb : findBorderGroundsForItem(registry, &item)) {
+  for (const GroundBrush *gb : findBorderGroundsForItem(registry, &item)) {
     if (matchesCollectionFilter(gb, collectionOnly)) {
       emit(makeSelection(gb, mode));
     }
@@ -215,7 +215,7 @@ void emitBorderItemCandidates(const BrushRegistry &registry,
   if (isGround) {
     return;
   }
-  if (IBrush *owner = resolveNonRawOwnerMut(&item, registry)) {
+  if (const IBrush *owner = Helpers::resolveNonRawOwner(&item, registry)) {
     if (owner->getType() == BrushType::Border) {
       emit(makeItemMatchedSelection(owner, BrushPickMode::Border, &item));
       return;
@@ -231,11 +231,11 @@ void emitBorderItemCandidates(const BrushRegistry &registry,
   }
   if (const auto *md = registry.getBorderItemMetadata(sid);
       md && md->primaryTemplateId != 0u) {
-    if (auto *bb = registry.getBorderBrush(md->primaryTemplateId)) {
+    if (const auto *bb = registry.getBorderBrush(md->primaryTemplateId)) {
       emit(makeItemMatchedSelection(bb, BrushPickMode::Border, &item));
     }
   }
-  for (IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
+  for (const IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
     if (brush && brush->getType() == BrushType::Border) {
       emit(makeItemMatchedSelection(brush, BrushPickMode::Border, &item));
     }
@@ -250,7 +250,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
   if (isGround && type != BrushType::Doodad && type != BrushType::Raw) {
     if (const BrushId ownerId = item.getOwnerBrushId();
         ownerId != InvalidBrushId) {
-      if (IBrush *owner = registry.getBrushById(ownerId);
+      if (const IBrush *owner = registry.getBrushById(ownerId);
           owner && owner->getType() == type &&
           matchesCollectionFilter(owner, collectionOnly)) {
         emit(makeItemMatchedSelection(owner, mode, &item));
@@ -260,7 +260,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
   }
 
   if (type == BrushType::Carpet || type == BrushType::Table) {
-    if (IBrush *owner = resolveNonRawOwnerMut(&item, registry)) {
+    if (const IBrush *owner = Helpers::resolveNonRawOwner(&item, registry)) {
       if (owner->getType() == type &&
           matchesCollectionFilter(owner, collectionOnly)) {
         emit(makeItemMatchedSelection(owner, mode, &item));
@@ -272,7 +272,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
         (type == BrushType::Carpet && registry.isRegisteredBorderItem(sid))) {
       return;
     }
-    for (IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
+    for (const IBrush *brush : registry.getRegisteredBrushesForItem(sid)) {
       if (brush && brush->getType() == type &&
           matchesCollectionFilter(brush, collectionOnly)) {
         emit(makeItemMatchedSelection(brush, mode, &item));
@@ -283,14 +283,14 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
 
   if (const BrushId ownerId = item.getOwnerBrushId();
       ownerId != InvalidBrushId) {
-    IBrush *owner = registry.getBrushById(ownerId);
+    const IBrush *owner = registry.getBrushById(ownerId);
     if (owner && owner->getType() == type) {
       if (matchesCollectionFilter(owner, collectionOnly)) {
         emit(makeItemMatchedSelection(owner, mode, &item));
       }
       return;
     }
-    if (type != BrushType::Raw && resolveNonRawOwnerMut(&item, registry)) {
+    if (type != BrushType::Raw && Helpers::resolveNonRawOwner(&item, registry)) {
       return;
     }
   }
@@ -299,7 +299,7 @@ void emitTypedItemCandidates(const BrushRegistry &registry,
   if (sid == 0u) {
     return;
   }
-  for (IBrush *brush : registry.getBrushesForItem(sid)) {
+  for (const IBrush *brush : registry.getBrushesForItem(sid)) {
     if (brush && brush->getType() == type &&
         matchesCollectionFilter(brush, collectionOnly)) {
       emit(makeItemMatchedSelection(brush, mode, &item));
@@ -334,7 +334,7 @@ void emitDoorItemCandidates(const ItemBrushCandidateContext &ctx,
     return;
   }
   if (ctx.builtins) {
-    if (auto *doorBrush = ctx.builtins->getDoorBrushForType(doorType)) {
+    if (const auto *doorBrush = ctx.builtins->getDoorBrushForType(doorType)) {
       auto sel = makeSelection(doorBrush, BrushPickMode::Door);
       if (sel && sid != 0u) {
         sel->previewItemId = sid;
@@ -344,7 +344,7 @@ void emitDoorItemCandidates(const ItemBrushCandidateContext &ctx,
     }
   }
   if (ctx.allowRegistryDoorFallback && ctx.registry) {
-    for (IBrush *brush : ctx.registry->getAllBrushes()) {
+    for (const IBrush *brush : ctx.registry->getAllBrushes()) {
       if (const auto *door = asBrush<DoorBrush>(brush);
           door && door->getDoorType() == doorType) {
         auto sel = makeSelection(brush, BrushPickMode::Door);
@@ -585,7 +585,7 @@ void collectHouseExitCandidates(const BrushTileResolver::Context &ctx,
     return;
   }
 
-  IBrush *exitBrush = nullptr;
+  const IBrush *exitBrush = nullptr;
   if (tile.getHouseExitBrushId() != InvalidBrushId && ctx.registry) {
     exitBrush = ctx.registry->getBrushById(tile.getHouseExitBrushId());
   }

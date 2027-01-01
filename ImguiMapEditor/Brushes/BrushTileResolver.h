@@ -40,12 +40,12 @@ public:
                          BrushPickMode mode,
                          const Domain::Item *preferredItem = nullptr);
 
-  [[nodiscard]] static std::vector<IBrush *>
+  [[nodiscard]] static std::vector<const IBrush *>
   resolveGroundBrushesFromTile(const BrushRegistry *registry,
                                const Domain::Tile &tile,
                                const Domain::Item *preferredItem = nullptr);
 
-  [[nodiscard]] static IBrush *
+  [[nodiscard]] static const IBrush *
   resolveRegistryBrushForTile(const BrushRegistry &registry,
                               const Domain::Tile &tile,
                               bool includeHouse = true);
