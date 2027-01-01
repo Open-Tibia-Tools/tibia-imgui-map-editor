@@ -288,7 +288,6 @@ struct SpawnTestRig {
     view_settings.show_spawn_radius = true;
     view_settings.show_creatures = false;
     view_settings.show_tooltips = false;
-    view_settings.show_wall_outline = false;
     view_settings.map_lighting_enabled = false;
     view_settings.show_as_minimap = false;
     view_settings.animate_items = false;

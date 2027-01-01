@@ -75,8 +75,6 @@ struct ViewSettings {
   bool show_browse_tile = false;     // Browse Tile dockable window
   bool show_brush_settings = true;  // Tool Options dockable window
   bool show_waypoints = true;
-  bool show_wall_outline =
-      false; // Orange blocking ground overlay + yellow wall lines
   bool show_towns = false;
 
   // === Zoom and Floor ===

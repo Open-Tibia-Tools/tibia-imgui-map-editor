@@ -64,13 +64,7 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
   }
 
   if (item_type && !item_type->sprite_ids.empty()) {
-    // Check for blocking ground transparency
     float final_alpha = alpha;
-    if (view_settings && view_settings->show_wall_outline) {
-      if (item_type->isBlockingGround()) {
-        final_alpha = 0.5f;
-      }
-    }
 
     // Calculate final color
     TileColor final_color = color;

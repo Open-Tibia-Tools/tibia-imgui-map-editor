@@ -153,7 +153,6 @@ void captureSilhouetteAndPreviewShot(
   settings.show_all_floors = true;
   settings.show_shade = true;
   settings.map_lighting_enabled = false;
-  settings.show_wall_outline = false;
   renderer.setViewSettings(&settings);
   renderer.setCameraPosition(static_cast<float>(center.x), static_cast<float>(center.y));
   renderer.setZoom(1.0f);
@@ -494,7 +493,6 @@ int main(int argc, char **argv) {
     settings.show_all_floors = true; settings.show_shade = true;
     settings.show_creatures = true; settings.show_spawns = true;
     settings.show_tooltips = false; settings.map_lighting_enabled = false;
-    settings.show_wall_outline = false;
     settings.animate_items = true; settings.animate_creatures = true;
 
     ForceDynamicSelectionProvider force_dyn;
@@ -538,7 +536,7 @@ int main(int argc, char **argv) {
     std::cout << "[PARITY 04a vs 04b] diff_pixels=" << diff_04ab << "\n";
 
     Services::ViewSettings ghost_vs = settings;
-    ghost_vs.show_wall_outline = true; ghost_vs.show_all_floors = true;
+    ghost_vs.show_all_floors = true;
     ghost_vs.ghost_items = true; ghost_vs.ghost_higher_floors = true;
     ghost_vs.ghost_lower_floors = true; ghost_vs.show_blocking = true;
     ghost_vs.show_technical_items = true; ghost_vs.show_special_tiles = true;

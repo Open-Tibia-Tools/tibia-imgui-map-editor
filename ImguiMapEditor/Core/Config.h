@@ -29,13 +29,6 @@ inline constexpr int SPRITES_PER_LAYER =
     SPRITES_PER_ROW * SPRITES_PER_ROW; // 16384
 inline constexpr int MAX_ATLAS_LAYERS = 64;
 
-// Wall outline rendering
-inline constexpr float WALL_OUTLINE_WIDTH = 2.0f;
-inline constexpr float WALL_CONN_COLOR_R = 1.0f;
-inline constexpr float WALL_CONN_COLOR_G = 1.0f;
-inline constexpr float WALL_CONN_COLOR_B = 0.0f;
-inline constexpr float WALL_CONN_COLOR_A = 0.8f;
-
 // Viewport
 inline constexpr struct {
   float r, g, b, a;
@@ -114,7 +107,6 @@ inline constexpr float OVERLAY_ZOOM_THRESHOLD =
     0.2f; // Hide detailed overlays at very low zoom
 
 // Reserve capacities
-inline constexpr size_t WALL_VERTICES_RESERVE = 512;
 inline constexpr size_t TOOLTIP_TEXT_RESERVE = 128;
 inline constexpr size_t MISSING_SPRITES_RESERVE = 64;
 

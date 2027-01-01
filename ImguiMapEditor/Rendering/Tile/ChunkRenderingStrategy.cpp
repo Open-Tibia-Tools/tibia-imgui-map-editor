@@ -183,7 +183,6 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
   key |= (static_cast<uint64_t>(s.highlight_items) << 5);
   key |= (static_cast<uint64_t>(s.highlight_locked_doors) << 6);
   key |= (static_cast<uint64_t>(secondary_active && s.show_invalid_items) << 7);
-  key |= (static_cast<uint64_t>(s.show_wall_outline) << 8);
   key |= (static_cast<uint64_t>(secondary_active) << 9);
   key |= (static_cast<uint64_t>(anim_items) << 10);
   key |= (static_cast<uint64_t>(anim_creatures) << 11);

@@ -499,7 +499,6 @@ void MenuBarActionRegistrar::registerViewActions() {
     bindToggle("GHOST_HIGHER_FLOORS", view_settings_.ghost_higher_floors, GHOST_HIGHER);
     bindToggle("SHOW_SHADE", view_settings_.show_shade, SHOW_SHADE);
     bindToggle("GHOST_LOWER_FLOORS", view_settings_.ghost_lower_floors, GHOST_LOWER);
-    bindToggle("SHOW_WALL_OUTLINES", view_settings_.show_wall_outline);
 }
 
 void MenuBarActionRegistrar::registerShowActions() {

@@ -216,7 +216,6 @@ set(RENDERING_SOURCES
     Rendering/Passes/IngamePreviewTilePass.cpp
     Rendering/Passes/TeleportPreviewRenderer.cpp
     Rendering/Visibility/FloorVisibilityCalculator.cpp
-    Rendering/Passes/WallOutlineRenderer.cpp
     Rendering/Passes/ShadeRenderer.cpp
     Rendering/Overlays/OverlaySpriteCache.cpp
     Rendering/Overlays/OverlayAtlasBatch.cpp
