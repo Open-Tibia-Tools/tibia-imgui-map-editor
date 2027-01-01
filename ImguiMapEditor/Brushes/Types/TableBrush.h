@@ -28,6 +28,7 @@ public:
   static constexpr size_t kTableAlignCount = 7;
 
   TableBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
+  ~TableBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {

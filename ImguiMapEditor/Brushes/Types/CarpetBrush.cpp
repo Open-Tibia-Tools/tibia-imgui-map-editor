@@ -71,6 +71,10 @@ CarpetBrush::CarpetBrush(std::string name, uint32_t lookId,
                          BrushRegistry &registry)
     : BrushBase(std::move(name), lookId, true), registry_(registry) {}
 
+CarpetBrush::~CarpetBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 bool CarpetBrush::isEffectiveStackMode(const DrawContext &ctx) noexcept {
   const bool base =
       ctx.brushSettings && ctx.brushSettings->getCarpetStackMode();

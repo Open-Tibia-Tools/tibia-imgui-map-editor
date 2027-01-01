@@ -37,6 +37,7 @@ public:
   static constexpr size_t kEdgeTypeCount = 14;
 
   BorderBrush(uint32_t borderId, BrushRegistry &registry);
+  ~BorderBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {

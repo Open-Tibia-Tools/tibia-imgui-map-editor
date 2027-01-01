@@ -19,6 +19,10 @@ TableBrush::TableBrush(std::string name, uint32_t lookId,
                        BrushRegistry &registry)
     : BrushBase(std::move(name), lookId, true), registry_(registry) {}
 
+TableBrush::~TableBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 bool TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx) {
   if (!tile) {

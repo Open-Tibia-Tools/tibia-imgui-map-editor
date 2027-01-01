@@ -116,4 +116,4 @@ jobs:
             ImguiMapEditor/ \
             ':(exclude)ImguiMapEditor/ext/**' \
             ':(exclude)ImguiMapEditor/Rendering/Resources/ShaderMetadata.h' \
-            | python3 "${DIFF_TOOL}" -p1 -path build -use-color=0
+            | python3 "${DIFF_TOOL}" -p1 -path build

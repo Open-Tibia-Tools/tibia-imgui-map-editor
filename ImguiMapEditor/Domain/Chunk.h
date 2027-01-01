@@ -29,6 +29,11 @@ public:
   static constexpr uint16_t EMPTY_SLOT = 0xFFFFu;
 
   Chunk() { tile_indices_.fill(EMPTY_SLOT); }
+  ~Chunk() = default;
+  Chunk(const Chunk &) = delete;
+  Chunk &operator=(const Chunk &) = delete;
+  Chunk(Chunk &&) = delete;
+  Chunk &operator=(Chunk &&) = delete;
 
   // World coordinates of chunk's top-left corner
   int32_t world_x = 0;

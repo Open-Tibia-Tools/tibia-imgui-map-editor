@@ -34,6 +34,10 @@ BorderBrush::BorderBrush(uint32_t borderId, BrushRegistry &registry)
     : BrushBase(std::to_string(borderId), 0, true), borderId_(borderId),
       registry_(registry) {}
 
+BorderBrush::~BorderBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 EdgeType BorderBrush::invertEdge(EdgeType edge) noexcept {
   switch (edge) {
   case EdgeType::N:

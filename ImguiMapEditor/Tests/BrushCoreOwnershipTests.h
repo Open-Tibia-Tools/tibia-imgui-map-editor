@@ -229,6 +229,74 @@ inline void testBrushRegistryTypedNamespacesAndMonotonicIds() {
   const BrushId idAfterClear = reg.getBrushId(postClear);
   requireCheck(idAfterClear > maxIdBeforeClear,
                "BrushRegistry::clear() must never recycle BrushId values");
+
+  // Scoped stack-allocated brushes must unregister their item bindings on destruction.
+  {
+    DoodadBrush tempDoodad("temp_doodad", 9101, reg, false);
+    DoodadAlternative tempAlt;
+    tempAlt.addSingleItem({.itemId = 9101, .chance = 10});
+    tempDoodad.addAlternative(std::move(tempAlt));
+    GroundBrush tempGround("temp_ground", 9102, reg);
+    tempGround.addGroundItem(9102, 10);
+    requireCheck(!reg.getRegisteredBrushesForItem(9101).empty() &&
+                     !reg.getRegisteredBrushesForItem(9102).empty(),
+                 "Scoped brushes must register item bindings while alive");
+  }
+  requireCheck(reg.getRegisteredBrushesForItem(9101).empty() &&
+                   reg.getRegisteredBrushesForItem(9102).empty(),
+               "Destroying scoped brushes must remove their BrushRegistry item bindings");
+
+  // Lifecycle event cardinality: empty border template, overwrite, detach, and teardown.
+  {
+    int destroyedCount = 0;
+    int clearedCount = 0;
+    int registryDestroyedCount = 0;
+    BrushController ctrl;
+    auto resetCounts = [&]() {
+      destroyedCount = 0;
+      clearedCount = 0;
+      registryDestroyedCount = 0;
+    };
+    auto attachListener = [&](BrushRegistry &target) {
+      (void)target.addLifecycleListener({
+          .onBeforeBrushDestroyed =
+              [&](const IBrush *) { ++destroyedCount; },
+          .onRegistryCleared = [&]() { ++clearedCount; },
+          .onBeforeRegistryDestroyed = [&]() { ++registryDestroyedCount; },
+      });
+    };
+
+    {
+      BrushRegistry lifeReg;
+      attachListener(lifeReg);
+
+      lifeReg.registerBorderTemplate(999, BorderBlock{});
+      requireCheck(lifeReg.getBorderBrush(999) == nullptr &&
+                       destroyedCount == 0,
+                   "Empty border template must not emit onBeforeBrushDestroyed");
+
+      auto first = std::make_unique<GroundBrush>("dup_life", 9201, lifeReg);
+      first->addGroundItem(9201, 10);
+      lifeReg.addBrush(std::move(first));
+      auto second = std::make_unique<GroundBrush>("dup_life", 9202, lifeReg);
+      second->addGroundItem(9202, 10);
+      lifeReg.addBrush(std::move(second));
+      requireCheck(destroyedCount == 1,
+                   "Overwriting a named GroundBrush must emit onBeforeBrushDestroyed exactly once");
+
+      resetCounts();
+      ctrl.setBrushRegistry(&lifeReg);
+      ctrl.setBrushRegistry(nullptr);
+      requireCheck(destroyedCount == 21,
+                   "Detaching BrushController must emit onBeforeBrushDestroyed once per builtin (21)");
+
+      resetCounts();
+      ctrl.setBrushRegistry(&lifeReg);
+    }
+    requireCheck(clearedCount == 1 && registryDestroyedCount == 1 &&
+                     destroyedCount == 0,
+                 "Destroying BrushRegistry must emit cleared/destroyed once each and zero re-entrant brush-destroyed events");
+  }
 }
 
 // A2: setBrushRegistry() DoorBrush UAF safety AND clearMaterials()/overwrite

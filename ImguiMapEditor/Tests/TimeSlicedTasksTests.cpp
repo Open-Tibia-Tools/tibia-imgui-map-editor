@@ -138,10 +138,19 @@ bool startZeroBudget(OperationCoordinator &coord, std::unique_ptr<ITimeSlicedTas
   });
 }
 
+struct SyntheticTaskOutcome {
+  bool committed = false;
+  bool cancelled = false;
+  int steps = 0;
+};
+
 class SyntheticTrackBTask final : public ITimeSlicedTask {
 public:
-  SyntheticTrackBTask(int total, bool fail_step2, std::vector<std::string> w = {})
-      : total_(total), fail_step2_(fail_step2), warnings_(std::move(w)) {}
+  SyntheticTrackBTask(int total, bool fail_step2,
+                      std::vector<std::string> w = {},
+                      SyntheticTaskOutcome *outcome = nullptr)
+      : total_(total), fail_step2_(fail_step2), warnings_(std::move(w)),
+        outcome_(outcome) {}
 
   [[nodiscard]] std::string title() const override { return "Synthetic Task"; }
   [[nodiscard]] bool isCancellable() const noexcept override { return true; }
@@ -149,6 +158,9 @@ public:
 
   TaskStepStatus step(Duration, IProgressReporter &r) override {
     ++steps_;
+    if (outcome_) {
+      outcome_->steps = steps_;
+    }
     if (fail_step2_ && steps_ == 2) {
       error_ = "Simulated step failure";
       return TaskStepStatus::Failed;
@@ -157,25 +169,34 @@ public:
     return steps_ >= total_ ? TaskStepStatus::Completed : TaskStepStatus::Running;
   }
 
-  void cancel() override { cancelled_ = true; }
-  void commit() override { committed_ = true; }
+  void cancel() override {
+    if (outcome_) {
+      outcome_->cancelled = true;
+    }
+  }
+  void commit() override {
+    if (outcome_) {
+      outcome_->committed = true;
+    }
+  }
   [[nodiscard]] std::string error() const override { return error_; }
   [[nodiscard]] std::vector<std::string> warnings() const override { return warnings_; }
 
-  bool committed_ = false;
-  bool cancelled_ = false;
-  int steps_ = 0;
-
 private:
+  int steps_ = 0;
   int total_ = 3;
   bool fail_step2_ = false;
-  std::string error_;
   std::vector<std::string> warnings_;
+  SyntheticTaskOutcome *outcome_ = nullptr;
+  std::string error_;
 };
 
 void testOperationCoordinatorStartTimeSlicedTaskDeferredOpenAndCancel() {
   std::atomic<int64_t> fake_ms{1000};
   Services::UserFeedback::FeedbackService feedback;
+  // Declare observers before coord so they outlive shutdown()->cancel() on unwind.
+  SyntheticTaskOutcome outcome1{};
+  SyntheticTaskOutcome outcome2{};
   OperationCoordinator coord(std::chrono::milliseconds{150},
                              [&fake_ms]() { return msPoint(fake_ms.load()); });
   coord.setFeedbackSink(&feedback);
@@ -183,8 +204,7 @@ void testOperationCoordinatorStartTimeSlicedTaskDeferredOpenAndCancel() {
 
   // 1) 150ms deferred-open timer + completion + warning feedback
   auto task = std::make_unique<SyntheticTrackBTask>(
-      3, false, std::vector<std::string>{"non-fatal warning"});
-  auto *task_ptr = task.get();
+      3, false, std::vector<std::string>{"non-fatal warning"}, &outcome1);
   JobState final_state = JobState::Idle;
   require(runner.startTimeSlicedTask({
               .task = std::move(task),
@@ -207,26 +227,27 @@ void testOperationCoordinatorStartTimeSlicedTaskDeferredOpenAndCancel() {
   coord.tick();
   require(coord.isRunning(), "Task should still run after 2 ticks");
   coord.tick();
-  require(final_state == JobState::Completed && task_ptr->committed_ &&
-              !task_ptr->cancelled_ && !runner.isRunning(),
-          "Completed Track B task must commit and return to idle");
+  require(final_state == JobState::Completed && outcome1.committed &&
+              !outcome1.cancelled && outcome1.steps == 3 &&
+              !runner.isRunning(),
+          "Completed Track B task must commit after 3 steps and return to idle");
   require(feedback.frontModal() != nullptr &&
               feedback.frontModal()->title == "Custom Title Warnings",
           "Non-empty warnings must surface through IFeedbackSink");
   feedback.cancelAllPendingModals();
 
   // 2) Cancel invokes task->cancel() and skips commit()
-  auto task2 = std::make_unique<SyntheticTrackBTask>(5, false);
-  auto *task2_ptr = task2.get();
+  auto task2 = std::make_unique<SyntheticTrackBTask>(
+      5, false, std::vector<std::string>{}, &outcome2);
   JobState cancel_state = JobState::Idle;
   require(startZeroBudget(coord, std::move(task2), cancel_state),
           "Second startTimeSlicedTask failed");
   coord.tick();
   runner.requestCancel();
   coord.tick();
-  require(cancel_state == JobState::Cancelled && task2_ptr->cancelled_ &&
-              !task2_ptr->committed_,
-          "Cancel must invoke task->cancel() and never commit()");
+  require(cancel_state == JobState::Cancelled && outcome2.cancelled &&
+              !outcome2.committed && outcome2.steps == 1,
+          "Cancel must invoke task->cancel() after step 1 and never commit()");
 
   // 3) Failure surfaces error alert via IFeedbackSink
   auto task3 = std::make_unique<SyntheticTrackBTask>(4, true);

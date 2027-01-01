@@ -205,6 +205,10 @@ GroundBrush::GroundBrush(std::string name, uint32_t lookId,
     : BrushBase(std::move(name), lookId, true), registry_(registry),
       normalizedName_(normalizeName(getName())) {}
 
+GroundBrush::~GroundBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 bool GroundBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {

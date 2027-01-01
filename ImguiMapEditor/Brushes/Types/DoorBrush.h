@@ -14,6 +14,7 @@ public:
 
   DoorBrush(std::string name, uint32_t lookId, DoorType doorType,
             BrushRegistry &registry);
+  ~DoorBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {

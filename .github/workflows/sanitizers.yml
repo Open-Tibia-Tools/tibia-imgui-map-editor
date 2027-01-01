@@ -28,7 +28,7 @@ jobs:
   sanitizers-linux:
     name: Linux ASan + UBSan Tests
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -95,7 +95,6 @@ jobs:
         with:
           key: ccache-asan-${{ runner.os }}-ubuntu26.04
           max-size: 2G
-          save: ${{ github.ref == 'refs/heads/Development' || github.ref == 'refs/heads/main' }}
 
       - name: Configure CMake (ASan + UBSan)
         env:
@@ -113,6 +112,12 @@ jobs:
               -DTME_BUILD_GPU_TESTS=OFF
 
       - name: Build instrumented targets
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: '1'
+          CCACHE_DEPEND: '1'
+          CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+          CCACHE_COMPILERCHECK: content
         run: cmake --build build --parallel
 
       - name: Run headless tests under ASan + UBSan

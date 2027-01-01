@@ -49,6 +49,13 @@ public:
     uint64_t content_version = 1;
   };
 
+  ChunkedFloor() = default;
+  ~ChunkedFloor() = default;
+  ChunkedFloor(const ChunkedFloor &) = delete;
+  ChunkedFloor &operator=(const ChunkedFloor &) = delete;
+  ChunkedFloor(ChunkedFloor &&other) noexcept;
+  ChunkedFloor &operator=(ChunkedFloor &&other) noexcept;
+
   Tile *getTile(int32_t x, int32_t y) const;
   Tile *getOrCreateTile(int32_t x, int32_t y);
   void setTile(int32_t x, int32_t y, std::unique_ptr<Tile> tile);
@@ -221,6 +228,8 @@ private:
     return (static_cast<uint64_t>(static_cast<uint32_t>(chunk_x)) << 32) |
            static_cast<uint64_t>(static_cast<uint32_t>(chunk_y));
   }
+
+  void rebindChunkParents() noexcept;
 
   static void worldToChunk(int32_t world_x, int32_t world_y, int32_t &chunk_x,
                            int32_t &chunk_y, int &local_x, int &local_y) {

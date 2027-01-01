@@ -158,6 +158,31 @@ public:
 
   FlatHashMap() = default;
   explicit FlatHashMap(size_t initial_capacity) { reserve(initial_capacity); }
+  FlatHashMap(const FlatHashMap &) = default;
+  FlatHashMap &operator=(const FlatHashMap &) = default;
+
+  FlatHashMap(FlatHashMap &&other) noexcept(
+      std::is_nothrow_move_constructible_v<Hash>)
+      : slots_(std::move(other.slots_)), mask_(other.mask_), size_(other.size_),
+        hash_(std::move(other.hash_)) {
+    other.slots_.clear();
+    other.mask_ = 0;
+    other.size_ = 0;
+  }
+
+  FlatHashMap &operator=(FlatHashMap &&other) noexcept(
+      std::is_nothrow_move_assignable_v<Hash>) {
+    if (this != &other) {
+      slots_ = std::move(other.slots_);
+      mask_ = other.mask_;
+      size_ = other.size_;
+      hash_ = std::move(other.hash_);
+      other.slots_.clear();
+      other.mask_ = 0;
+      other.size_ = 0;
+    }
+    return *this;
+  }
 
   [[nodiscard]] size_t size() const noexcept { return size_; }
   [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
@@ -318,6 +343,31 @@ class FlatHashSet {
 public:
   FlatHashSet() = default;
   explicit FlatHashSet(size_t initial_capacity) { reserve(initial_capacity); }
+  FlatHashSet(const FlatHashSet &) = default;
+  FlatHashSet &operator=(const FlatHashSet &) = default;
+
+  FlatHashSet(FlatHashSet &&other) noexcept(
+      std::is_nothrow_move_constructible_v<Hash>)
+      : slots_(std::move(other.slots_)), mask_(other.mask_), size_(other.size_),
+        hash_(std::move(other.hash_)) {
+    other.slots_.clear();
+    other.mask_ = 0;
+    other.size_ = 0;
+  }
+
+  FlatHashSet &operator=(FlatHashSet &&other) noexcept(
+      std::is_nothrow_move_assignable_v<Hash>) {
+    if (this != &other) {
+      slots_ = std::move(other.slots_);
+      mask_ = other.mask_;
+      size_ = other.size_;
+      hash_ = std::move(other.hash_);
+      other.slots_.clear();
+      other.mask_ = 0;
+      other.size_ = 0;
+    }
+    return *this;
+  }
 
   [[nodiscard]] size_t size() const noexcept { return size_; }
   [[nodiscard]] bool empty() const noexcept { return size_ == 0; }

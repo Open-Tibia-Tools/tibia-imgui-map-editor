@@ -29,6 +29,7 @@ public:
   };
 
   WallBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
+  ~WallBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {

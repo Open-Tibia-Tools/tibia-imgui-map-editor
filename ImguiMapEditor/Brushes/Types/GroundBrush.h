@@ -25,6 +25,7 @@ public:
   static constexpr BrushType kStaticType = BrushType::Ground;
 
   GroundBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
+  ~GroundBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
