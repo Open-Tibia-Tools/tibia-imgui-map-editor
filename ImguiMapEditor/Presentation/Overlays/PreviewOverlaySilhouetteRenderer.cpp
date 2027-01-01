@@ -412,20 +412,6 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
     return outcome;
   }
 
-  if (ctx.forcePerimeterLod) {
-    if (cache_.has_key || wysiwyg_cache_.has_key ||
-        active_stroke_cache_.has_key) {
-      clearCache();
-    }
-    if (!ctx.tiles.empty() ||
-        (ctx.resolvedParts != nullptr &&
-         (ctx.resolvedParts->hasAnyPrimaryTarget ||
-          ctx.resolvedParts->hasAnyAlertTarget))) {
-      outcome.perimeter_lod_active = true;
-    }
-    return outcome;
-  }
-
   if (wysiwyg_cache_.has_key || wysiwyg_cache_.result.active ||
       active_stroke_cache_.has_key || active_stroke_cache_.result.active) {
     wysiwyg_cache_.clear();
@@ -488,7 +474,6 @@ PreviewOverlaySilhouetteRenderer::render(const RenderContext &ctx) {
       .map_revision = ctx.mapRevision,
       .anchor_invariant_rigid = ctx.anchorInvariantRigid,
       .has_occluders = ctx.hasOccluders,
-      .force_perimeter_lod = ctx.forcePerimeterLod,
       .has_viewport_clip_px = has_clip,
       .clip_min_x = clip_min_x,
       .clip_min_y = clip_min_y,

@@ -167,8 +167,7 @@ private:
                                   const FootprintMaskOverlayOptions &opts);
   [[nodiscard]] PreviewSilhouetteRenderOutcome
   renderSilhouettePass(const PreviewRenderRequest &req, int viewFloor,
-                       bool isModern, bool skipSpritesForLod,
-                       const SpritePassOutput &spriteOut);
+                       bool isModern, const SpritePassOutput &spriteOut);
   void renderSpecialOverlaysPass(const PreviewRenderRequest &req, int viewFloor,
                                  float tileSizePx, bool silhouettePrimaryActive,
                                  bool renderTileZoneWash = false);

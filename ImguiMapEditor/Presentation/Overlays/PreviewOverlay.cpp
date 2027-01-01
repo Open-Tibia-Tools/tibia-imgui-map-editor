@@ -276,7 +276,7 @@ PreviewOverlay::renderWysiwygSilhouettePass(const PreviewRenderRequest &req,
 
 PreviewSilhouetteRenderOutcome PreviewOverlay::renderSilhouettePass(
     const PreviewRenderRequest &req, int viewFloor, bool isModern,
-    bool skipSpritesForLod, const SpritePassOutput &spriteOut) {
+    const SpritePassOutput &spriteOut) {
   if (!isModern) {
     silhouette_renderer_.clearCache();
     return {};
@@ -296,7 +296,6 @@ PreviewSilhouetteRenderOutcome PreviewOverlay::renderSilhouettePass(
           .isPasteOrDrag = req.isPasteOrDrag,
           .anchorInvariantRigid = req.anchorInvariantRigid,
           .hasOccluders = !frame_cache_.occlusionScratch.occluders.empty(),
-          .forcePerimeterLod = skipSpritesForLod,
       });
 }
 
@@ -406,17 +405,12 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
                              req.previewTileOverrides->isActive();
   const bool gpuTileMaskReady =
       tile_mask_renderer_.isReady() && req.gpuFrameContext != nullptr;
-  const bool useFootprintMaskLod =
-      !activeStrokeMode &&
-      req.detailTier == Core::PreviewDetailTier::FootprintMaskLod &&
-      req.footprintMask.has_value() && gpuTileMaskReady;
   if (!isModern && req.activeStrokeTracker &&
       req.activeStrokeTracker->isActive()) {
     silhouette_renderer_.clearCache();
   }
   if (!req.drawList || !req.clientData ||
-      (!req.spriteCache && !wysiwygActive && !activeStrokeMode &&
-       !useFootprintMaskLod) ||
+      (!req.spriteCache && !wysiwygActive && !activeStrokeMode) ||
       !(req.zoom > 0.0f) || !std::isfinite(req.zoom)) {
     return;
   }
@@ -425,20 +419,6 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
     const int viewFloor = req.currentFloor.value_or(
         static_cast<int>(req.activeStrokeTracker->getFirstTouchedTile().z));
     renderActiveStrokePass(req, viewFloor, getPreviewStyleColor(req.style));
-    return;
-  }
-
-  if (useFootprintMaskLod) {
-    const int viewFloor =
-        req.currentFloor.value_or(static_cast<int>(req.anchorWorldPos.z));
-    renderFootprintMaskOverlay(
-        req, FootprintMaskOverlayOptions{
-                 .viewFloor = viewFloor,
-                 .tintColor = getPreviewStyleColor(req.style),
-                 .showAllFloors = show_all_floors_,
-                 .visMode = floor_visibility_mode_,
-                 .isPasteOrDrag = req.isPasteOrDrag,
-             });
     return;
   }
 
@@ -500,20 +480,16 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
   const bool fullCacheHit = cacheHit && !frame_cache_wysiwyg_only_;
   if (!fullCacheHit) rebuildFrameCache(tiles, frameKey, false);
 
-  const bool skipSpritesForLod =
-      tileSizePx < Core::RenderLodPolicy::kSpriteLodMinTilePx;
-  if (!skipSpritesForLod) {
-    tile_renderer_.renderEraseMaskPass(req.drawList, frame_cache_.eraseSpans,
-                                       req.anchorWorldPos, viewFloor,
-                                       req.cameraPos, req.viewportPos,
-                                       req.viewportSize, req.zoom, tileSizePx);
-  }
+  tile_renderer_.renderEraseMaskPass(req.drawList, frame_cache_.eraseSpans,
+                                     req.anchorWorldPos, viewFloor,
+                                     req.cameraPos, req.viewportPos,
+                                     req.viewportSize, req.zoom, tileSizePx);
 
   const bool wantSpriteSilhouette =
       isModern && req.detailTier == Core::PreviewDetailTier::FullWysiwyg &&
       Core::RenderLodPolicy::isSpriteSilhouetteAllowed(req.zoom);
   SpritePassOutput spriteOut{};
-  if (!skipSpritesForLod && !frame_cache_.renderEntries.empty()) {
+  if (!frame_cache_.renderEntries.empty()) {
     spriteOut = renderSpritePass(
         req, SpritePassOptions{
                  .viewFloor = viewFloor,
@@ -525,8 +501,7 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
 
   PreviewSilhouetteRenderOutcome silOutcome{};
   if (wantSpriteSilhouette) {
-    silOutcome = renderSilhouettePass(req, viewFloor, isModern,
-                                      skipSpritesForLod, spriteOut);
+    silOutcome = renderSilhouettePass(req, viewFloor, isModern, spriteOut);
   }
 
   bool gpuMaskSubmitted = false;
@@ -546,8 +521,7 @@ void PreviewOverlay::render(const PreviewRenderRequest &req) {
           isModern && frame_cache_.hasAnyEraseFootprint &&
           !frame_cache_.hasAnyZone;
       const bool suppressWash =
-          subtleErase ||
-          (!skipSpritesForLod && req.footprintMask->zone_color == 0u);
+          subtleErase || (req.footprintMask->zone_color == 0u);
       renderFootprintMaskOverlay(
           req, FootprintMaskOverlayOptions{
                    .viewFloor = viewFloor,

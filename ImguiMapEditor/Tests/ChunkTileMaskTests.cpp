@@ -315,8 +315,6 @@ void testDirtyRingIncrementalAndWrapAroundResync() {
 }
 
 void testRenderLodPolicyThresholds() {
-  require(RenderLodPolicy::kSpriteLodMinTilePx == 6.4f,
-          "kSpriteLodMinTilePx must be 6.4f");
   require(RenderLodPolicy::kWysiwygMinTilePx == 8.0f,
           "kWysiwygMinTilePx must be 8.0f");
   require(RenderLodPolicy::kMaxWysiwygTiles == 512u,
@@ -324,30 +322,30 @@ void testRenderLodPolicyThresholds() {
   require(RenderLodPolicy::kMaxWysiwygChunks == 16u,
           "kMaxWysiwygChunks must be 16");
 
-  // 2% zoom (0.64 px/tile) -> FootprintMaskLod.
-  require(RenderLodPolicy::isFootprintMaskLod(0.02f),
-          "2% zoom must be FootprintMaskLod");
-  require(!RenderLodPolicy::isSpriteSilhouetteAllowed(0.02f),
-          "2% zoom must disallow sprite silhouettes");
-  require(RenderLodPolicy::resolvePreviewTier(0.02f, 1u, 1u) ==
-              PreviewDetailTier::FootprintMaskLod,
-          "2% zoom must resolve to FootprintMaskLod");
+  // Low zoom levels (2.5%..21%) keep visible sprites via ViewportSpriteLod
+  // while disabling 8px WYSIWYG sprite silhouettes.
+  for (const float zoom : {0.025f, 0.03f, 0.10f, 0.17f, 0.20f, 0.21f}) {
+    require(!RenderLodPolicy::isSpriteSilhouetteAllowed(zoom),
+            "sub-25% zoom must stay below 8px silhouette threshold");
+    require(RenderLodPolicy::resolvePreviewTier(zoom, 1u, 1u) ==
+                PreviewDetailTier::ViewportSpriteLod,
+            "sub-25% zoom must resolve to ViewportSpriteLod");
+    require(RenderLodPolicy::resolvePreviewTier(zoom, 10000u, 32u) ==
+                PreviewDetailTier::ViewportSpriteLod,
+            "large brush at sub-25% zoom must resolve to ViewportSpriteLod");
+  }
 
-  // Invalid / non-positive / NaN zoom -> safe FootprintMaskLod fallback.
-  require(RenderLodPolicy::isFootprintMaskLod(0.0f) &&
-              RenderLodPolicy::isFootprintMaskLod(-1.0f) &&
-              RenderLodPolicy::isFootprintMaskLod(
-                  std::numeric_limits<float>::quiet_NaN()),
-          "non-positive/NaN zoom must safely fall back to FootprintMaskLod");
-
-  // 20% zoom (6.4 px/tile) -> ViewportSpriteLod (above LOD, below WYSIWYG 8px).
-  require(!RenderLodPolicy::isFootprintMaskLod(0.20f),
-          "20% zoom must exit FootprintMaskLod");
-  require(!RenderLodPolicy::isSpriteSilhouetteAllowed(0.20f),
-          "20% zoom (6.4px) must stay below 8px silhouette threshold");
-  require(RenderLodPolicy::resolvePreviewTier(0.20f, 16u, 1u) ==
-              PreviewDetailTier::ViewportSpriteLod,
-          "20% zoom must resolve to ViewportSpriteLod");
+  // Invalid / non-positive / NaN zoom -> safe ViewportSpriteLod with 0 px/tile.
+  for (const float badZoom :
+       {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN()}) {
+    require(RenderLodPolicy::tileSizePx(badZoom) == 0.0f,
+            "non-positive/NaN zoom must report 0 tile size");
+    require(!RenderLodPolicy::isSpriteSilhouetteAllowed(badZoom),
+            "non-positive/NaN zoom must disallow sprite silhouettes");
+    require(RenderLodPolicy::resolvePreviewTier(badZoom, 1u, 1u) ==
+                PreviewDetailTier::ViewportSpriteLod,
+            "non-positive/NaN zoom must safely resolve to ViewportSpriteLod");
+  }
 
   // 25% zoom (8.0 px/tile) -> FullWysiwyg when within tile/chunk caps.
   require(RenderLodPolicy::isSpriteSilhouetteAllowed(0.25f),
