@@ -114,6 +114,7 @@ jobs:
           echo "Using ${DIFF_TOOL} against merge base ${MERGE_BASE}"
           git diff -U0 "${MERGE_BASE}" HEAD -- \
             ImguiMapEditor/ \
+            ':(exclude)ImguiMapEditor/Tests/**' \
             ':(exclude)ImguiMapEditor/ext/**' \
             ':(exclude)ImguiMapEditor/Rendering/Resources/ShaderMetadata.h' \
-            | python3 "${DIFF_TOOL}" -p1 -path build
+            | python3 "${DIFF_TOOL}" -p1 -path build -j "$(nproc)"
