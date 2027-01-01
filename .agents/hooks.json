@@ -1,12 +1,21 @@
 {
+  "tme-session-env-check": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 -B ../tools/agy_hook.py",
+        "timeout": 5
+      }
+    ]
+  },
   "tme-generated-and-vendor-guard": {
     "PreToolUse": [
       {
-        "matcher": "edit_file|write_file",
+        "matcher": "edit_file|write_file|run_command",
         "hooks": [
           {
             "type": "command",
-            "command": "python -B ../tools/agy_hook.py",
+            "command": "python3 -B ../tools/agy_hook.py",
             "timeout": 10
           }
         ]
@@ -20,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -B ../tools/agy_hook.py",
+            "command": "python3 -B ../tools/agy_hook.py",
             "timeout": 5
           }
         ]
@@ -31,8 +40,8 @@
     "Stop": [
       {
         "type": "command",
-        "command": "python -B ../tools/agy_hook.py",
-        "timeout": 25
+        "command": "python3 -B ../tools/agy_hook.py",
+        "timeout": 45
       }
     ]
   }

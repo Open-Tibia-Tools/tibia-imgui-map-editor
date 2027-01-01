@@ -11,16 +11,17 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus" alt="C++20">
-  <img src="https://img.shields.io/badge/OpenGL-3.3%2B-5586A4?logo=opengl" alt="OpenGL">
+  <img src="https://img.shields.io/badge/SDL3-SDL__GPU-1F6FEB" alt="SDL3 + SDL_GPU">
+  <img src="https://img.shields.io/badge/Shaders-HLSL%20%28SPIR--V%2FDXIL%2FMSL%29-8A2BE2" alt="HLSL">
   <img src="https://img.shields.io/badge/Dear%20ImGui-1.93.1%20docking-2E8B57" alt="Dear ImGui">
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> •
-  <a href="#quick-start">Quick Start</a> •
-  <a href="#architecture">Architecture</a> •
-  <a href="#tests--verification">Tests</a> •
-  <a href="#contributing">Contributing</a> •
+  <a href="#features">Features</a> |
+  <a href="#quick-start">Quick Start</a> |
+  <a href="#architecture">Architecture</a> |
+  <a href="#tests--verification">Tests</a> |
+  <a href="#contributing">Contributing</a> |
   <a href="#license">License</a>
 </p>
 
@@ -34,79 +35,94 @@
 
 ## Features
 
-- **RME (Remere's Map Editor) parity focus** — stack ordering, context menus, hangables, and brush behaviors tracked in [`docs/`](docs/).
-- **Full brush suite (17 types)** — Ground (auto-border), Wall & Wall Decoration, Door, Table, Carpet, Doodad (with variations & composites), Optional Border, Raw, Eraser, Creature, Spawn, House, House Exit, Waypoint, Flag, and Placeholder.
-- **Plan-then-apply & preview/commit parity** — `AutoborderEngine::plan()` produces pure `TileDiffList`s shared by both commit and preview, with deterministic seeds for randomized previews.
-- **Multi-tab editing & LZ4 undo/redo** — per-tab `EditorSession` with ring-buffered LZ4-compressed tile & selection snapshots.
-- **Fast OpenGL rendering** — cached VBO chunk path (`tile_batch`) + dynamic `SpriteBatch` (`sprite_batch`), 4096×4096 texture atlases, async double-buffered PBO sprite loading, dynamic lighting, and minimap.
-- **Format support** — OTBM (read/write + server↔client ID converter), SEC sector maps (read), OTB, SRV, SPR, versioned DAT (`7.10`–`10.10+`), and RME XML definitions (`materials`, `brushes`, `items`, `creatures`, `tilesets`, `palettes`, `houses`, `spawns`, `waypoints`).
-- **Single source of truth for item metadata** — `ItemDefinitionResolver` merges OTB/SRV/DAT/XML once into `Domain::ItemDefinitionStore`.
-- **Customizable UI** — Dear ImGui docking workspace, 16 built-in themes, ribbon toolbar, dockable palettes, browse-tile window, and time-sliced map-wide search.
+- **RME (Remere's Map Editor) parity focus** - stack ordering, context menus, hangables, selection, search, properties, replace tool, and brush behaviors tracked in **[docs/INDEX.md](docs/INDEX.md)**.
+- **Full brush suite (20 `BrushType` values)** - Ground (auto-border), Border, Optional Border, Wall, Wall Decoration, Door, Table, Carpet, Doodad (variations & atomic composites), Raw, Eraser, Creature, Spawn, House, House Exit, Waypoint, Flag, TownTemple, Zone, and Placeholder.
+- **Plan-then-apply & preview/commit parity** - `AutoborderEngine::planInto()` produces pure `TileDiffList`s shared by both commit and preview, with deterministic seeds for randomized previews.
+- **Multi-tab editing & LZ4 undo/redo** - per-tab `EditorSession` with ring-buffered LZ4-compressed tile and selection snapshots.
+- **Native SDL3 + `SDL_GPU` rendering (Vulkan, D3D12, Metal)** - precompiled HLSL shaders (`tile_batch`, `sprite_batch`, `color_overlay`, `light_overlay`, `minimap`, `silhouette_overlay`, `floor_fade`, `tile_mask_overlay`, and compute `tile_patch`), 4096x4096 texture atlases, async sprite streaming via `SpriteUploadStager`, dynamic lighting, and minimap.
+- **Strict Canary/Crystal vs TFS format support** - OTBM (`V1`-`V5`, read/write + ID converter), SEC sector maps (read), OTB, SRV, SPR, versioned DAT (`7.10`-`10.10+`), Protobuf `appearances.dat` (Canary/Crystal), split `*-monster.xml`/`*-npc.xml` and `*-zones.xml` sidecars, and RME XML definitions.
+- **Single source of truth for item metadata** - `Services::ItemDefinitionResolver` merges OTB/SRV/DAT/Protobuf/XML once into `Domain::ItemDefinitionStore`.
+- **Customizable UI** - Dear ImGui `v1.93.1` docking workspace, 16 built-in themes, `Verdana` 3-size typography, ribbon toolbar, dockable palettes, browse-tile inspector, time-sliced map-wide search, and Advanced Replace Tool with OKLab visual similarity.
 
 ---
 
 ## Quick Start
 
-### Windows (Ninja + vcpkg — recommended)
+### Windows (Ninja + vcpkg - recommended)
 
 ```powershell
-git clone https://github.com/karolak6612/tibia-imgui-map-editor.git
+git clone https://github.com/Open-Tibia-Tools/tibia-imgui-map-editor.git
 cd tibia-imgui-map-editor
 .\build_ninja.bat
 ```
 
 Output: `build-ninja/TibiaMapEditor.exe` (build log in `build_ninja.log`, updates root `compile_commands.json`).
 
-### Linux / CMake Presets / Conan
+For fast incremental builds, test runs, and git worktree bootstrapping:
 
-See **[ImguiMapEditor/BUILD.md](ImguiMapEditor/BUILD.md)** and **[ImguiMapEditor/CMakePresets.json](ImguiMapEditor/CMakePresets.json)** for full prerequisites and build instructions.
+```powershell
+.\tools\bootstrap_worktree.ps1 -BuildCore -MaxParallelJobs 4
+.\tools\build.ps1 TibiaMapEditorCore
+.\tools\build.ps1 BrushSmoke -Test
+.\tools\build.ps1 -AllTests -Headless -Test
+```
+
+### Linux & CMake Presets (vcpkg-only)
+
+See **[ImguiMapEditor/BUILD.md](ImguiMapEditor/BUILD.md)** and **[ImguiMapEditor/CMakePresets.json](ImguiMapEditor/CMakePresets.json)** for prerequisites, offline HLSL shader compilation (`sdl3-shadercross`), and Linux build instructions.
 
 ---
 
 ## Architecture
 
-All C++ source code lives under `ImguiMapEditor/` (compiled into a shared `TibiaMapEditorCore` static library linked by the app and all test targets):
+All C++20 source code lives under `ImguiMapEditor/` (no `file(GLOB)` - explicit `*_SOURCES` lists in `ImguiMapEditor/CMakeLists.txt`). Code builds into two static libraries: **`TibiaMapEditorEngine`** (ImGui-free core: `Domain`, `IO`, `Services`, `Brushes`, `Rendering`) and **`TibiaMapEditorCore`** (UI/Platform/Application + Dear ImGui), linked by `TibiaMapEditor` and CTest executables.
 
-| Layer | Responsibility |
+| Layer (`ImguiMapEditor/`) | Responsibility |
 | --- | --- |
-| `Core/`, `Utils/` | Centralized constants (`Config.h`, `BrushId.h`, `ThemeType.h`) and pure stateless helpers. |
-| `Platform/`, `Input/` | GLFW window, ImGui backend, callback router, low-level input. |
-| `Domain/` | Pure data models (`ChunkedMap`, `Chunk`, `Tile`, `Item`, `ItemDefinitionStore`, `MapInstance`, `History/`, `Selection/`, `Search/`, `Tileset/`, `Palette/`). |
-| `IO/` | Binary & XML format readers/writers (OTBM, SEC, OTB, SRV, SPR, DAT, XML/JSON). |
-| `Services/` | Stateless/stateful business logic (`ClientDataService`, `ItemDefinitionResolver`, `SettingsRegistry`, `Autoborder/`, `Brushes/` lookups, `Preview/`, `Map/`, `Selection/`). |
-| `Brushes/` | `BrushSystem`, `BrushRegistry`, `BrushController`, `Core/IBrush`, `Types/`, `Behaviors/`, `Data/`. |
-| `Rendering/` | OpenGL-only pipeline (ImGui-free): RAII `Core/`, `Backend/`, `Sprites/` (async PBO + atlas), `Frame/`, `Camera/`, `Map/`, `Tile/`, `Passes/`, `Light/`, `Minimap/`, `Resources/`, `Visibility/`. |
-| `Controllers/` | Input & UI-to-service coordination (`MapInput`, `Hotkey`, `Search`, `Simulation`, `Startup`, `Window`, `Workspace`). |
-| `Application/` | Lifecycle & wiring (`EditorSession`, `MapTabManager`, `MapLoadingService`, `SessionWiringService`, `SessionLifecycleManager`, `UIFactory`, `CallbackMediator`, `DialogContainer`, `Frame/RenderOrchestrator`). |
-| `Presentation/` | Top-level `MainWindow`, `MenuBar`, `BackgroundRenderer`, `Overlays/` (ImGui `ImDrawList`), and `Dialogs/*Controller`. |
-| `UI/` | ImGui views only (`Core/Theme`, `Map/`, `Panels/`, `Ribbon/`, `Widgets/`, `Windows/`, `Dialogs/`). |
+| `Core/`, `Utils/` | Centralized constants (`Config.h`, `BrushId.h`, `ThemeType.h`), feedback interfaces (`Core/Feedback/`), and pure stateless helpers. |
+| `Platform/` | SDL3 windowing, ImGui `SDL_GPU` backend (`ImGuiBackend`), file dialogs (`SdlFileDialogService`), platform paths, and launcher. |
+| `Domain/` | Pure data models (`ChunkedMap`, `Chunk`, `Tile`, `Item`, `ItemDefinitionStore`, `MapFormatProfile`, `History/`, `Selection/`, `Search/`, `Zones/`). |
+| `IO/` | Binary & XML/TOML readers/writers (OTBM, SEC, OTB, SRV, SPR, DAT, Protobuf, zones, XML/JSON/TOML). |
+| `Services/` | Business logic (`ClientDataService`, `ItemDefinitionResolver`, `SettingsRegistry`, `Autoborder/`, `Brushes/` lookups, `Preview/`, `Map/`, `Selection/`, `Replace/`). |
+| `Brushes/` | `BrushSystem`, `BrushRegistry`, `BrushController`, `Xml/BrushXmlReader`, `Core/IBrush`, `Types/`, `Behaviors/`, `Data/`. |
+| `Rendering/` | Native `SDL_GPU` + HLSL pipeline (100% ImGui-free): `Core/`, `Backend/`, `Sprites/`, `Frame/`, `Camera/`, `Map/`, `Tile/`, `Passes/`, `Light/`, `Minimap/`, `Overlays/`, `Resources/`, `Visibility/`. |
+| `Controllers/` | Input and UI-to-service coordination (`Hotkey`, `MapInput`, `Replace`, `Search`, `Startup`, `Window`, `Workspace`). |
+| `Application/` | Lifecycle and wiring (`EditorSession`, `MapTabManager`, `MapLoadingService`, `SessionWiringService`, `SessionLifecycleManager`, `UIFactory`, `CallbackMediator`, `DialogContainer`, `Coordination/`, `Frame/RenderOrchestrator`). |
+| `Presentation/` | Top-level `MainWindow`, `MenuBar`, `StatusBar`, `BackgroundRenderer`, `Overlays/` (`OverlayManager`), and `Dialogs/*Controller`. |
+| `UI/` | ImGui views only (`Core/Theme`, `Core/Typography`, `Map/`, `Panels/`, `Ribbon/`, `Widgets/`, `Windows/`, `Dialogs/`). |
 
-For full contributor contracts, invariants, and wiring guides, see **[AGENTS.md](AGENTS.md)**.
+For full contributor contracts, invariants, and wiring guides, see **[AGENTS.md](AGENTS.md)** and **[docs/INDEX.md](docs/INDEX.md)**.
 
 ---
 
 ## Tests & Verification
 
 ```powershell
-# Architecture & repository invariants (layer boundaries, <= 500 LOC/file, CMake sync, lookup tables)
+# Architecture, layer boundaries, generated lookup tables, shader manifest, and doc checks
 python tools/check_arch.py
+python tools/check_docs.py
 
-# Run all CTest suites (use -LE gl on headless machines)
-ctest --test-dir build-ninja --output-on-failure
-
-# Verify generated brush lookup tables match tools/generate_lookup_tables.py
+# Verify generated brush lookup tables and precompiled HLSL shaders
 python tools/generate_lookup_tables.py --check
+python tools/compile_shaders.py --check
+
+# Run headless CTest suites (skips gpu-labeled tests)
+ctest --test-dir build-ninja -LE gpu --output-on-failure
+
+# Run all CTest suites (requires a Vulkan, D3D12, or Metal adapter)
+ctest --test-dir build-ninja --output-on-failure
 ```
 
 ---
 
 ## Contributing
 
-1. Read **[AGENTS.md](AGENTS.md)** before editing.
-2. Keep `python tools/check_arch.py` green (enforced automatically by CI and `.agents/hooks.json`).
-3. Do not hand-edit `ImguiMapEditor/Services/Brushes/*LookupTable.inc` — update `tools/generate_lookup_tables.py` instead.
-4. Register new `.cpp` files explicitly in `ImguiMapEditor/CMakeLists.txt` and add tests under `ImguiMapEditor/Tests/`.
-5. For porting features from RME Redux, follow `.agents/skills/rme-migrate/SKILL.md` and document parity in `docs/`.
+See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[AGENTS.md](AGENTS.md)** before opening a PR.
+
+1. Keep `python tools/check_arch.py` and `python tools/check_docs.py` green (enforced by CI and `.agents/hooks.json`).
+2. Do not hand-edit `ImguiMapEditor/Services/Brushes/*LookupTable.inc` (update `tools/generate_lookup_tables.py`) or `ImguiMapEditor/shaders/compiled/` / `ImguiMapEditor/Rendering/Resources/ShaderMetadata.h` (run `tools/compile_shaders.py`).
+3. Register new `.cpp` files explicitly in `ImguiMapEditor/CMakeLists.txt` and add standalone `require(...)` tests under `ImguiMapEditor/Tests/`.
+4. For porting features from RME Redux, follow `.agents/skills/rme-migrate/SKILL.md` and keep `docs/INDEX.md` and `docs/architecture/` aligned when architectural contracts change.
 
 ---
 
@@ -121,7 +137,7 @@ python tools/generate_lookup_tables.py --check
 
 ## License
 
-This project is licensed under the **AGPL v3** — see [LICENSE](LICENSE) for details.
+This project is licensed under the **AGPL v3** - see [LICENSE](LICENSE) for details.
 
 > [!CAUTION]
 > Tibia is a registered trademark of CipSoft GmbH. This project is not affiliated with, endorsed by, or connected to CipSoft GmbH in any way. It is a community tool for Open Tibia servers and is provided "as is", without warranty of any kind.

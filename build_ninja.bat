@@ -74,7 +74,7 @@ if !ERRORLEVEL! neq 0 (
     exit /b 1
 )
 
-echo [3/6] Locating vcpkg...
+echo [3/6] Locating vcpkg and optional ccache...
 set "VKD="
 if defined VCPKG_ROOT (
     if exist "%VCPKG_ROOT%\.vcpkg-root" set "VKD=%VCPKG_ROOT%"
@@ -89,6 +89,40 @@ if not defined VKD (
     exit /b 1
 )
 echo OK - vcpkg found at: %VKD%
+
+set "CCACHE_EXE="
+if exist "%USERPROFILE%\.local\bin\ccache.exe" set "CCACHE_EXE=%USERPROFILE%\.local\bin\ccache.exe"
+if not defined CCACHE_EXE (
+    for /f "delims=" %%c in ('where ccache 2^>nul') do (
+        if not defined CCACHE_EXE set "CCACHE_EXE=%%c"
+    )
+)
+set "CMAKE_CACHE_ARGS="
+if defined CCACHE_EXE (
+    set "CCACHE_FWD=!CCACHE_EXE:\=/!"
+    if not defined CCACHE_DIR set "CCACHE_DIR=%LOCALAPPDATA%\tme-cache\ccache"
+    for %%D in ("%PROJECT_ROOT%\..") do set "CCACHE_BASEDIR=%%~fD"
+    set "CCACHE_NOHASHDIR=1"
+    set "CCACHE_DEPEND=1"
+    set "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+    set "CCACHE_COMPILERCHECK=content"
+    set "CMAKE_CACHE_ARGS=-DCMAKE_CXX_COMPILER_LAUNCHER="!CCACHE_FWD!" -DCMAKE_C_COMPILER_LAUNCHER="!CCACHE_FWD!" -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
+    echo OK - ccache found at: !CCACHE_EXE!
+) else (
+    echo NOTE - ccache not found; building uncached.
+)
+
+set "IMGUI_SEED_ARG="
+if defined FETCHCONTENT_SOURCE_DIR_IMGUI (
+    if exist "%FETCHCONTENT_SOURCE_DIR_IMGUI%\imgui.h" (
+        set "IMGUI_FWD=!FETCHCONTENT_SOURCE_DIR_IMGUI:\=/!"
+        set "IMGUI_SEED_ARG=-DFETCHCONTENT_SOURCE_DIR_IMGUI="!IMGUI_FWD!""
+    )
+) else if exist "%LOCALAPPDATA%\tme-cache\imgui-src\imgui.h" (
+    set "IMGUI_SEED=%LOCALAPPDATA%\tme-cache\imgui-src"
+    set "IMGUI_FWD=!IMGUI_SEED:\=/!"
+    set "IMGUI_SEED_ARG=-DFETCHCONTENT_SOURCE_DIR_IMGUI="!IMGUI_FWD!""
+)
 
 echo [4/6] Configuring CMake (Ninja)...
 if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
@@ -106,6 +140,7 @@ if exist "%BUILD_DIR%\CMakeCache.txt" (
     )
 )
 
+set "CCACHE_DISABLE=1"
 cmake -G Ninja ^
       -S "%SOURCE_DIR%" ^
       -B "%BUILD_DIR%" ^
@@ -113,13 +148,17 @@ cmake -G Ninja ^
       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ^
       -DCMAKE_TOOLCHAIN_FILE="%VKD%\scripts\buildsystems\vcpkg.cmake" ^
       -DVCPKG_TARGET_TRIPLET=x64-windows ^
+      %CMAKE_CACHE_ARGS% ^
+      %IMGUI_SEED_ARG% ^
       >> "%LOG_FILE%" 2>&1
+set "CFG_ERR=!ERRORLEVEL!"
+set "CCACHE_DISABLE="
 
-if !ERRORLEVEL! neq 0 (
+if !CFG_ERR! neq 0 (
     echo ERROR: CMake configuration failed.
     echo See %LOG_FILE% for details.
     echo --- Last 30 lines of log: ---
-    powershell -NoProfile -Command "Get-Content '%LOG_FILE%' | Select-Object -Last 30"
+    powershell -NoProfile -Command "Get-Content -LiteralPath $env:LOG_FILE | Select-Object -Last 30"
     exit /b 1
 )
 echo OK - Configuration complete.
@@ -128,7 +167,7 @@ echo [5/6] Building TibiaMapEditor...
 tasklist /FI "IMAGENAME eq TibiaMapEditor.exe" 2>nul | find /I "TibiaMapEditor.exe" >nul
 if !ERRORLEVEL! equ 0 (
     echo ERROR: TibiaMapEditor.exe is currently running. Close it before running build_ninja.bat,
-    echo        or use `.\tools\build.ps1 -AllTests -Test` to build/test without relinking the exe.
+    echo        or use .\tools\build.ps1 -AllTests -Test to build/test without relinking the exe.
     exit /b 1
 )
 cmake --build "%BUILD_DIR%" --parallel >> "%LOG_FILE%" 2>&1
@@ -140,7 +179,7 @@ if !ERRORLEVEL! neq 0 (
     echo.
     echo See %LOG_FILE% for full build output.
     echo --- Last 40 lines of log: ---
-    powershell -NoProfile -Command "Get-Content '%LOG_FILE%' | Select-Object -Last 40"
+    powershell -NoProfile -Command "Get-Content -LiteralPath $env:LOG_FILE | Select-Object -Last 40"
     exit /b 1
 )
 echo OK - Build complete.

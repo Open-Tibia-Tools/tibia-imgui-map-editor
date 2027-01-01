@@ -1,0 +1,15 @@
+# AGENTS.md - Tests (`ImguiMapEditor/Tests/`)
+
+Standalone CTest executables using throw-on-failure `require(...)` (no GTest/Catch2). Inherits root [AGENTS.md](../../AGENTS.md).
+
+- **Registration**: every new test file (`*Tests.cpp`, `*Smoke.cpp`, `*Test.cpp`) must be registered in `ImguiMapEditor/CMakeLists.txt` via `add_tme_test(<Target> Tests/<File>.cpp LABELS ...)`. `tools/check_arch.py` fails on unregistered `.cpp` files.
+- **Labels & gating**:
+  - Headless tests run under `ctest --test-dir build-ninja -LE gpu --output-on-failure`.
+  - **18** GPU tests (via `Tests/GpuTestContext.cpp`) carry label **`gpu`** and require a Vulkan/D3D12/Metal adapter.
+  - `LocalAssetsTests` and `LocalAssetsGpuTests` carry `local_assets` with `SKIP_RETURN_CODE 77` when `TME_TESTY_DIR` is unset.
+- **Fast iteration**: `.\tools\build.ps1 <TargetName> -Test` compiles and runs one test without building `TibiaMapEditor.exe` (avoids `LNK1104`).
+- **Test quality bar**:
+  - Exercise real production paths - never re-implement production logic inside the test or write tautological assertions that cannot fail.
+  - Assert meaningful failure/error paths and both **`undo()` and `redo()`** for map-mutating operations.
+  - Keep fixtures self-contained (temp dirs cleaned up cleanly); never mutate checked-in `data/` or read another git worktree.
+  - ~750 lines/file is a soft guideline; split only when a suite mixes unrelated domains.

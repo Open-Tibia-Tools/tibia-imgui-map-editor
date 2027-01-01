@@ -5,7 +5,53 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please fill out the sections below to help everyone identify and fix the bug
+        Please fill out the sections below to help everyone identify and fix the bug.
+  - type: input
+    id: editor_version
+    attributes:
+      label: Editor version / alpha # / commit SHA
+      placeholder: e.g., alpha-42 or 8092ea9c
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system & version
+      placeholder: e.g., Windows 11 24H2, Ubuntu 24.04 x64
+    validations:
+      required: true
+  - type: dropdown
+    id: server_family
+    attributes:
+      label: Server family / map format
+      options:
+        - "TFS / Legacy (OTB + XML)"
+        - "Canary / Crystal (Protobuf appearances.dat)"
+        - "SEC sector map"
+        - "Unknown / N/A"
+    validations:
+      required: true
+  - type: input
+    id: client_version
+    attributes:
+      label: Client version (if applicable)
+      placeholder: e.g., 8.60, 10.98, 13.40, 15.25
+  - type: dropdown
+    id: gpu_backend
+    attributes:
+      label: GPU backend (SDL_GPU)
+      options:
+        - "Vulkan"
+        - "D3D12"
+        - "Metal"
+        - "Unknown"
+    validations:
+      required: true
+  - type: input
+    id: gpu_driver
+    attributes:
+      label: GPU & driver version
+      placeholder: e.g., RTX 4070 / 566.xx, AMD RX 7800 / Mesa 24.x
   - type: textarea
     id: description
     attributes:
@@ -29,6 +75,12 @@ body:
       label: What was the expected result?
       placeholder: I expected this to happen
   - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output / stderr (optional)
+      render: text
+      placeholder: Paste spdlog / SDL_GPU validation / crash messages here
+  - type: textarea
     id: screenshots
     attributes:
       label: Put here any screenshots or videos (optional)
@@ -37,6 +89,7 @@ body:
     attributes:
       label: "Would you like to work on this issue?"
       options:
+        - "No"
         - "Yes"
   - type: markdown
     attributes:

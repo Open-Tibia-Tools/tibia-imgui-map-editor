@@ -1,0 +1,114 @@
+name: Clang-Tidy Diff Check
+
+on:
+  pull_request:
+    paths:
+      - 'ImguiMapEditor/**'
+      - '.clang-tidy'
+      - '.github/workflows/clang-tidy.yml'
+
+concurrency:
+  group: clang-tidy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  VCPKG_COMMIT_ID: 'e2ed80c4ecc681bdce3db921466e766f11af053a'
+  VCPKG_DEFAULT_TRIPLET: x64-linux
+
+jobs:
+  clang-tidy:
+    name: Clang-Tidy Diff (advisory)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install system dependencies and clang-tidy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            clang-tidy \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libwayland-dev \
+            wayland-protocols \
+            libxkbcommon-dev \
+            libdecor-0-dev \
+            libvulkan-dev \
+            libdbus-1-dev \
+            libx11-dev \
+            libxext-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxmu-dev \
+            libxtst-dev \
+            libsecret-1-dev \
+            libgcrypt20-dev \
+            libsystemd-dev \
+            autoconf \
+            automake \
+            autoconf-archive \
+            libtool \
+            libltdl-dev \
+            nasm \
+            curl \
+            zip \
+            unzip \
+            tar
+          clang-tidy --version
+
+      - name: Setup vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          vcpkg-commit-id: ${{ env.VCPKG_COMMIT_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache vcpkg installed packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/vcpkg_installed
+          key: vcpkg-installed-v2-${{ runner.os }}-ubuntu26.04-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('ImguiMapEditor/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-installed-v2-${{ runner.os }}-ubuntu26.04-${{ env.VCPKG_COMMIT_ID }}-
+            vcpkg-installed-v2-${{ runner.os }}-ubuntu26.04-
+
+      - name: Configure compile_commands.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cmake -S ImguiMapEditor -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DTME_BUILD_TESTS=OFF \
+            -DTME_BUILD_BENCHMARKS=OFF
+
+      - name: Run clang-tidy on modified lines
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          MERGE_BASE="$(git merge-base "${BASE_SHA}" HEAD)"
+          DIFF_TOOL="$(command -v clang-tidy-diff.py || find /usr/lib -name 'clang-tidy-diff*.py' 2>/dev/null | head -n 1 || true)"
+          if [ -z "${DIFF_TOOL}" ]; then
+            echo "::warning::clang-tidy-diff.py not found on runner."
+            exit 1
+          fi
+          echo "Using ${DIFF_TOOL} against merge base ${MERGE_BASE}"
+          git diff -U0 "${MERGE_BASE}" HEAD -- \
+            ImguiMapEditor/ \
+            ':(exclude)ImguiMapEditor/ext/**' \
+            ':(exclude)ImguiMapEditor/Rendering/Resources/ShaderMetadata.h' \
+            | python3 "${DIFF_TOOL}" -p1 -path build -use-color=0

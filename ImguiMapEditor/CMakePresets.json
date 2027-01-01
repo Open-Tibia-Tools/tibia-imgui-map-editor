@@ -16,7 +16,8 @@
       },
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     },
     {
@@ -29,7 +30,8 @@
       },
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     },
     {
@@ -42,7 +44,8 @@
       },
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     },
     {
@@ -82,6 +85,29 @@
     {
       "name": "build-relwithdebinfo-fast",
       "configurePreset": "x64-RelWithDebInfo-Fast"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "test-headless",
+      "displayName": "Headless CTest (-LE gpu)",
+      "configurePreset": "x64-Release",
+      "filter": {
+        "exclude": {
+          "label": "gpu"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "test-all",
+      "displayName": "All CTest (incl. GPU)",
+      "configurePreset": "x64-Release",
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }
