@@ -46,6 +46,11 @@ set "VSP="
 for /f "usebackq tokens=*" %%i in (`"%VW%" -latest -products * -property installationPath`) do (
     set "VSP=%%i"
 )
+if "%VSP%"=="" (
+    for /f "usebackq tokens=*" %%i in (`"%VW%" -all -prerelease -latest -products * -property installationPath`) do (
+        set "VSP=%%i"
+    )
+)
 
 if "%VSP%"=="" (
     echo ERROR: Visual Studio installation not found.

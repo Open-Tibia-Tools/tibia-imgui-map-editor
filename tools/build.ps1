@@ -31,9 +31,12 @@ if ([System.IO.Path]::IsPathRooted($BuildDir)) {
 
 if (-not (Test-Path (Join-Path $BuildPath "build.ninja")) -or $Configure) {
     Write-Host "Bootstrapping build directory via tools/bootstrap_worktree.ps1..."
-    $bootArgs = @("-BuildDir", $BuildPath, "-ConfigureOnly")
-    if ($Jobs -gt 0) { $bootArgs += @("-MaxParallelJobs", $Jobs) }
-    & (Join-Path $PSScriptRoot "bootstrap_worktree.ps1") @bootArgs
+    $bootParams = @{
+        BuildDir      = $BuildPath
+        ConfigureOnly = $true
+    }
+    if ($Jobs -gt 0) { $bootParams["MaxParallelJobs"] = $Jobs }
+    & (Join-Path $PSScriptRoot "bootstrap_worktree.ps1") @bootParams
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -55,11 +58,17 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 if (-not (Test-Path $vswhere)) {
     throw "vswhere.exe not found at $vswhere"
 }
-$vsPath = & $vswhere -latest -products * -property installationPath
+$vsPath = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+if (-not $vsPath) {
+    $vsPath = (& $vswhere -all -prerelease -latest -products * -property installationPath | Select-Object -First 1)
+}
 if (-not $vsPath) {
     throw "Visual Studio installation not found."
 }
 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+if (-not (Test-Path $vcvars)) {
+    throw "vcvarsall.bat not found at $vcvars"
+}
 
 $targetList = [System.Collections.Generic.List[string]]::new()
 $addUnique = {

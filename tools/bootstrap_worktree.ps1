@@ -148,7 +148,10 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 if (-not (Test-Path $vswhere)) {
     throw "vswhere.exe not found at $vswhere"
 }
-$vsPath = & $vswhere -latest -products * -property installationPath
+$vsPath = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+if (-not $vsPath) {
+    $vsPath = (& $vswhere -all -prerelease -latest -products * -property installationPath | Select-Object -First 1)
+}
 if (-not $vsPath) {
     throw "Visual Studio installation not found."
 }
