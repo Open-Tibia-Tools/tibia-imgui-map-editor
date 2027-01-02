@@ -504,6 +504,13 @@ set(SERVICES_SOURCES
     Services/Replace/VisualStage2Reranker.cpp
     Services/Replace/VisualFeatureExtractor.cpp
     Services/Replace/VisualSimilarityService.cpp
+    Services/Tooltips/MapCardRegistry.cpp
+    Services/Tooltips/MapCardCache.cpp
+    Services/Tooltips/Providers/WaypointCardProvider.cpp
+    Services/Tooltips/Providers/TownTempleCardProvider.cpp
+    Services/Tooltips/Providers/HouseCardProvider.cpp
+    Services/Tooltips/Providers/ZoneCardProvider.cpp
+    Services/Tooltips/Providers/TileAttributeCardProvider.cpp
 )
 
 set(UI_SOURCES

@@ -2,6 +2,7 @@
 
 #include "Core/Config.h"
 #include "Core/FloorVisibilityMode.h"
+#include "Core/Tooltips/MapCardFilterSlot.h"
 #include <cstdint>
 
 namespace MapEditor {
@@ -54,6 +55,7 @@ struct ViewSettings {
   // === Preview ===
   bool show_ingame_box = false; // 15x11 floating preview window
   bool show_tooltips = true;
+  Core::Tooltips::MapCardFilterState map_card_filters{};
 
   // === Lighting Settings ===
   bool map_lighting_enabled = false;     // Enable lighting in main map viewport
