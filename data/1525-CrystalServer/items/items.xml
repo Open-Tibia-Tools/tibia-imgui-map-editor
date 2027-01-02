@@ -10975,6 +10975,7 @@
 	</item>
 	<item id="3502" article="a" name="depot chest">
 		<attribute key="primarytype" value="utilities" />
+		<attribute key="type" value="depot" />
 		<attribute key="containersize" value="30" />
 		<attribute key="usedbyhouseguests" value="1" />
 	</item>

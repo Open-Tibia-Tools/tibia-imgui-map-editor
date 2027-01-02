@@ -275,8 +275,8 @@ inline void testP204ItemTypeIsContainer(const fs::path &root) {
     ItemDefinitionResolver::mergeXmlOverride(resolved[i], xml_res.items[i]);
   }
   ItemDefinitionResolver::normalizeResolvedItemTypes(resolved);
-  requireCheck(resolved[0].isDepot() && resolved[0].isContainer(),
-               "P2-04: OTB Container depot must satisfy isDepot() && isContainer()");
+  requireCheck(resolved[0].isDepot() && !resolved[0].isContainer(),
+               "P2-04: OTB Container depot must satisfy isDepot() && !isContainer() (RME parity)");
   requireCheck(resolved[1].isContainer() && resolved[1].group == ItemGroup::Container,
                "P2-04: XML type='rewardchest' must satisfy isContainer()");
   requireCheck(resolved[2].isContainer() && resolved[2].group == ItemGroup::Container,
@@ -297,8 +297,8 @@ inline void testP204ItemTypeIsContainer(const fs::path &root) {
   auto pb_res = ItemDefinitionResolver::resolve(ItemDataSource::Protobuf, {}, pb_dat);
   ItemDefinitionResolver::mergeXmlOverride(pb_res[0], xml_res.items[3]);
   ItemDefinitionResolver::normalizeResolvedItemTypes(pb_res);
-  requireCheck(pb_res.size() == 1u && pb_res[0].isDepot() && pb_res[0].isContainer(),
-               "P2-04: Protobuf container depot must satisfy isDepot() && isContainer()");
+  requireCheck(pb_res.size() == 1u && pb_res[0].isDepot() && !pb_res[0].isContainer(),
+               "P2-04: Protobuf container depot must satisfy isDepot() && !isContainer() (RME parity)");
 }
 
 // 8) MapPropertiesPanel unlocks spawn_mode / zone_system_id when lock_workspace_intent && id_space_changed

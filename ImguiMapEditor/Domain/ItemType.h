@@ -315,7 +315,9 @@ public:
     return group == ItemGroup::Deprecated;
   }
   bool isContainer() const {
-    return group == ItemGroup::Container || item_type == ItemTypeEnum::Container;
+    return !isDepot() &&
+           (group == ItemGroup::Container ||
+            item_type == ItemTypeEnum::Container);
   }
   bool isSplash() const { return group == ItemGroup::Splash; }
   bool isFluidContainer() const { return group == ItemGroup::Fluid; }
