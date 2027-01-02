@@ -59,7 +59,8 @@ public:
   void setBrushRegistry(BrushRegistry *registry);
   void setPreviewService(IPreviewSession *previewService) noexcept;
   void setPreviewFactory(IBrushPreviewFactory *factory) noexcept;
-  void setBrushSettingsService(IBrushSettings *service) noexcept;
+  void setBrushSettingsService(IBrushSettings *service);
+  void detachBrushSettingsService() noexcept;
 
   [[nodiscard]] BrushRegistry *getRegistry() const noexcept { return registry_; }
   [[nodiscard]] IPreviewSession *getPreviewService() const noexcept {
@@ -149,6 +150,7 @@ public:
 private:
   [[nodiscard]] bool isBrushSelectable(const IBrush *brush) const noexcept;
   [[nodiscard]] IBrush *resolveMutableBrush(const IBrush *brush) noexcept;
+  void assignSelectedBrush(IBrush *brush) noexcept;
   void invalidateAll();
   void handleBeforeBrushDestroyed(const IBrush *brush);
   void handleRegistryCleared();

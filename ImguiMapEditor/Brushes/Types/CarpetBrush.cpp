@@ -23,7 +23,7 @@ namespace {
 void rebuildAroundWithForeign(const CarpetBrush &self,
                               const BrushRegistry &registry,
                               Domain::ChunkedMap &map,
-                              const Domain::Position &center,
+                              Domain::Position center,
                               const DrawContext *ctx) {
   std::mt19937 *rng = ctx ? ctx->rng : nullptr;
 
@@ -70,6 +70,10 @@ void expandCarpetStraightRunsForTiles(
 CarpetBrush::CarpetBrush(std::string name, uint32_t lookId,
                          BrushRegistry &registry)
     : BrushBase(std::move(name), lookId, true), registry_(registry) {}
+
+CarpetBrush::~CarpetBrush() {
+  registry_.onBrushDestroying(this);
+}
 
 bool CarpetBrush::isEffectiveStackMode(const DrawContext &ctx) noexcept {
   const bool base =
@@ -368,7 +372,7 @@ void CarpetBrush::expandStraightRunAffected(
 }
 
 void CarpetBrush::rebuildAround(Domain::ChunkedMap &map,
-                                const Domain::Position &center,
+                                Domain::Position center,
                                 const DrawContext *ctx) const {
   if (ctx != nullptr && isEffectiveStackMode(*ctx)) {
     return;

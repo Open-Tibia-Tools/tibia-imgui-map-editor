@@ -31,6 +31,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -406,7 +407,9 @@ void testWorkspaceMappingIntentLifecycle() {
 
 void testStaleMissingMonsterSidecarDoesNotPromoteToCanary(const fs::path &root) {
   const auto registry = ZoneCodecRegistry::createDefault();
-  const std::string corrupt_house("ants-npc.xml\r\x0f\x00cants-house.xml", 30);
+  using namespace std::string_view_literals;
+  const std::string corrupt_house("ants-npc.xml\r\x0f\0"
+                                  "cants-house.xml"sv);
 
   const fs::path missing_dir = root / "issue45_missing";
   fs::create_directories(missing_dir);

@@ -36,7 +36,7 @@ public:
   using ListenerId = ::MapEditor::Brushes::IBrushSettings::ListenerId;
 
   BrushSettingsService();
-  ~BrushSettingsService() override = default;
+  ~BrushSettingsService() noexcept override;
   BrushSettingsService(const BrushSettingsService &) = delete;
   BrushSettingsService &operator=(const BrushSettingsService &) = delete;
 
@@ -228,8 +228,9 @@ public:
   void loadFromConfig(const ConfigService &config);
   void saveToConfig(ConfigService &config) const;
 
-  ListenerId
-  addSettingsChangedListener(OnSettingsChangedCallback callback) override;
+  ListenerId addSettingsChangedListener(
+      OnSettingsChangedCallback callback,
+      OnSettingsDestroyingCallback onDestroying = {}) override;
   void removeSettingsChangedListener(ListenerId id) override;
 
 private:
@@ -271,7 +272,12 @@ private:
 
   BrushFootprintCalculator footprint_calculator_;
 
-  std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
+  struct ListenerEntry {
+    ListenerId id = 0;
+    OnSettingsChangedCallback on_changed;
+    OnSettingsDestroyingCallback on_destroying;
+  };
+  std::vector<ListenerEntry> listeners_;
   ListenerId next_listener_id_ = 1;
 
   [[nodiscard]] int normalizeAxisValue(int value) const;

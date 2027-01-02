@@ -51,6 +51,10 @@ DoorBrush::DoorBrush(std::string name, uint32_t lookId, DoorType doorType,
     : BrushBase(std::move(name), lookId, true), doorType_(doorType),
       registry_(registry) {}
 
+DoorBrush::~DoorBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 bool DoorBrush::canDraw(const Domain::ChunkedMap &map,
                         const Domain::Position &pos) const {
   const auto *tile = map.getTile(pos);

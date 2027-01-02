@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -92,13 +93,27 @@ public:
   void render(const Context &ctx);
 
 private:
+  struct PendingActions {
+    std::optional<Domain::Position> jump_to_pos;
+    std::optional<uint32_t> edit_issue_id;
+    std::optional<uint32_t> fix_time_issue_id;
+    std::optional<uint32_t> remove_issue_id;
+    bool fix_all_filtered_times = false;
+    bool remove_all_filtered = false;
+    bool resort = false;
+    bool rescan = false;
+    bool stop_scan = false;
+    bool close_requested = false;
+  };
+
   void runScan(const Context &ctx);
   void sortIssues();
   [[nodiscard]] std::vector<const Services::SpawnIssue *>
   collectFilteredIssues() const;
+  [[nodiscard]] const Services::SpawnIssue *
+  findIssueById(uint32_t id) const noexcept;
   [[nodiscard]] const Services::SpawnIssue *findSelectedIssue() const noexcept;
 
-  void jumpToIssue(const Context &ctx, const Services::SpawnIssue &issue) const;
   void editIssue(const Context &ctx, const Services::SpawnIssue &issue);
   void removeIssue(const Context &ctx, const Services::SpawnIssue &issue);
   void fixSpawntimeIssue(const Context &ctx, const Services::SpawnIssue &issue);
@@ -115,18 +130,19 @@ private:
           &on_tiles_mutated,
       Core::UserFeedback::IFeedbackSink *feedback_sink,
       const std::vector<Services::SpawnIssue> &batch);
-  void renderScanProgressBar();
+  void applyPendingActions(const Context &ctx, const PendingActions &pending);
+  void renderScanProgressBar(bool read_only, PendingActions &pending);
   void renderLeftColumn(
       const Context &ctx,
-      const std::vector<const Services::SpawnIssue *> &filtered,
-      float height);
+      const std::vector<const Services::SpawnIssue *> &filtered, float height,
+      PendingActions &pending);
   void renderResultsTable(
-      const Context &ctx,
-      const std::vector<const Services::SpawnIssue *> &filtered,
-      float height);
+      const std::vector<const Services::SpawnIssue *> &filtered, float height,
+      bool read_only, PendingActions &pending);
   void renderFooter(
       const Context &ctx,
-      const std::vector<const Services::SpawnIssue *> &filtered);
+      const std::vector<const Services::SpawnIssue *> &filtered,
+      PendingActions &pending);
 
   bool is_open_ = false;
   bool pending_auto_scan_ = false;

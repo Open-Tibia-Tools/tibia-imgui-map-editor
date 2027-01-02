@@ -23,6 +23,7 @@ public:
   static constexpr int MAX_SPAWN_RADIUS = Config::Spawn::MAX_RADIUS;
 
   using OnSettingsChangedCallback = std::function<void()>;
+  using OnSettingsDestroyingCallback = std::function<void()>;
   using ListenerId = uint64_t;
 
   virtual ~IBrushSettings() = default;
@@ -90,8 +91,9 @@ public:
 
   [[nodiscard]] virtual uint64_t getRevision() const noexcept = 0;
 
-  virtual ListenerId
-  addSettingsChangedListener(OnSettingsChangedCallback callback) = 0;
+  virtual ListenerId addSettingsChangedListener(
+      OnSettingsChangedCallback callback,
+      OnSettingsDestroyingCallback onDestroying = {}) = 0;
   virtual void removeSettingsChangedListener(ListenerId id) = 0;
 };
 

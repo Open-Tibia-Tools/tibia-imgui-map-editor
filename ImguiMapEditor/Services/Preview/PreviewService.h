@@ -67,7 +67,7 @@ public:
      * Clear the current preview.
      * Equivalent to setProvider(nullptr).
      */
-    void clearPreview() override;
+    void clearPreview() noexcept override;
     
     /**
      * Check if a preview is currently active.

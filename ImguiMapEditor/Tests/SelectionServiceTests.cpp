@@ -95,8 +95,8 @@ void testSelectionRegionToggleSnapshotAndObservers() {
   map.getOrCreateTile(p2)->setGround(std::make_unique<Item>(100));
   map.getOrCreateTile(p3)->setGround(std::make_unique<Item>(100));
 
-  SelectionService sel;
   CountingObserver obs;
+  SelectionService sel;
   sel.addObserver(&obs);
 
   require(sel.isEmpty(), "selection should start empty");
@@ -214,8 +214,8 @@ void testPointerFreeEntityIdAndStackIntegrity() {
 }
 
 void testBatchScopeUniqueTileCountAndChunks() {
-  SelectionService sel;
   CountingObserver obs;
+  SelectionService sel;
   sel.addObserver(&obs);
 
   const Position a{31, 31, 7}; // chunk (0, 0, 7)

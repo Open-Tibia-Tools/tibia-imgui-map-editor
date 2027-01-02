@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -76,6 +77,7 @@ public:
   // ========== Brush Management ==========
 
   void addBrush(std::unique_ptr<IBrush> brush);
+  void onBrushDestroying(IBrush *brush) noexcept;
   void registerExternalBrush(IBrush *brush);
   void unregisterExternalBrush(IBrush *brush);
 
@@ -202,7 +204,9 @@ private:
   static std::string normalizeKey(std::string_view value);
   BrushId assignFreshBrushId(IBrush *brush);
   void clearMaterialContainers() noexcept;
-  void unregisterAllBindingsForBrush(IBrush *brush);
+  void unregisterAllBindingsForBrush(IBrush *brush) noexcept;
+  void untrackAndEraseBrushId(IBrush *brush) noexcept;
+  [[nodiscard]] bool hasAnyUnownedBinding(const IBrush *brush) const noexcept;
   void compactListeners() noexcept;
   template <typename InvokeFn> void dispatchListeners(InvokeFn &&invoke);
   void notifyBeforeBrushDestroyed(const IBrush *brush);
@@ -223,12 +227,14 @@ private:
   BorderMetadataStore border_metadata_;
   std::unordered_map<const IBrush *, BrushId> brush_ids_;
   std::unordered_map<BrushId, IBrush *> brushes_by_id_;
+  std::unordered_set<const IBrush *> tracked_brushes_;
   std::unordered_map<std::string, std::vector<std::string>>
       duplicate_brush_aliases_;
   std::vector<ListenerEntry> lifecycle_listeners_;
   size_t listener_dispatch_depth_ = 0;
   size_t listener_suppression_depth_ = 0;
   bool needs_listener_compact_ = false;
+  bool bulk_tearing_down_ = false;
   ListenerId next_listener_id_ = 1;
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;

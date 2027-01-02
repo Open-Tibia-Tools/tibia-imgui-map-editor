@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <format>
 #include <imgui.h>
+#include <string_view>
 
 namespace MapEditor::UI::Dialogs {
 namespace {
@@ -74,8 +75,8 @@ template <typename T, typename ExtractFn>
   if (!brush) return false;
   if (q.empty()) return true;
   if (MapEditor::Utils::containsInsensitive(brush->getName(), q)) return true;
-  if (const char *cat = brushCategoryLabel(brush->getType());
-      cat && MapEditor::Utils::containsInsensitive(cat, q)) {
+  if (const std::string_view cat = brushCategoryLabel(brush->getType());
+      !cat.empty() && MapEditor::Utils::containsInsensitive(cat, q)) {
     return true;
   }
   const uint16_t pid = brush->getPreviewItemId();

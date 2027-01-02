@@ -12,10 +12,19 @@ param(
     [switch]$BuildCore,
     [int]$MaxParallelJobs = 4,
     [switch]$ConfigureOnly,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$ASan
 )
 
 $ErrorActionPreference = "Stop"
+if ($ASan) {
+    if (-not $PSBoundParameters.ContainsKey("BuildDir")) {
+        $BuildDir = "ImguiMapEditor/out/build/x64-ASan"
+    }
+    if (-not $PSBoundParameters.ContainsKey("BuildType")) {
+        $BuildType = "RelWithDebInfo"
+    }
+}
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ([System.IO.Path]::IsPathRooted($BuildDir)) {
     $BuildPath = [System.IO.Path]::GetFullPath($BuildDir)
@@ -164,18 +173,53 @@ New-Item -ItemType Directory -Force -Path $BuildPath | Out-Null
 
 $SourceDir = Join-Path $RepoRoot "ImguiMapEditor"
 $Toolchain = (Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
+$excludeTests = if ($ASan) { "OFF" } else { "ON" }
 $cmakeArgs = @(
     "-G", "Ninja",
     "-S", "`"$SourceDir`"",
     "-B", "`"$BuildPath`"",
     "-DCMAKE_BUILD_TYPE=$BuildType",
     "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
-    "-DTME_EXCLUDE_TESTS_FROM_ALL=ON",
+    "-DTME_EXCLUDE_TESTS_FROM_ALL=$excludeTests",
     "-DTME_ENABLE_IPO=OFF",
     "-DTME_BUILD_BENCHMARKS=OFF",
     "-DCMAKE_TOOLCHAIN_FILE=`"$Toolchain`"",
     "-DVCPKG_TARGET_TRIPLET=x64-windows"
 )
+$sharedCache = if ($env:TME_SHARED_CACHE) { $env:TME_SHARED_CACHE } else { Join-Path $env:LOCALAPPDATA "tme-cache" }
+$vcpkgManifest = Join-Path $SourceDir "vcpkg.json"
+$sharedVcpkgDir = $null
+if (Test-Path $vcpkgManifest) {
+    $vcpkgHash = (Get-FileHash -Algorithm SHA256 $vcpkgManifest).Hash.Substring(0, 12).ToLowerInvariant()
+    $candVcpkg = Join-Path $sharedCache "vcpkg_installed\$vcpkgHash"
+    if (Test-Path (Join-Path $candVcpkg ".tme-vcpkg-ready")) {
+        $sharedVcpkgDir = $candVcpkg
+    }
+}
+if ($sharedVcpkgDir) {
+    $sharedVcpkgFwd = $sharedVcpkgDir -replace '\\', '/'
+    $cmakeArgs += @(
+        "-DVCPKG_INSTALLED_DIR=`"$sharedVcpkgFwd`"",
+        "-DVCPKG_MANIFEST_INSTALL=OFF"
+    )
+    Write-Host "Reusing shared vcpkg_installed: $sharedVcpkgDir"
+} else {
+    $localVcpkgFwd = (Join-Path $BuildPath "vcpkg_installed") -replace '\\', '/'
+    $cmakeArgs += @(
+        "-DVCPKG_INSTALLED_DIR=`"$localVcpkgFwd`"",
+        "-DVCPKG_MANIFEST_INSTALL=ON"
+    )
+}
+if ($ASan) {
+    $cmakeArgs += @(
+        "-DTME_ENABLE_ASAN=ON",
+        "-DTME_USE_LLD=OFF",
+        "-DTME_BUILD_GPU_TESTS=OFF"
+    )
+    if (-not $ccachePath) {
+        $cmakeArgs += "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
+    }
+}
 if ($ccachePath) {
     $ccacheFwd = $ccachePath -replace '\\', '/'
     $cmakeArgs += @(
@@ -208,7 +252,7 @@ try {
 
 $ccJsonSrc = Join-Path $BuildPath "compile_commands.json"
 $ccJsonDst = Join-Path $RepoRoot "compile_commands.json"
-if (Test-Path $ccJsonSrc) {
+if ((Test-Path $ccJsonSrc) -and ((-not $ASan) -or (-not (Test-Path $ccJsonDst)))) {
     Copy-Item -Path $ccJsonSrc -Destination $ccJsonDst -Force
     Write-Host "Updated $ccJsonDst"
 }
@@ -244,7 +288,7 @@ if ($BuildCore -and -not $ConfigureOnly) {
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
-    if (Test-Path $ccJsonSrc) {
+    if ((Test-Path $ccJsonSrc) -and ((-not $ASan) -or (-not (Test-Path $ccJsonDst)))) {
         Copy-Item -Path $ccJsonSrc -Destination $ccJsonDst -Force
     }
     if ($ccachePath) {

@@ -231,6 +231,43 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
   settings.setBorderBrushInvertEdges(false);
   Services::Autoborder::AutoborderEngine engine;
 
+  // 0) ChunkedMap move construction & assignment rebind both flat and overflow chunks.
+  {
+    ChunkedMap src;
+    src.createNew(32, 32, 1098);
+    (void)src.getOrCreateTile({5, 5, 7});
+    (void)src.getOrCreateTile({-10, -10, 7});
+
+    ChunkedMap movedCtor(std::move(src));
+    require(src.getTile({5, 5, 7}) == nullptr &&
+                src.getTile({-10, -10, 7}) == nullptr,
+            "Moved-from ChunkedMap must report null for flat and overflow tiles");
+    const uint64_t overflowVerCtor = movedCtor.getFloorOverflowContentVersion(7);
+    Tile *movedCtorTile = movedCtor.getTile({-10, -10, 7});
+    require(movedCtorTile != nullptr,
+            "Move-constructed ChunkedMap must preserve overflow tile");
+    movedCtorTile->emplaceGround(
+        BorderTestEnv::kDirt,
+        env.cd.getItemTypeByServerId(BorderTestEnv::kDirt));
+    require(movedCtor.getFloorOverflowContentVersion(7) > overflowVerCtor,
+            "Move-constructed ChunkedMap must rebind overflow Chunk::parent_floor_");
+
+    ChunkedMap movedAssign;
+    movedAssign = std::move(movedCtor);
+    require(movedCtor.getTile({-10, -10, 7}) == nullptr,
+            "Move-assigned source ChunkedMap must report null for overflow tiles");
+    const uint64_t overflowVerAssign =
+        movedAssign.getFloorOverflowContentVersion(7);
+    Tile *movedAssignTile = movedAssign.getTile({-10, -10, 7});
+    require(movedAssignTile != nullptr,
+            "Move-assigned ChunkedMap must preserve overflow tile");
+    movedAssignTile->emplaceGround(
+        BorderTestEnv::kGrass,
+        env.cd.getItemTypeByServerId(BorderTestEnv::kGrass));
+    require(movedAssign.getFloorOverflowContentVersion(7) > overflowVerAssign,
+            "Move-assigned ChunkedMap must rebind overflow Chunk::parent_floor_");
+  }
+
   // 1) 1x1 hover over already-surrounded hollow center (empty & pre-existing own border, dirt & void) + direct draw() Alt safety.
   for (bool onVoid : {false, true}) {
     ChunkedMap map;
@@ -244,8 +281,13 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
     settings.setExactBrushSize(true);
     settings.setBrushSizeAxes(3, 3);
     const Position center{10, 10, 7};
+    const uint64_t floorVerBefore = map.getFloorContentVersion(7);
     applyPlanned(engine, map, reg, &env.cd, &settings, env.border1, Mode::Draw,
                  settings.getBrushPositions(center, false));
+    if (!onVoid) {
+      require(map.getFloorContentVersion(7) > floorVerBefore,
+              "Moved ChunkedMap must rebind Chunk::parent_floor_ to destination floor");
+    }
     require(map.getTile(center) == nullptr ||
                 map.getTile(center)->getItemCount() == 0,
             "3x3 ring setup must leave center hollow");

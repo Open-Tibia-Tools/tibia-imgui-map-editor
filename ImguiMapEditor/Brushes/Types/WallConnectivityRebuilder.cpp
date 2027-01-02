@@ -185,7 +185,7 @@ WallConnectivityRebuilder::WallConnectivityRebuilder(
 
 void WallConnectivityRebuilder::rebuildAround(
     const WallBrush &brush, Domain::ChunkedMap &map,
-    const Domain::Position &center) const {
+    Domain::Position center) const {
   if (brush.getType() == BrushType::WallDecoration) {
     return;
   }

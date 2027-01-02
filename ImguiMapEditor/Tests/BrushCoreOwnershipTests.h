@@ -229,6 +229,173 @@ inline void testBrushRegistryTypedNamespacesAndMonotonicIds() {
   const BrushId idAfterClear = reg.getBrushId(postClear);
   requireCheck(idAfterClear > maxIdBeforeClear,
                "BrushRegistry::clear() must never recycle BrushId values");
+
+  // Scoped stack-allocated brushes must unregister their item bindings on destruction.
+  {
+    DoodadBrush tempDoodad("temp_doodad", 9101, reg, false);
+    DoodadAlternative tempAlt;
+    tempAlt.addSingleItem({.itemId = 9101, .chance = 10});
+    tempDoodad.addAlternative(std::move(tempAlt));
+    GroundBrush tempGround("temp_ground", 9102, reg);
+    tempGround.addGroundItem(9102, 10);
+    requireCheck(!reg.getRegisteredBrushesForItem(9101).empty() &&
+                     !reg.getRegisteredBrushesForItem(9102).empty(),
+                 "Scoped brushes must register item bindings while alive");
+  }
+  requireCheck(reg.getRegisteredBrushesForItem(9101).empty() &&
+                   reg.getRegisteredBrushesForItem(9102).empty(),
+               "Destroying scoped brushes must remove their BrushRegistry item bindings");
+
+  // Lifecycle event cardinality: empty border template, overwrite, detach, and teardown.
+  {
+    int destroyedCount = 0;
+    int clearedCount = 0;
+    int registryDestroyedCount = 0;
+    BrushController ctrl;
+    auto resetCounts = [&]() {
+      destroyedCount = 0;
+      clearedCount = 0;
+      registryDestroyedCount = 0;
+    };
+    auto attachListener = [&](BrushRegistry &target) {
+      (void)target.addLifecycleListener({
+          .onBeforeBrushDestroyed =
+              [&](const IBrush *) { ++destroyedCount; },
+          .onRegistryCleared = [&]() { ++clearedCount; },
+          .onBeforeRegistryDestroyed = [&]() { ++registryDestroyedCount; },
+      });
+    };
+
+    {
+      BrushRegistry lifeReg;
+      attachListener(lifeReg);
+
+      lifeReg.registerBorderTemplate(999, BorderBlock{});
+      requireCheck(lifeReg.getBorderBrush(999) == nullptr &&
+                       destroyedCount == 0,
+                   "Empty border template must not emit onBeforeBrushDestroyed");
+
+      auto first = std::make_unique<GroundBrush>("dup_life", 9201, lifeReg);
+      first->addGroundItem(9201, 10);
+      lifeReg.addBrush(std::move(first));
+      auto second = std::make_unique<GroundBrush>("dup_life", 9202, lifeReg);
+      second->addGroundItem(9202, 10);
+      lifeReg.addBrush(std::move(second));
+      requireCheck(destroyedCount == 1,
+                   "Overwriting a named GroundBrush must emit onBeforeBrushDestroyed exactly once");
+
+      resetCounts();
+      ctrl.setBrushRegistry(&lifeReg);
+      ctrl.setBrushRegistry(nullptr);
+      requireCheck(destroyedCount == 21,
+                   "Detaching BrushController must emit onBeforeBrushDestroyed once per builtin (21)");
+
+      resetCounts();
+      {
+        GroundBrush tempUnbound("temp_unbound", 9203, lifeReg);
+        tempUnbound.addGroundItem(9203, 10);
+        lifeReg.unregisterItemBinding(9203, &tempUnbound);
+      }
+      requireCheck(destroyedCount == 0,
+                   "Destroying an unowned brush after its sole binding is removed must not emit onBeforeBrushDestroyed");
+
+      // Secondary (non-primary) binding removal prunes unowned brush when no bindings remain,
+      // while primaryGround (retaining its binding) remains tracked and emits once on destruction.
+      resetCounts();
+      {
+        GroundBrush primaryGround("primary_9205", 9205, lifeReg);
+        primaryGround.addGroundItem(9205, 10);
+        {
+          DoodadBrush secondaryDoodad("secondary_9205", 9205, lifeReg, false);
+          DoodadAlternative secAlt;
+          secAlt.addSingleItem({.itemId = 9205, .chance = 10});
+          secondaryDoodad.addAlternative(std::move(secAlt));
+          lifeReg.unregisterItemBinding(9205, &secondaryDoodad);
+        }
+        requireCheck(destroyedCount == 0,
+                     "Unowned secondary brush must not emit onBeforeBrushDestroyed after last binding removal");
+
+        // Multi-binding retention: removing one binding leaves brush tracked until destroyed.
+        GroundBrush multiBound("multi_9206", 9206, lifeReg);
+        multiBound.addGroundItem(9206, 10);
+        multiBound.addGroundItem(9207, 10);
+        lifeReg.unregisterItemBinding(9206, &multiBound);
+      }
+      requireCheck(destroyedCount == 2,
+                   "primaryGround and multiBound must each emit onBeforeBrushDestroyed once on destruction");
+
+      resetCounts();
+      uint64_t mutEpochBefore = 0;
+      uint64_t namedEpochBefore = 0;
+      {
+        GroundBrush tempExt("temp_ext", 9204, lifeReg);
+        lifeReg.registerExternalBrush(&tempExt);
+        mutEpochBefore = lifeReg.getMutationEpoch();
+        namedEpochBefore = lifeReg.getNamedBrushEpoch();
+      }
+      requireCheck(destroyedCount == 1 &&
+                       lifeReg.getMutationEpoch() > mutEpochBefore &&
+                       lifeReg.getNamedBrushEpoch() > namedEpochBefore,
+                   "Destroying a registered external brush must emit onBeforeBrushDestroyed once and bump mutation/named epochs");
+
+      // Exception-unwind cleanup in unregisterExternalBrush() must still untrack & bump epochs.
+      resetCounts();
+      {
+        const auto throwListenerId = lifeReg.addLifecycleListener({
+            .onBeforeBrushDestroyed =
+                [](const IBrush *) {
+                  throw std::runtime_error("simulated listener throw");
+                },
+        });
+        GroundBrush throwExt("throw_ext", 9208, lifeReg);
+        lifeReg.registerExternalBrush(&throwExt);
+        const uint64_t throwMutBefore = lifeReg.getMutationEpoch();
+        const uint64_t throwNamedBefore = lifeReg.getNamedBrushEpoch();
+        bool caught = false;
+        try {
+          lifeReg.unregisterExternalBrush(&throwExt);
+        } catch (const std::runtime_error &) {
+          caught = true;
+        }
+        lifeReg.removeLifecycleListener(throwListenerId);
+        requireCheck(caught && lifeReg.getBrushId(&throwExt) == InvalidBrushId &&
+                         lifeReg.getMutationEpoch() > throwMutBefore &&
+                         lifeReg.getNamedBrushEpoch() > throwNamedBefore,
+                     "Throwing listener in unregisterExternalBrush must still clean up brush and bump epochs");
+      }
+      requireCheck(destroyedCount == 1,
+                   "Destroying throwExt after failed-listener unregister must not emit a second event");
+
+      // Re-entrant onBrushDestroying() / unregisterExternalBrush() must not double-notify.
+      resetCounts();
+      {
+        GroundBrush *reentPtr = nullptr;
+        const auto reentrantListenerId = lifeReg.addLifecycleListener({
+            .onBeforeBrushDestroyed =
+                [&](const IBrush *) {
+                  if (reentPtr) {
+                    lifeReg.onBrushDestroying(reentPtr);
+                    lifeReg.unregisterExternalBrush(reentPtr);
+                  }
+                },
+        });
+        {
+          GroundBrush reentExt("reent_ext", 9209, lifeReg);
+          reentPtr = &reentExt;
+          lifeReg.registerExternalBrush(&reentExt);
+        }
+        lifeReg.removeLifecycleListener(reentrantListenerId);
+      }
+      requireCheck(destroyedCount == 1,
+                   "Re-entrant onBrushDestroying/unregisterExternalBrush must emit onBeforeBrushDestroyed exactly once");
+
+      resetCounts();
+      ctrl.setBrushRegistry(&lifeReg);
+    }
+    requireCheck(clearedCount == 1 && registryDestroyedCount == 1 &&
+                     destroyedCount == 0,
+                 "Destroying BrushRegistry must emit cleared/destroyed once each and zero re-entrant brush-destroyed events");
+  }
 }
 
 // A2: setBrushRegistry() DoorBrush UAF safety AND clearMaterials()/overwrite

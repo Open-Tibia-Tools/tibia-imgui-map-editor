@@ -19,6 +19,7 @@ BrushSelectionState::BrushSelectionState(BuiltinBrushSet &builtins,
     : builtins_(builtins), hooks_(std::move(hooks)) {}
 
 BrushSelectionState::~BrushSelectionState() noexcept {
+  assignSelectedBrush(nullptr);
   if (registry_ && registryListenerId_ != 0) {
     registry_->removeLifecycleListener(registryListenerId_);
     registryListenerId_ = 0;
@@ -43,11 +44,51 @@ void BrushSelectionState::setPreviewFactory(
   previewFactory_ = factory;
 }
 
-void BrushSelectionState::setBrushSettingsService(
-    IBrushSettings *service) noexcept {
+void BrushSelectionState::assignSelectedBrush(IBrush *brush) noexcept {
+  if (selectedBrush_ == brush) {
+    if (selectedBrush_ && selectedBrush_->getType() == BrushType::Creature) {
+      static_cast<CreatureBrush *>(selectedBrush_)
+          ->setSettingsService(brushSettingsService_);
+    }
+    return;
+  }
+  if (selectedBrush_ && selectedBrush_->getType() == BrushType::Creature) {
+    static_cast<CreatureBrush *>(selectedBrush_)->setSettingsService(nullptr);
+  }
+  selectedBrush_ = brush;
+  if (selectedBrush_ && selectedBrush_->getType() == BrushType::Creature) {
+    static_cast<CreatureBrush *>(selectedBrush_)
+        ->setSettingsService(brushSettingsService_);
+  }
+}
+
+void BrushSelectionState::detachBrushSettingsService() noexcept {
+  if (!brushSettingsService_) {
+    return;
+  }
+  brushSettingsService_ = nullptr;
+  if (selectedBrush_ && selectedBrush_->getType() == BrushType::Creature) {
+    static_cast<CreatureBrush *>(selectedBrush_)->setSettingsService(nullptr);
+  }
+  if (previewService_) {
+    previewService_->clearPreview();
+  }
+}
+
+void BrushSelectionState::setBrushSettingsService(IBrushSettings *service) {
+  if (!service) {
+    detachBrushSettingsService();
+    return;
+  }
+  if (brushSettingsService_ == service) {
+    return;
+  }
   brushSettingsService_ = service;
   if (selectedBrush_ && selectedBrush_->getType() == BrushType::Creature) {
     static_cast<CreatureBrush *>(selectedBrush_)->setSettingsService(service);
+  }
+  if (isPaintMode()) {
+    refreshPreviewProvider();
   }
 }
 
@@ -83,7 +124,7 @@ void BrushSelectionState::invalidateAll() {
     builtins_.townTemple()->cancelPendingPick();
     builtins_.townTemple()->setTownId(0);
   }
-  selectedBrush_ = nullptr;
+  assignSelectedBrush(nullptr);
   townTempleReturnSelection_.reset();
   toolReturns_ = {};
   activeTool_ = Core::CanvasBaseTool::Select;
@@ -110,7 +151,7 @@ void BrushSelectionState::handleBeforeBrushDestroyed(const IBrush *brush) {
     if (hooks_.onBeforeInvalidate) {
       hooks_.onBeforeInvalidate();
     }
-    selectedBrush_ = nullptr;
+    assignSelectedBrush(nullptr);
     activeTool_ = Core::CanvasBaseTool::Select;
     toolReturns_.lastBrushTool = Core::CanvasBaseTool::Paint;
     toolReturns_.bucketHoldReturnTool = Core::CanvasBaseTool::Paint;
@@ -187,11 +228,7 @@ void BrushSelectionState::setBrush(IBrush *brush) {
     toolReturns_.townTempleReturnTool = activeTool_;
   }
 
-  selectedBrush_ = brush;
-  if (selectedBrush_->getType() == BrushType::Creature) {
-    static_cast<CreatureBrush *>(selectedBrush_)
-        ->setSettingsService(brushSettingsService_);
-  }
+  assignSelectedBrush(brush);
   variations_.onBrushSelected(selectedBrush_);
 
   if (brush == townTemple) {
@@ -229,7 +266,7 @@ void BrushSelectionState::switchToSelectTool() {
     if (returnSel.has_value() && returnSel->brush != townTemple) {
       restoreSelectedBrushOnly(*returnSel);
     } else {
-      selectedBrush_ = nullptr;
+      assignSelectedBrush(nullptr);
     }
   }
 
@@ -245,7 +282,7 @@ void BrushSelectionState::switchToSelectTool() {
 
 void BrushSelectionState::forgetSelectedBrush() {
   switchToSelectTool();
-  selectedBrush_ = nullptr;
+  assignSelectedBrush(nullptr);
   townTempleReturnSelection_.reset();
   toolReturns_ = {};
 }
@@ -527,15 +564,11 @@ void BrushSelectionState::restoreSelectedBrushOnly(
     }
   }
   if (!restored) {
-    selectedBrush_ = nullptr;
+    assignSelectedBrush(nullptr);
     return;
   }
   applyBuiltinSelectionProperties(restored, selection);
-  selectedBrush_ = restored;
-  if (selectedBrush_->getType() == BrushType::Creature) {
-    static_cast<CreatureBrush *>(selectedBrush_)
-        ->setSettingsService(brushSettingsService_);
-  }
+  assignSelectedBrush(restored);
   const int var = std::max(0, selection.variation);
   variations_.setVariationValue(var);
   restored->setVariation(static_cast<size_t>(var));

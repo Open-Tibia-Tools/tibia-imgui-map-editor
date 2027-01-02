@@ -2,6 +2,7 @@
 
 #include "Core/BrushId.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Domain/Position.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -29,7 +30,7 @@ public:
   explicit WallConnectivityRebuilder(BrushRegistry &registry) noexcept;
 
   void rebuildAround(const WallBrush &brush, Domain::ChunkedMap &map,
-                     const Domain::Position &center) const;
+                     Domain::Position center) const;
   void rebuildTiles(const WallBrush &brush, Domain::ChunkedMap &map,
                     std::span<const Domain::Position> positions,
                     std::mt19937 *rng = nullptr) const;

@@ -37,6 +37,7 @@ public:
   static constexpr size_t kEdgeTypeCount = 14;
 
   BorderBrush(uint32_t borderId, BrushRegistry &registry);
+  ~BorderBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
@@ -83,7 +84,7 @@ public:
       std::span<const Domain::Position> sortedVirtualPresence = {}) const;
   void expandStraightRunAffected(const Domain::ChunkedMap &map,
                                  std::vector<Domain::Position> &affected) const;
-  void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center,
+  void rebuildAround(Domain::ChunkedMap &map, Domain::Position center,
                      const DrawContext *ctx = nullptr) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
                    std::mt19937 *rng = nullptr,

@@ -205,6 +205,10 @@ GroundBrush::GroundBrush(std::string name, uint32_t lookId,
     : BrushBase(std::move(name), lookId, true), registry_(registry),
       normalizedName_(normalizeName(getName())) {}
 
+GroundBrush::~GroundBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 bool GroundBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {
@@ -374,7 +378,7 @@ GroundBrush::findBorderGroupForItem(uint16_t itemId, EdgeType alignment) const {
 }
 
 void GroundBrush::rebuildAround(Domain::ChunkedMap &map,
-                                const Domain::Position &center,
+                                Domain::Position center,
                                 const DrawContext *ctx) const {
   for (int dy = -1; dy <= 1; ++dy) {
     for (int dx = -1; dx <= 1; ++dx) {

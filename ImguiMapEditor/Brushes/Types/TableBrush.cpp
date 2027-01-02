@@ -19,6 +19,10 @@ TableBrush::TableBrush(std::string name, uint32_t lookId,
                        BrushRegistry &registry)
     : BrushBase(std::move(name), lookId, true), registry_(registry) {}
 
+TableBrush::~TableBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 bool TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx) {
   if (!tile) {
@@ -36,9 +40,10 @@ bool TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
-    rebuildAround(map, tile->getPosition(), ctx.rng, &ctx);
+    const Domain::Position center = tile->getPosition();
+    rebuildAround(map, center, ctx.rng, &ctx);
     for (const auto *other : swappedOthers) {
-      other->rebuildAround(map, tile->getPosition(), ctx.rng, &ctx);
+      other->rebuildAround(map, center, ctx.rng, &ctx);
     }
   }
   map.markChanged();
@@ -231,7 +236,7 @@ bool TableBrush::eraseFromTile(Domain::Tile &tile) const {
 }
 
 void TableBrush::rebuildAround(Domain::ChunkedMap &map,
-                               const Domain::Position &center,
+                               Domain::Position center,
                                std::mt19937 *rng,
                                const DrawContext *ctx) const {
   for (int dy = -1; dy <= 1; ++dy) {

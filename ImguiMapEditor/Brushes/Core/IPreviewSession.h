@@ -53,7 +53,7 @@ class IPreviewSession {
 public:
   virtual ~IPreviewSession() = default;
 
-  virtual void clearPreview() = 0;
+  virtual void clearPreview() noexcept = 0;
   virtual void invalidate() = 0;
   virtual void rerollSeed() = 0;
   virtual bool stepSeedHistory(int delta) = 0;

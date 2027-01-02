@@ -10,9 +10,11 @@
 #include "Utils/PathUtf8.h"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <system_error>
 #include <tuple>
@@ -49,8 +51,9 @@ namespace {
   return isDetectedAssetFile(full) ? full : std::filesystem::path{};
 }
 
-[[nodiscard]] std::filesystem::path resolveCandidate(const std::filesystem::path &base_dir,
-                                                     std::initializer_list<std::string_view> cands) {
+[[nodiscard]] std::filesystem::path
+resolveCandidate(const std::filesystem::path &base_dir,
+                 std::span<const std::string_view> cands) {
   for (std::string_view c : cands) if (auto f = resolveSinglePath(base_dir, c); !f.empty()) return f;
   return {};
 }
@@ -155,9 +158,13 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
 void detectCompanionItemFiles(const std::filesystem::path &client_path, const std::filesystem::path &bundled_dir,
                               bool is_protobuf, bool prefer_srv, DetailedAssetDetection &out) {
   if (!is_protobuf) {
-    const std::initializer_list<std::string_view> db_names = prefer_srv
-        ? std::initializer_list<std::string_view>{"items.srv", "items.otb", "items/items.srv", "items/items.otb"}
-        : std::initializer_list<std::string_view>{"items.otb", "items.srv", "items/items.otb", "items/items.srv"};
+    static constexpr std::array<std::string_view, 4> kSrvFirstDbNames{
+        "items.srv", "items.otb", "items/items.srv", "items/items.otb"};
+    static constexpr std::array<std::string_view, 4> kOtbFirstDbNames{
+        "items.otb", "items.srv", "items/items.otb", "items/items.srv"};
+    const std::span<const std::string_view> db_names =
+        prefer_srv ? std::span<const std::string_view>{kSrvFirstDbNames}
+                   : std::span<const std::string_view>{kOtbFirstDbNames};
     if (auto local = resolveCandidate(client_path, db_names); !local.empty()) {
       out.items_db_path = Utils::fromUtf8Path(local.lexically_normal().make_preferred());
       out.items_db_origin = AssetSourceOrigin::ClientFolder;
@@ -316,7 +323,8 @@ void reconcileOtfiMetadata(const IO::OtfiMetadata &otfi, DetailedAssetDetection 
     if (auto p = resolveSinglePath(otfi_dir, *otfi_name); !p.empty()) return p;
     if (auto p = resolveSinglePath(client_path, *otfi_name); !p.empty()) return p;
   }
-  if (auto p = resolveCandidate(client_path, {def_upper, def_lower}); !p.empty()) return p;
+  const std::array<std::string_view, 2> defaults{def_upper, def_lower};
+  if (auto p = resolveCandidate(client_path, defaults); !p.empty()) return p;
   return findFileIgnoreCase(client_path, def_lower);
 }
 

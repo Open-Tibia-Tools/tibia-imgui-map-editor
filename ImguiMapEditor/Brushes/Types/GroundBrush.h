@@ -2,6 +2,7 @@
 
 #include "Brushes/Core/BrushBase.h"
 #include "Brushes/Types/GroundRuleStore.h"
+#include "Domain/Position.h"
 #include <cstdint>
 #include <optional>
 #include <random>
@@ -25,6 +26,7 @@ public:
   static constexpr BrushType kStaticType = BrushType::Ground;
 
   GroundBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
+  ~GroundBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
@@ -88,7 +90,7 @@ public:
   }
 
   uint16_t getPreviewItemId() const override;
-  void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center,
+  void rebuildAround(Domain::ChunkedMap &map, Domain::Position center,
                      const DrawContext *ctx = nullptr) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
                    std::mt19937 *rng = nullptr,

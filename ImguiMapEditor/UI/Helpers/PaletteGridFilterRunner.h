@@ -40,7 +40,7 @@ classifyBrushDogEarCategory(Brushes::BrushType type) noexcept;
 
 [[nodiscard]] float dogEarTriangleSize(float iconWidth) noexcept;
 
-[[nodiscard]] const char *
+[[nodiscard]] std::string_view
 brushCategoryLabel(Brushes::BrushType type) noexcept;
 
 /**
@@ -51,7 +51,7 @@ struct BrushDisplayMeta {
   std::string labelLine1;
   std::string labelLine2;
   std::string searchBlobLower;
-  const char *typeLabel = "Brush";
+  std::string_view typeLabel = "Brush";
   uint32_t sortId = 0;
   uint16_t serverId = 0;
   uint16_t clientId = 0;

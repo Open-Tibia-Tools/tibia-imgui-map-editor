@@ -2,6 +2,7 @@
 
 #include "Brushes/Core/BrushBase.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Domain/Position.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -28,6 +29,7 @@ public:
   static constexpr size_t kTableAlignCount = 7;
 
   TableBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
+  ~TableBrush() override;
 
   BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
@@ -56,7 +58,7 @@ public:
   bool eraseFromTile(Domain::Tile &tile) const;
   [[nodiscard]] std::optional<TableAlign>
   findAlignForItem(uint16_t itemId) const noexcept;
-  void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center,
+  void rebuildAround(Domain::ChunkedMap &map, Domain::Position center,
                      std::mt19937 *rng = nullptr,
                      const DrawContext *ctx = nullptr) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,

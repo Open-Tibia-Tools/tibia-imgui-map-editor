@@ -50,7 +50,7 @@ public:
   void resetDoorBrushes() noexcept;
   void onRegistryDestroyed() noexcept;
 
-  void setBrushSettingsService(IBrushSettings *service);
+  void setBrushSettingsService(IBrushSettings *service) noexcept;
   void setZoneToolRegistry(Domain::ZoneToolRegistry *registry);
   void syncEraserContext(const BrushRegistry *registry,
                          const IBrushSettings *settings);

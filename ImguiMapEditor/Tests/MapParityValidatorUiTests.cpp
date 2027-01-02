@@ -1,5 +1,6 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ClientVersion.h"
+#include "Domain/Creature.h"
 #include "Domain/FormatRules.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
@@ -9,12 +10,16 @@
 #include "Domain/MapFormatProfile.h"
 #include "Domain/OtbmVersion.h"
 #include "Domain/Position.h"
+#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/MapParityValidatorController.h"
 #include "Services/Map/MapParityTypes.h"
 #include "Tests/MapParityValidatorUiExtraCases.h"
+#include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Dialogs/MapParityValidatorDialog.h"
+#include "UI/Dialogs/SpawnValidatorDialog.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "Tests/TestEntry.h"
 
 #include <cstdint>
@@ -358,6 +363,177 @@ void testDialogCachesFilteredAndSortedIndicesAcrossSteadyFrames() {
   require(!dlg.isOpen(), "Closing dialog must clear open flag");
 }
 
+void testSpawnValidatorDialogDeferredActionsAndUndoRedo() {
+  using PropertiesUiTestSupport::activateItem;
+  using PropertiesUiTestSupport::clickScreenPos;
+  using PropertiesUiTestSupport::findWindowContaining;
+  using PropertiesUiTestSupport::openContextPopupAt;
+  using PropertiesUiTestSupport::pressKey;
+
+  ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
+  const ItemDefinitionStore catalog = buildCatalog();
+  const ClientVersion tfs_cv =
+      makeClient(1, 1098, "10.98", 57, 3, ItemDataSource::OTB);
+  ChunkedMap map = makeCleanTfsMap(tfs_cv);
+  HistoryManager hist;
+
+  const Position p1{10, 10, 7};
+  const Position p2{11, 10, 7};
+  const Position p3{12, 10, 7};
+  const Position p4{13, 10, 7};
+
+  auto spawn = std::make_unique<Spawn>(p1, 3);
+  placeGround(map, catalog, p1)->setSpawn(std::move(spawn));
+  placeGround(map, catalog, p2);
+  placeGround(map, catalog, p4);
+
+  auto addMonster = [&](Position pos, const char *name, int32_t spawntime) {
+    Tile *t = map.getOrCreateTile(pos);
+    auto m = std::make_unique<Creature>(name, false);
+    m->spawn_time = spawntime;
+    t->setMonster(std::move(m));
+  };
+  // Names exceed 24 bytes to defeat std::string SSO so issues_ reallocation
+  // frees heap buffers (catching any mid-frame UAF under ASan/UBSan/Linux).
+  addMonster(p1, "Ancient Scarab Overlord Alpha", 1);
+  addMonster(p2, "Behemoth Destroyer Beta Prime", 2);
+  addMonster(p3, "Warlock Archmage Gamma Prime", 60);
+  addMonster(p4, "Dragon Lord Emperor Delta One", 3);
+
+  size_t mutation_notifications = 0;
+  std::optional<Position> last_jump;
+  SpawnValidatorDialog dlg;
+  SpawnValidatorDialog::Context ctx{
+      .map = &map,
+      .history = &hist,
+      .client_data = nullptr,
+      .session_id = 77u,
+      .read_only = false,
+      .on_jump_to_pos = [&](const Position &pos) { last_jump = pos; },
+      .on_tiles_mutated =
+          [&](std::span<const Position>) { ++mutation_notifications; },
+  };
+  auto step = [&]() { runImGuiFrame([&]() { dlg.render(ctx); }); };
+
+  dlg.open(true);
+  step();
+  step();
+
+  ImGuiWindow *sv_win = findWindowContaining("###SpawnValidatorDialog");
+  ImGuiWindow *sv_left = findWindowContaining("##SpawnValLeft");
+  ImGuiWindow *sv_tbl = findWindowContaining("##SpawnIssuesTable");
+  require(sv_win != nullptr && sv_left != nullptr && sv_tbl != nullptr,
+          "SpawnValidator window, left column, and issues table must exist");
+
+  double last_row_click_time = -1.0;
+  auto selectRow1 = [&]() {
+    while (last_row_click_time >= 0.0 &&
+           ImGui::GetTime() - last_row_click_time <=
+               ImGui::GetIO().MouseDoubleClickTime + 0.05) {
+      step();
+    }
+    ImGui::FocusWindow(sv_win);
+    step();
+    const float row1_x = sv_tbl->Pos.x + 24.0f;
+    const float row1_y = sv_tbl->Pos.y + ImGui::GetFrameHeight() + 10.0f;
+    clickScreenPos(step, row1_x, row1_y);
+    last_row_click_time = ImGui::GetTime();
+  };
+
+  // Read-only mode must suppress Delete key and [Remove] button mutations.
+  selectRow1();
+  ctx.read_only = true;
+  step();
+  ImGui::FocusWindow(sv_win);
+  pressKey(step, ImGuiKey_Delete);
+  activateItem(sv_left, sv_left->GetID(ICON_FA_TRASH " Remove"), step);
+  require(map.getTile(p1) && map.getTile(p1)->hasMonster() &&
+              mutation_notifications == 0u && !hist.canUndo(),
+          "read_only mode must suppress Delete and Remove mutations");
+
+  ctx.read_only = false;
+  step();
+
+  // 1. [Fix Time] button on row 1 (p1): clamps spawntime to 10 on same frame.
+  activateItem(sv_left, sv_left->GetID(ICON_FA_CLOCK " Fix Time"), step);
+  require(map.getTile(p1) && map.getTile(p1)->getMonster() &&
+              map.getTile(p1)->getMonster()->spawn_time == 10 &&
+              mutation_notifications == 1u,
+          "Fix Time must clamp p1 spawntime to 10 and rescan synchronously");
+
+  // 2. Keyboard Delete on row 1 (now p2): removes monster at p2 cleanly.
+  selectRow1();
+  ImGui::FocusWindow(sv_win);
+  pressKey(step, ImGuiKey_Delete);
+  require(!map.getTile(p2) || !map.getTile(p2)->hasMonster(),
+          "Delete key must remove p2 monster cleanly without UAF");
+  require(mutation_notifications == 2u,
+          "Delete key must emit tile mutation notification");
+
+  // 3. Context-menu Remove on row 1 (now p3): removes mid-table without UAF.
+  ImGui::FocusWindow(sv_win);
+  step();
+  const float row1_x = sv_tbl->Pos.x + 24.0f;
+  const float row1_y = sv_tbl->Pos.y + ImGui::GetFrameHeight() + 10.0f;
+  ImGuiWindow *popup = openContextPopupAt(step, row1_x, row1_y);
+  require(popup != nullptr, "Row context menu popup must open on right-click");
+  activateItem(popup, popup->GetID(ICON_FA_TRASH " Remove"), step);
+  require(!map.getTile(p3) || !map.getTile(p3)->hasMonster(),
+          "Context-menu Remove must delete p3 monster without UAF");
+  require(mutation_notifications == 3u,
+          "Context-menu Remove must emit tile mutation notification");
+
+  // 4. Footer [Fix All Times] fixes p4, then [Rescan] runs cleanly.
+  activateItem(sv_win, sv_win->GetID(ICON_FA_CLOCK " Fix All Times"), step);
+  require(map.getTile(p4) && map.getTile(p4)->getMonster() &&
+              map.getTile(p4)->getMonster()->spawn_time == 10 &&
+              mutation_notifications == 4u,
+          "Fix All Times must clamp p4 spawntime to 10 and rescan");
+  activateItem(sv_win, sv_win->GetID(ICON_FA_ARROWS_ROTATE " Rescan"), step);
+  require(!last_jump.has_value(), "No jump callback should have fired");
+
+  // 5. Undo + redo round-trip across all 4 history operations.
+  require(!hist.undo(&map, &catalog).empty() &&
+              map.getTile(p4)->getMonster()->spawn_time == 3,
+          "Undo 1 must restore p4 spawntime");
+  require(!hist.undo(&map, &catalog).empty() && map.getTile(p3) &&
+              map.getTile(p3)->hasMonster(),
+          "Undo 2 must restore p3 monster");
+  require(!hist.undo(&map, &catalog).empty() && map.getTile(p2) &&
+              map.getTile(p2)->hasMonster(),
+          "Undo 3 must restore p2 monster");
+  require(!hist.undo(&map, &catalog).empty() &&
+              map.getTile(p1)->getMonster()->spawn_time == 1,
+          "Undo 4 must restore p1 spawntime");
+  require(!hist.canUndo(), "History stack must be empty after 4 undos");
+
+  require(!hist.redo(&map, &catalog).empty() &&
+              map.getTile(p1)->getMonster()->spawn_time == 10,
+          "Redo 1 must re-apply p1 spawntime fix");
+  require(!hist.redo(&map, &catalog).empty() &&
+              (!map.getTile(p2) || !map.getTile(p2)->hasMonster()),
+          "Redo 2 must re-remove p2 monster");
+  require(!hist.redo(&map, &catalog).empty() &&
+              (!map.getTile(p3) || !map.getTile(p3)->hasMonster()),
+          "Redo 3 must re-remove p3 monster");
+  require(!hist.redo(&map, &catalog).empty() &&
+              map.getTile(p4)->getMonster()->spawn_time == 10,
+          "Redo 4 must re-apply p4 spawntime fix");
+
+  // 6. [Rescan] re-discovers a newly introduced invalid spawntime without
+  //    polluting the earlier 4-step history assertions.
+  map.getTile(p1)->getMonster()->spawn_time = 4;
+  activateItem(sv_win, sv_win->GetID(ICON_FA_ARROWS_ROTATE " Rescan"), step);
+  activateItem(sv_win, sv_win->GetID(ICON_FA_CLOCK " Fix All Times"), step);
+  require(map.getTile(p1)->getMonster()->spawn_time == 10 &&
+              mutation_notifications == 5u,
+          "Rescan must re-discover newly invalid spawntime for Fix All Times");
+
+  // 7. Footer [Close] closes dialog cleanly.
+  activateItem(sv_win, sv_win->GetID(ICON_FA_XMARK " Close"), step);
+  require(!dlg.isOpen(), "Footer Close button must close SpawnValidatorDialog");
+}
+
 } // namespace
 
 TME_TEST_MAIN(MapParityValidatorUiTests) {
@@ -365,6 +541,7 @@ TME_TEST_MAIN(MapParityValidatorUiTests) {
     testDialogFilteringSortingAndCallbacks();
     testControllerOnDemandOnlyAndFixHistoryUndoRedo();
     testDialogCachesFilteredAndSortedIndicesAcrossSteadyFrames();
+    testSpawnValidatorDialogDeferredActionsAndUndoRedo();
     MapParityValidatorUiExtra::testControllerClientReloadSafety();
     MapParityValidatorUiExtra::testDirectSaveBeforeCloseAndSaveAllWithoutModal();
     std::cout << "MapParityValidatorUiTests: ALL PASSED\n";

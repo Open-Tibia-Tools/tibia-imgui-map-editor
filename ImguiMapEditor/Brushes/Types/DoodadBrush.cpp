@@ -66,6 +66,10 @@ DoodadBrush::DoodadBrush(std::string name, uint32_t lookId,
                          BrushRegistry &registry, bool draggable)
     : BrushBase(std::move(name), lookId, draggable), registry_(registry) {}
 
+DoodadBrush::~DoodadBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 void DoodadBrush::setThickness(float value) {
   thickness_ = std::clamp(value, 0.0f, 1.0f);
   thicknessNumerator_ = static_cast<int32_t>(std::lround(thickness_ * 100.0f));

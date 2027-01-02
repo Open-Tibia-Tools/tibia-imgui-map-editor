@@ -219,6 +219,50 @@ void Chunk::updateSpawnCache() const {
 
 // ========== ChunkedFloor Implementation ==========
 
+void ChunkedFloor::rebindChunkParents() noexcept {
+  forEachChunkMutable([this](Chunk *chunk) {
+    if (chunk) {
+      chunk->setParentFloor(this);
+    }
+  });
+}
+
+ChunkedFloor::ChunkedFloor(ChunkedFloor &&other) noexcept
+    : pages_(std::move(other.pages_)),
+      overflow_chunks_(std::move(other.overflow_chunks_)),
+      content_version_(other.content_version_),
+      overflow_content_version_(other.overflow_content_version_),
+      next_superchunk_version_(other.next_superchunk_version_),
+      spawn_summary_(other.spawn_summary_),
+      spawn_summary_dirty_(other.spawn_summary_dirty_) {
+  other.content_version_ = 1;
+  other.overflow_content_version_ = 1;
+  other.next_superchunk_version_ = 2;
+  other.spawn_summary_ = {};
+  other.spawn_summary_dirty_ = false;
+  rebindChunkParents();
+}
+
+ChunkedFloor &ChunkedFloor::operator=(ChunkedFloor &&other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
+  pages_ = std::move(other.pages_);
+  overflow_chunks_ = std::move(other.overflow_chunks_);
+  content_version_ = other.content_version_;
+  overflow_content_version_ = other.overflow_content_version_;
+  next_superchunk_version_ = other.next_superchunk_version_;
+  spawn_summary_ = other.spawn_summary_;
+  spawn_summary_dirty_ = other.spawn_summary_dirty_;
+  other.content_version_ = 1;
+  other.overflow_content_version_ = 1;
+  other.next_superchunk_version_ = 2;
+  other.spawn_summary_ = {};
+  other.spawn_summary_dirty_ = false;
+  rebindChunkParents();
+  return *this;
+}
+
 Tile *ChunkedFloor::getTile(int32_t x, int32_t y) const {
   int32_t chunk_x, chunk_y;
   int local_x, local_y;

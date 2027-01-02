@@ -120,6 +120,10 @@ WallBrush::WallBrush(std::string name, uint32_t lookId, BrushRegistry &registry)
     : BrushBase(std::move(name), lookId, true), registry_(registry),
       normalizedName_(normalizeName(getName())) {}
 
+WallBrush::~WallBrush() {
+  registry_.onBrushDestroying(this);
+}
+
 bool WallBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                      const DrawContext &ctx) {
   if (!tile) {
@@ -312,7 +316,7 @@ uint16_t WallBrush::getPreviewItemId() const {
 }
 
 void WallBrush::rebuildAround(Domain::ChunkedMap &map,
-                              const Domain::Position &center) const {
+                              Domain::Position center) const {
   WallConnectivityRebuilder(registry_).rebuildAround(*this, map, center);
 }
 
