@@ -62,8 +62,7 @@ public:
    * @param zoom Current zoom level
    * @param anim_ticks Pre-calculated animation ticks
    * @param missing_sprites Output vector for sprites not yet loaded
-   * @param overlay_collector Optional: Collects overlay data (tooltips, spawns,
-   * etc)
+   * @param overlay_collector Optional: Collects overlay data (spawns, etc)
    * @param alpha Override alpha (1.0 = normal, <1.0 = ghost)
    */
   void queueTile(const Domain::Tile &tile, float screen_x, float screen_y,
@@ -111,7 +110,6 @@ public:
       std::vector<uint32_t> &missing_sprites,
       std::vector<TileInstance> &output_tiles, float alpha = 1.0f,
       std::vector<AnimatedPatch> *anim_patches = nullptr,
-      std::vector<const Domain::Tile *> *tooltip_tiles = nullptr,
       std::vector<CreatureAnimatedPatch> *creature_anim_patches = nullptr);
 
   void queueChunk(const Domain::Chunk &chunk, int floor_z,
@@ -119,8 +117,7 @@ public:
                   const AnimationTicks &anim_ticks,
                   std::vector<uint32_t> &missing_sprites,
                   OverlayCollector *overlay_collector = nullptr,
-                  float alpha = 1.0f,
-                  std::vector<const Domain::Tile *> *tooltip_tiles = nullptr);
+                  float alpha = 1.0f);
 
   void queueVirtualOverrideChunk(
       int32_t chunk_x, int32_t chunk_y, int floor_z, float chunk_screen_x,
@@ -134,7 +131,6 @@ public:
       std::vector<uint32_t> &missing_sprites,
       std::vector<TileInstance> &output_tiles, float alpha = 1.0f,
       std::vector<AnimatedPatch> *anim_patches = nullptr,
-      std::vector<const Domain::Tile *> *tooltip_tiles = nullptr,
       std::vector<CreatureAnimatedPatch> *creature_anim_patches = nullptr,
       bool include_selection = false);
 
@@ -265,8 +261,6 @@ private:
     ResolvedTileHooks tile_hooks{};
     bool is_in_selection_bounds = false;
     bool animate_creatures = false;
-    bool check_tooltips = false;
-    bool tile_needs_tooltip = false;
     const Domain::TileOverrideView *active_override = nullptr;
   };
 
@@ -299,8 +293,7 @@ private:
   [[nodiscard]] TileDiagonalRenderer::RenderContext makeDiagonalContext(
       int floor_z, float zoom, const AnimationTicks &anim_ticks,
       std::vector<uint32_t> &missing_sprites,
-      OverlayCollector *overlay_collector, float alpha,
-      std::vector<const Domain::Tile *> *tooltip_tiles) noexcept;
+      OverlayCollector *overlay_collector, float alpha) noexcept;
 
   bool is_lod_active_ = false;
   SpriteBatch &sprite_batch_;

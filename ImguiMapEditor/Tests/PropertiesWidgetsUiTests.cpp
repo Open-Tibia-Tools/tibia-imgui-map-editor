@@ -242,9 +242,16 @@ void testItemCreatureSpawnWidgetsAndSectionLayout() {
                 ", fh_sp=" + std::to_string(fh_sp) + ")");
   }
 
-  require(measureItemH(*depot_cont, map_v4, true, "##HDepContCmp") >
-              measureItemH(*depot_cont, map_v4, false, "##HDepContFull") + sep_h + 24.0f,
-          "Depot+Container compact layout adds Contents row + separator");
+  const float depot_cont_cmp_d =
+      measureItemH(*depot_cont, map_v4, true, "##HDepContCmp") - plain_cmp;
+  const float depot_cont_full_d =
+      measureItemH(*depot_cont, map_v4, false, "##HDepContFull") - plain_full;
+  require(std::abs(depot_cont_cmp_d - expected_one_row) < 2.0f &&
+              std::abs(depot_cont_full_d - expected_one_row) < 2.0f,
+          "Depot with XML volume must exclude Container section (RME parity)");
+  require(measureItemH(*backpack, map_v4, true, "##HBpCmp") >
+              plain_cmp + sep_h + 24.0f,
+          "Container compact layout adds Contents row + separator");
   require(measureItemH(*chg_tier, map_v4, true, "##HChgTierCmp") >
               measureItemH(*soul, map_v4, true, "##HSoulCmp") + sep_h + fh_sp - 2.0f,
           "Charges+Tier renders both separated sections cleanly");

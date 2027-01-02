@@ -1,9 +1,68 @@
 #include "ViewSettings.h"
 #include "ConfigService.h"
 #include <algorithm>
+#include <charconv>
+#include <string>
+#include <string_view>
 
 namespace MapEditor {
 namespace Services {
+namespace {
+
+[[nodiscard]] Core::Tooltips::MapCardFilterState
+parseDisabledMapCardSlots(std::string_view raw) noexcept {
+  Core::Tooltips::MapCardFilterState state{};
+  state.setAll(true);
+  size_t pos = 0u;
+  while (pos < raw.size()) {
+    const size_t comma = raw.find(',', pos);
+    std::string_view token =
+        (comma == std::string_view::npos) ? raw.substr(pos)
+                                          : raw.substr(pos, comma - pos);
+    auto isWs = [](char ch) noexcept {
+      return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+    };
+    while (!token.empty() && isWs(token.front())) {
+      token.remove_prefix(1u);
+    }
+    while (!token.empty() && isWs(token.back())) {
+      token.remove_suffix(1u);
+    }
+    if (!token.empty()) {
+      unsigned int slot = 0u;
+      const char *begin = token.data();
+      const char *end = begin + token.size();
+      const auto [ptr, ec] = std::from_chars(begin, end, slot);
+      if (ec == std::errc{} && ptr == end &&
+          slot >= Core::Tooltips::kMinMapCardSlot &&
+          slot <= Core::Tooltips::kMaxMapCardSlot) {
+        state.setSlotEnabled(static_cast<uint8_t>(slot), false);
+      }
+    }
+    if (comma == std::string_view::npos) {
+      break;
+    }
+    pos = comma + 1u;
+  }
+  return state;
+}
+
+[[nodiscard]] std::string
+formatDisabledMapCardSlots(const Core::Tooltips::MapCardFilterState &state) {
+  std::string out;
+  for (uint8_t slot = Core::Tooltips::kMinMapCardSlot;
+       slot <= Core::Tooltips::kMaxMapCardSlot; ++slot) {
+    if (!state.isSlotEnabled(slot)) {
+      if (!out.empty()) {
+        out.push_back(',');
+      }
+      out += std::to_string(static_cast<unsigned int>(slot));
+    }
+  }
+  return out;
+}
+
+} // namespace
 
 void ViewSettings::loadFromConfig(const ConfigService &config) {
   // Core Display
@@ -43,6 +102,8 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   // Preview
   show_ingame_box = config.get<bool>("view.show_ingame_box", false);
   show_tooltips = config.get<bool>("view.show_tooltips", true);
+  map_card_filters = parseDisabledMapCardSlots(
+      config.get<std::string>("view.map_card_disabled_slots", std::string{}));
 
   // Lighting Settings
   map_lighting_enabled = config.get<bool>("view.map_lighting_enabled", false);
@@ -116,6 +177,8 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   // Preview
   config.set("view.show_ingame_box", show_ingame_box);
   config.set("view.show_tooltips", show_tooltips);
+  config.set("view.map_card_disabled_slots",
+             formatDisabledMapCardSlots(map_card_filters));
 
   // Lighting Settings
   config.set("view.map_lighting_enabled", map_lighting_enabled);

@@ -164,8 +164,6 @@ void TileRenderer::collectAndQueueTileItems(
   const ItemRenderer::ItemRenderParams item_params{
       .tile_has_hook_south = state.tile_hooks.hook_south,
       .tile_has_hook_east = state.tile_hooks.hook_east,
-      .check_tooltips = state.check_tooltips,
-      .out_has_tooltip = &state.tile_needs_tooltip,
       .tile_meta = &state.tile_meta,
       .animate_podium_outfits = state.animate_creatures,
   };
@@ -252,8 +250,6 @@ void TileRenderer::queueSingleTileOnTopItems(
   const ItemRenderer::ItemRenderParams on_top_params{
       .tile_has_hook_south = state.tile_hooks.hook_south,
       .tile_has_hook_east = state.tile_hooks.hook_east,
-      .check_tooltips = state.check_tooltips,
-      .out_has_tooltip = &state.tile_needs_tooltip,
       .tile_meta = &state.tile_meta,
       .animate_podium_outfits = state.animate_creatures,
   };
@@ -329,17 +325,12 @@ void TileRenderer::queueTileWithOverride(
   };
 
   queueSingleTileGround(state, anim_ticks, missing_sprites);
-  collectTileOverlayPrecheck(tile, screen_x, screen_y, view_settings_,
-                             effective_collector, state.check_tooltips,
-                             state.tile_needs_tooltip);
+  collectTileSpawnPrecheck(tile, view_settings_, effective_collector);
   collectAndQueueTileItems(state, anim_ticks, missing_sprites);
   queueSingleTileCreatures(state, anim_ticks, missing_sprites);
   queueSingleTileOnTopItems(state, anim_ticks, missing_sprites);
 
   emitTilePostIndicators(emitter_, tile, screen_x, screen_y, size, alpha);
-  if (state.tile_needs_tooltip && effective_collector) {
-    effective_collector->addTooltip(&tile, screen_x, screen_y);
-  }
 }
 
 void TileRenderer::queueItemWithColor(
@@ -371,7 +362,6 @@ void TileRenderer::queueTileToTileCache(
     std::vector<uint32_t> &missing_sprites,
     std::vector<TileInstance> &output_tiles, float alpha,
     std::vector<AnimatedPatch> *anim_patches,
-    std::vector<const Domain::Tile *> *tooltip_tiles,
     std::vector<CreatureAnimatedPatch> *creature_anim_patches) {
   // Never bake selection darkening or preview tile overrides into cached static GPU chunk geometry.
   ScopedSelectionClear selection_guard(*this);
@@ -383,7 +373,6 @@ void TileRenderer::queueTileToTileCache(
 
   queueTile(tile, tile_x, tile_y, tile_z, screen_x, screen_y, 1.0f, anim_ticks,
             missing_sprites, nullptr, alpha);
-  maybeRecordTooltipTile(tile, tooltip_tiles);
 
   emitter_.setCreatureAnimatedPatches(nullptr);
   emitter_.setAnimatedPatches(nullptr);
@@ -396,7 +385,6 @@ void TileRenderer::queueChunkToTileCache(
     std::vector<uint32_t> &missing_sprites,
     std::vector<TileInstance> &output_tiles, float alpha,
     std::vector<AnimatedPatch> *anim_patches,
-    std::vector<const Domain::Tile *> *tooltip_tiles,
     std::vector<CreatureAnimatedPatch> *creature_anim_patches,
     bool include_selection) {
   // Never bake non-destructive preview tile overrides into static GPU VBOs.
@@ -412,7 +400,7 @@ void TileRenderer::queueChunkToTileCache(
   emitter_.setCreatureAnimatedPatches(creature_anim_patches);
 
   queueChunk(chunk, floor_z, chunk_world_x, chunk_world_y, 1.0f, anim_ticks,
-             missing_sprites, nullptr, alpha, tooltip_tiles);
+             missing_sprites, nullptr, alpha);
 
   emitter_.setCreatureAnimatedPatches(nullptr);
   emitter_.setAnimatedPatches(nullptr);
@@ -422,7 +410,7 @@ void TileRenderer::queueChunkToTileCache(
 TileDiagonalRenderer::RenderContext TileRenderer::makeDiagonalContext(
     int floor_z, float zoom, const AnimationTicks &anim_ticks,
     std::vector<uint32_t> &missing_sprites, OverlayCollector *overlay_collector,
-    float alpha, std::vector<const Domain::Tile *> *tooltip_tiles) noexcept {
+    float alpha) noexcept {
   return TileDiagonalRenderer::RenderContext{
       .emitter = emitter_,
       .sprite_manager = sprite_manager_,
@@ -441,7 +429,6 @@ TileDiagonalRenderer::RenderContext TileRenderer::makeDiagonalContext(
       .anim_ticks = anim_ticks,
       .missing_sprites = missing_sprites,
       .overlay_collector = overlay_collector,
-      .tooltip_tiles = tooltip_tiles,
   };
 }
 
@@ -459,8 +446,7 @@ void TileRenderer::queueVirtualOverrideChunk(
     return;
   }
   const auto diag_ctx = makeDiagonalContext(
-      floor_z, zoom, anim_ticks, missing_sprites, overlay_collector, alpha,
-      nullptr);
+      floor_z, zoom, anim_ticks, missing_sprites, overlay_collector, alpha);
   auto queue_single = [&](const Domain::Tile &tile, int tx, int ty, float sx,
                           float sy, const Domain::TileOverrideView *ov) {
     if (ov) {
@@ -481,7 +467,7 @@ void TileRenderer::queueChunk(
     const Domain::Chunk &chunk, int floor_z, float chunk_screen_x,
     float chunk_screen_y, float zoom, const AnimationTicks &anim_ticks,
     std::vector<uint32_t> &missing_sprites, OverlayCollector *overlay_collector,
-    float alpha, std::vector<const Domain::Tile *> *tooltip_tiles) {
+    float alpha) {
   const auto floor_i16 = static_cast<int16_t>(floor_z);
   const Domain::ITileOverrideProvider *override_provider =
       (tile_override_provider_ &&
@@ -498,14 +484,12 @@ void TileRenderer::queueChunk(
     } else {
       queueTile(tile, tx, ty, floor_z, sx, sy, zoom, anim_ticks,
                 missing_sprites, overlay_collector, alpha);
-      maybeRecordTooltipTile(tile, tooltip_tiles);
     }
   };
 
   if (override_provider) {
     const auto diag_ctx = makeDiagonalContext(
-        floor_z, zoom, anim_ticks, missing_sprites, overlay_collector, alpha,
-        tooltip_tiles);
+        floor_z, zoom, anim_ticks, missing_sprites, overlay_collector, alpha);
     diagonal_renderer_.queueOverriddenChunk(
         diag_ctx, &chunk, chunk.world_x, chunk.world_y, chunk_screen_x,
         chunk_screen_y, *override_provider, queue_single);
@@ -527,14 +511,12 @@ void TileRenderer::queueChunk(
                 chunk_screen_x + static_cast<float>(lx) * TILE_SIZE * zoom,
                 chunk_screen_y + static_cast<float>(ly) * TILE_SIZE * zoom, zoom,
                 anim_ticks, missing_sprites, overlay_collector, alpha);
-      maybeRecordTooltipTile(*tile, tooltip_tiles);
     });
     return;
   }
 
   const auto diag_ctx = makeDiagonalContext(
-      floor_z, zoom, anim_ticks, missing_sprites, overlay_collector, alpha,
-      tooltip_tiles);
+      floor_z, zoom, anim_ticks, missing_sprites, overlay_collector, alpha);
   diagonal_renderer_.queueChunkDiagonals(diag_ctx, &chunk, chunk.world_x,
                                          chunk.world_y, chunk_screen_x,
                                          chunk_screen_y, nullptr, queue_single);

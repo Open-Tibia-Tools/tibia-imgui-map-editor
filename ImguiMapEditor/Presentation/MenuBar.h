@@ -177,12 +177,16 @@ private:
     void renderFallbackMenu();
     void renderRecentFilesSubmenu(const char* label);
     void renderPaletteSubmenu(const char* label);
+    void renderMapCardsSubmenu(const char* label);
+    void renderMapCardsMenuItems();
     void renderThemeMenu(const char* label);
     [[nodiscard]] bool hasActiveSession() const noexcept;
     [[nodiscard]] std::string formatActionShortcut(const char* action_id,
                                                    const char* fallback = nullptr) const;
 
+    Services::ViewSettings& view_settings_;
     Domain::SelectionSettings& selection_settings_;
+    UI::MapPanel* map_panel_ = nullptr;
     Services::RecentLocationsService* recent_service_ = nullptr;
     Services::AppSettings* app_settings_ = nullptr;
     const Services::HotkeyRegistry* hotkey_registry_ = nullptr;

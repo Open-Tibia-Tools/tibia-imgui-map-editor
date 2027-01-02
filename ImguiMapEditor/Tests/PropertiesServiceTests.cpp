@@ -224,15 +224,15 @@ void testCapabilityResolver(const PropertyServiceCatalog &cat) {
   house_tile->setHouseId(1);
   Tile *wild_tile = map.getOrCreateTile({6, 5, 7});
 
-  // Depot + Container coexist
+  // Depot and Container are mutually exclusive (RME parity)
   auto depot = cat.makeItem(300);
   const auto d_caps = PropertyCapabilityResolver::resolveItemCapabilities(
       *depot, wild_tile, &cat.store, map);
-  require(d_caps.is_depot && d_caps.is_container &&
-              d_caps.container_volume == 30u &&
+  require(d_caps.is_depot && !d_caps.is_container &&
+              d_caps.container_volume == 0u &&
               PropertyCapabilityResolver::resolveModalDisplayTitle(d_caps) ==
                   "Depot Properties",
-          "Depot + Container orthogonal capabilities");
+          "Depot must exclude Container capability (RME parity)");
 
   // Charges precedence 65500 / 250 / 100 + splash excludes stackable
   require(PropertyCapabilityResolver::resolveItemCapabilities(

@@ -244,7 +244,6 @@ set(RENDERING_SOURCES
     Rendering/Tile/ChunkAnimationPatcher.cpp
     Rendering/Tile/ChunkRenderingStrategy.cpp
     Rendering/Passes/SpawnTintPass.cpp
-    Rendering/Overlays/OverlayCollector.cpp
     Rendering/Passes/GhostFloorRenderer.cpp
     Rendering/Frame/RenderingManager.cpp
     Rendering/Frame/FrameDataCollector.cpp
@@ -349,6 +348,7 @@ set(IO_SOURCES
 
 set(CORE_FOUNDATION_SOURCES
     Core/KeyCodes.cpp
+    Core/Tooltips/TooltipTextWrap.cpp
 )
 
 set(SERVICES_SOURCES
@@ -503,6 +503,13 @@ set(SERVICES_SOURCES
     Services/Replace/VisualStage2Reranker.cpp
     Services/Replace/VisualFeatureExtractor.cpp
     Services/Replace/VisualSimilarityService.cpp
+    Services/Tooltips/MapCardRegistry.cpp
+    Services/Tooltips/MapCardCache.cpp
+    Services/Tooltips/Providers/WaypointCardProvider.cpp
+    Services/Tooltips/Providers/TownTempleCardProvider.cpp
+    Services/Tooltips/Providers/HouseCardProvider.cpp
+    Services/Tooltips/Providers/ZoneCardProvider.cpp
+    Services/Tooltips/Providers/TileAttributeCardProvider.cpp
 )
 
 set(UI_SOURCES
@@ -546,6 +553,7 @@ set(UI_SOURCES
     UI/Dialogs/Replace/SavedRulesPanel.cpp
     UI/Dialogs/Replace/ReplaceDialog.cpp
     UI/Dialogs/Replace/RuleNameDialog.cpp
+    UI/Map/MapCardContextMenu.cpp
     UI/Map/MapContextMenu.cpp
     UI/Map/MapContextBrushMenuSection.cpp
     UI/Map/MapPanel.cpp
@@ -719,8 +727,9 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/OverlayRenderer.cpp
     Presentation/Overlays/SpawnLabelOverlay.cpp
     Presentation/Overlays/CreatureHudOverlay.cpp
+    Presentation/Overlays/Cards/MapCardHudPainter.cpp
+    Presentation/Overlays/Cards/MapCardOverlay.cpp
     Presentation/Overlays/OutfitOverlay.cpp
-    Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/PreviewOverlay.cpp
     Presentation/Overlays/PreviewTileMaskRenderer.cpp
     Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
@@ -733,7 +742,6 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/CommittedSelectionOverlay.cpp
     Presentation/Overlays/DoorIndicatorOverlay.cpp
     Presentation/Overlays/GridOverlay.cpp
-    Presentation/Overlays/HouseOverlay.cpp
     Presentation/Overlays/SelectionOverlay.cpp
     Presentation/Overlays/SelectionGestureOverlay.cpp
     Presentation/Overlays/MagicWandBucketOverlay.cpp
@@ -1185,6 +1193,9 @@ add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBA
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
 add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
+add_tme_test(MapCardModelTests Tests/MapCardModelTests.cpp ENGINE_ONLY LABELS core services tooltips)
+add_tme_test(MapCardCacheTests Tests/MapCardCacheTests.cpp ENGINE_ONLY LABELS core services tooltips)
+add_tme_test(MapCardLayoutAndOverlayTests Tests/MapCardLayoutAndOverlayTests.cpp LABELS core services ui tooltips)
 add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
 add_tme_test(SidecarParityTests Tests/SidecarParityTests.cpp LABELS core io services)
 add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)
@@ -1313,6 +1324,23 @@ if(TME_CONSOLIDATE_TESTS)
     unset(_runner_main)
     unset(_main_code)
 endif()
+endif()
+
+# Standalone 15.x showcase gallery map generator (Engine-only, excluded from default builds & CTest)
+if(TME_EXCLUDE_TESTS_FROM_ALL)
+    add_executable(GenerateCardShowcaseMap EXCLUDE_FROM_ALL Tests/GenerateCardShowcaseMap.cpp)
+else()
+    add_executable(GenerateCardShowcaseMap Tests/GenerateCardShowcaseMap.cpp)
+endif()
+apply_tme_warnings(GenerateCardShowcaseMap)
+target_link_libraries(GenerateCardShowcaseMap PRIVATE TibiaMapEditorEngine)
+set_target_properties(GenerateCardShowcaseMap PROPERTIES
+    FOLDER "Tools"
+    RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+)
+if(TME_EXCLUDE_TESTS_FROM_ALL)
+    set_target_properties(GenerateCardShowcaseMap PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

@@ -10,10 +10,19 @@
 namespace MapEditor::Domain {
 
 void MapEntityRegistry::clear() {
-  towns_.clear();
-  waypoints_.clear();
-  waypoint_name_lookup_.clear();
-  houses_.clear();
+  if (!towns_.empty()) {
+    towns_.clear();
+    ++towns_epoch_;
+  }
+  if (!waypoints_.empty() || !waypoint_name_lookup_.empty()) {
+    waypoints_.clear();
+    waypoint_name_lookup_.clear();
+    ++waypoints_epoch_;
+  }
+  if (!houses_.empty()) {
+    houses_.clear();
+    ++houses_epoch_;
+  }
   opaque_spawn_xml_.clear();
 }
 
@@ -37,10 +46,16 @@ MapEntityRegistry MapEntityRegistry::clone() const {
 void MapEntityRegistry::addTown(uint32_t id, const std::string &name,
                                 const Position &temple_pos) {
   towns_.push_back({id, name, temple_pos});
+  ++towns_epoch_;
 }
 
 bool MapEntityRegistry::removeTown(uint32_t id) {
-  return std::erase_if(towns_, [id](const Town &t) { return t.id == id; }) > 0;
+  const bool removed =
+      std::erase_if(towns_, [id](const Town &t) { return t.id == id; }) > 0;
+  if (removed) {
+    ++towns_epoch_;
+  }
+  return removed;
 }
 
 bool MapEntityRegistry::updateTown(uint32_t id, const std::string &name,
@@ -51,6 +66,7 @@ bool MapEntityRegistry::updateTown(uint32_t id, const std::string &name,
   }
   it->name = name;
   it->temple_position = temple;
+  ++towns_epoch_;
   return true;
 }
 
@@ -59,16 +75,24 @@ bool MapEntityRegistry::changeTownId(uint32_t old_id, uint32_t new_id,
   if (new_id == 0 || old_id == new_id) {
     return false;
   }
-  Town *town = getTown(old_id);
-  if (!town || getTown(new_id) != nullptr) {
+  if (getTown(new_id) != nullptr) {
+    return false;
+  }
+  Town *town = getMutableTown(old_id);
+  if (!town) {
     return false;
   }
   town->id = new_id;
   if (update_houses) {
+    bool any_house = false;
     for (auto &entry : houses_) {
       if (entry.second && entry.second->town_id == old_id) {
         entry.second->town_id = new_id;
+        any_house = true;
       }
+    }
+    if (any_house) {
+      ++houses_epoch_;
     }
   }
   return true;
@@ -81,6 +105,9 @@ bool MapEntityRegistry::detachHousesFromTown(uint32_t town_id) {
       entry.second->town_id = 0;
       modified = true;
     }
+  }
+  if (modified) {
+    ++houses_epoch_;
   }
   return modified;
 }
@@ -107,9 +134,13 @@ MapEntityRegistry::getHouseIdsForTown(uint32_t town_id) const {
   return ids;
 }
 
-MapEntityRegistry::Town *MapEntityRegistry::getTown(uint32_t id) {
+MapEntityRegistry::Town *MapEntityRegistry::getMutableTown(uint32_t id) {
   auto it = std::ranges::find(towns_, id, &Town::id);
-  return (it != towns_.end()) ? &(*it) : nullptr;
+  if (it == towns_.end()) {
+    return nullptr;
+  }
+  ++towns_epoch_;
+  return &(*it);
 }
 
 const MapEntityRegistry::Town *MapEntityRegistry::getTown(uint32_t id) const {
@@ -132,12 +163,6 @@ void MapEntityRegistry::rebuildWaypointLookup() {
   for (size_t i = 0; i < waypoints_.size(); ++i) {
     waypoint_name_lookup_[waypoints_[i].name] = i;
   }
-}
-
-MapEntityRegistry::Waypoint *
-MapEntityRegistry::getWaypointAtMutable(const Position &pos) {
-  auto it = std::ranges::find(waypoints_, pos, &Waypoint::position);
-  return (it != waypoints_.end()) ? &(*it) : nullptr;
 }
 
 const MapEntityRegistry::Waypoint *
@@ -176,11 +201,13 @@ bool MapEntityRegistry::upsertWaypoint(const std::string &name,
     Waypoint &wp = waypoints_[it->second];
     wp.name = name;
     wp.position = pos;
+    ++waypoints_epoch_;
     return true;
   }
 
   waypoint_name_lookup_[name] = waypoints_.size();
   waypoints_.push_back({name, pos});
+  ++waypoints_epoch_;
   return true;
 }
 
@@ -200,6 +227,7 @@ bool MapEntityRegistry::renameWaypoint(const std::string &old_name,
     }
     waypoints_[idx].name = new_name;
     rebuildWaypointLookup();
+    ++waypoints_epoch_;
   } else {
     waypoints_[idx].name = new_name;
   }
@@ -213,6 +241,7 @@ bool MapEntityRegistry::removeWaypointAt(const Position &pos) {
   }
   waypoints_.erase(it);
   rebuildWaypointLookup();
+  ++waypoints_epoch_;
   return true;
 }
 
@@ -226,6 +255,7 @@ bool MapEntityRegistry::removeWaypointByName(const std::string &name) {
   }
   waypoints_.erase(waypoints_.begin() + static_cast<std::ptrdiff_t>(it->second));
   rebuildWaypointLookup();
+  ++waypoints_epoch_;
   return true;
 }
 
@@ -236,11 +266,16 @@ bool MapEntityRegistry::addHouse(std::unique_ptr<House> house) {
     return false;
   }
   houses_[house->id] = std::move(house);
+  ++houses_epoch_;
   return true;
 }
 
 bool MapEntityRegistry::removeHouse(uint32_t id) {
-  return houses_.erase(id) > 0;
+  const bool removed = houses_.erase(id) > 0;
+  if (removed) {
+    ++houses_epoch_;
+  }
+  return removed;
 }
 
 std::unique_ptr<House> MapEntityRegistry::extractHouse(uint32_t id) {
@@ -250,6 +285,7 @@ std::unique_ptr<House> MapEntityRegistry::extractHouse(uint32_t id) {
   }
   std::unique_ptr<House> house = std::move(it->second);
   houses_.erase(it);
+  ++houses_epoch_;
   return house;
 }
 
@@ -261,9 +297,13 @@ uint32_t MapEntityRegistry::allocateHouseId() const {
   return candidate;
 }
 
-House *MapEntityRegistry::getHouse(uint32_t id) {
+House *MapEntityRegistry::getMutableHouse(uint32_t id) {
   auto it = houses_.find(id);
-  return (it != houses_.end()) ? it->second.get() : nullptr;
+  if (it == houses_.end() || !it->second) {
+    return nullptr;
+  }
+  ++houses_epoch_;
+  return it->second.get();
 }
 
 const House *MapEntityRegistry::getHouse(uint32_t id) const {
@@ -279,7 +319,11 @@ bool MapEntityRegistry::addHouseTile(uint32_t house_id, const Position &pos) {
   if (it == houses_.end() || !it->second) {
     it = houses_.emplace(house_id, std::make_unique<House>(house_id)).first;
   }
-  return it->second->addTile(pos);
+  if (!it->second->addTile(pos)) {
+    return false;
+  }
+  ++houses_epoch_;
+  return true;
 }
 
 bool MapEntityRegistry::removeHouseTile(uint32_t house_id,
@@ -291,6 +335,7 @@ bool MapEntityRegistry::removeHouseTile(uint32_t house_id,
   if (it == houses_.end() || !it->second || !it->second->removeTile(pos)) {
     return false;
   }
+  ++houses_epoch_;
   return true;
 }
 

@@ -152,7 +152,7 @@ private:
 
   bool cacheValid_ = false;
   CacheKey cachedKey_{};
-  TooltipCardData cachedCard_{};
+  Core::Tooltips::TooltipCardData cachedCard_{};
   TooltipCardLayout cachedLayout_{};
 };
 

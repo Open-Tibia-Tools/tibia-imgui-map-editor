@@ -199,7 +199,7 @@ void testMetadataDeltasAndHouseTileSync() {
 
   history.beginOperation("Move house exit", ActionType::Other);
   history.recordHouseExitBefore(&map, 5);
-  map.getHouse(5)->entry_position = Position{31, 30, 7};
+  map.getMutableHouse(5)->entry_position = Position{31, 30, 7};
   history.endOperation(&map);
 
   history.beginOperation("Delete house", ActionType::Other);

@@ -88,7 +88,8 @@ public:
       const MapPanelOverlayBuildContext &ctx, ImDrawList *draw_list,
       Domain::ChunkedMap *map, Rendering::RenderState &state,
       const Rendering::AnimationTicks *anim_ticks,
-      const Domain::ITileOverrideProvider *effective_overrides);
+      const Domain::ITileOverrideProvider *effective_overrides,
+      const glm::vec2 &mouse_pos, bool canvas_hovered);
 
   [[nodiscard]] static PreviewOverlayRequest buildPreviewOverlayRequest(
       const MapPanelOverlayBuildContext &ctx, ImDrawList *draw_list,

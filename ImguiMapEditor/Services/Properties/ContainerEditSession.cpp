@@ -138,7 +138,10 @@ bool ContainerEditSession::isItemContainer(
   const Domain::ItemType *type =
       item.getType() ? item.getType()
                      : (store ? store->getItemTypeByServerId(item.getServerId()) : nullptr);
-  if (type && (type->isContainer() || (type->isDepot() && type->containerSize() > 0u))) {
+  if (type && type->isDepot()) {
+    return false;
+  }
+  if (type && type->isContainer()) {
     return true;
   }
   return !item.getContainerItems().empty();

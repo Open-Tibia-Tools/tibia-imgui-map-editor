@@ -15,6 +15,11 @@ namespace {
 
 constexpr int kMaxContainerDepth = 256;
 
+[[nodiscard]] bool isPureStackable(const Domain::ItemType *type) noexcept {
+  return type != nullptr && type->isStackable() &&
+         !type->isFluidContainer() && !type->isSplash();
+}
+
 } // namespace
 
 std::unique_ptr<Domain::Item>
@@ -127,7 +132,7 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       uint8_t count = 0;
       (void)sub.readU8(count);
       const Domain::ItemType *type = item.getType();
-      if (type && type->isStackable() && count == 0u) {
+      if (isPureStackable(type) && count == 0u) {
         count = 1u;
       }
       item.setSubtype(count);
@@ -141,7 +146,7 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       uint8_t count = 0;
       (void)sub.readU8(count);
       const Domain::ItemType *type = item.getType();
-      if (type && type->isStackable()) {
+      if (isPureStackable(type)) {
         item.setSubtype(count == 0u ? uint8_t{1u} : count);
       } else {
         item.setSubtype(count);
@@ -153,7 +158,7 @@ bool parseItemAttributes(FastPayload &p, Domain::Item &item,
       uint16_t charges = 0;
       (void)sub.readU16(charges);
       const Domain::ItemType *type = item.getType();
-      if (type && type->isStackable()) {
+      if (isPureStackable(type)) {
         item.setSubtype(charges == 0u ? uint16_t{1u} : charges);
       } else {
         item.setCharges(charges);

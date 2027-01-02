@@ -480,7 +480,11 @@ void populateFuzzMap(ChunkedMap &map, const FuzzCatalog &cat,
 
   Tile *t2 = map.getTile(positions[2]);
   t2->addItem(cat.makeItem(500));
-  auto depot = cat.makeItem(300); depot->addContainerItem(cat.makeItem(201));
+  auto depot = cat.makeItem(300);
+  const auto depot_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *depot, t2, &cat.store, map);
+  requireStep(depot_caps.is_depot && !depot_caps.is_container, -1,
+              "Depot must exclude Container capability (RME parity)");
   t2->addItem(std::move(depot));
   t2->addItem(cat.makeItem(600)); t2->addItem(cat.makeItem(200));
 

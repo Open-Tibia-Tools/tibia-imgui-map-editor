@@ -43,6 +43,7 @@
 
 using namespace MapEditor;
 using namespace MapEditor::Brushes;
+using namespace MapEditor::Core::Tooltips;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Services;
 using namespace MapEditor::UI;

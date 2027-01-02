@@ -98,7 +98,8 @@ WorldOverlayRequest MapPanelOverlayBuilder::buildWorldOverlayRequest(
     const MapPanelOverlayBuildContext &ctx, ImDrawList *draw_list,
     Domain::ChunkedMap *map, Rendering::RenderState &state,
     const Rendering::AnimationTicks *anim_ticks,
-    const Domain::ITileOverrideProvider *effective_overrides) {
+    const Domain::ITileOverrideProvider *effective_overrides,
+    const glm::vec2 &mouse_pos, bool canvas_hovered) {
   const bool is_zone_brush_active =
       ctx.brush_controller && ctx.brush_controller->getCurrentBrush() &&
       ctx.brush_controller->getCurrentBrush()->getType() ==
@@ -132,6 +133,8 @@ WorldOverlayRequest MapPanelOverlayBuilder::buildWorldOverlayRequest(
       .activeHouseId = ctx.active_house_id,
       .activeZoneId = live_zone_id,
       .isZoneBrushActive = is_zone_brush_active,
+      .mousePos = mouse_pos,
+      .canvasHovered = canvas_hovered,
   };
 }
 

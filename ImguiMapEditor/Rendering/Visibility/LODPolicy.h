@@ -32,9 +32,6 @@ public:
 
   // Should we show "SPAWN" text labels?
   static constexpr bool SHOW_SPAWN_LABELS = false;
-
-  // Should we show hover tooltips?
-  static constexpr bool SHOW_TOOLTIPS = false;
 };
 
 } // namespace Rendering

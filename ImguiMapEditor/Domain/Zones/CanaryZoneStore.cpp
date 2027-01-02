@@ -83,7 +83,10 @@ std::unique_ptr<IZoneStore> CanaryZoneStore::clone() const {
 
 void CanaryZoneStore::clear() {
   index_.clear();
-  zones_.clear();
+  if (!zones_.empty()) {
+    zones_.clear();
+    ++defs_epoch_;
+  }
 }
 
 bool CanaryZoneStore::empty() const noexcept {
@@ -98,7 +101,11 @@ void CanaryZoneStore::addZone(uint16_t id, const std::string &name) {
   if (id == 0 || name.empty() || isReservedZoneName(name)) {
     return;
   }
-  zones_[id] = name;
+  auto &slot = zones_[id];
+  if (slot != name) {
+    slot = name;
+    ++defs_epoch_;
+  }
 }
 
 uint16_t CanaryZoneStore::createZone(const std::string &name) {
@@ -109,6 +116,7 @@ uint16_t CanaryZoneStore::createZone(const std::string &name) {
     const auto id = static_cast<uint16_t>(candidate);
     if (!zones_.contains(id) && index_.getTileCount(id) == 0) {
       zones_[id] = name;
+      ++defs_epoch_;
       return id;
     }
   }
@@ -124,12 +132,18 @@ bool CanaryZoneStore::renameZone(uint16_t id, const std::string &new_name) {
   if (existing != 0 && existing != id) {
     return false;
   }
-  it->second = new_name;
+  if (it->second != new_name) {
+    it->second = new_name;
+    ++defs_epoch_;
+  }
   return true;
 }
 
 bool CanaryZoneStore::removeZone(uint16_t id) {
   const bool erased_def = zones_.erase(id) > 0;
+  if (erased_def) {
+    ++defs_epoch_;
+  }
   const size_t removed_tiles = index_.removeZoneFromAllTiles(id);
   return erased_def || removed_tiles > 0;
 }
@@ -150,7 +164,10 @@ uint16_t CanaryZoneStore::findZoneIdByName(std::string_view name) const {
 
 void CanaryZoneStore::setDefinitions(
     std::unordered_map<uint16_t, std::string> defs) {
-  zones_ = std::move(defs);
+  if (zones_ != defs) {
+    zones_ = std::move(defs);
+    ++defs_epoch_;
+  }
 }
 
 bool CanaryZoneStore::addZoneId(const Position &pos, uint16_t zone_id) {
@@ -421,7 +438,6 @@ void CanaryZoneStore::collectOverlayPrimitivesForActiveZone(
     return;
   }
 
-  visible_zones_scratch_.clear();
   for (const auto &[pos, ids] : visible_scratch_) {
     if (ids->empty()) {
       continue;
@@ -468,31 +484,6 @@ void CanaryZoneStore::collectOverlayPrimitivesForActiveZone(
         .border_mask = border_mask,
         .is_active = is_active,
     });
-    for (uint16_t zid : *ids) {
-      visible_zones_scratch_.insert(zid);
-    }
-  }
-
-  const uint16_t floor_bit =
-      (floor >= 0 && floor < 16) ? static_cast<uint16_t>(1u << floor) : 0;
-  for (uint16_t zid : visible_zones_scratch_) {
-    if ((index_.getFloorsMaskForZone(zid) & floor_bit) == 0) {
-      continue;
-    }
-    const std::string name = getZoneName(zid);
-    const std::string label =
-        name.empty() ? std::format("Zone {}", zid) : name;
-    const ZoneColor c = TileZoneStoreBase::colorForId(zid);
-    const uint8_t label_alpha =
-        (active_zone_id == 0 || zid == active_zone_id) ? 255 : 190;
-    for (const auto &cluster : index_.getClustersForZone(zid)) {
-      if (cluster.anchor.z == floor && cluster.anchor.x >= min_x &&
-          cluster.anchor.x <= max_x && cluster.anchor.y >= min_y &&
-          cluster.anchor.y <= max_y) {
-        out.push_back(ZoneClusterLabelPrimitive{cluster.anchor, label, c.r, c.g,
-                                                c.b, label_alpha});
-      }
-    }
   }
 }
 

@@ -78,6 +78,7 @@ void TileZoneStoreBase::markZoneDirty(uint16_t zone_id) noexcept {
   if (zone_id == 0) {
     return;
   }
+  ++mutation_epoch_;
   auto it = cluster_cache_.find(zone_id);
   if (it != cluster_cache_.end()) {
     it->second.dirty = true;
@@ -205,6 +206,9 @@ size_t TileZoneStoreBase::removeZoneFromAllTiles(uint16_t zone_id) {
     }
   }
   cluster_cache_.erase(zone_id);
+  if (removed > 0u) {
+    ++mutation_epoch_;
+  }
   return removed;
 }
 
@@ -257,6 +261,10 @@ std::vector<uint16_t> TileZoneStoreBase::getUsedZoneIds() const {
 }
 
 void TileZoneStoreBase::clear() {
+  if (!pos_to_zones_.empty() || !zone_to_positions_.empty() ||
+      !cluster_cache_.empty()) {
+    ++mutation_epoch_;
+  }
   pos_to_zones_.clear();
   zone_to_positions_.clear();
   cluster_cache_.clear();

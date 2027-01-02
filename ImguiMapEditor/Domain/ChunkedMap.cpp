@@ -381,8 +381,8 @@ std::vector<uint32_t> ChunkedMap::getHouseIdsForTown(uint32_t town_id) const {
   return entities_.getHouseIdsForTown(town_id);
 }
 
-ChunkedMap::Town *ChunkedMap::getTown(uint32_t id) {
-  return entities_.getTown(id);
+ChunkedMap::Town *ChunkedMap::getMutableTown(uint32_t id) {
+  return entities_.getMutableTown(id);
 }
 
 const ChunkedMap::Town *ChunkedMap::getTown(uint32_t id) const {
@@ -455,7 +455,9 @@ uint32_t ChunkedMap::allocateHouseId() const {
   return entities_.allocateHouseId();
 }
 
-House *ChunkedMap::getHouse(uint32_t id) { return entities_.getHouse(id); }
+House *ChunkedMap::getMutableHouse(uint32_t id) {
+  return entities_.getMutableHouse(id);
+}
 
 const House *ChunkedMap::getHouse(uint32_t id) const {
   return entities_.getHouse(id);

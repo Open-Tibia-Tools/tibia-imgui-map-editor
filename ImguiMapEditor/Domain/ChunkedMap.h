@@ -447,8 +447,8 @@ public:
   [[nodiscard]] size_t countHousesForTown(uint32_t town_id) const;
   [[nodiscard]] std::vector<uint32_t> getHouseIdsForTown(uint32_t town_id) const;
   bool renameWaypoint(const std::string &old_name, const std::string &new_name);
-  Town *getTown(uint32_t id);
-  const Town *getTown(uint32_t id) const;
+  [[nodiscard]] Town *getMutableTown(uint32_t id);
+  [[nodiscard]] const Town *getTown(uint32_t id) const;
   uint32_t getNextTownId() const;
 
   // ========== Houses ==========
@@ -458,7 +458,7 @@ public:
   bool changeHouseId(uint32_t old_id, uint32_t new_id);
   [[nodiscard]] uint32_t allocateHouseId() const;
   [[nodiscard]] std::vector<Position> collectHouseTilePositions(uint32_t house_id) const;
-  House *getHouse(uint32_t id);
+  [[nodiscard]] House *getMutableHouse(uint32_t id);
   [[nodiscard]] const House *getHouse(uint32_t id) const;
   bool addHouseTile(uint32_t house_id, const Position &pos);
   bool removeHouseTile(uint32_t house_id, const Position &pos);
@@ -490,14 +490,20 @@ public:
   }
   uint32_t getRevision() const { return revision_; }
 
+  [[nodiscard]] uint64_t getHousesEpoch() const noexcept {
+    return entities_.getHousesEpoch();
+  }
+  [[nodiscard]] uint64_t getTownsEpoch() const noexcept {
+    return entities_.getTownsEpoch();
+  }
+  [[nodiscard]] uint64_t getWaypointsEpoch() const noexcept {
+    return entities_.getWaypointsEpoch();
+  }
+
   const std::vector<Town> &getTowns() const { return entities_.getTowns(); }
   const std::vector<Waypoint> &getWaypoints() const {
     return entities_.getWaypoints();
   }
-  Waypoint *getWaypointAtMutable(const Position &pos) {
-    return entities_.getWaypointAtMutable(pos);
-  }
-
   const Waypoint *getWaypointAt(const Position &pos) const {
     return entities_.getWaypointAt(pos);
   }

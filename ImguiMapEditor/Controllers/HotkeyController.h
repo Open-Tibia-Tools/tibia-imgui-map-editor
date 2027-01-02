@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/KeyCodes.h"
+#include "Core/Tooltips/MapCardChordTracker.h"
 #include "Services/ViewSettings.h"
 #include <functional>
 #include <string>
@@ -102,6 +103,9 @@ private:
     void handleAction(const std::string& action);
     bool handleBrushAction(std::string_view action);
     bool handleRotationOrVariation(bool backwards);
+    void applyMapCardChordResult(const Core::Tooltips::MapCardChordResult& res,
+                                 double now_sec);
+    [[nodiscard]] uint8_t getMaxMapCardSlot() const noexcept;
     
     Services::HotkeyRegistry& registry_;
     Services::ViewSettings& view_settings_;
@@ -112,6 +116,7 @@ private:
     Core::ICanvasModeService* mode_coordinator_ = nullptr;
     Domain::SelectionSettings* selection_settings_ = nullptr;
     bool canvas_hotkeys_blocked_ = false;
+    Core::Tooltips::MapCardChordTracker map_card_chord_;
     
     ActionCallback on_save_;
     ActionCallback on_new_map_;

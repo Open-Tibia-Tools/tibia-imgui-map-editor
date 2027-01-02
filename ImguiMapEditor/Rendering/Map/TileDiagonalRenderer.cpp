@@ -52,8 +52,6 @@ makeSlotRenderParams(TileDiagonalRenderer::Slot &slot,
   return ItemRenderer::ItemRenderParams{
       .tile_has_hook_south = slot.hook_south,
       .tile_has_hook_east = slot.hook_east,
-      .check_tooltips = slot.check_tooltips,
-      .out_has_tooltip = &slot.tile_needs_tooltip,
       .tile_meta = &slot.meta,
       .animate_podium_outfits = animate_creatures,
   };
@@ -160,9 +158,7 @@ void TileDiagonalRenderer::prepareSlots(const RenderContext &ctx,
 
     OverlayCollector *effective_collector =
         slot.is_overridden ? nullptr : ctx.overlay_collector;
-    collectTileOverlayPrecheck(tile, slot.screen_x, slot.screen_y,
-                               ctx.view_settings, effective_collector,
-                               slot.check_tooltips, slot.tile_needs_tooltip);
+    collectTileSpawnPrecheck(tile, ctx.view_settings, effective_collector);
 
     classifySlotItems(slot, ctx);
   }
@@ -376,13 +372,6 @@ void TileDiagonalRenderer::emitStageD(const RenderContext &ctx, float size,
     }
     emitTilePostIndicators(ctx.emitter, *slot.tile, slot.screen_x,
                            slot.screen_y, size, ctx.alpha);
-    if (!slot.is_overridden) {
-      if (slot.tile_needs_tooltip && ctx.overlay_collector) {
-        ctx.overlay_collector->addTooltip(slot.tile, slot.screen_x,
-                                          slot.screen_y);
-      }
-      maybeRecordTooltipTile(*slot.tile, ctx.tooltip_tiles);
-    }
   }
 }
 

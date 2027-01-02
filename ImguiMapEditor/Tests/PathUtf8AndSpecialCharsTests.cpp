@@ -604,7 +604,7 @@ void testMapSaveReloadSidecarsAndMinimapExport(const fs::path &root) {
             "P0-15: MapSidecarLoader must normalize legacy CP-1252 sidecar names to UTF-8");
 
     // Edit loaded house and spawn, then save and reload to verify zero silent data loss
-    legacy_map.getHouse(1u)->name = "Casa Editada";
+    legacy_map.getMutableHouse(1u)->name = "Casa Editada";
     const Position pos2{11, 10, 7};
     Tile *t2 = legacy_map.getOrCreateTile(pos2);
     t2->emplaceGround(100u, &grass_type);

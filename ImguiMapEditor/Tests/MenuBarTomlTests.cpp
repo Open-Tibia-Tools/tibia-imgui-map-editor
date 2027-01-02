@@ -89,6 +89,7 @@ void testBundledMenuBarToml() {
 
     require(specials.contains("RECENT_FILES"), "Missing special RECENT_FILES.");
     require(specials.contains("PALETTE"), "Missing special PALETTE.");
+    require(specials.contains("MAP_CARDS"), "Missing special MAP_CARDS.");
     require(specials.contains("THEME"), "Missing special THEME.");
 
     constexpr std::string_view kReduxActions[] = {
@@ -177,6 +178,20 @@ void testBundledMenuBarToml() {
     }
     require(map_has_diagnostics_label,
             "Map menu must expose MAP_PARITY_VALIDATOR as 'Map Diagnostics...'.");
+
+    bool view_has_map_cards_after_tooltips = false;
+    for (const auto& menu : result.definition.menus) {
+        if (menu.name != "View") continue;
+        for (size_t i = 0; i + 1u < menu.items.size(); ++i) {
+            if (menu.items[i].action == "SHOW_TOOLTIPS" &&
+                menu.items[i + 1u].kind == MapEditor::Domain::MenuItemKind::Special &&
+                menu.items[i + 1u].special == "MAP_CARDS") {
+                view_has_map_cards_after_tooltips = true;
+            }
+        }
+    }
+    require(view_has_map_cards_after_tooltips,
+            "View menu must expose special MAP_CARDS right after SHOW_TOOLTIPS.");
 }
 
 void testCyclicSubmenu() {

@@ -620,7 +620,7 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
     HistoryManager hist;
     hist.beginOperation("Set beds", ActionType::Properties);
     hist.recordHouseBefore(&loaded, 1);
-    loaded.getHouse(1)->beds = 0;
+    loaded.getMutableHouse(1)->beds = 0;
     hist.endOperation(&loaded);
     require(!hist.undo(&loaded, &fx.store).empty() && loaded.getHouse(1)->beds == -1 &&
                 !hist.redo(&loaded, &fx.store).empty() && loaded.getHouse(1)->beds == 0,

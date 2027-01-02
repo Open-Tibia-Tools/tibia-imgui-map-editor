@@ -7,7 +7,6 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -73,6 +72,9 @@ public:
   [[nodiscard]] std::unique_ptr<IZoneStore> clone() const override;
   void clear() override;
   [[nodiscard]] bool empty() const noexcept override;
+  [[nodiscard]] uint64_t getMutationEpoch() const noexcept override {
+    return index_.getMutationEpoch() + defs_epoch_;
+  }
   [[nodiscard]] bool hasDataAt(const Position &pos) const noexcept override;
   void collectOccupiedPositions(std::vector<Position> &out) const override {
     const auto &all = index_.allTileZones();
@@ -154,6 +156,7 @@ private:
 
   TileZoneStoreBase index_;
   std::unordered_map<uint16_t, std::string> zones_;
+  uint64_t defs_epoch_ = 1u;
 
   bool recording_ = false;
   std::unordered_map<Position, std::vector<uint16_t>> recorded_positions_;
@@ -161,7 +164,6 @@ private:
 
   mutable std::vector<std::pair<Position, const std::vector<uint16_t> *>>
       visible_scratch_;
-  mutable std::unordered_set<uint16_t> visible_zones_scratch_;
 };
 
 } // namespace MapEditor::Domain

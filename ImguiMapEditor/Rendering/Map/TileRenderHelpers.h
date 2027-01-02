@@ -89,43 +89,16 @@ calculateTileGroundColor(const Domain::Tile &tile,
   return ground_color;
 }
 
-inline void collectTileOverlayPrecheck(
-    const Domain::Tile &tile, float screen_x, float screen_y,
-    const Services::ViewSettings *view_settings,
-    OverlayCollector *effective_collector, bool &check_tooltips,
-    bool &tile_needs_tooltip) {
+inline void
+collectTileSpawnPrecheck(const Domain::Tile &tile,
+                         const Services::ViewSettings *view_settings,
+                         OverlayCollector *effective_collector) {
   if (!effective_collector || !view_settings ||
       tile.getZ() != view_settings->current_floor) {
     return;
   }
   if (tile.hasSpawn()) {
-    effective_collector->addSpawn(&tile, screen_x, screen_y);
-  }
-  if (view_settings->show_tooltips) {
-    check_tooltips = true;
-    if (OverlayCollector::needsTooltip(&tile)) {
-      tile_needs_tooltip = true;
-    }
-  }
-}
-
-inline void
-maybeRecordTooltipTile(const Domain::Tile &tile,
-                       std::vector<const Domain::Tile *> *tooltip_tiles) {
-  if (!tooltip_tiles) {
-    return;
-  }
-  bool needs_tt = OverlayCollector::needsTooltip(&tile);
-  if (!needs_tt) {
-    for (const auto &item : tile.getItems()) {
-      if (OverlayCollector::needsTooltip(item.get())) {
-        needs_tt = true;
-        break;
-      }
-    }
-  }
-  if (needs_tt) {
-    tooltip_tiles->push_back(&tile);
+    effective_collector->addSpawn(&tile);
   }
 }
 

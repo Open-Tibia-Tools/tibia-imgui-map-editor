@@ -62,14 +62,19 @@ bool HouseExitBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     return false;
   }
 
-  auto *house = map.getHouse(houseId_);
-  if (!house) {
+  const auto *existing = map.getHouse(houseId_);
+  if (!existing) {
     return false;
   }
 
-  if (house->entry_position == tile->getPosition() &&
+  if (existing->entry_position == tile->getPosition() &&
       tile->hasHouseExit(houseId_) &&
       tile->getHouseExitBrushId() == ctx.ownerBrushId) {
+    return false;
+  }
+
+  auto *house = map.getMutableHouse(houseId_);
+  if (!house) {
     return false;
   }
 
@@ -100,8 +105,9 @@ bool HouseExitBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   }
 
   bool modified = false;
-  if (auto *house = map.getHouse(targetHouseId)) {
-    if (house->entry_position == tile->getPosition()) {
+  if (const auto *existing = map.getHouse(targetHouseId);
+      existing && existing->entry_position == tile->getPosition()) {
+    if (auto *house = map.getMutableHouse(targetHouseId)) {
       house->entry_position = {};
       modified = true;
     }

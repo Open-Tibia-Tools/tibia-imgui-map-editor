@@ -34,6 +34,11 @@ struct ToolShortcutFrameState {
   bool any_popup_open = false;
 };
 
+struct MapPanelPointerBlock {
+  bool left_click = false;
+  bool right_click = false;
+};
+
 /**
  * Handles top-level user input routing for the map panel (camera navigation,
  * mode intercepts, context-menu trigger) and delegates selection gestures and
@@ -50,7 +55,8 @@ public:
   bool handleInput(MapViewCamera &camera, Core::IEditorSessionView *session,
                    Core::IMapInputHandler *input_controller,
                    const Domain::SelectionSettings *selection_settings,
-                   bool is_hovered, bool is_focused, int64_t anim_time_ms = 0);
+                   bool is_hovered, bool is_focused, int64_t anim_time_ms = 0,
+                   MapPanelPointerBlock pointer_block = {});
 
   /**
    * Synchronize Tab (Magic Wand) and Ctrl+D (Bucket) shortcut state every frame
@@ -120,6 +126,10 @@ public:
     return selection_gestures_.getCurrentMousePos();
   }
 
+  void swallowNextLeftRelease() noexcept {
+    selection_gestures_.swallowNextLeftRelease();
+  }
+
   // Context menu state
   bool shouldShowContextMenu() const { return show_context_menu_; }
   void clearContextMenuFlag() { show_context_menu_ = false; }
@@ -160,7 +170,8 @@ private:
                            Core::IMapInputHandler *input_controller,
                            const Domain::SelectionSettings *selection_settings,
                            bool is_hovered, bool is_focused,
-                           int64_t anim_time_ms);
+                           int64_t anim_time_ms,
+                           MapPanelPointerBlock pointer_block = {});
 
   void handleRightClickInput(const MapViewCamera &camera,
                              Core::IEditorSessionView *session,

@@ -43,17 +43,8 @@ struct PolygonRegionOverlayPrimitive {
   std::string label;
 };
 
-struct ZoneClusterLabelPrimitive {
-  Position pos;
-  std::string text;
-  uint8_t r = 255;
-  uint8_t g = 255;
-  uint8_t b = 255;
-  uint8_t a = 255;
-};
-
 using ZoneOverlayPrimitive =
     std::variant<TileCellOverlayPrimitive, RectRegionOverlayPrimitive,
-                 PolygonRegionOverlayPrimitive, ZoneClusterLabelPrimitive>;
+                 PolygonRegionOverlayPrimitive>;
 
 } // namespace MapEditor::Domain

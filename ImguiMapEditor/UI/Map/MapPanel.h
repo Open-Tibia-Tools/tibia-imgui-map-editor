@@ -11,9 +11,14 @@
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewTileOverrideProvider.h"
 #include "Services/ViewSettings.h"
+#include "UI/Map/IMapOverlayHost.h"
+#include "UI/Map/MapCardContextMenu.h"
+#include "UI/Map/MapContextAction.h"
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <memory>
+#include <optional>
+#include <utility>
 
 struct ImDrawList;
 
@@ -46,8 +51,6 @@ class TechnicalItemRegistry;
 }
 
 namespace UI {
-
-class IMapOverlayHost;
 
 /**
  * Map canvas panel for displaying and interacting with the map.
@@ -160,6 +163,20 @@ public:
   Domain::Position getContextMenuPosition() const {
     return input_.getContextMenuPosition();
   }
+  void closeCardContextMenu() noexcept { clearCardInteractionState(); }
+  [[nodiscard]] MapContextAction takePendingCardAction() {
+    return std::exchange(pending_card_action_, std::monostate{});
+  }
+  [[nodiscard]] MapContextAction
+  renderCardContextMenu(const MapCardContextMenu::RenderContext &ctx);
+  [[nodiscard]] std::span<const Core::Tooltips::MapCardSlotDescriptor>
+  getRegisteredMapCardSlots() const noexcept;
+  void setMapCardChordHudState(
+      const Core::Tooltips::MapCardChordHudState &state) noexcept;
+  [[nodiscard]] std::optional<uint8_t>
+  consumeMapCardHudClickedSlot() noexcept {
+    return std::exchange(last_hud_clicked_slot_, std::nullopt);
+  }
 
 private:
   struct FrameCapture {
@@ -199,10 +216,17 @@ private:
                     uint32_t active_house_id,
                     const Domain::ITileOverrideProvider *tile_overrides);
   void renderBackground();
+  void clearCardInteractionState() noexcept;
 
   MapViewCamera camera_;
   MapPanelInput input_;
+  MapCardContextMenu card_context_menu_;
   std::unique_ptr<IMapOverlayHost> overlay_host_;
+
+  std::optional<MapCardHitInfo> hovered_card_;
+  bool hovered_card_blocks_lmb_ = false;
+  std::optional<uint8_t> last_hud_clicked_slot_;
+  MapContextAction pending_card_action_{};
 
   // Dependencies (non-owning)
   Rendering::GpuDevice *gpu_device_ = nullptr;

@@ -13,12 +13,15 @@
 #include "Services/HotkeyRegistry.h"
 #include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
+#include "Services/ViewOverlayActionTable.h"
 #include "UI/Core/ImGuiKeyMap.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include <algorithm>
 #include <array>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <optional>
 #include <spdlog/spdlog.h>
 #include <string_view>
 
@@ -26,6 +29,24 @@ namespace MapEditor {
 namespace AppLogic {
 
 namespace {
+
+[[nodiscard]] std::optional<uint8_t>
+resolveMapCardDigit(Core::KeyCode key) noexcept {
+    using Core::KeyCode;
+    switch (key) {
+    case KeyCode::Num0: case KeyCode::KP0: return uint8_t{0};
+    case KeyCode::Num1: case KeyCode::KP1: return uint8_t{1};
+    case KeyCode::Num2: case KeyCode::KP2: return uint8_t{2};
+    case KeyCode::Num3: case KeyCode::KP3: return uint8_t{3};
+    case KeyCode::Num4: case KeyCode::KP4: return uint8_t{4};
+    case KeyCode::Num5: case KeyCode::KP5: return uint8_t{5};
+    case KeyCode::Num6: case KeyCode::KP6: return uint8_t{6};
+    case KeyCode::Num7: case KeyCode::KP7: return uint8_t{7};
+    case KeyCode::Num8: case KeyCode::KP8: return uint8_t{8};
+    case KeyCode::Num9: case KeyCode::KP9: return uint8_t{9};
+    default: return std::nullopt;
+    }
+}
 
 bool isFloatingDialogFocused() noexcept {
     ImGuiContext *g = ImGui::GetCurrentContext();
@@ -121,8 +142,8 @@ bool handleViewAndOverlayAction(std::string_view action,
         view_settings.show_blocking = !view_settings.show_blocking;
     } else if (action == SHOW_SPECIAL) {
         view_settings.show_special_tiles = !view_settings.show_special_tiles;
-    } else if (action == SHOW_HOUSES) {
-        view_settings.show_houses = !view_settings.show_houses;
+    } else if (Services::handleViewOverlayToggleAction(action, view_settings)) {
+        return true;
     } else if (action == HIGHLIGHT_ITEMS) {
         view_settings.highlight_items = !view_settings.highlight_items;
     } else if (action == HIGHLIGHT_LOCKED) {
@@ -137,10 +158,6 @@ bool handleViewAndOverlayAction(std::string_view action,
         view_settings.show_as_minimap = !view_settings.show_as_minimap;
     } else if (action == SHOW_BROWSE_TILE) {
         view_settings.show_browse_tile = !view_settings.show_browse_tile;
-    } else if (action == SHOW_TOOLTIPS) {
-        view_settings.show_tooltips = !view_settings.show_tooltips;
-    } else if (action == SHOW_PREVIEW) {
-        // Animation toggle - currently maps to same as tooltips behavior
     } else if (action == FLOOR_UP) {
         if (map_panel) {
             map_panel->floorUp();
@@ -156,12 +173,6 @@ bool handleViewAndOverlayAction(std::string_view action,
     } else if (action == SHOW_TECHNICAL_ITEMS) {
         view_settings.show_technical_items =
             !view_settings.show_technical_items;
-    } else if (action == SHOW_ZONES) {
-        view_settings.show_zones = !view_settings.show_zones;
-    } else if (action == SHOW_TOWNS) {
-        view_settings.show_towns = !view_settings.show_towns;
-    } else if (action == SHOW_WAYPOINTS) {
-        view_settings.show_waypoints = !view_settings.show_waypoints;
     } else {
         return false;
     }
@@ -183,26 +194,140 @@ HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
 {
 }
 
+uint8_t HotkeyController::getMaxMapCardSlot() const noexcept {
+    if (!map_panel_) {
+        return Core::Tooltips::BuiltinMapCardSlots::kTowns;
+    }
+    uint8_t max_slot = Core::Tooltips::kMinMapCardSlot;
+    for (const auto& desc : map_panel_->getRegisteredMapCardSlots()) {
+        max_slot = std::max(max_slot, desc.slot);
+    }
+    return std::clamp(max_slot, Core::Tooltips::kMinMapCardSlot,
+                      Core::Tooltips::kMaxMapCardSlot);
+}
+
+void HotkeyController::applyMapCardChordResult(
+    const Core::Tooltips::MapCardChordResult& res, double now_sec) {
+    if (res.toggle_master) {
+        view_settings_.show_tooltips = !view_settings_.show_tooltips;
+    }
+    for (uint8_t i = 0u; i < res.toggled_count; ++i) {
+        const uint8_t slot = res.toggled_slots[i];
+        const bool enabled = view_settings_.map_card_filters.toggleSlot(slot);
+        if (enabled && !view_settings_.show_tooltips) {
+            view_settings_.show_tooltips = true;
+        }
+        map_card_chord_.recordLastToggle(slot, enabled, now_sec);
+    }
+}
+
 void HotkeyController::processImGuiInput(bool editor_active) {
-    if (!editor_active || canvas_hotkeys_blocked_ ||
-        ImGui::GetCurrentContext() == nullptr) {
+    if (ImGui::GetCurrentContext() == nullptr) {
         return;
     }
 
+    const double now_sec = ImGui::GetTime();
+    if (map_panel_) {
+        if (const auto clicked_slot =
+                map_panel_->consumeMapCardHudClickedSlot()) {
+            map_card_chord_.recordHudClick(*clicked_slot);
+        }
+    }
     const ImGuiIO& io = ImGui::GetIO();
     const bool picking_teleport =
         teleport_pick_hooks_.is_picking && teleport_pick_hooks_.is_picking();
-
-    if (io.WantTextInput ||
-        (io.WantCaptureKeyboard && !picking_teleport) ||
+    const bool chord_held = map_card_chord_.isTriggerHeld();
+    const bool blocked =
+        !editor_active || canvas_hotkeys_blocked_ || io.WantTextInput ||
+        (io.WantCaptureKeyboard && !picking_teleport && !chord_held) ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
-                                        ImGuiPopupFlags_AnyPopupLevel)) {
+                                        ImGuiPopupFlags_AnyPopupLevel);
+
+    if (blocked) {
+        if (map_card_chord_.isTriggerHeld()) {
+            map_card_chord_.cancel();
+        }
+        if (map_panel_) {
+            map_panel_->setMapCardChordHudState(
+                map_card_chord_.buildHudState(now_sec));
+        }
         return;
     }
 
     const Core::KeyMod mods = UI::readImGuiMods(io);
+    const Core::KeyMod primary_mods = mods & Core::kPrimaryMods;
+
+    Core::KeyCode trigger_key = Core::KeyCode::None;
+    Core::KeyMod trigger_mods = Core::KeyMod::None;
+    bool chord_supported = false;
+    if (const auto* tooltip_binding =
+            registry_.findByAction(std::string(Domain::Actions::SHOW_TOOLTIPS));
+        tooltip_binding && !tooltip_binding->is_mouse &&
+        tooltip_binding->key != Core::KeyCode::None &&
+        (tooltip_binding->mods & Core::kPrimaryMods) == Core::KeyMod::None) {
+        trigger_key = tooltip_binding->key;
+        trigger_mods = Core::KeyMod::None;
+        chord_supported = true;
+    }
+    if (!chord_supported && map_card_chord_.isTriggerHeld()) {
+        map_card_chord_.cancel();
+    }
+
+    const ImGuiKey trigger_im_key =
+        chord_supported ? UI::toImGuiKey(trigger_key) : ImGuiKey_None;
+    const bool trigger_down =
+        (trigger_im_key != ImGuiKey_None) && ImGui::IsKeyDown(trigger_im_key);
+    const bool trigger_pressed = (trigger_im_key != ImGuiKey_None) &&
+                                 ImGui::IsKeyPressed(trigger_im_key, false);
+    const uint8_t max_slot = getMaxMapCardSlot();
+
+    if (trigger_down && primary_mods != Core::KeyMod::None &&
+        map_card_chord_.isTriggerHeld()) {
+        // Modifier engaged mid-hold: cancel without firing stray master toggle.
+        map_card_chord_.cancel();
+    } else if (trigger_down &&
+               (map_card_chord_.isTriggerHeld() ||
+                (trigger_pressed && primary_mods == Core::KeyMod::None))) {
+        map_card_chord_.onTriggerDown(now_sec);
+        constexpr std::array<Core::KeyCode, 20> kDigitKeys{{
+            Core::KeyCode::Num0, Core::KeyCode::Num1, Core::KeyCode::Num2,
+            Core::KeyCode::Num3, Core::KeyCode::Num4, Core::KeyCode::Num5,
+            Core::KeyCode::Num6, Core::KeyCode::Num7, Core::KeyCode::Num8,
+            Core::KeyCode::Num9, Core::KeyCode::KP0,  Core::KeyCode::KP1,
+            Core::KeyCode::KP2,  Core::KeyCode::KP3,  Core::KeyCode::KP4,
+            Core::KeyCode::KP5,  Core::KeyCode::KP6,  Core::KeyCode::KP7,
+            Core::KeyCode::KP8,  Core::KeyCode::KP9,
+        }};
+        for (const Core::KeyCode dk : kDigitKeys) {
+            const ImGuiKey im_dk = UI::toImGuiKey(dk);
+            if (im_dk != ImGuiKey_None && ImGui::IsKeyPressed(im_dk, false)) {
+                if (const auto digit = resolveMapCardDigit(dk)) {
+                    applyMapCardChordResult(
+                        map_card_chord_.onDigitPressed(*digit, max_slot, now_sec),
+                        now_sec);
+                }
+            }
+        }
+        applyMapCardChordResult(map_card_chord_.onTick(now_sec), now_sec);
+    } else if (!trigger_down && map_card_chord_.isTriggerHeld()) {
+        applyMapCardChordResult(map_card_chord_.onTriggerUp(now_sec), now_sec);
+    }
+
+    if (map_panel_) {
+        map_panel_->setMapCardChordHudState(
+            map_card_chord_.buildHudState(now_sec));
+    }
+
+    const bool suppress_chord_digits = map_card_chord_.isTriggerHeld();
     for (const Core::KeyCode key : magic_enum::enum_values<Core::KeyCode>()) {
         if (key == Core::KeyCode::None || Core::isModifierKey(key)) {
+            continue;
+        }
+        if (chord_supported && key == trigger_key &&
+            primary_mods == Core::KeyMod::None) {
+            continue;
+        }
+        if (suppress_chord_digits && resolveMapCardDigit(key).has_value()) {
             continue;
         }
         const ImGuiKey im_key = UI::toImGuiKey(key);

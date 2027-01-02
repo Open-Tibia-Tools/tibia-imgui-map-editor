@@ -165,8 +165,6 @@ TerrainPass::buildFloorPrepareState(const RenderContext &context,
       .animate_items = animate_items,
       .animate_creatures = animate_creatures,
       .is_main_floor = is_main_floor,
-      .collect_tooltips = is_main_floor && !is_lod_active_ &&
-                          context.view_settings->show_tooltips,
       .show_spawn_overlays = !context.view_settings->show_as_minimap &&
                              context.view_settings->show_spawns &&
                              (!is_lod_active_ || LODPolicy::SHOW_SPAWN_LABELS),
@@ -279,24 +277,7 @@ void TerrainPass::appendCachedChunkDraw(
       if (!st) {
         continue;
       }
-      const float sx =
-          static_cast<float>(st->getX()) * Config::Rendering::TILE_SIZE -
-          floor_state.floor_offset;
-      const float sy =
-          static_cast<float>(st->getY()) * Config::Rendering::TILE_SIZE -
-          floor_state.floor_offset;
-      context.state.overlay_collector.addSpawn(st, sx, sy);
-    }
-  }
-  if (floor_state.collect_tooltips && cached && !cached->tooltip_tiles.empty()) {
-    for (const Domain::Tile *tt : cached->tooltip_tiles) {
-      const float sx =
-          static_cast<float>(tt->getX()) * Config::Rendering::TILE_SIZE -
-          floor_state.floor_offset;
-      const float sy =
-          static_cast<float>(tt->getY()) * Config::Rendering::TILE_SIZE -
-          floor_state.floor_offset;
-      context.state.overlay_collector.addTooltip(tt, sx, sy);
+      context.state.overlay_collector.addSpawn(st);
     }
   }
 }
@@ -447,13 +428,6 @@ void TerrainPass::prepareFloorOverlays(SDL_GPUCopyPass *copy_pass,
         emitIndicatorAt(wp.position, Core::TileIndicatorType::Waypoint);
       }
     }
-  }
-
-  if (floor_state.is_main_floor) {
-    frame_data_collector_.collectWaypoints(
-        context.map, floor_state.floor, floor_state.floor_bounds,
-        context.state.overlay_collector, *context.view_settings,
-        floor_state.floor_offset);
   }
 }
 

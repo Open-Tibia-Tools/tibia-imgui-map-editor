@@ -6,7 +6,6 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/TileInstance.h"
 #include "Rendering/ColorFilter.h"
-#include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Tile/SpriteGeometry.h"
 #include "Rendering/Tile/TileColor.h"
 #include "Rendering/Tile/TileIndicatorEmitter.h"
@@ -37,8 +36,6 @@ class CreatureRenderer;
 struct ItemRenderParams {
   bool tile_has_hook_south = false;
   bool tile_has_hook_east = false;
-  bool check_tooltips = false;
-  bool *out_has_tooltip = nullptr;
   const TileRenderMeta *tile_meta = nullptr;
   bool animate_podium_outfits = false;
 };
@@ -207,14 +204,6 @@ void ItemRenderer::queueResolvedItem(
   if (!item_type && show_invalid && sec_client && sec_client->isActive()) {
     item_type = sec_client->getItemTypeByServerId(item->getServerId());
     is_from_secondary = (item_type != nullptr);
-  }
-
-  // Integrated Tooltip Check (Bolt Optimization)
-  if (params.check_tooltips && params.out_has_tooltip &&
-      !(*params.out_has_tooltip)) {
-    if (OverlayCollector::needsTooltip(item)) {
-      *params.out_has_tooltip = true;
-    }
   }
 
   // Item is invalid if missing/unrenderable, malformed OTBM, or deprecated under

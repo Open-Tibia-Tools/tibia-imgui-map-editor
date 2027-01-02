@@ -30,6 +30,7 @@
 #include <unordered_set>
 
 namespace MapEditor::UI {
+using namespace MapEditor::Core::Tooltips;
 namespace {
 
 using Brushes::BrushType;

@@ -515,11 +515,11 @@ void testMigratedSurfacesRenderInBothStyles() {
                             palColors);
 
       // 3. Palette tooltip layout (header, single slot, composite group frame)
-      TooltipCardData card;
+      Core::Tooltips::TooltipCardData card;
       card.title = "Oak Table";
       card.subtitle = "Table Brush";
       card.twoColumn = true;
-      card.accent = TooltipCardAccent::Table;
+      card.accent = Core::Tooltips::TooltipCardAccent::Table;
       TooltipCardLayout layout;
       layout.width = 240.0f;
       layout.height = 120.0f;

@@ -19,6 +19,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/ClipboardService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Services/ViewOverlayActionTable.h"
 #include "Services/ViewSettings.h"
 #include "UI/Map/MapPanel.h"
 
@@ -493,7 +494,6 @@ void MenuBarActionRegistrar::registerViewActions() {
     bind_floor_vis_mode("SHOW_ALL_FLOORS_CLIENT", Core::FloorVisibilityMode::ClientVisible);
     bind_floor_vis_mode("SHOW_ALL_FLOORS_ALL", Core::FloorVisibilityMode::AllVisible);
     bindToggle("SHOW_AS_MINIMAP", view_settings_.show_as_minimap, SHOW_AS_MINIMAP);
-    bindToggle("SHOW_TOOLTIPS", view_settings_.show_tooltips, SHOW_TOOLTIPS);
     bindToggle("SHOW_GRID", view_settings_.show_grid, SHOW_GRID);
     bindToggle("GHOST_ITEMS", view_settings_.ghost_items, GHOST_ITEMS);
     bindToggle("GHOST_HIGHER_FLOORS", view_settings_.ghost_higher_floors, GHOST_HIGHER);
@@ -529,7 +529,6 @@ void MenuBarActionRegistrar::registerShowActions() {
     bindToggle("SHOW_SPAWNS", view_settings_.show_spawns, SHOW_SPAWNS);
     bindToggle("SHOW_SPECIAL", view_settings_.show_special_tiles, SHOW_SPECIAL);
     bindToggle("SHOW_ZONE_BORDERS", view_settings_.show_zone_borders);
-    bindToggle("SHOW_HOUSES", view_settings_.show_houses, SHOW_HOUSES);
     bindToggle("EXT_HOUSE_SHADER", view_settings_.ext_house_shader);
     bindToggle("EXT_PATHING_SHADER", view_settings_.ext_pathing_shader);
     bindToggle("SHOW_TECHNICAL_ITEMS", view_settings_.show_technical_items, SHOW_TECHNICAL_ITEMS);
@@ -541,16 +540,25 @@ void MenuBarActionRegistrar::registerShowActions() {
         auto* s = activeSession();
         return s && s->getMap() && s->getMap()->getFormatProfile().hasZones();
     };
-    bindToggle("SHOW_ZONES", view_settings_.show_zones, SHOW_ZONES, has_zone_system,
-               [this]() -> std::string_view {
-                   return hasActiveSession()
-                              ? "Requires a map with a zone system (Canary or TFS)."
-                              : "Open or create a map first.";
-               });
+    for (const auto& binding : Services::kViewOverlayToggleBindings) {
+        if (!binding.action_id || !binding.flag) {
+            continue;
+        }
+        bool& target_flag = view_settings_.*(binding.flag);
+        if (binding.disabled_reason != nullptr) {
+            const char* reason = binding.disabled_reason;
+            bindToggle(binding.action_id, target_flag, binding.action_id,
+                       has_zone_system,
+                       [this, reason]() -> std::string_view {
+                           return hasActiveSession() ? std::string_view(reason)
+                                                     : "Open or create a map first.";
+                       });
+        } else {
+            bindToggle(binding.action_id, target_flag, binding.action_id);
+        }
+    }
     bindToggle("ALWAYS_SHOW_ZONES", view_settings_.always_show_zones);
     bindToggle("SHOW_PATHING", view_settings_.show_blocking, SHOW_BLOCKING);
-    bindToggle("SHOW_TOWNS", view_settings_.show_towns, SHOW_TOWNS);
-    bindToggle("SHOW_WAYPOINTS", view_settings_.show_waypoints, SHOW_WAYPOINTS);
     bindToggle("HIGHLIGHT_ITEMS", view_settings_.highlight_items, HIGHLIGHT_ITEMS);
     bindToggle("HIGHLIGHT_LOCKED_DOORS", view_settings_.highlight_locked_doors, HIGHLIGHT_LOCKED);
 }

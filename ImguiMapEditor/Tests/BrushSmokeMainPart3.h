@@ -150,7 +150,7 @@
     auto *houseTile = map.getTile(housePos);
     require(houseTile != nullptr && houseTile->getHouseId() == 42,
             "house brush did not assign the house id");
-    auto *house = map.getHouse(42);
+    auto *house = map.getMutableHouse(42);
     require(house != nullptr, "house metadata was not created");
     house->town_id = 1;
     require(::TestHarness::selectTestBrushFromTile(controller, *houseTile, PickMode::House),

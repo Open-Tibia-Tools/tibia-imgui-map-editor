@@ -369,8 +369,11 @@ void testContainerGroupDoesNotClobberExplicitItemTypes() {
     xml.item_type = cases[i].first;
     applyXmlAndNormalize(resolved, 0, xml);
 
-    require(resolved[0].item_type == cases[i].first && resolved[0].isContainer(),
-            std::string("OTB Container group must retain container capability while preserving XML ") + cases[i].second);
+    // Depot and Container are mutually exclusive (RME parity); other types retain container capability.
+    const bool expect_container = (cases[i].first != ItemTypeEnum::Depot);
+    require(resolved[0].item_type == cases[i].first &&
+                resolved[0].isContainer() == expect_container,
+            std::string("OTB Container group capability mismatch for XML ") + cases[i].second);
   }
 
   auto plainContainer = resolveSingleOtbDat(

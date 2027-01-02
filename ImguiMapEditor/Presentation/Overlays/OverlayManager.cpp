@@ -4,11 +4,11 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/SelectionSettings.h"
+#include "Presentation/Overlays/Cards/MapCardOverlay.h"
 #include "Presentation/Overlays/CommittedSelectionOverlay.h"
 #include "Presentation/Overlays/CreatureHudOverlay.h"
 #include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
-#include "Presentation/Overlays/HouseOverlay.h"
 #include "Presentation/Overlays/MissingGroundOverlay.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
@@ -34,7 +34,7 @@ namespace MapEditor::Presentation {
 OverlayManager::OverlayManager()
     : door_indicator_overlay_(std::make_unique<Rendering::DoorIndicatorOverlay>()),
       grid_overlay_(std::make_unique<Rendering::GridOverlay>()),
-      house_overlay_(std::make_unique<Rendering::HouseOverlay>()),
+      map_card_overlay_(std::make_unique<MapCardOverlay>()),
       status_overlay_(std::make_unique<StatusOverlay>()),
       committed_selection_overlay_(std::make_unique<CommittedSelectionOverlay>()),
       selection_overlay_(std::make_unique<Rendering::SelectionOverlay>()),
@@ -162,12 +162,18 @@ void OverlayManager::setLODMode(bool enabled) {
   if (overlay_renderer_) {
     overlay_renderer_->setLODMode(enabled);
   }
+  if (map_card_overlay_) {
+    map_card_overlay_->setLODMode(enabled);
+  }
 }
 
 void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
   if (binding.clearCaches) {
     if (door_indicator_overlay_) {
       door_indicator_overlay_->clearCache();
+    }
+    if (map_card_overlay_) {
+      map_card_overlay_->clearCache();
     }
     if (missing_ground_overlay_) {
       missing_ground_overlay_->invalidateCache();
@@ -191,6 +197,51 @@ void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
 bool OverlayManager::isPointOverStatusOverlay(
     const glm::vec2 &screen_pos) const noexcept {
   return status_overlay_ && status_overlay_->isPointOverOverlay(screen_pos);
+}
+
+std::optional<UI::MapCardHitInfo>
+OverlayManager::hitTestMapCard(const glm::vec2 &screen_pos) const {
+  return map_card_overlay_ ? map_card_overlay_->hitTestMapCard(screen_pos)
+                           : std::nullopt;
+}
+
+bool OverlayManager::isPointOverMapCardHud(
+    const glm::vec2 &screen_pos) const noexcept {
+  return map_card_overlay_ &&
+         map_card_overlay_->isPointOverFilterHud(screen_pos);
+}
+
+bool OverlayManager::handleMapCardHudClick(
+    const glm::vec2 &screen_pos, Services::ViewSettings &view_settings,
+    uint8_t &out_slot) noexcept {
+  if (!map_card_overlay_) {
+    out_slot = 0u;
+    return false;
+  }
+  return map_card_overlay_->handleFilterHudClick(screen_pos, view_settings,
+                                                 out_slot);
+}
+
+void OverlayManager::setPinnedMapCard(
+    std::optional<uint64_t> card_token) noexcept {
+  if (map_card_overlay_) {
+    map_card_overlay_->setPinnedMapCard(card_token);
+  }
+}
+
+std::span<const Core::Tooltips::MapCardSlotDescriptor>
+OverlayManager::getRegisteredMapCardSlots() const noexcept {
+  return map_card_overlay_
+             ? map_card_overlay_->getRegistry().getRegisteredSlots()
+             : std::span<const Core::Tooltips::MapCardSlotDescriptor>(
+                   Core::Tooltips::BuiltinMapCardSlots::kBuiltinMapCardSlots);
+}
+
+void OverlayManager::setMapCardChordHudState(
+    const Core::Tooltips::MapCardChordHudState &state) noexcept {
+  if (map_card_overlay_) {
+    map_card_overlay_->setChordHudState(state);
+  }
 }
 
 void OverlayManager::renderSelectionOverlays(
@@ -294,13 +345,6 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
          .always_show_zones = req.viewSettings->always_show_zones});
   }
 
-  if (house_overlay_) {
-    house_overlay_->render(req.drawList, *req.camera, req.map, floor_i16,
-                           req.viewSettings->show_houses,
-                           req.viewSettings->show_as_minimap,
-                           req.activeHouseId);
-  }
-
   if (door_indicator_overlay_) {
     door_indicator_overlay_->render(
         req.drawList, *req.camera, req.map, req.clientData, req.brushRegistry,
@@ -331,6 +375,24 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
     creature_hud_overlay_->render(req.drawList, *req.camera, req.map,
                                   req.clientData, *req.viewSettings, floor_i16,
                                   req.tileOverrides);
+  }
+
+  if (map_card_overlay_) {
+    map_card_overlay_->render(MapCardRenderParams{
+        .draw_list = req.drawList,
+        .camera = req.camera,
+        .map = req.map,
+        .client_data = req.clientData,
+        .sprite_manager = req.spriteManager,
+        .view_settings = req.viewSettings,
+        .anim_ticks = req.animTicks,
+        .tile_overrides = req.tileOverrides,
+        .active_house_id = req.activeHouseId,
+        .active_zone_id = req.activeZoneId,
+        .is_zone_brush_active = req.isZoneBrushActive,
+        .mouse_pos = req.mousePos,
+        .canvas_hovered = req.canvasHovered,
+    });
   }
 
   if (search_target_pulse_overlay_) {

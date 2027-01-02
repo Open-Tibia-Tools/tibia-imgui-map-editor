@@ -510,8 +510,8 @@ void testItemTypeParityAdditions() {
   ItemType depot;
   depot.group = ItemGroup::Container;
   depot.item_type = ItemTypeEnum::Depot;
-  require(depot.isContainer() && depot.isDepot(),
-          "Depot with ItemGroup::Container must satisfy isContainer() and isDepot()");
+  require(depot.isDepot() && !depot.isContainer(),
+          "Depot with ItemGroup::Container must satisfy isDepot() and NOT isContainer() (RME parity)");
 
   ItemType zeroElev;
   zeroElev.flags = ItemFlag::HasElevation;

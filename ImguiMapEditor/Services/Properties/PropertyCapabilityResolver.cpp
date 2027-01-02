@@ -130,9 +130,8 @@ ItemPropertyCapabilities resolveItemCapabilities(
   const uint16_t child_count = static_cast<uint16_t>(
       std::min<size_t>(item.getContainerItems().size(), 0xFFFFu));
   caps.is_container =
-      (type != nullptr &&
-       (type->isContainer() || (type->isDepot() && raw_volume > 0u))) ||
-      child_count > 0u;
+      !caps.is_depot &&
+      ((type != nullptr && type->isContainer()) || child_count > 0u);
   if (caps.is_container) {
     if (raw_volume > 0u) {
       caps.container_volume = std::max(raw_volume, child_count);
