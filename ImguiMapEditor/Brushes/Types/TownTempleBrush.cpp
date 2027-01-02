@@ -68,12 +68,14 @@ bool TownTempleBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   if (townId_ == 0) {
     return false;
   }
-  if (auto *town = map.getTown(townId_)) {
+  if (const auto *existing = map.getTown(townId_)) {
     appliedDirect_ = true;
-    if (town->temple_position != pos) {
-      town->temple_position = pos;
-      map.markChanged();
-      return true;
+    if (existing->temple_position != pos) {
+      if (auto *town = map.getMutableTown(townId_)) {
+        town->temple_position = pos;
+        map.markChanged();
+        return true;
+      }
     }
   }
   return false;

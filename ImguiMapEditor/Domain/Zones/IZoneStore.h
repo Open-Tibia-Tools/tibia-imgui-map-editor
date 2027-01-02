@@ -23,6 +23,7 @@ public:
   [[nodiscard]] virtual std::unique_ptr<IZoneStore> clone() const = 0;
   virtual void clear() = 0;
   [[nodiscard]] virtual bool empty() const noexcept = 0;
+  [[nodiscard]] virtual uint64_t getMutationEpoch() const noexcept { return 0; }
   [[nodiscard]] virtual bool hasDataAt(const Position &pos) const noexcept = 0;
   virtual void collectOccupiedPositions(std::vector<Position> &out) const {
     (void)out;

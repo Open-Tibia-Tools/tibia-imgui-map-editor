@@ -211,19 +211,18 @@ void testTfsOverlayDedupAndCleanup(const ItemType &ground) {
 
   std::vector<ZoneOverlayPrimitive> prims;
   tfs->collectOverlayPrimitivesForActiveZone(0, 0, 20, 20, 7, 2, prims);
-  int combinedLabels = 0;
   bool foundSplit = false;
   const ZoneColor c2 = TileZoneStoreBase::colorForId(2), c1 = TileZoneStoreBase::colorForId(1);
   for (const auto &pr : prims) {
-    if (const auto *lbl = std::get_if<ZoneClusterLabelPrimitive>(&pr)) {
-      if (lbl->text == "zone id: 1/2") { ++combinedLabels; require(lbl->a == 255, "Active label alpha"); }
-    } else if (const auto *cell = std::get_if<TileCellOverlayPrimitive>(&pr); cell && cell->pos == p1) {
+    if (const auto *cell = std::get_if<TileCellOverlayPrimitive>(&pr); cell && cell->pos == p1) {
       foundSplit = true;
       require(cell->has_secondary && cell->r == c2.r && cell->g == c2.g && cell->b == c2.b &&
                   cell->r2 == c1.r && cell->g2 == c1.g && cell->b2 == c1.b, "Golden-ratio split mismatch");
     }
   }
-  require(combinedLabels == 1 && foundSplit, "TFS overlay must emit 1 deduped label + split cell");
+  require(foundSplit && !tfs->getClustersForZone(1).empty() &&
+              !tfs->getClustersForZone(2).empty(),
+          "TFS overlay must emit golden-ratio split cell and zone clusters");
 
   const auto tfsClean = MapCleanupService::cleanInvalidZones(*tfsMap);
   require(tfsClean.items_removed == 1 && !tfs->hasDataAt(groundless) && tfs->hasZoneId(p1, 1),

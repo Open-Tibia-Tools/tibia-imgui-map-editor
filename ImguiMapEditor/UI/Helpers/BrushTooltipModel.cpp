@@ -9,6 +9,7 @@
 #include <utility>
 
 namespace MapEditor::UI {
+using namespace MapEditor::Core::Tooltips;
 namespace {
 
 constexpr size_t kMaxFlags = 14;

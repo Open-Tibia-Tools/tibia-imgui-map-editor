@@ -235,7 +235,7 @@ void finalizeInvalidHouses(Domain::ChunkedMap& map,
     std::vector<uint32_t> zero_tile_house_ids;
     for (const auto& [house_id, house_ptr] : map.getHouses()) {
         (void)house_ptr;
-        Domain::House* house = map.getHouse(house_id);
+        const Domain::House* house = map.getHouse(house_id);
         if (!house) continue;
         if (!scratch.houses_with_live_tiles.contains(house_id)) {
             zero_tile_house_ids.push_back(house_id);
@@ -257,7 +257,9 @@ void finalizeInvalidHouses(Domain::ChunkedMap& map,
                           valid_tiles.end());
         if (valid_tiles.size() < original_count) {
             result.items_removed += (original_count - valid_tiles.size());
-            house->tiles = valid_tiles;
+            if (Domain::House* mutable_house = map.getMutableHouse(house_id)) {
+                mutable_house->tiles = valid_tiles;
+            }
             map.markChanged();
         }
     }

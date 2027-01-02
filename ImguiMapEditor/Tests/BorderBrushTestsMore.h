@@ -443,10 +443,10 @@ inline void testTooltipOptionsAndSettingsPersistence() {
   UI::TooltipCollectContext ctx;
   ctx.brushRegistry = &reg;
   ctx.clientData = &env.cd;
-  const UI::TooltipCardData card =
+  const Core::Tooltips::TooltipCardData card =
       UI::buildTooltipCardForBrush(*env.border1, ctx);
   require(card.title == "1", "Border tooltip title must be border ID");
-  require(card.accent == UI::TooltipCardAccent::Border,
+  require(card.accent == Core::Tooltips::TooltipCardAccent::Border,
           "Border tooltip accent must be TooltipCardAccent::Border");
   require(card.subtitle.starts_with("Border"),
           "Border tooltip subtitle must start with 'Border'");
@@ -455,7 +455,7 @@ inline void testTooltipOptionsAndSettingsPersistence() {
           "Border tooltip spatial grid must be titled 'Border Layout'");
   const auto usedByIt = std::find_if(
       card.leftFields.begin(), card.leftFields.end(),
-      [](const UI::TooltipField &f) { return f.label == "Used by"; });
+      [](const Core::Tooltips::TooltipField &f) { return f.label == "Used by"; });
   require(usedByIt != card.leftFields.end() && usedByIt->value == "grass",
           "Border tooltip must include 'Used by: grass' left field");
 
@@ -469,11 +469,11 @@ inline void testTooltipOptionsAndSettingsPersistence() {
     extra->addBorderRule({.block = grassBlk, .outer = true, .targetName = "all"});
     reg.addBrush(std::move(extra));
   }
-  const UI::TooltipCardData truncCard =
+  const Core::Tooltips::TooltipCardData truncCard =
       UI::buildTooltipCardForBrush(*env.border1, ctx);
   const auto truncIt = std::find_if(
       truncCard.leftFields.begin(), truncCard.leftFields.end(),
-      [](const UI::TooltipField &f) { return f.label == "Used by"; });
+      [](const Core::Tooltips::TooltipField &f) { return f.label == "Used by"; });
   require(truncIt != truncCard.leftFields.end() &&
               truncIt->value == "alpha grass, beta grass, +4 more",
           "Border tooltip 'Used by' must sort case-insensitively and cap to 36-char budget with ', +N more'");

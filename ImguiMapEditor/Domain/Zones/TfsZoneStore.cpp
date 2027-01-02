@@ -3,24 +3,8 @@
 #include "Domain/Tile.h"
 #include <algorithm>
 #include <string>
-#include <unordered_set>
 
 namespace MapEditor::Domain {
-
-namespace {
-
-std::string formatZoneIdLabel(std::span<const uint16_t> ids) {
-  std::string out = "zone id: ";
-  for (size_t i = 0; i < ids.size(); ++i) {
-    if (i > 0) {
-      out.push_back('/');
-    }
-    out += std::to_string(ids[i]);
-  }
-  return out;
-}
-
-} // namespace
 
 void TfsZoneDelta::applyUndo(IZoneStore &store) const {
   if (store.systemId() != ZoneSystems::kTfs) {
@@ -233,7 +217,6 @@ void TfsZoneStore::collectOverlayPrimitivesForActiveZone(
     return;
   }
 
-  visible_zones_scratch_.clear();
   for (const auto &[pos, ids] : visible_scratch_) {
     if (ids->empty()) {
       continue;
@@ -280,38 +263,6 @@ void TfsZoneStore::collectOverlayPrimitivesForActiveZone(
         .border_mask = border_mask,
         .is_active = is_active,
     });
-    for (uint16_t zid : *ids) {
-      visible_zones_scratch_.insert(zid);
-    }
-  }
-
-  emitted_label_anchors_scratch_.clear();
-  const uint16_t floor_bit =
-      (floor >= 0 && floor < 16) ? static_cast<uint16_t>(1u << floor) : 0;
-  for (uint16_t zid : visible_zones_scratch_) {
-    if ((index_.getFloorsMaskForZone(zid) & floor_bit) == 0) {
-      continue;
-    }
-    for (const auto &cluster : index_.getClustersForZone(zid)) {
-      if (cluster.anchor.z == floor && cluster.anchor.x >= min_x &&
-          cluster.anchor.x <= max_x && cluster.anchor.y >= min_y &&
-          cluster.anchor.y <= max_y) {
-        if (!emitted_label_anchors_scratch_.insert(cluster.anchor).second) {
-          continue;
-        }
-        const auto &anchor_ids = index_.getZoneIds(cluster.anchor);
-        if (!anchor_ids.empty()) {
-          const bool anchor_has_active =
-              active_zone_id == 0 ||
-              std::binary_search(anchor_ids.begin(), anchor_ids.end(),
-                                 active_zone_id);
-          const uint8_t label_alpha = anchor_has_active ? 255 : 190;
-          out.push_back(ZoneClusterLabelPrimitive{
-              cluster.anchor, formatZoneIdLabel(anchor_ids), 255, 255, 255,
-              label_alpha});
-        }
-      }
-    }
   }
 }
 

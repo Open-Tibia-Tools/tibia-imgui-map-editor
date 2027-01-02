@@ -49,7 +49,7 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
             spdlog::warn("House {} has missing or zero townid; preserving XML entry", id);
         }
 
-        auto* house = map.getHouse(id);
+        auto* house = map.getMutableHouse(id);
         if (!house) {
             auto new_house = std::make_unique<Domain::House>(id);
             house = new_house.get();

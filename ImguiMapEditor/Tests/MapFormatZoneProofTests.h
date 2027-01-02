@@ -26,15 +26,9 @@ void testZoneToolsUndoRedoAndOverlays(const ItemDefinitionStore &store) {
 
     std::vector<ZoneOverlayPrimitive> prims;
     map.getZoneStore()->collectOverlayPrimitives(0, 0, 20, 20, 7, prims);
-    bool found_label = false;
-    for (const auto &pr : prims) {
-      if (const auto *lbl = std::get_if<ZoneClusterLabelPrimitive>(&pr)) {
-        if (lbl->text.find("Arena") != std::string::npos) {
-          found_label = true;
-        }
-      }
-    }
-    require(found_label, "Canary overlay must emit named cluster label");
+    const auto clusters = map.getCanaryZoneStore()->getClustersForZone(1);
+    require(!clusters.empty() && clusters.front().anchor == p1,
+            "Canary zone cluster anchor missing");
 
     require(!hist.undo(&map).empty() && !map.getCanaryZoneStore()->hasDataAt(p1),
             "Canary undo failed");
@@ -48,7 +42,7 @@ void testZoneToolsUndoRedoAndOverlays(const ItemDefinitionStore &store) {
     hist.endOperation(&map);
   }
 
-  // TFS draw/undraw + zoneId==0 clear + pastel cluster label "zone id: 1/2"
+  // TFS draw/undraw + zoneId==0 clear + cluster anchor + cell overlay
   {
     ChunkedMap map;
     map.createNew(32, 32, 1098, static_cast<uint32_t>(OtbmVersion::V2), 3, 57);
@@ -73,15 +67,14 @@ void testZoneToolsUndoRedoAndOverlays(const ItemDefinitionStore &store) {
 
     std::vector<ZoneOverlayPrimitive> prims;
     map.getZoneStore()->collectOverlayPrimitives(0, 0, 20, 20, 7, prims);
-    bool found_cluster = false;
+    bool found_cell = false;
     for (const auto &pr : prims) {
-      if (const auto *lbl = std::get_if<ZoneClusterLabelPrimitive>(&pr)) {
-        if (lbl->text == "zone id: 1/2") {
-          found_cluster = true;
-        }
+      if (const auto *cell = std::get_if<TileCellOverlayPrimitive>(&pr);
+          cell && cell->pos == p1 && cell->has_secondary) {
+        found_cell = true;
       }
     }
-    require(found_cluster, "TFS overlay must emit 'zone id: 1/2' cluster label");
+    require(found_cell, "TFS overlay must emit dual-zone split cell");
 
     tool->setActiveZoneId(0);
     hist.beginOperation("TFS clear", ActionType::Delete);

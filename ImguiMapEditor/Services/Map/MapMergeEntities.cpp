@@ -328,12 +328,17 @@ void MapMergeEntities::mergeHouses(
     }
     house_id_map[plan.src->id] = plan.id_plan.target_id;
     if (plan.id_plan.reuse_existing) {
-      if (Domain::House *existing = target_map.getHouse(plan.id_plan.target_id);
+      if (const Domain::House *existing =
+              target_map.getHouse(plan.id_plan.target_id);
           existing != nullptr && !existing->entry_position.isPositive() &&
-          plan.shifted_entry.isPositive() &&
-          updateHouseEntryAndDetachOld(target_map, *existing,
-                                       plan.shifted_entry, history)) {
-        ++out_exits_updated;
+          plan.shifted_entry.isPositive()) {
+        if (Domain::House *mutable_existing =
+                target_map.getMutableHouse(plan.id_plan.target_id);
+            mutable_existing != nullptr &&
+            updateHouseEntryAndDetachOld(target_map, *mutable_existing,
+                                         plan.shifted_entry, history)) {
+          ++out_exits_updated;
+        }
       }
     }
     if (plan.id_plan.skip_insert) {
@@ -400,13 +405,15 @@ void MapMergeEntities::detachOverwrittenTargetHouse(
   }
   if (existing_tile->isHouseExit()) {
     for (uint32_t exit_house_id : existing_tile->getHouseExitIds()) {
-      if (auto *house = target_map.getHouse(exit_house_id);
-          house && house->entry_position == target_pos) {
+      if (const auto *existing = target_map.getHouse(exit_house_id);
+          existing && existing->entry_position == target_pos) {
         if (history) {
           history->recordHouseExitBefore(&target_map, exit_house_id);
         }
-        house->entry_position = {};
-        target_map.markChanged();
+        if (auto *house = target_map.getMutableHouse(exit_house_id)) {
+          house->entry_position = {};
+          target_map.markChanged();
+        }
       }
     }
   }
@@ -442,18 +449,21 @@ void MapMergeEntities::remapClonedTileHouseMetadata(
     bool kept_any = false;
     for (uint32_t src_exit_id : old_exits) {
       if (const auto it = house_id_map.find(src_exit_id);
-          it != house_id_map.end() && it->second != 0u &&
-          target_map.getHouse(it->second) != nullptr) {
-        tile.addHouseExitId(it->second);
-        if (auto *h = target_map.getHouse(it->second);
-            h && !h->entry_position.isPositive()) {
-          if (history) {
-            history->recordHouseExitBefore(&target_map, it->second);
+          it != house_id_map.end() && it->second != 0u) {
+        if (const auto *existing = target_map.getHouse(it->second);
+            existing != nullptr) {
+          tile.addHouseExitId(it->second);
+          if (!existing->entry_position.isPositive()) {
+            if (history) {
+              history->recordHouseExitBefore(&target_map, it->second);
+            }
+            if (auto *h = target_map.getMutableHouse(it->second)) {
+              h->entry_position = target_pos;
+              target_map.markChanged();
+            }
           }
-          h->entry_position = target_pos;
-          target_map.markChanged();
+          kept_any = true;
         }
-        kept_any = true;
       }
     }
     if (!kept_any) {
@@ -486,19 +496,22 @@ void MapMergeEntities::mergeExistingTileHouseMetadata(
   if (source_tile.isHouseExit()) {
     for (uint32_t src_exit_id : source_tile.getHouseExitIds()) {
       if (const auto it = house_id_map.find(src_exit_id);
-          it != house_id_map.end() && it->second != 0u &&
-          target_map.getHouse(it->second) != nullptr) {
-        existing_tile.addHouseExitId(it->second);
-        if (existing_tile.getHouseExitBrushId() == Core::InvalidBrushId) {
-          existing_tile.setHouseExitBrushId(source_tile.getHouseExitBrushId());
-        }
-        if (auto *h = target_map.getHouse(it->second);
-            h && !h->entry_position.isPositive()) {
-          if (history) {
-            history->recordHouseExitBefore(&target_map, it->second);
+          it != house_id_map.end() && it->second != 0u) {
+        if (const auto *existing = target_map.getHouse(it->second);
+            existing != nullptr) {
+          existing_tile.addHouseExitId(it->second);
+          if (existing_tile.getHouseExitBrushId() == Core::InvalidBrushId) {
+            existing_tile.setHouseExitBrushId(source_tile.getHouseExitBrushId());
           }
-          h->entry_position = target_pos;
-          target_map.markChanged();
+          if (!existing->entry_position.isPositive()) {
+            if (history) {
+              history->recordHouseExitBefore(&target_map, it->second);
+            }
+            if (auto *h = target_map.getMutableHouse(it->second)) {
+              h->entry_position = target_pos;
+              target_map.markChanged();
+            }
+          }
         }
       }
     }

@@ -127,23 +127,6 @@ void ZoneOverlay::render(ImDrawList *draw_list,
                   ImVec2(cx / n - ts.x * 0.5f, cy / n - ts.y * 0.5f),
                   IM_COL32(255, 255, 255, 255), p.label.c_str());
             }
-          } else if constexpr (std::is_same_v<
-                                   T, Domain::ZoneClusterLabelPrimitive>) {
-            if (p.text.empty() || tile_px < 10.0f) {
-              return;
-            }
-            const glm::vec2 s = camera.tileToScreen(p.pos);
-            const ImVec2 ts = ImGui::CalcTextSize(p.text.c_str());
-            const ImVec2 pos(s.x + (tile_px - ts.x) * 0.5f,
-                             s.y + (tile_px - ts.y) * 0.5f);
-            const ImVec2 pMin(pos.x - 4.0f, pos.y - 2.0f);
-            const ImVec2 pMax(pos.x + ts.x + 4.0f, pos.y + ts.y + 2.0f);
-            draw_list->AddRectFilled(pMin, pMax, IM_COL32(18, 18, 22, 205),
-                                     3.0f);
-            draw_list->AddRect(pMin, pMax, IM_COL32(p.r, p.g, p.b, 180), 3.0f,
-                               0, 1.0f);
-            draw_list->AddText(pos, IM_COL32(p.r, p.g, p.b, p.a),
-                               p.text.c_str());
           }
         },
         prim);

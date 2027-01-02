@@ -5,7 +5,6 @@
 #include "TileZoneStoreBase.h"
 #include <cstdint>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -59,6 +58,9 @@ public:
   [[nodiscard]] std::unique_ptr<IZoneStore> clone() const override;
   void clear() override { index_.clear(); }
   [[nodiscard]] bool empty() const noexcept override { return index_.empty(); }
+  [[nodiscard]] uint64_t getMutationEpoch() const noexcept override {
+    return index_.getMutationEpoch();
+  }
   [[nodiscard]] bool hasDataAt(const Position &pos) const noexcept override {
     return index_.hasDataAt(pos);
   }
@@ -129,8 +131,6 @@ private:
 
   mutable std::vector<std::pair<Position, const std::vector<uint16_t> *>>
       visible_scratch_;
-  mutable std::unordered_set<uint16_t> visible_zones_scratch_;
-  mutable std::unordered_set<Position> emitted_label_anchors_scratch_;
 };
 
 } // namespace MapEditor::Domain

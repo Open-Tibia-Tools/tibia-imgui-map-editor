@@ -41,10 +41,10 @@ inline constexpr TwoLineTileIndicatorSpec kMissingGroundIndicatorSpec{
 
 // Maps a TooltipHeaderBadge to its unified Core::TileIndicatorType.
 [[nodiscard]] Core::TileIndicatorType
-tooltipBadgeToIndicator(TooltipHeaderBadge badge) noexcept;
+tooltipBadgeToIndicator(Core::Tooltips::TooltipHeaderBadge badge) noexcept;
 
 // Maps a Core::TileIndicatorType to its TooltipHeaderBadge equivalent.
-[[nodiscard]] TooltipHeaderBadge
+[[nodiscard]] Core::Tooltips::TooltipHeaderBadge
 indicatorToTooltipBadge(Core::TileIndicatorType type) noexcept;
 
 // Draws a crisp RME Redux "kitchen tile" bevel indicator badge inside

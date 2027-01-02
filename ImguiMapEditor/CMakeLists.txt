@@ -349,6 +349,7 @@ set(IO_SOURCES
 
 set(CORE_FOUNDATION_SOURCES
     Core/KeyCodes.cpp
+    Core/Tooltips/TooltipTextWrap.cpp
 )
 
 set(SERVICES_SOURCES

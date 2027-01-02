@@ -257,8 +257,9 @@ void accumulateBandBits(const std::array<uint32_t, 7> &mask, int rowBase,
 } // namespace
 
 Core::TileIndicatorType
-tooltipBadgeToIndicator(TooltipHeaderBadge badge) noexcept {
+tooltipBadgeToIndicator(Core::Tooltips::TooltipHeaderBadge badge) noexcept {
   using T = Core::TileIndicatorType;
+  using Core::Tooltips::TooltipHeaderBadge;
   switch (badge) {
   case TooltipHeaderBadge::Spawn:
     return T::Spawn;
@@ -300,10 +301,10 @@ tooltipBadgeToIndicator(TooltipHeaderBadge badge) noexcept {
   }
 }
 
-TooltipHeaderBadge
+Core::Tooltips::TooltipHeaderBadge
 indicatorToTooltipBadge(Core::TileIndicatorType type) noexcept {
   using T = Core::TileIndicatorType;
-  using B = TooltipHeaderBadge;
+  using B = Core::Tooltips::TooltipHeaderBadge;
   switch (type) {
   case T::Spawn:
     return B::Spawn;

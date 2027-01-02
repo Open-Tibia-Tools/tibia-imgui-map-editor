@@ -60,6 +60,9 @@ public:
   [[nodiscard]] size_t tileCount() const noexcept {
     return pos_to_zones_.size();
   }
+  [[nodiscard]] uint64_t getMutationEpoch() const noexcept {
+    return mutation_epoch_;
+  }
   void clear();
 
   [[nodiscard]] const std::vector<CachedZoneCluster> &
@@ -103,6 +106,7 @@ private:
   std::unordered_map<Position, std::vector<uint16_t>> pos_to_zones_;
   std::unordered_map<uint16_t, std::set<Position>> zone_to_positions_;
   mutable std::unordered_map<uint16_t, ZoneClusterCacheEntry> cluster_cache_;
+  uint64_t mutation_epoch_ = 1u;
 };
 
 } // namespace MapEditor::Domain

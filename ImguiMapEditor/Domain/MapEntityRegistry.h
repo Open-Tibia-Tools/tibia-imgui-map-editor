@@ -51,7 +51,7 @@ public:
   [[nodiscard]] bool detachHousesFromTown(uint32_t town_id);
   [[nodiscard]] size_t countHousesForTown(uint32_t town_id) const;
   [[nodiscard]] std::vector<uint32_t> getHouseIdsForTown(uint32_t town_id) const;
-  [[nodiscard]] Town *getTown(uint32_t id);
+  [[nodiscard]] Town *getMutableTown(uint32_t id);
   [[nodiscard]] const Town *getTown(uint32_t id) const;
   [[nodiscard]] uint32_t getNextTownId() const;
   [[nodiscard]] const std::vector<Town> &getTowns() const noexcept {
@@ -69,7 +69,6 @@ public:
   [[nodiscard]] const std::vector<Waypoint> &getWaypoints() const noexcept {
     return waypoints_;
   }
-  [[nodiscard]] Waypoint *getWaypointAtMutable(const Position &pos);
   [[nodiscard]] const Waypoint *getWaypointAt(const Position &pos) const;
   [[nodiscard]] const Waypoint *getWaypointByName(const std::string &name) const;
 
@@ -79,13 +78,23 @@ public:
   [[nodiscard]] bool removeHouse(uint32_t id);
   [[nodiscard]] std::unique_ptr<House> extractHouse(uint32_t id);
   [[nodiscard]] uint32_t allocateHouseId() const;
-  [[nodiscard]] House *getHouse(uint32_t id);
+  [[nodiscard]] House *getMutableHouse(uint32_t id);
   [[nodiscard]] const House *getHouse(uint32_t id) const;
   [[nodiscard]] bool addHouseTile(uint32_t house_id, const Position &pos);
   [[nodiscard]] bool removeHouseTile(uint32_t house_id, const Position &pos);
   [[nodiscard]] const std::unordered_map<uint32_t, std::unique_ptr<House>> &
   getHouses() const noexcept {
     return houses_;
+  }
+
+  [[nodiscard]] uint64_t getHousesEpoch() const noexcept {
+    return houses_epoch_;
+  }
+  [[nodiscard]] uint64_t getTownsEpoch() const noexcept {
+    return towns_epoch_;
+  }
+  [[nodiscard]] uint64_t getWaypointsEpoch() const noexcept {
+    return waypoints_epoch_;
   }
 
   // ========== Opaque Spawn XML ==========
@@ -104,6 +113,9 @@ private:
   std::vector<Waypoint> waypoints_;
   std::unordered_map<std::string, size_t> waypoint_name_lookup_;
   std::unordered_map<uint32_t, std::unique_ptr<House>> houses_;
+  uint64_t houses_epoch_ = 1u;
+  uint64_t towns_epoch_ = 1u;
+  uint64_t waypoints_epoch_ = 1u;
   OpaqueSpawnXmlStore opaque_spawn_xml_;
 };
 

@@ -23,7 +23,7 @@ void resolveItemTypesRecursive(Item *item,
 
 void applyHouseSnapshot(ChunkedMap *map, const HouseSnapshot &snap) {
   if (!map) return;
-  House *house = map->getHouse(snap.id);
+  House *house = map->getMutableHouse(snap.id);
   if (!house) {
     auto created = std::make_unique<House>(snap.id);
     house = created.get();
@@ -75,7 +75,7 @@ void applyMetadataAfterTiles(
     const std::vector<HouseLifecycleDelta> &houses, bool isUndo) {
   if (!map) return;
   for (const auto &delta : houseExits) {
-    if (House *house = map->getHouse(delta.house_id)) {
+    if (House *house = map->getMutableHouse(delta.house_id)) {
       house->entry_position = isUndo ? delta.before : delta.after;
       map->markChanged();
     }

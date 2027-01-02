@@ -121,7 +121,7 @@ void testHousesMetricsCrudBrushesAndUndo(const ItemFixtures &fx) {
   require(bc.applyBrush(p2), "HouseBrush draw p2 failed");
   require(bc.applyBrush(p3), "HouseBrush draw p3 failed");
 
-  House *h2 = map.getHouse(2);
+  const House *h2 = map.getHouse(2);
   require(h2 != nullptr, "Lazy-created house #2 missing");
   require(h2->tiles.size() == 3, "House #2 tile list must contain 3 tiles");
   require(computeHouseWalkableSize(map, *h2) == 2,

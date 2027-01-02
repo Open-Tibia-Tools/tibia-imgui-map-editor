@@ -37,11 +37,11 @@ struct TooltipCollectContext {
 collectBrushTooltipFacts(const Brushes::IBrush &brush,
                          const TooltipCollectContext &ctx);
 
-[[nodiscard]] TooltipCardData
+[[nodiscard]] Core::Tooltips::TooltipCardData
 buildTooltipCardForBrush(const Brushes::IBrush &brush,
                          const TooltipCollectContext &ctx);
 
-[[nodiscard]] TooltipCardData
+[[nodiscard]] Core::Tooltips::TooltipCardData
 buildTooltipCardForRawItem(uint16_t serverItemId,
                            const TooltipCollectContext &ctx);
 

@@ -228,7 +228,7 @@ void EditHouseDialog::commitSave(Domain::ChunkedMap *map,
   if (idChanged) {
     map->changeHouseId(originalId_, newId);
   }
-  if (auto *house = map->getHouse(newId)) {
+  if (auto *house = map->getMutableHouse(newId)) {
     house->name = trimmedName;
     house->rent = static_cast<uint32_t>(std::max(0, editRent_));
     house->town_id = static_cast<uint32_t>(std::max(0, editTownId_));
