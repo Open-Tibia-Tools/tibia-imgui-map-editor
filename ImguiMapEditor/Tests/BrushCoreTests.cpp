@@ -442,8 +442,8 @@ void testListenersReentrancyAndRandomizeDefault() {
   {
     int cDestroyed = 0;
     {
-      BrushSettingsService destroyingService;
       BrushSettingsService::ListenerId idA = 0;
+      BrushSettingsService destroyingService;
       idA = destroyingService.addSettingsChangedListener(
           []() {},
           [&]() { destroyingService.removeSettingsChangedListener(idA); });

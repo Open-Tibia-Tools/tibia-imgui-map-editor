@@ -81,6 +81,26 @@
       "cacheVariables": {
         "TME_ENABLE_ARCH_OPTIMIZATIONS": "ON"
       }
+    },
+    {
+      "name": "x64-ASan",
+      "displayName": "x64 AddressSanitizer (Headless)",
+      "generator": "Ninja",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "TME_ENABLE_ASAN": "ON",
+        "TME_ENABLE_IPO": "OFF",
+        "TME_USE_LLD": "OFF",
+        "TME_BUILD_BENCHMARKS": "OFF",
+        "TME_BUILD_GPU_TESTS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
+      }
     }
   ],
   "buildPresets": [
@@ -107,6 +127,10 @@
     {
       "name": "build-relwithdebinfo-fast",
       "configurePreset": "x64-RelWithDebInfo-Fast"
+    },
+    {
+      "name": "build-asan",
+      "configurePreset": "x64-ASan"
     }
   ],
   "testPresets": [
@@ -127,6 +151,19 @@
       "name": "test-all",
       "displayName": "All CTest (incl. GPU)",
       "configurePreset": "x64-Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "test-asan-headless",
+      "displayName": "Headless CTest under ASan (-LE gpu)",
+      "configurePreset": "x64-ASan",
+      "filter": {
+        "exclude": {
+          "label": "gpu"
+        }
+      },
       "output": {
         "outputOnFailure": true
       }

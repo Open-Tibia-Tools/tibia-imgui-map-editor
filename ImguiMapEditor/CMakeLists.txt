@@ -51,8 +51,9 @@ option(TME_CONSOLIDATE_TESTS "Consolidate unit tests into layer/GPU multi-test r
 option(TME_BUILD_BENCHMARKS "Configure standalone benchmark targets." ON)
 option(TME_EXCLUDE_TESTS_FROM_ALL "Exclude unit tests and benchmarks from default ALL / Build Solution." OFF)
 option(TME_USE_LLD "Prefer lld-link on Windows when IPO is disabled." ON)
+option(TME_ENABLE_ASAN "Enable AddressSanitizer instrumentation (MSVC / GCC / Clang)." OFF)
 
-if(WIN32 AND TME_USE_LLD AND NOT TME_ENABLE_IPO)
+if(WIN32 AND TME_USE_LLD AND NOT TME_ENABLE_IPO AND NOT TME_ENABLE_ASAN)
     set(_tme_lld_hints)
     if(CMAKE_CXX_COMPILER)
         get_filename_component(_tme_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
@@ -82,6 +83,46 @@ if(WIN32 AND TME_USE_LLD AND NOT TME_ENABLE_IPO)
     unset(_tme_cl_dir)
     unset(_tme_vc_llvm)
     unset(_tme_vs_llvm)
+endif()
+
+if(TME_ENABLE_ASAN AND MSVC)
+    foreach(_tme_flag_var IN ITEMS CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_DEBUG CMAKE_CXX_FLAGS_RELWITHDEBINFO)
+        if(DEFINED ${_tme_flag_var})
+            string(REGEX REPLACE "[/-]RTC[1suc]+" "" ${_tme_flag_var} "${${_tme_flag_var}}")
+            string(REGEX REPLACE "[/-]ZI([^A-Za-z0-9_]|$)" "/Z7\\1" ${_tme_flag_var} "${${_tme_flag_var}}")
+        endif()
+    endforeach()
+    unset(_tme_flag_var)
+
+    if(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
+       OR CMAKE_MSVC_DEBUG_INFORMATION_FORMAT STREQUAL ""
+       OR CMAKE_MSVC_DEBUG_INFORMATION_FORMAT MATCHES "EditAndContinue")
+        set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded")
+    endif()
+
+    if(WIN32 AND CMAKE_CXX_COMPILER)
+        get_filename_component(_tme_asan_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        if(EXISTS "${_tme_asan_bin_dir}/clang_rt.asan_dynamic-x86_64.dll")
+            set(TME_ASAN_RUNTIME_DLL_RELEASE "${_tme_asan_bin_dir}/clang_rt.asan_dynamic-x86_64.dll")
+        endif()
+        if(EXISTS "${_tme_asan_bin_dir}/clang_rt.asan_dbg_dynamic-x86_64.dll")
+            set(TME_ASAN_RUNTIME_DLL_DEBUG "${_tme_asan_bin_dir}/clang_rt.asan_dbg_dynamic-x86_64.dll")
+        endif()
+        if(EXISTS "${_tme_asan_bin_dir}/llvm-symbolizer.exe")
+            set(TME_ASAN_SYMBOLIZER "${_tme_asan_bin_dir}/llvm-symbolizer.exe")
+        else()
+            find_program(_tme_llvm_sym NAMES llvm-symbolizer llvm-symbolizer.exe NO_CACHE
+                HINTS
+                    "${_tme_asan_bin_dir}/../../../../Llvm/x64/bin"
+                    "${_tme_asan_bin_dir}/../../../../../Llvm/x64/bin"
+            )
+            if(_tme_llvm_sym)
+                set(TME_ASAN_SYMBOLIZER "${_tme_llvm_sym}")
+            endif()
+            unset(_tme_llvm_sym)
+        endif()
+        unset(_tme_asan_bin_dir)
+    endif()
 endif()
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
@@ -861,7 +902,11 @@ function(apply_tme_warnings target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /utf-8 /W3 /we4715)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-            target_compile_options(${target_name} PRIVATE /external:anglebrackets /external:W0)
+            target_compile_options(${target_name} PRIVATE
+                /external:anglebrackets /external:W0
+                /we4172 /we4130 /we4700
+                /w34238 /w34239 /w34840
+            )
             if(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT STREQUAL "Embedded")
                 # /Z7 embeds debug info in .obj files; no shared PDB lock (/FS) needed.
             elseif(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT MATCHES "^(ProgramDatabase|EditAndContinue)$")
@@ -873,7 +918,38 @@ function(apply_tme_warnings target_name)
             target_compile_options(${target_name} PRIVATE -Wno-unused-command-line-argument)
         endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Werror=return-type)
+        target_compile_options(${target_name} PRIVATE
+            -Wall -Wextra -Werror=return-type -Werror=string-compare
+            -Wvla -Wpessimizing-move -Wredundant-move
+        )
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(${target_name} PRIVATE
+                -Werror=return-local-addr -Werror=init-list-lifetime
+            )
+            if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
+                target_compile_options(${target_name} PRIVATE -Wdangling-reference -Wself-move)
+            endif()
+        elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(${target_name} PRIVATE
+                -Werror=return-stack-address -Wdangling -Wdangling-gsl -Wself-move
+            )
+        endif()
+    endif()
+
+    if(TME_ENABLE_ASAN)
+        if(MSVC)
+            target_compile_options(${target_name} PRIVATE /fsanitize=address)
+            # Match uninstrumented vcpkg C++ libraries to avoid LNK2038 mismatch errors
+            # (trades intra-container std::string/std::vector annotation checks for vcpkg reuse).
+            target_compile_definitions(${target_name} PRIVATE
+                _DISABLE_STRING_ANNOTATION=1
+                _DISABLE_VECTOR_ANNOTATION=1
+            )
+            target_link_options(${target_name} PRIVATE /INCREMENTAL:NO /DEBUG)
+        elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+            target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target_name} PRIVATE -fsanitize=address,undefined)
+        endif()
     endif()
 endfunction()
 
@@ -1070,7 +1146,11 @@ function(add_tme_test target_name source_file)
     if(DEFINED ARG_SKIP_RETURN_CODE)
         set_tests_properties(${target_name} PROPERTIES SKIP_RETURN_CODE ${ARG_SKIP_RETURN_CODE})
     endif()
-    set_tests_properties(${target_name} PROPERTIES ENVIRONMENT "TME_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
+    set(_tme_test_env "TME_TEST_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
+    if(TME_ENABLE_ASAN AND TME_ASAN_SYMBOLIZER)
+        list(APPEND _tme_test_env "ASAN_SYMBOLIZER_PATH=${TME_ASAN_SYMBOLIZER}")
+    endif()
+    set_tests_properties(${target_name} PROPERTIES ENVIRONMENT "${_tme_test_env}")
 endfunction()
 
 add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
@@ -1454,6 +1534,21 @@ add_custom_target(TibiaMapEditorAssets
     COMMENT "Syncing runtime data, shaders, fonts, and UI icon assets..."
 )
 set_target_properties(TibiaMapEditorAssets PROPERTIES FOLDER "Engine")
+
+if(TME_ENABLE_ASAN AND WIN32 AND MSVC AND TME_ASAN_RUNTIME_DLL_RELEASE)
+    set(_tme_asan_dll_expr "${TME_ASAN_RUNTIME_DLL_RELEASE}")
+    if(TME_ASAN_RUNTIME_DLL_DEBUG)
+        set(_tme_asan_dll_expr "$<IF:$<CONFIG:Debug>,${TME_ASAN_RUNTIME_DLL_DEBUG},${TME_ASAN_RUNTIME_DLL_RELEASE}>")
+    endif()
+    add_custom_command(TARGET TibiaMapEditorAssets POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>" "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_tme_asan_dll_expr}" "$<TARGET_FILE_DIR:${PROJECT_NAME}>/"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_tme_asan_dll_expr}" "${TME_TEST_RUNTIME_OUTPUT_DIR}/"
+        COMMENT "Staging MSVC AddressSanitizer runtime DLL..."
+        VERBATIM
+    )
+    unset(_tme_asan_dll_expr)
+endif()
 
 add_dependencies(${PROJECT_NAME} TibiaMapEditorAssets)
 foreach(_runner IN ITEMS TmeEngineTestsRunner TmeEngineGpuTestsRunner TmeCoreTestsRunner TmeCoreGpuTestsRunner)

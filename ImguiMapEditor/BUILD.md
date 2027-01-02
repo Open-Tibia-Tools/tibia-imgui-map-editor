@@ -79,6 +79,7 @@ cmake --build ImguiMapEditor/build --parallel
 Pass `-DTME_ENABLE_ARCH_OPTIMIZATIONS=ON` for local host-tuned optimized builds. Key build options:
 
 - `TME_USE_LLD=ON`: use `lld-link` / `ld.lld` when available.
+- `TME_ENABLE_ASAN=OFF`: enable sanitizer instrumentation (AddressSanitizer `/fsanitize=address` on MSVC, with STL `std::string`/`std::vector` annotations disabled for uninstrumented vcpkg library compatibility; AddressSanitizer + UndefinedBehaviorSanitizer `-fsanitize=address,undefined -fno-omit-frame-pointer` on GCC/Clang).
 - `TME_CONSOLIDATE_TESTS=ON`: link tests via `Tests/TestEntry.h` (`TME_TEST_MAIN(<Name>)`) into 4 runners (`TmeEngineTestsRunner`, `TmeEngineGpuTestsRunner`, `TmeCoreTestsRunner`, `TmeCoreGpuTestsRunner`) with per-test aliases and `ENGINE_ONLY` support (`OFF` builds standalone executables).
 - `TME_BUILD_GPU_TESTS=ON`: enable `gpu`-labeled tests (set `OFF` for headless-only sanitizer builds).
 - `TME_EXCLUDE_TESTS_FROM_ALL=OFF`: set `ON` for app-only dev builds (`x64-Dev`, default `build_ninja.bat`).
@@ -125,6 +126,16 @@ Tests are registered with CTest:
   .\tools\build.ps1 -AllTests -Test
   # or directly:
   ctest --test-dir build-ninja --output-on-failure
+  ```
+- **AddressSanitizer (local UAF / buffer-overflow checks)**: runs headless tests with `TME_ENABLE_ASAN=ON` (`TME_BUILD_GPU_TESTS=OFF`, `TME_USE_LLD=OFF`):
+  ```powershell
+  .\tools\build.ps1 -ASan -AllTests -Headless -Test
+  .\tools\build.ps1 -ASan BrushCoreTests -Test
+
+  # Or via CMake presets (from ImguiMapEditor/):
+  cmake --preset x64-ASan
+  cmake --build --preset build-asan
+  ctest --preset test-asan-headless
   ```
 
 ---

@@ -18,10 +18,14 @@ param(
     [switch]$Headless,
     [switch]$Configure,
     [string]$BuildDir = "build-ninja",
-    [int]$Jobs = 0
+    [int]$Jobs = 0,
+    [switch]$ASan
 )
 
 $ErrorActionPreference = "Stop"
+if ($ASan -and -not $PSBoundParameters.ContainsKey("BuildDir")) {
+    $BuildDir = "ImguiMapEditor/out/build/x64-ASan"
+}
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ([System.IO.Path]::IsPathRooted($BuildDir)) {
     $BuildPath = [System.IO.Path]::GetFullPath($BuildDir)
@@ -36,6 +40,7 @@ if (-not (Test-Path (Join-Path $BuildPath "build.ninja")) -or $Configure) {
         ConfigureOnly = $true
     }
     if ($Jobs -gt 0) { $bootParams["MaxParallelJobs"] = $Jobs }
+    if ($ASan) { $bootParams["ASan"] = $true }
     & (Join-Path $PSScriptRoot "bootstrap_worktree.ps1") @bootParams
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
@@ -167,7 +172,7 @@ if ($buildExit -ne 0) { exit $buildExit }
 
 $ccSrc = Join-Path $BuildPath "compile_commands.json"
 $ccDst = Join-Path $RepoRoot "compile_commands.json"
-if (Test-Path $ccSrc) {
+if ((Test-Path $ccSrc) -and ((-not $ASan) -or (-not (Test-Path $ccDst)))) {
     $needsCopy = (-not (Test-Path $ccDst)) -or ((Get-Item $ccSrc).LastWriteTimeUtc -gt (Get-Item $ccDst).LastWriteTimeUtc)
     if ($needsCopy) {
         Copy-Item -Path $ccSrc -Destination $ccDst -Force
