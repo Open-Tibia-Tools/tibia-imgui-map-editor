@@ -89,7 +89,8 @@ bool MapPanelInput::handleInput(
     MapViewCamera &camera, Core::IEditorSessionView *session,
     Core::IMapInputHandler *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
-    bool is_focused, int64_t anim_time_ms) {
+    bool is_focused, int64_t anim_time_ms,
+    MapPanelPointerBlock pointer_block) {
   // FE-3 Teleport Eyedropper intercept: LMB picks tile, RMB cancels, while
   // camera pan/zoom and floor switching stay responsive.
   if (input_controller && input_controller->isTeleportPicking()) {
@@ -129,7 +130,7 @@ bool MapPanelInput::handleInput(
   if (is_hovered || is_focused || selection_gestures_.isDragSelecting() ||
       selection_gestures_.isSwallowingLeftRelease()) {
     handleTileSelection(camera, session, input_controller, selection_settings,
-                        is_hovered, is_focused, anim_time_ms);
+                        is_hovered, is_focused, anim_time_ms, pointer_block);
   }
 
   return false;
@@ -329,7 +330,8 @@ void MapPanelInput::handleTileSelection(
     MapViewCamera &camera, Core::IEditorSessionView *session,
     Core::IMapInputHandler *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
-    bool is_focused, int64_t anim_time_ms) {
+    bool is_focused, int64_t anim_time_ms,
+    MapPanelPointerBlock pointer_block) {
   const ImGuiIO &io = ImGui::GetIO();
   const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
   const int mods = readModifierMask(io);
@@ -353,17 +355,22 @@ void MapPanelInput::handleTileSelection(
     return;
   }
 
-  // Swallow leftover LMB release from Lasso commit/cancel or Magic Wand click
+  // Swallow leftover LMB release from Lasso commit/cancel, Magic Wand click,
+  // or actionable map-card click
   if (selection_gestures_.consumeSwallowedLeftRelease()) {
     return;
   }
 
   // Unified canvas right-click dispatch (TownTemple / Magic Wand / Paint / Context Menu).
-  if (is_hovered && !suppress_right_click_ &&
+  if (is_hovered && !suppress_right_click_ && !pointer_block.right_click &&
       !selection_gestures_.isDragSelecting() &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
     handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
                           anim_time_ms);
+    return;
+  }
+
+  if (pointer_block.left_click) {
     return;
   }
 

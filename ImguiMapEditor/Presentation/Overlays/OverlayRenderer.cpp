@@ -1,5 +1,5 @@
 ﻿#include "OverlayRenderer.h"
-#include "Core/Config.h"
+#include "Core/Tooltips/MapCardLodPolicy.h"
 
 namespace MapEditor {
 namespace Rendering {
@@ -13,10 +13,9 @@ void OverlayRenderer::render(ImDrawList *draw_list,
     return;
   }
 
-  // PERFORMANCE: Skip detailed overlays at very low zoom (LOD mode)
-  // At <=20% zoom, tiles are ~6px and overlays are illegible anyway
   const bool skip_detailed_overlays =
-      (camera.getZoom() <= Config::Performance::OVERLAY_ZOOM_THRESHOLD);
+      (Core::Tooltips::resolveMapCardZoomTier(camera.getZoom()) ==
+       Core::Tooltips::MapCardZoomTier::Hidden);
 
   const glm::vec2 viewport_pos = camera.getViewportPos();
   const glm::vec2 viewport_size = camera.getViewportSize();
@@ -28,11 +27,6 @@ void OverlayRenderer::render(ImDrawList *draw_list,
   if (collector && !skip_detailed_overlays) {
     spawn_renderer_.renderFromCollector(draw_list, camera, collector, settings,
                                         settings.show_spawns);
-
-    if (settings.show_tooltips) {
-      tooltip_renderer_.renderFromCollector(draw_list, camera,
-                                            collector->tooltips);
-    }
   }
 
   draw_list->PopClipRect();
@@ -40,7 +34,6 @@ void OverlayRenderer::render(ImDrawList *draw_list,
 
 void OverlayRenderer::setLODMode(bool enabled) noexcept {
   spawn_renderer_.setLODMode(enabled);
-  tooltip_renderer_.setLODMode(enabled);
 }
 
 } // namespace Rendering

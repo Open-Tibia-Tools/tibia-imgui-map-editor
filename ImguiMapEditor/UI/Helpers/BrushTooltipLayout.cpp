@@ -1,5 +1,8 @@
 #include "UI/Helpers/BrushTooltipLayout.h"
 
+#include "Core/Tooltips/TooltipTextWrap.h"
+#include "UI/Helpers/BrushTooltipModel.h"
+
 #include <algorithm>
 #include <cmath>
 #include <ranges>
@@ -7,6 +10,7 @@
 #include <utility>
 
 namespace MapEditor::UI {
+using namespace MapEditor::Core::Tooltips;
 namespace {
 
 [[nodiscard]] constexpr float safeFinite(float v, float fallback) noexcept {
@@ -16,14 +20,15 @@ namespace {
 struct LayoutMetrics {
   float s = 1.0f, tilePx = 32.0f, tileScale = 1.0f, textScale = 1.0f, k = 1.0f;
   float titleLineH = 15.0f, smallLineH = 13.0f;
-  float pad = 10.0f, headerSlotSz = 34.0f, headerGap = 8.0f;
+  float pad = 10.0f, headerSlotSz = 34.0f, headerGap = 8.0f, headerDividerGap = 8.0f;
   float slotSz = 36.0f, slotGapX = 2.0f, slotGapY = 2.0f, colGap = 20.0f;
   float swatchSz = 10.0f, swatchGap = 5.0f, fieldColGap = 10.0f;
   float dotR = 2.5f, attrTextIndent = 12.0f;
   float sectionAdvance = 16.0f, fieldRowAdvance = 16.0f, attrRowAdvance = 15.0f;
 };
 
-[[nodiscard]] LayoutMetrics buildMetrics(float dpiScale, const TooltipLayoutOptions &opt) {
+[[nodiscard]] LayoutMetrics buildMetrics(float dpiScale, const TooltipLayoutOptions &opt,
+                                         bool useCompactHeader) {
   LayoutMetrics m;
   m.s = std::max(0.5f, safeFinite(dpiScale, 1.0f));
   m.tilePx = std::clamp(safeFinite(opt.tileSize, 32.0f), 24.0f, 96.0f);
@@ -33,9 +38,10 @@ struct LayoutMetrics {
   m.titleLineH = std::max(8.0f * m.textScale, safeFinite(opt.textMetrics.titleLineHeight, 15.0f * m.textScale));
   m.smallLineH = std::max(7.0f * m.textScale, safeFinite(opt.textMetrics.smallLineHeight, 13.0f * m.textScale));
 
-  m.pad = 10.0f * m.k;
-  m.headerSlotSz = (m.tilePx + 2.0f) * m.s;
-  m.headerGap = 8.0f * m.k;
+  m.pad = (useCompactHeader ? 7.0f : 10.0f) * m.k;
+  m.headerSlotSz = useCompactHeader ? (24.0f * m.s) : ((m.tilePx + 2.0f) * m.s);
+  m.headerGap = (useCompactHeader ? 6.0f : 8.0f) * m.k;
+  m.headerDividerGap = (useCompactHeader ? 5.0f : 8.0f) * m.k;
   m.slotSz = (m.tilePx + 4.0f) * m.s;
   m.slotGapX = 2.0f * m.k;
   m.slotGapY = 2.0f * m.k;
@@ -320,6 +326,174 @@ void populateRightColumn(const TooltipCardData &card, const LayoutMetrics &m, fl
   return std::clamp(w, minW, maxW);
 }
 
+struct HeaderExtras {
+  float pillW = 0.0f, pillH = 0.0f, totalW = 0.0f;
+};
+
+[[nodiscard]] HeaderExtras measureHeaderExtras(const TooltipCardData &card, const LayoutMetrics &m,
+                                               const TooltipMeasureTextFn &measureText) {
+  HeaderExtras ex;
+  if (!card.headerRightPill.empty()) {
+    const float gap = 6.0f * m.s;
+    ex.pillW = measureSafe(measureText, m, TooltipTextRole::Subtitle, card.headerRightPill) + 10.0f * m.s;
+    ex.pillH = std::max(14.0f * m.s, m.smallLineH + 3.0f * m.s);
+    ex.totalW = gap + ex.pillW;
+  }
+  return ex;
+}
+
+void placeHeaderExtras(const HeaderExtras &ex, const LayoutMetrics &m,
+                       float headerCenterY, TooltipCardLayout &layout) noexcept {
+  if (ex.pillW > 0.0f) {
+    layout.headerRightPillRect = TooltipRectF{
+        layout.width - m.pad - ex.pillW,
+        headerCenterY - ex.pillH * 0.5f,
+        ex.pillW,
+        ex.pillH,
+    };
+  }
+}
+
+void layoutSearchFooter(const TooltipCardData &card, const LayoutMetrics &m,
+                        const TooltipMeasureTextFn &measureText, bool hasBody,
+                        float leftColW, float bodyBottom, TooltipCardLayout &layout);
+
+void layoutVerticalMapCardBody(const TooltipCardData &card, const LayoutMetrics &m,
+                               const TooltipMeasureTextFn &measureText,
+                               const TooltipLayoutOptions &options,
+                               float headerW, TooltipCardLayout &layout) {
+  auto measureBody = [&](std::string_view text) {
+    return measureSafe(measureText, m, TooltipTextRole::Body, text);
+  };
+  float maxLabelW = 0.0f;
+  for (const TooltipField &f : card.leftFields) maxLabelW = std::max(maxLabelW, measureBody(f.label));
+  const float valueColOffset = card.leftFields.empty() ? 0.0f : (maxLabelW + m.fieldColGap);
+  const float baseMinW = (options.minCardWidth > 0.0f) ? options.minCardWidth : (160.0f * m.s);
+  const float minTargetW = !card.readableText.empty() ? std::max(baseMinW, 220.0f * m.s) : baseMinW;
+  const float maxTargetW = (options.maxCardWidth > 0.0f)
+                               ? std::max(minTargetW, options.maxCardWidth)
+                               : std::max(260.0f * m.s, minTargetW);
+  float maxGridW = 0.0f;
+  for (const TooltipSpatialGrid &sg : card.spatialGrids) {
+    if (sg.cols <= 0 || sg.slots.empty()) continue;
+    const int effCols = std::min(sg.cols, static_cast<int>(sg.slots.size()));
+    const float gridContentW = static_cast<float>(effCols) * m.slotSz +
+                               static_cast<float>(std::max(0, effCols - 1)) * m.slotGapX;
+    const float titleW = measureSafe(measureText, m, TooltipTextRole::SectionTitle, sg.title);
+    maxGridW = std::max(maxGridW, m.pad * 2.0f + std::max(gridContentW, titleW));
+  }
+  const float effectiveMaxW = std::max(maxTargetW, maxGridW);
+  const float maxValueW = std::max(40.0f * m.s, effectiveMaxW - valueColOffset - m.pad * 2.0f);
+  float desiredFieldsW = 0.0f;
+  layout.leftFields.reserve(card.leftFields.size());
+  for (const TooltipField &f : card.leftFields) {
+    const float sw = f.swatch.has_value() ? (f.value.empty() ? m.swatchSz : (m.swatchSz + m.swatchGap)) : 0.0f;
+    TooltipPositionedField pf;
+    pf.label = f.label;
+    pf.value = f.value;
+    pf.labelX = m.pad;
+    pf.valueX = m.pad + valueColOffset + (f.swatch.has_value() && !f.value.empty() ? (m.swatchSz + m.swatchGap) : 0.0f);
+    pf.tone = f.tone;
+    pf.swatchColor = f.swatch;
+    pf.lineAdvance = m.smallLineH + 2.0f * m.textScale;
+    if (f.wrap && f.maxWrapLines > 0u && !f.value.empty()) {
+      WrappedTextResult wrapped = wrapTextLines(f.value, std::max(24.0f * m.s, maxValueW - sw), f.maxWrapLines, measureBody);
+      pf.wrappedLines = std::move(wrapped.lines);
+      if (wrapped.truncated) pf.wrappedLines.push_back(kTruncationMarker);
+      if (pf.wrappedLines.empty()) pf.wrappedLines.push_back(f.value);
+      for (const std::string_view line : pf.wrappedLines) desiredFieldsW = std::max(desiredFieldsW, valueColOffset + sw + measureBody(line));
+    } else {
+      desiredFieldsW = std::max(desiredFieldsW, valueColOffset + sw + measureBody(f.value));
+    }
+    layout.leftFields.push_back(std::move(pf));
+  }
+  for (const TooltipAttributeGroup &g : card.attributeGroups) {
+    if (g.items.empty()) continue;
+    desiredFieldsW = std::max(desiredFieldsW, measureSafe(measureText, m, TooltipTextRole::SectionTitle, g.title));
+    for (const TooltipAttributeItem &it : g.items) desiredFieldsW = std::max(desiredFieldsW, m.attrTextIndent + measureBody(it.label));
+  }
+  layout.width = std::clamp(std::max({minTargetW, headerW, m.pad * 2.0f + desiredFieldsW, maxGridW}), minTargetW, effectiveMaxW);
+  float cursorY = layout.dividerY + 6.0f * m.k;
+  bool hasSectionAbove = false;
+  for (TooltipPositionedField &pf : layout.leftFields) {
+    pf.y = cursorY;
+    if (pf.swatchColor.has_value()) pf.swatchRect = TooltipRectF{m.pad + valueColOffset, cursorY + (m.smallLineH - m.swatchSz) * 0.5f, m.swatchSz, m.swatchSz};
+    cursorY += !pf.wrappedLines.empty() ? (static_cast<float>(pf.wrappedLines.size()) * pf.lineAdvance + 2.0f * m.textScale) : m.fieldRowAdvance;
+    hasSectionAbove = true;
+  }
+  const bool hasAttrGroups = std::ranges::any_of(card.attributeGroups, [](const TooltipAttributeGroup &g) { return !g.items.empty(); });
+  if (hasAttrGroups) {
+    if (hasSectionAbove) {
+      const float divY = cursorY + 2.0f * m.k;
+      layout.leftDivider = TooltipRectF{m.pad, divY, layout.width - m.pad * 2.0f, 1.0f};
+      cursorY = divY + 5.0f * m.k;
+    }
+    bool placedGroup = false;
+    for (const TooltipAttributeGroup &g : card.attributeGroups) {
+      if (g.items.empty()) continue;
+      if (placedGroup) cursorY += 6.0f * m.k;
+      placedGroup = true;
+      TooltipPositionedAttributeGroup pg{{m.pad, cursorY, g.title}, {}};
+      cursorY += m.sectionAdvance;
+      pg.items.reserve(g.items.size());
+      for (const TooltipAttributeItem &it : g.items) {
+        pg.items.push_back({m.pad + 4.0f * m.textScale, cursorY + m.smallLineH * 0.5f, m.dotR, m.pad + m.attrTextIndent, cursorY, it.label, it.tone});
+        cursorY += m.attrRowAdvance;
+      }
+      layout.attributeGroups.push_back(std::move(pg));
+    }
+    hasSectionAbove = true;
+  }
+  if (!card.readableText.empty() && card.maxReadableTextLines > 0u) {
+    if (hasSectionAbove) { layout.textWellDividerY = cursorY + 3.0f * m.k; cursorY = layout.textWellDividerY + 6.0f * m.k; }
+    const float wellW = std::max(40.0f * m.s, layout.width - m.pad * 2.0f);
+    const float wellPadX = 7.0f * m.s, wellPadY = 6.0f * m.s, wellLineAdv = m.smallLineH + 2.0f * m.textScale;
+    WrappedTextResult wrapped = wrapTextLines(card.readableText, std::max(16.0f * m.s, wellW - wellPadX * 2.0f), card.maxReadableTextLines, measureBody);
+    layout.readableTextLines = std::move(wrapped.lines);
+    layout.readableTextTruncated = wrapped.truncated;
+    if (wrapped.truncated) layout.readableTextLines.push_back(kTruncationMarker);
+    if (layout.readableTextLines.empty()) layout.readableTextLines.push_back(card.readableText);
+    const float wellH = static_cast<float>(layout.readableTextLines.size()) * wellLineAdv + wellPadY * 2.0f;
+    layout.textWellRect = TooltipRectF{m.pad, cursorY, wellW, wellH};
+    layout.textWellPadX = wellPadX;
+    layout.textWellPadY = wellPadY;
+    layout.textWellLineAdvance = wellLineAdv;
+    cursorY += wellH + 4.0f * m.k;
+    hasSectionAbove = true;
+  }
+  for (const TooltipSpatialGrid &sg : card.spatialGrids) {
+    if (sg.cols <= 0 || sg.slots.empty()) continue;
+    std::optional<float> divY;
+    if (hasSectionAbove) { divY = cursorY + 3.0f * m.k; cursorY = *divY + 6.0f * m.k; }
+    TooltipPositionedSection sec;
+    sec.title = sg.title;
+    sec.titleX = m.pad;
+    sec.titleY = cursorY;
+    sec.dividerY = divY;
+    if (!sg.animatedFrames.empty()) sec.animatedFrames = sg.animatedFrames;
+    cursorY += m.sectionAdvance;
+    const int cols = sg.cols, rows = (static_cast<int>(sg.slots.size()) + cols - 1) / cols;
+    const float gridTopY = cursorY;
+    sec.slots.reserve(sg.slots.size());
+    for (size_t i = 0; i < sg.slots.size(); ++i) {
+      if (sg.slots[i].isEmpty()) continue;
+      sec.slots.push_back({TooltipRectF{m.pad + static_cast<float>(static_cast<int>(i) % cols) * (m.slotSz + m.slotGapX),
+                                        gridTopY + static_cast<float>(static_cast<int>(i) / cols) * (m.slotSz + m.slotGapY),
+                                        m.slotSz, m.slotSz}, sg.slots[i], false, -1});
+    }
+    cursorY += static_cast<float>(rows) * m.slotSz + static_cast<float>(std::max(0, rows - 1)) * m.slotGapY + 4.0f * m.k;
+    layout.rightSections.push_back(std::move(sec));
+    hasSectionAbove = true;
+  }
+  if (!card.searchOriginLine.empty()) {
+    layoutSearchFooter(card, m, measureText, hasSectionAbove, layout.width - m.pad * 2.0f, cursorY, layout);
+  } else if (hasSectionAbove) {
+    layout.height = std::max(layout.dividerY + 10.0f * m.k, cursorY + m.pad - 2.0f * m.k);
+  } else {
+    layout.height = layout.dividerY - m.headerDividerGap + m.pad;
+  }
+}
+
 void layoutSearchFooter(const TooltipCardData &card, const LayoutMetrics &m,
                         const TooltipMeasureTextFn &measureText, bool hasBody,
                         float leftColW, float bodyBottom, TooltipCardLayout &layout) {
@@ -352,12 +526,14 @@ void layoutSearchFooter(const TooltipCardData &card, const LayoutMetrics &m,
 TooltipCardLayout computeTooltipCardLayout(const TooltipCardData &card,
                                            const TooltipMeasureTextFn &measureText,
                                            float dpiScale, TooltipLayoutOptions options) {
-  const LayoutMetrics m = buildMetrics(dpiScale, options);
+  const bool useCompactHeader = options.compactHeader && card.subtitle.empty();
+  const LayoutMetrics m = buildMetrics(dpiScale, options, useCompactHeader);
   const float headerLineGap = 2.0f * m.textScale;
   const float headerTextH = card.subtitle.empty() ? std::max(16.0f * m.textScale, m.titleLineH)
                                                   : (m.titleLineH + headerLineGap + m.smallLineH);
   const float headerBandH = std::max(m.headerSlotSz, headerTextH);
   const float textTop = m.pad + (headerBandH - headerTextH) * 0.5f;
+  const float headerCenterY = m.pad + headerBandH * 0.5f;
 
   TooltipCardLayout layout;
   layout.scale = {m.s, m.tilePx, m.tileScale, m.k, TooltipTextMetrics{m.titleLineH, m.smallLineH}};
@@ -366,11 +542,19 @@ TooltipCardLayout computeTooltipCardLayout(const TooltipCardData &card,
   layout.titleX = m.pad + m.headerSlotSz + m.headerGap;
   layout.titleY = card.subtitle.empty() ? (m.pad + (headerBandH - m.titleLineH) * 0.5f) : textTop;
   layout.subtitleY = textTop + m.titleLineH + headerLineGap;
-  layout.dividerY = m.pad + headerBandH + 8.0f * m.k;
+  layout.dividerY = m.pad + headerBandH + m.headerDividerGap;
 
   const float titleW = measureSafe(measureText, m, TooltipTextRole::Title, card.title);
   const float subW = measureSafe(measureText, m, TooltipTextRole::Subtitle, card.subtitle);
-  const float headerW = m.pad + m.headerSlotSz + m.headerGap + std::max(titleW, subW) + m.pad;
+  const HeaderExtras extras = measureHeaderExtras(card, m, measureText);
+  const float headerW = m.pad + m.headerSlotSz + m.headerGap +
+                        std::max(titleW + extras.totalW, subW) + m.pad;
+
+  if (!card.twoColumn && options.stackSectionsVertically) {
+    layoutVerticalMapCardBody(card, m, measureText, options, headerW, layout);
+    placeHeaderExtras(extras, m, headerCenterY, layout);
+    return layout;
+  }
 
   float valueColOffset = 0.0f;
   const float leftColW = computeLeftColumnWidth(card, m, measureText, headerW, valueColOffset);
@@ -460,7 +644,36 @@ TooltipCardLayout computeTooltipCardLayout(const TooltipCardData &card,
   } else {
     layout.height = m.pad + headerBandH + m.pad;
   }
+  placeHeaderExtras(extras, m, headerCenterY, layout);
   return layout;
+}
+
+bool isTooltipAnchorInCullBounds(float anchorCenterX, float anchorTopY,
+                                 const TooltipRectF &viewport,
+                                 float dpiScale) noexcept {
+  if (!std::isfinite(anchorCenterX) || !std::isfinite(anchorTopY) ||
+      viewport.w <= 0.0f || viewport.h <= 0.0f) {
+    return false;
+  }
+  const float s = std::max(0.5f, safeFinite(dpiScale, 1.0f));
+  const float padX = kTooltipCullPadX * s;
+  const float padY = kTooltipCullPadY * s;
+  return anchorCenterX >= viewport.x - padX &&
+         anchorCenterX <= viewport.x + viewport.w + padX &&
+         anchorTopY >= viewport.y - padY &&
+         anchorTopY <= viewport.y + viewport.h + padY;
+}
+
+bool doesTooltipRectIntersectViewport(const TooltipRectF &cardRect,
+                                      const TooltipRectF &viewport) noexcept {
+  if (cardRect.w <= 0.0f || cardRect.h <= 0.0f ||
+      viewport.w <= 0.0f || viewport.h <= 0.0f) {
+    return false;
+  }
+  return (cardRect.x + cardRect.w > viewport.x) &&
+         (cardRect.x < viewport.x + viewport.w) &&
+         (cardRect.y + cardRect.h > viewport.y) &&
+         (cardRect.y < viewport.y + viewport.h);
 }
 
 } // namespace MapEditor::UI

@@ -103,11 +103,8 @@ inline constexpr int MAX_DRAW_COMMANDS = 8192;
 
 // Chunk/cache sizing
 inline constexpr int CHUNK_SIZE = 32;
-inline constexpr float OVERLAY_ZOOM_THRESHOLD =
-    0.2f; // Hide detailed overlays at very low zoom
 
 // Reserve capacities
-inline constexpr size_t TOOLTIP_TEXT_RESERVE = 128;
 inline constexpr size_t MISSING_SPRITES_RESERVE = 64;
 
 // Visible chunk estimate for sprite batch pre-allocation
@@ -216,12 +213,6 @@ inline constexpr float NPC_SPAWN_RADIUS_TINT_B = 0.0f;
 inline constexpr unsigned int NPC_SPAWN_BADGE_BG =
     MakeColor(255, 153, 0, 255); // Solid Orange (#FF9900)
 
-// Tooltip colors
-inline constexpr unsigned int TOOLTIP_WAYPOINT_BG = MakeColor(0, 200, 0, 220);
-inline constexpr unsigned int TOOLTIP_NORMAL_BG = MakeColor(238, 232, 170, 220);
-inline constexpr unsigned int TOOLTIP_BORDER = MakeColor(0, 0, 0, 200);
-inline constexpr unsigned int TOOLTIP_TEXT = MakeColor(0, 0, 0, 255);
-inline constexpr unsigned int TOOLTIP_WAYPOINT_TEXT = MakeColor(0, 100, 0, 255);
 inline constexpr unsigned int PARCHMENT_BG = MakeColor(245, 230, 196, 255);
 inline constexpr unsigned int PARCHMENT_BORDER = MakeColor(101, 67, 33, 255);
 inline constexpr unsigned int PARCHMENT_TEXT = MakeColor(60, 40, 20, 255);

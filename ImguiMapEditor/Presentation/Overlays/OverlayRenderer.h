@@ -2,7 +2,6 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Presentation/Overlays/SpawnLabelOverlay.h"
-#include "Presentation/Overlays/TooltipOverlay.h"
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Services/ViewSettings.h"
 #include <imgui.h>
@@ -11,8 +10,7 @@ namespace MapEditor {
 namespace Rendering {
 
 /**
- * Coordinator for collected map overlay rendering (spawn radius borders and
- * tile attribute speech bubbles).
+ * Coordinator for collected map overlay rendering (spawn radius borders).
  */
 class OverlayRenderer {
 public:
@@ -35,7 +33,6 @@ public:
 
 private:
   SpawnLabelOverlay spawn_renderer_;
-  Presentation::TooltipOverlay tooltip_renderer_;
 };
 
 } // namespace Rendering

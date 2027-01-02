@@ -24,7 +24,7 @@ namespace Rendering {
  *
  * Lifecycle:
  *   1. beginFrame() - clears buffers
- *   2. collectSpawns() / collectWaypoints() - populate overlays
+ *   2. collectSpawns() - populate spawn overlays
  *   3. endFrame() - trigger async sprite loading
  */
 class FrameDataCollector {
@@ -43,16 +43,6 @@ public:
   void collectSpawns(const Domain::ChunkedMap &map, int floor_z,
                      const VisibleBounds &bounds, OverlayCollector &collector,
                      const Services::ViewSettings &settings);
-
-  /**
-   * Collect visible waypoints for overlay rendering.
-   * Delegates to WaypointRenderer::collectVisibleWaypoints().
-   */
-  void collectWaypoints(const Domain::ChunkedMap &map, int floor_z,
-                        const VisibleBounds &bounds,
-                        OverlayCollector &collector,
-                        const Services::ViewSettings &settings,
-                        float floor_offset);
 
   /**
    * Trigger async loading of missing sprites.

@@ -200,7 +200,6 @@ void ChunkSpriteCache::evictSlot(uint32_t idx, bool defer_free) {
   entry.animated_patches.clear();
   entry.compiled_item_patches.clear();
   entry.creature_animated_patches.clear();
-  entry.tooltip_tiles.clear();
   entry.active = false;
   entry.valid = false;
   free_pool_indices_.push_back(idx);

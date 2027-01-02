@@ -1,19 +1,23 @@
 #pragma once
 
-#include "UI/Helpers/BrushTooltipModel.h"
+#include "Core/Tooltips/TooltipCardModel.h"
 
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace MapEditor::UI {
 
-// Pure ImGui-free geometry calculator for brush & item tooltip cards
-// (1:1 REDUX-WX ComputeCardLayout parity). Zero ImGui or GPU dependencies
-// so headless CTest targets can verify layout invariants directly.
+// Pure ImGui-free geometry calculator for brush & map tooltip cards.
+// Zero ImGui or GPU dependencies so headless CTest targets can verify layout
+// invariants directly.
+
+inline constexpr float kTooltipCullPadX = 280.0f;
+inline constexpr float kTooltipCullPadY = 420.0f;
 
 enum class TooltipTextRole : uint8_t {
   Title = 0,
@@ -37,6 +41,11 @@ struct TooltipTextMetrics {
 using TooltipMeasureTextFn =
     std::function<float(TooltipTextRole role, std::string_view text)>;
 
+struct TooltipPointF {
+  float x = 0.0f;
+  float y = 0.0f;
+};
+
 struct TooltipRectF {
   float x = 0.0f;
   float y = 0.0f;
@@ -46,7 +55,7 @@ struct TooltipRectF {
 
 struct TooltipPositionedSlot {
   TooltipRectF slotRect;
-  TooltipTileSlot slot;
+  Core::Tooltips::TooltipTileSlot slot;
   bool flushInGroup = false;
   int32_t groupFrameIndex = -1;
 };
@@ -57,18 +66,24 @@ struct TooltipPositionedField {
   float labelX = 0.0f;
   float valueX = 0.0f;
   float y = 0.0f;
-  TooltipFieldTone tone = TooltipFieldTone::Default;
+  Core::Tooltips::TooltipFieldTone tone =
+      Core::Tooltips::TooltipFieldTone::Default;
   std::optional<TooltipRectF> swatchRect;
-  std::optional<TooltipColorSwatch> swatchColor;
+  std::optional<Core::Tooltips::TooltipColorSwatch> swatchColor;
+  // Non-empty when field.wrap was enabled; borrows from card field values or
+  // static kTruncationMarker.
+  std::vector<std::string_view> wrappedLines;
+  float lineAdvance = 0.0f;
 };
 
 struct TooltipPositionedSection {
   std::string title;
   float titleX = 0.0f;
   float titleY = 0.0f;
+  std::optional<float> dividerY;
   std::vector<TooltipRectF> groupFrames;
   std::vector<TooltipPositionedSlot> slots;
-  std::vector<TooltipTileSlot> animatedFrames;
+  std::vector<Core::Tooltips::TooltipTileSlot> animatedFrames;
 };
 
 struct TooltipPositionedLabel {
@@ -84,7 +99,8 @@ struct TooltipPositionedAttribute {
   float textX = 0.0f;
   float y = 0.0f;
   std::string_view label;
-  TooltipAttributeTone tone = TooltipAttributeTone::Neutral;
+  Core::Tooltips::TooltipAttributeTone tone =
+      Core::Tooltips::TooltipAttributeTone::Neutral;
 };
 
 struct TooltipPositionedAttributeGroup {
@@ -103,6 +119,11 @@ struct TooltipLayoutScale {
 struct TooltipLayoutOptions {
   float tileSize = 32.0f;
   TooltipTextMetrics textMetrics{};
+  // Optional constraints used by single-column map cards (0 keeps brush defaults).
+  float minCardWidth = 0.0f;
+  float maxCardWidth = 0.0f;
+  bool stackSectionsVertically = false;
+  bool compactHeader = false;
 };
 
 struct TooltipCardLayout {
@@ -111,6 +132,7 @@ struct TooltipCardLayout {
   float height = 0.0f;
   float padding = 0.0f;
   TooltipRectF headerSlot;
+  std::optional<TooltipRectF> headerRightPillRect;
   float titleX = 0.0f;
   float titleY = 0.0f;
   float subtitleY = 0.0f;
@@ -122,15 +144,37 @@ struct TooltipCardLayout {
   std::vector<TooltipPositionedField> leftFields;
   std::optional<TooltipRectF> leftDivider;
   std::vector<TooltipPositionedAttributeGroup> attributeGroups;
+  std::optional<TooltipRectF> textWellRect;
+  float textWellDividerY = 0.0f;
+  float textWellPadX = 0.0f;
+  float textWellPadY = 0.0f;
+  float textWellLineAdvance = 0.0f;
+  // Borrows from card.readableText or static kTruncationMarker.
+  std::vector<std::string_view> readableTextLines;
+  bool readableTextTruncated = false;
   std::vector<TooltipPositionedSection> rightSections;
   std::optional<float> footerDividerY;
   std::vector<TooltipPositionedLabel> footerLines;
 };
 
+// Note: returned wrappedLines / readableTextLines / attribute labels borrow
+// from `card` (and static kTruncationMarker). Keep `card` alive while using
+// `layout`.
 [[nodiscard]] TooltipCardLayout
-computeTooltipCardLayout(const TooltipCardData &card,
+computeTooltipCardLayout(const Core::Tooltips::TooltipCardData &card,
                          const TooltipMeasureTextFn &measureText,
                          float dpiScale = 1.0f,
                          TooltipLayoutOptions options = {});
+
+// Pre-layout anchor frustum test using DPI-scaled conservative margins.
+[[nodiscard]] bool isTooltipAnchorInCullBounds(float anchorCenterX,
+                                               float anchorTopY,
+                                               const TooltipRectF &viewport,
+                                               float dpiScale = 1.0f) noexcept;
+
+// Exact post-layout card rectangle intersection test against viewport bounds.
+[[nodiscard]] bool
+doesTooltipRectIntersectViewport(const TooltipRectF &cardRect,
+                                 const TooltipRectF &viewport) noexcept;
 
 } // namespace MapEditor::UI

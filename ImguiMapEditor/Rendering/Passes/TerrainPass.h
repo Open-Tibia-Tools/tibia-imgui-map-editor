@@ -73,7 +73,6 @@ private:
     bool animate_items = false;
     bool animate_creatures = false;
     bool is_main_floor = false;
-    bool collect_tooltips = false;
     bool show_spawn_overlays = false;
   };
 

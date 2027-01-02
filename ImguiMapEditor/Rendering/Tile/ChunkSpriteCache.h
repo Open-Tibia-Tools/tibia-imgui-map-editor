@@ -66,7 +66,6 @@ public:
     std::vector<AnimatedPatch> animated_patches;
     CompiledAnimatedPatches compiled_item_patches;
     std::vector<CreatureAnimatedPatch> creature_animated_patches;
-    std::vector<const Domain::Tile *> tooltip_tiles;
 
     uint32_t lru_prev = INVALID_SLOT;
     uint32_t lru_next = INVALID_SLOT;

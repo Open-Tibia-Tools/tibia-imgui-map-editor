@@ -106,6 +106,40 @@ void MapPanel::setReplacePreview(
   replace_preview_hold_before_ = hold_before;
 }
 
+void MapPanel::clearCardInteractionState() noexcept {
+  hovered_card_.reset();
+  hovered_card_blocks_lmb_ = false;
+  pending_card_action_ = std::monostate{};
+  card_context_menu_.close();
+  if (overlay_host_) {
+    overlay_host_->setPinnedMapCard(std::nullopt);
+  }
+}
+
+MapContextAction MapPanel::renderCardContextMenu(
+    const MapCardContextMenu::RenderContext &ctx) {
+  MapContextAction action = card_context_menu_.render(ctx);
+  if (overlay_host_) {
+    overlay_host_->setPinnedMapCard(card_context_menu_.getPinnedCardToken());
+  }
+  return action;
+}
+
+std::span<const Core::Tooltips::MapCardSlotDescriptor>
+MapPanel::getRegisteredMapCardSlots() const noexcept {
+  return overlay_host_
+             ? overlay_host_->getRegisteredMapCardSlots()
+             : std::span<const Core::Tooltips::MapCardSlotDescriptor>(
+                   Core::Tooltips::BuiltinMapCardSlots::kBuiltinMapCardSlots);
+}
+
+void MapPanel::setMapCardChordHudState(
+    const Core::Tooltips::MapCardChordHudState &state) noexcept {
+  if (overlay_host_) {
+    overlay_host_->setMapCardChordHudState(state);
+  }
+}
+
 void MapPanel::resetInputState() {
   if (drag_preview_active_ && session_) {
     session_->getPreviewService().clearPreview();
@@ -113,6 +147,8 @@ void MapPanel::resetInputState() {
   drag_preview_active_ = false;
   preview_tile_overrides_.clear();
   composite_tile_overrides_.setProviders(nullptr, nullptr);
+  last_hud_clicked_slot_.reset();
+  clearCardInteractionState();
   input_.reset(input_controller_, session_);
 }
 
@@ -244,11 +280,57 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
             })
           : Core::ActiveCanvasToolState{};
 
+  hovered_card_.reset();
+  hovered_card_blocks_lmb_ = false;
+  const bool over_card_hud =
+      overlay_host_ && is_hovered_ && !frame.any_popup_open &&
+      !frame.over_status_overlay &&
+      overlay_host_->isPointOverMapCardHud(frame.mouse_pos);
+  const bool modal_tool_active =
+      (input_controller_ && input_controller_->isTeleportPicking()) ||
+      (session_ && session_->isPasting()) ||
+      (brush_controller_ && brush_controller_->isBucketMode()) ||
+      input_.hasActiveInteraction();
+  if (!over_card_hud && overlay_host_ && is_hovered_ && !frame.any_popup_open &&
+      !frame.over_status_overlay && !modal_tool_active) {
+    hovered_card_ = overlay_host_->hitTestMapCard(frame.mouse_pos);
+  }
+  hovered_card_blocks_lmb_ =
+      hovered_card_.has_value() &&
+      hovered_card_->interaction.hasPrimaryProperties();
+  const MapPanelPointerBlock pointer_block{
+      .left_click = over_card_hud || hovered_card_blocks_lmb_,
+      .right_click = over_card_hud || hovered_card_.has_value(),
+  };
+
   if (is_hovered_ || frame.canvas_active || is_focused_ ||
       input_.hasActiveInteraction() ||
       (!frame.any_popup_open && out_tool_state.isPasteActive())) {
     input_.handleInput(camera_, session_, input_controller_, selection_settings_,
-                       is_hovered_, is_focused_, anim_item_ms);
+                       is_hovered_, is_focused_, anim_item_ms, pointer_block);
+  }
+
+  if (over_card_hud && view_settings_ &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    uint8_t clicked_slot = 0u;
+    if (overlay_host_->handleMapCardHudClick(frame.mouse_pos, *view_settings_,
+                                             clicked_slot)) {
+      last_hud_clicked_slot_ = clicked_slot;
+      input_.swallowNextLeftRelease();
+    }
+  } else if (hovered_card_.has_value() &&
+             ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    card_context_menu_.show(*hovered_card_);
+    if (overlay_host_) {
+      overlay_host_->setPinnedMapCard(hovered_card_->card_token);
+    }
+  }
+  if (!over_card_hud && hovered_card_blocks_lmb_ &&
+      !io.KeyCtrl && !io.KeyShift && !io.KeyAlt &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    pending_card_action_ = ContextActions::OpenPropertiesAction{
+        .target = hovered_card_->interaction.properties_target};
+    input_.swallowNextLeftRelease();
   }
 
   out_tab_preview_active =
@@ -263,6 +345,14 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
   }
 
   if (input_controller_->isTeleportPicking()) {
+    out_tab_preview_active = false;
+    input_controller_->clearMagicWandPreview();
+    input_controller_->clearBucketPreview();
+    input_controller_->clearHoverTarget();
+    return;
+  }
+
+  if (over_card_hud || hovered_card_blocks_lmb_) {
     out_tab_preview_active = false;
     input_controller_->clearMagicWandPreview();
     input_controller_->clearBucketPreview();
@@ -399,7 +489,9 @@ MapPanel::PreviewSyncResult MapPanel::syncActivePreviewProvider(
        has_active_stroke_changes) &&
       !frame.any_popup_open &&
       (is_hovered_ || drag_preview_active_ || result.brush_stroke_active) &&
-      !tab_preview_active;
+      !tab_preview_active &&
+      (!hovered_card_blocks_lmb_ || result.brush_stroke_active ||
+       drag_preview_active_);
 
   if (result.show_preview) {
     auto &preview_service = session_->getPreviewService();
@@ -632,7 +724,8 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
       overlay_host_->renderWorldOverlays(
           MapPanelOverlayBuilder::buildWorldOverlayRequest(
               overlay_ctx, draw_list, map, state, anim_ticks,
-              preview_sync.effective_overrides));
+              preview_sync.effective_overrides, frame.mouse_pos,
+              is_hovered_ && !frame.any_popup_open));
       if (preview_sync.show_preview && session_) {
         overlay_host_->renderPreviewOverlay(
             MapPanelOverlayBuilder::buildPreviewOverlayRequest(
@@ -640,13 +733,18 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
                 preview_sync.preview_overrides,
                 preview_sync.effective_overrides));
       }
-      wants_crosshair_cursor_ = MapPanelOverlayBuilder::presentCanvasCursor(
-          overlay_ctx, draw_list, map, overlay_host_.get(), tool_state,
-          frame.mouse_pos,
-          {.is_hovered = is_hovered_,
-           .any_popup_open = frame.any_popup_open,
-           .teleport_picking = preview_sync.teleport_picking,
-           .brush_stroke_active = preview_sync.brush_stroke_active});
+      if (hovered_card_blocks_lmb_ && !input_.isPanning()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        wants_crosshair_cursor_ = false;
+      } else {
+        wants_crosshair_cursor_ = MapPanelOverlayBuilder::presentCanvasCursor(
+            overlay_ctx, draw_list, map, overlay_host_.get(), tool_state,
+            frame.mouse_pos,
+            {.is_hovered = is_hovered_,
+             .any_popup_open = frame.any_popup_open,
+             .teleport_picking = preview_sync.teleport_picking,
+             .brush_stroke_active = preview_sync.brush_stroke_active});
+      }
     }
   }
   draw_list->PopClipRect();
@@ -683,6 +781,7 @@ void MapPanel::renderFrozenViewport(Rendering::MapRenderer *renderer) {
   is_hovered_ = false;
   is_focused_ = false;
   wants_crosshair_cursor_ = false;
+  clearCardInteractionState();
 
   if (renderer) {
     if (const Core::TextureHandle tex_handle = renderer->getTextureHandle();

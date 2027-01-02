@@ -8,6 +8,7 @@
 #include "Services/ClipboardService.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Core/Theme.h"
+#include "UI/Map/MapCardContextMenu.h"
 #include "UI/Utils/UIUtils.h"
 #include <cmath>
 #include <format>
@@ -16,6 +17,7 @@
 #include <spdlog/spdlog.h>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace MapEditor::Presentation {
 
@@ -199,6 +201,7 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
         renderLightingToolbar();
         ImGui::EndDisabled();
         map_panel_.clearContextMenuFlag();
+        map_panel_.closeCardContextMenu();
         map_panel_.renderFrozenViewport(map_renderer);
       } else {
         renderLightingToolbar();
@@ -219,16 +222,30 @@ bool MainWindow::renderMapTab(int tab_index, Core::IEditorSessionView &session,
           map_panel_.clearContextMenuFlag();
         }
 
-        out_context_action =
-            context_menu_.render(UI::MapContextMenu::RenderContext{
-                .document = &session,
-                .history = &session,
-                .clipboard = clipboard_,
-                .brush_controller = brush_controller_,
-                .pixel_perfect_active = selection_settings_ &&
-                                        selection_settings_->use_pixel_perfect,
-                .allow_search = true,
+        const UI::MapContextMenu::RenderContext menu_ctx{
+            .document = &session,
+            .history = &session,
+            .clipboard = clipboard_,
+            .brush_controller = brush_controller_,
+            .pixel_perfect_active = selection_settings_ &&
+                                    selection_settings_->use_pixel_perfect,
+            .allow_search = true,
+        };
+
+        out_context_action = map_panel_.takePendingCardAction();
+        const UI::MapContextAction card_action =
+            map_panel_.renderCardContextMenu(UI::MapCardContextMenu::RenderContext{
+                .document = menu_ctx.document,
+                .brush_controller = menu_ctx.brush_controller,
+                .allow_search = menu_ctx.allow_search,
             });
+        if (std::holds_alternative<std::monostate>(out_context_action)) {
+          out_context_action = card_action;
+        }
+        const UI::MapContextAction tile_action = context_menu_.render(menu_ctx);
+        if (std::holds_alternative<std::monostate>(out_context_action)) {
+          out_context_action = tile_action;
+        }
       }
     } else {
       ImGui::TextDisabled("Click to activate this map");

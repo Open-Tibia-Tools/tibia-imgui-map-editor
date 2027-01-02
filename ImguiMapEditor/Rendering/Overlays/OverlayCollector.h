@@ -1,22 +1,15 @@
 #pragma once
 #include <cstdint>
-#include <glm/vec2.hpp>
-#include <string>
 #include <vector>
-
 
 namespace MapEditor::Domain {
 class Tile;
-class Item;
 } // namespace MapEditor::Domain
 
 namespace MapEditor::Rendering {
 
 struct OverlayEntry {
-  const Domain::Tile *tile;
-  glm::vec2 screen_pos;
-  const std::string *waypoint_name =
-      nullptr; // Pointer to name string in Waypoint struct
+  const Domain::Tile *tile = nullptr;
 };
 
 /**
@@ -33,14 +26,12 @@ struct SpawnRadiusEntry {
 };
 
 struct OverlayCollector {
-  std::vector<OverlayEntry> tooltips;
   std::vector<OverlayEntry> spawns;
 
   // Spawn positions for radius tinting and GPU center badges
   std::vector<SpawnRadiusEntry> spawn_radii;
 
   void clear() {
-    tooltips.clear();
     spawns.clear();
     spawn_radii.clear();
   }
@@ -55,30 +46,10 @@ struct OverlayCollector {
         {x, y, z, radius, creature_count, is_npc, draw_center_indicator});
   }
 
-    /**
-     * Directly add a tooltip entry (used by optimized render path).
-     */
-    void addTooltip(const Domain::Tile* tile, float screen_x, float screen_y) {
-        tooltips.push_back({tile, {screen_x, screen_y}, nullptr});
-    }
-
-    /**
-     * Directly add a spawn entry (used by optimized render path).
-     */
-    void addSpawn(const Domain::Tile* tile, float screen_x, float screen_y) {
-        spawns.push_back({tile, {screen_x, screen_y}, nullptr});
-    }
-
-    /**
-     * Helper to check if an item needs a tooltip.
-     * Used by TileRenderer/ItemRenderer to avoid redundant iteration.
-     */
-    static bool needsTooltip(const Domain::Item* item);
-
-    /**
-     * Helper to check if a ground tile needs a tooltip.
-     */
-    static bool needsTooltip(const Domain::Tile* tile);
+  /**
+   * Directly add a spawn entry (used by optimized render path).
+   */
+  void addSpawn(const Domain::Tile *tile) { spawns.push_back({tile}); }
 };
 
 } // namespace MapEditor::Rendering

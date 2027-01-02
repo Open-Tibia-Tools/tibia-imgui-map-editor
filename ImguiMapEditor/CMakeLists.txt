@@ -244,7 +244,6 @@ set(RENDERING_SOURCES
     Rendering/Tile/ChunkAnimationPatcher.cpp
     Rendering/Tile/ChunkRenderingStrategy.cpp
     Rendering/Passes/SpawnTintPass.cpp
-    Rendering/Overlays/OverlayCollector.cpp
     Rendering/Passes/GhostFloorRenderer.cpp
     Rendering/Frame/RenderingManager.cpp
     Rendering/Frame/FrameDataCollector.cpp
@@ -554,6 +553,7 @@ set(UI_SOURCES
     UI/Dialogs/Replace/SavedRulesPanel.cpp
     UI/Dialogs/Replace/ReplaceDialog.cpp
     UI/Dialogs/Replace/RuleNameDialog.cpp
+    UI/Map/MapCardContextMenu.cpp
     UI/Map/MapContextMenu.cpp
     UI/Map/MapContextBrushMenuSection.cpp
     UI/Map/MapPanel.cpp
@@ -727,8 +727,9 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/OverlayRenderer.cpp
     Presentation/Overlays/SpawnLabelOverlay.cpp
     Presentation/Overlays/CreatureHudOverlay.cpp
+    Presentation/Overlays/Cards/MapCardHudPainter.cpp
+    Presentation/Overlays/Cards/MapCardOverlay.cpp
     Presentation/Overlays/OutfitOverlay.cpp
-    Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/PreviewOverlay.cpp
     Presentation/Overlays/PreviewTileMaskRenderer.cpp
     Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
@@ -741,7 +742,6 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/CommittedSelectionOverlay.cpp
     Presentation/Overlays/DoorIndicatorOverlay.cpp
     Presentation/Overlays/GridOverlay.cpp
-    Presentation/Overlays/HouseOverlay.cpp
     Presentation/Overlays/SelectionOverlay.cpp
     Presentation/Overlays/SelectionGestureOverlay.cpp
     Presentation/Overlays/MagicWandBucketOverlay.cpp

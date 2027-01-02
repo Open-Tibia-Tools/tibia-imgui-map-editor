@@ -3,6 +3,7 @@
 #include <array>
 #include <format>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -11,6 +12,7 @@
 #include <spdlog/spdlog.h>
 
 #include "Core/Feedback/FeedbackHelpers.h"
+#include "Core/Tooltips/MapCardFilterSlot.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/Palette/Palette.h"
 #include "IO/MenuBarTomlReader.h"
@@ -20,6 +22,7 @@
 #include "Services/RecentLocationsService.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
+#include "UI/Map/MapPanel.h"
 #include "UI/Utils/UIUtils.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
@@ -66,12 +69,14 @@ MenuBar::MenuBar(Services::ViewSettings& view_settings,
                  Domain::SelectionSettings& selection_settings,
                  UI::MapPanel* map_panel,
                  Core::ISessionTabProvider* tab_manager)
-    : selection_settings_(selection_settings),
+    : view_settings_(view_settings),
+      selection_settings_(selection_settings),
+      map_panel_(map_panel),
       action_registrar_(MenuBarActionRegistrar::Context{
-          .view_settings = view_settings,
+          .view_settings = view_settings_,
           .selection_settings = selection_settings_,
           .callbacks = callbacks_,
-          .map_panel = map_panel,
+          .map_panel = map_panel_,
           .tab_manager = tab_manager,
       }) {
 }
@@ -199,6 +204,45 @@ void MenuBar::render(bool registries_busy) {
         }
         ImGui::PopID();
     }
+
+    const std::string y_sc = formatActionShortcut(
+        Domain::Actions::SHOW_TOOLTIPS, hotkey_registry_ ? "" : "Y");
+    const bool chord_sc_ok = !y_sc.empty() && y_sc.find('+') == std::string::npos;
+    const std::string toggle_lbl =
+        y_sc.empty()
+            ? std::string(ICON_FA_COMMENT_DOTS "###MenuBarMapCardsToggle")
+            : std::format(ICON_FA_COMMENT_DOTS " {}###MenuBarMapCardsToggle", y_sc);
+    const std::string toggle_tip =
+        chord_sc_ok
+            ? std::format("Show Map Cards ({}) - Right-click to filter categories ({}+1..{}+99)",
+                          y_sc, y_sc, y_sc)
+            : (y_sc.empty()
+                   ? std::string("Show Map Cards - Right-click to filter categories")
+                   : std::format("Show Map Cards ({}) - Right-click to filter categories",
+                                 y_sc));
+
+    int pushed_colors = 0;
+    if (view_settings_.show_tooltips) {
+        ImGui::PushStyleColor(ImGuiCol_Button,
+                              ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        pushed_colors = 1;
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::MutedText());
+        pushed_colors = 2;
+    }
+    if (ImGui::SmallButton(toggle_lbl.c_str())) {
+        view_settings_.show_tooltips = !view_settings_.show_tooltips;
+    }
+    ImGui::PopStyleColor(pushed_colors);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+        ImGui::OpenPopup("##MenuBarMapCardsPopup");
+    }
+    UI::Utils::SetActionTooltip(true, toggle_tip);
+    if (ImGui::BeginPopup("##MenuBarMapCardsPopup")) {
+        renderMapCardsMenuItems();
+        ImGui::EndPopup();
+    }
 }
 
 void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
@@ -227,6 +271,8 @@ void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
                     renderRecentFilesSubmenu(entry.label.c_str());
                 } else if (entry.special == "PALETTE") {
                     renderPaletteSubmenu(entry.label.c_str());
+                } else if (entry.special == "MAP_CARDS") {
+                    renderMapCardsSubmenu(entry.label.c_str());
                 }
                 break;
 
@@ -403,6 +449,54 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
 
         ImGui::EndMenu();
     }
+}
+
+void MenuBar::renderMapCardsSubmenu(const char* label) {
+    if (ImGui::BeginMenu(label)) {
+        renderMapCardsMenuItems();
+        ImGui::EndMenu();
+    }
+}
+
+void MenuBar::renderMapCardsMenuItems() {
+    ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+    const std::string y_sc = formatActionShortcut(
+        Domain::Actions::SHOW_TOOLTIPS, hotkey_registry_ ? "" : "Y");
+    const bool chord_sc_ok = !y_sc.empty() && y_sc.find('+') == std::string::npos;
+    if (ImGui::MenuItem(ICON_FA_COMMENT_DOTS " Show Map Cards (Master)",
+                        y_sc.empty() ? nullptr : y_sc.c_str(),
+                        view_settings_.show_tooltips)) {
+        view_settings_.show_tooltips = !view_settings_.show_tooltips;
+    }
+    if (ImGui::MenuItem("Enable All Categories")) {
+        view_settings_.map_card_filters.setAll(true);
+        view_settings_.show_tooltips = true;
+    }
+    if (ImGui::MenuItem("Disable All Categories")) {
+        view_settings_.map_card_filters.setAll(false);
+    }
+    ImGui::Separator();
+    const auto slots =
+        map_panel_
+            ? map_panel_->getRegisteredMapCardSlots()
+            : std::span<const Core::Tooltips::MapCardSlotDescriptor>(
+                  Core::Tooltips::BuiltinMapCardSlots::kBuiltinMapCardSlots);
+    for (const auto& desc : slots) {
+        ImGui::PushID(static_cast<int>(desc.slot));
+        const std::string sc =
+            chord_sc_ok ? std::format("{}+{}", y_sc, desc.slot) : std::string{};
+        const std::string item_lbl = UI::Utils::escapeImGuiLabel(desc.label);
+        const bool enabled = view_settings_.map_card_filters.isSlotEnabled(desc.slot);
+        if (ImGui::MenuItem(item_lbl.c_str(), sc.empty() ? nullptr : sc.c_str(),
+                            enabled)) {
+            const bool next = view_settings_.map_card_filters.toggleSlot(desc.slot);
+            if (next && !view_settings_.show_tooltips) {
+                view_settings_.show_tooltips = true;
+            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopItemFlag();
 }
 
 void MenuBar::renderThemeMenu(const char* label) {

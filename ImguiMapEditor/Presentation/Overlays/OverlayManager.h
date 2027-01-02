@@ -20,7 +20,6 @@ class GpuFrameContext;
 class GpuPipelineCache;
 class GpuStagingRing;
 class GridOverlay;
-class HouseOverlay;
 class ISelectionDataProvider;
 class MissingGroundOverlay;
 class OverlayRenderer;
@@ -34,6 +33,7 @@ namespace MapEditor::Presentation {
 
 class CommittedSelectionOverlay;
 class CreatureHudOverlay;
+class MapCardOverlay;
 class PreviewOverlay;
 class SearchTargetPulseOverlay;
 class StatusOverlay;
@@ -66,6 +66,18 @@ public:
 
   [[nodiscard]] bool
   isPointOverStatusOverlay(const glm::vec2 &screen_pos) const noexcept override;
+  [[nodiscard]] std::optional<UI::MapCardHitInfo>
+  hitTestMapCard(const glm::vec2 &screen_pos) const override;
+  [[nodiscard]] bool
+  isPointOverMapCardHud(const glm::vec2 &screen_pos) const noexcept override;
+  bool handleMapCardHudClick(const glm::vec2 &screen_pos,
+                             Services::ViewSettings &view_settings,
+                             uint8_t &out_slot) noexcept override;
+  void setPinnedMapCard(std::optional<uint64_t> card_token) noexcept override;
+  [[nodiscard]] std::span<const Core::Tooltips::MapCardSlotDescriptor>
+  getRegisteredMapCardSlots() const noexcept override;
+  void setMapCardChordHudState(
+      const Core::Tooltips::MapCardChordHudState &state) noexcept override;
 
   void renderSelectionOverlays(
       const UI::SelectionOverlayRequest &req) override;
@@ -94,7 +106,7 @@ private:
 
   std::unique_ptr<Rendering::DoorIndicatorOverlay> door_indicator_overlay_;
   std::unique_ptr<Rendering::GridOverlay> grid_overlay_;
-  std::unique_ptr<Rendering::HouseOverlay> house_overlay_;
+  std::unique_ptr<MapCardOverlay> map_card_overlay_;
   std::unique_ptr<StatusOverlay> status_overlay_;
   std::unique_ptr<CommittedSelectionOverlay> committed_selection_overlay_;
   std::unique_ptr<Rendering::SelectionOverlay> selection_overlay_;

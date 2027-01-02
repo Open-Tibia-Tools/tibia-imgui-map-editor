@@ -44,7 +44,6 @@ struct ChunkRenderingStrategy::ParallelBuildPool {
     std::vector<TileInstance> tiles;
     std::vector<AnimatedPatch> patches;
     CompiledAnimatedPatches compiled_patches;
-    std::vector<const Domain::Tile *> tooltips;
     std::vector<uint32_t> missing;
   };
 
@@ -98,7 +97,6 @@ struct ChunkRenderingStrategy::ParallelBuildPool {
         }
         job.patches.clear();
         job.compiled_patches.clear();
-        job.tooltips.clear();
         job.missing.clear();
 
         const float base_x = static_cast<float>(chunk.world_x) * TILE_SIZE;
@@ -109,7 +107,7 @@ struct ChunkRenderingStrategy::ParallelBuildPool {
           local.queueTileToTileCache(
               *tile, tx, ty, floor_z, base_x + static_cast<float>(lx) * TILE_SIZE,
               base_y + static_cast<float>(ly) * TILE_SIZE, anim_ticks,
-              job.missing, job.tiles, 1.0f, &job.patches, &job.tooltips);
+              job.missing, job.tiles, 1.0f, &job.patches);
         });
         compileAnimatedPatches(job.patches, anim_ticks.global_ms,
                                !job.missing.empty(), job.compiled_patches);
@@ -279,7 +277,6 @@ void ChunkRenderingStrategy::prewarmColdChunks(
     cached->animated_patches.swap(job.patches);
     std::swap(cached->compiled_item_patches, job.compiled_patches);
     cached->creature_animated_patches.clear();
-    cached->tooltip_tiles.swap(job.tooltips);
     cached->has_pending_sprites = !job.missing.empty();
     cached->has_pending_anim_sprites = false;
     if (!job.missing.empty()) {
@@ -373,7 +370,6 @@ void ChunkRenderingStrategy::generateCachedChunk(
   cached->animated_patches.clear();
   cached->compiled_item_patches.clear();
   cached->creature_animated_patches.clear();
-  cached->tooltip_tiles.clear();
 
   const size_t missing_before = ctx.missing_sprites.size();
 
@@ -396,8 +392,7 @@ void ChunkRenderingStrategy::generateCachedChunk(
     tile_renderer_.queueChunkToTileCache(
         chunk, ctx.floor_z, base_world_px_x, base_world_px_y, effective_ticks,
         ctx.missing_sprites, scratch, 1.0f, &raw_patches,
-        &cached->tooltip_tiles, &cached->creature_animated_patches,
-        include_selection);
+        &cached->creature_animated_patches, include_selection);
   }
   ctx.tiles_rendered += chunk.getNonEmptyCount();
 

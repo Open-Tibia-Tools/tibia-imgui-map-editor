@@ -4,14 +4,18 @@
 #include "Core/HighlightSettings.h"
 #include "Core/RenderLodPolicy.h"
 #include "Core/TextureHandle.h"
+#include "Core/Tooltips/MapCardFilterSlot.h"
 #include "Domain/Position.h"
 #include "Services/Preview/PreviewTypes.h"
 #include "Services/Selection/FloorScopeHelper.h"
+#include "Services/Tooltips/MapCardTypes.h"
 #include <cstddef>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -61,6 +65,13 @@ namespace MapEditor::UI {
 struct OverlaySessionBinding {
   Services::Selection::SelectionService *selectionService = nullptr;
   bool clearCaches = false;
+};
+
+struct MapCardHitInfo {
+  Domain::Position anchor{};
+  std::string provider_id;
+  uint64_t card_token = 0u;
+  Services::Tooltips::MapCardInteraction interaction{};
 };
 
 struct SelectionOverlayRequest {
@@ -115,6 +126,8 @@ struct WorldOverlayRequest {
   uint32_t activeHouseId = 0;
   uint16_t activeZoneId = 0;
   bool isZoneBrushActive = false;
+  glm::vec2 mousePos{0.0f, 0.0f};
+  bool canvasHovered = false;
 };
 
 struct PreviewOverlayRequest {
@@ -202,6 +215,29 @@ public:
 
   [[nodiscard]] virtual bool
   isPointOverStatusOverlay(const glm::vec2 &screen_pos) const noexcept = 0;
+
+  [[nodiscard]] virtual std::optional<MapCardHitInfo>
+  hitTestMapCard(const glm::vec2 & /*screen_pos*/) const {
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual bool
+  isPointOverMapCardHud(const glm::vec2 & /*screen_pos*/) const noexcept {
+    return false;
+  }
+  virtual bool handleMapCardHudClick(const glm::vec2 & /*screen_pos*/,
+                                     Services::ViewSettings & /*view_settings*/,
+                                     uint8_t &out_slot) noexcept {
+    out_slot = 0u;
+    return false;
+  }
+  virtual void
+  setPinnedMapCard(std::optional<uint64_t> /*card_token*/) noexcept {}
+  [[nodiscard]] virtual std::span<const Core::Tooltips::MapCardSlotDescriptor>
+  getRegisteredMapCardSlots() const noexcept {
+    return Core::Tooltips::BuiltinMapCardSlots::kBuiltinMapCardSlots;
+  }
+  virtual void setMapCardChordHudState(
+      const Core::Tooltips::MapCardChordHudState & /*state*/) noexcept {}
 
   virtual void renderSelectionOverlays(const SelectionOverlayRequest &req) = 0;
   virtual void renderWorldOverlays(const WorldOverlayRequest &req) = 0;

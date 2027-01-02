@@ -77,8 +77,6 @@ public:
     bool in_selection_bounds = false;
     bool hook_south = false;
     bool hook_east = false;
-    bool check_tooltips = false;
-    bool tile_needs_tooltip = false;
     bool defer_common_after_creatures = false;
     size_t bottom_begin = 0;
     size_t bottom_count = 0;
@@ -118,7 +116,6 @@ public:
     const AnimationTicks &anim_ticks;
     std::vector<uint32_t> &missing_sprites;
     OverlayCollector *overlay_collector = nullptr;
-    std::vector<const Domain::Tile *> *tooltip_tiles = nullptr;
   };
 
   /**
@@ -136,7 +133,7 @@ public:
    * - Stage A: ground + AlwaysOnBottom items (order 1 before != 1)
    * - Stage B: non-deferred common items
    * - Stage C: creatures
-   * - Stage D: deferred blocking multi-tile common stacks + OnTop + tooltips
+   * - Stage D: deferred blocking multi-tile common stacks + OnTop + post indicators
    */
   void renderCreatureDiagonal(const RenderContext &ctx);
 
