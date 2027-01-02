@@ -1193,6 +1193,9 @@ add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBA
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
 add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
+add_tme_test(MapCardModelTests Tests/MapCardModelTests.cpp ENGINE_ONLY LABELS core services tooltips)
+add_tme_test(MapCardCacheTests Tests/MapCardCacheTests.cpp ENGINE_ONLY LABELS core services tooltips)
+add_tme_test(MapCardLayoutAndOverlayTests Tests/MapCardLayoutAndOverlayTests.cpp LABELS core services ui tooltips)
 add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
 add_tme_test(SidecarParityTests Tests/SidecarParityTests.cpp LABELS core io services)
 add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)
@@ -1321,6 +1324,23 @@ if(TME_CONSOLIDATE_TESTS)
     unset(_runner_main)
     unset(_main_code)
 endif()
+endif()
+
+# Standalone 15.x showcase gallery map generator (Engine-only, excluded from default builds & CTest)
+if(TME_EXCLUDE_TESTS_FROM_ALL)
+    add_executable(GenerateCardShowcaseMap EXCLUDE_FROM_ALL Tests/GenerateCardShowcaseMap.cpp)
+else()
+    add_executable(GenerateCardShowcaseMap Tests/GenerateCardShowcaseMap.cpp)
+endif()
+apply_tme_warnings(GenerateCardShowcaseMap)
+target_link_libraries(GenerateCardShowcaseMap PRIVATE TibiaMapEditorEngine)
+set_target_properties(GenerateCardShowcaseMap PROPERTIES
+    FOLDER "Tools"
+    RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+)
+if(TME_EXCLUDE_TESTS_FROM_ALL)
+    set_target_properties(GenerateCardShowcaseMap PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
 endif()
 
 if(TME_BUILD_BENCHMARKS)
