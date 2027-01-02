@@ -50,7 +50,7 @@ WarningsAsErrors: >
   clang-diagnostic-dangling-initializer-list,
   clang-diagnostic-return-stack-address,
   clang-diagnostic-string-compare
-ExtraArgs:
+ExtraArgsBefore:
   - '-Wno-unknown-warning-option'
 HeaderFilterRegex: '^ImguiMapEditor/(?!ext/|Rendering/Resources/ShaderMetadata\.h)'
 FormatStyle: file
